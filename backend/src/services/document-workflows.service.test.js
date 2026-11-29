@@ -5,6 +5,8 @@ import {createDocumentWorkflowsService} from './document-workflows.service.js';
 import {createMockDocumentStorage} from '../storage/document-storage.js';
 const pdf={filename:'test.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7\nexplicit offline fixture')};
 function uploads(){return fixture({role:'client',handler(sql,p,s){
+ if (sql.includes('FROM delivery_method WHERE')) return [{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}];
+    if(sql.includes('FROM quotation_addon qa'))return [{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}];
  if(sql.includes('FROM quotation WHERE inquiry_id='))return [{id:'59',paymentTermCode:'NET15'}];
  if(sql.startsWith('SELECT CAST(p.po_id'))return [];
  if(sql.includes('FROM delivery_method'))return [{delivery_method_id:'1'}];

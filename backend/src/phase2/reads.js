@@ -1,3 +1,5 @@
+import { jobOrderReferenceSql } from './job-order-reference.js';
+import { quotationDeliveryMethod } from './delivery-method.js';
 import { ok, read as databaseRead, rows, one, id, requireThat, paging, paymentTermLabel, decimal, revision, inquiryRevision, validDownpayment } from './core.js';
 import { logServiceFailure } from '../controllers/service-failure-log.js';
 import { currentRequestId } from '../config/request-context.js';
@@ -29,12 +31,12 @@ export const quotationLineSpecifications = `NULLIF(CONCAT_WS(' · ',
   CONCAT('ID2 ',ii.id2_mm,' mm'), CONCAT('Height ',ii.height_mm,' mm'),
   CONCAT('Media: ',NULLIF(TRIM(ii.filter_media),'')), CONCAT('Rating: ',NULLIF(TRIM(ii.filtration_rating),''))),'') subDescription`;
 // Issuance automatically releases the invoice. Sending remains a distinct, unused legacy field.
-export const invoiceColumns = `CAST(v.invoice_id AS CHAR) id,CAST(i.inquiry_id AS CHAR) orderId,CAST(p.po_id AS CHAR) purchaseOrderId,CAST(q.quotation_id AS CHAR) quotationId,q.quotation_no quotationReference,${purchaseOrderReferenceSql()} purchaseOrderReference,p.po_no legacyPurchaseOrderReference,v.invoice_no reference,v.invoice_date issuedOn,(SELECT DATE_FORMAT(e.occurred_at,'%Y-%m-%dT%H:%i:%s.%fZ') FROM audit_event e WHERE e.subject_type='sales_invoice' AND e.subject_id=v.invoice_id AND e.action='invoice.issued' ORDER BY e.audit_event_id ASC LIMIT 1) issuedAt,NULL sentAt,v.due_date dueOn,v.total_amount amount,v.payment_terms paymentTermCode,v.status,q.downpayment_amount requiredDownpayment,
+export const invoiceColumns = `CAST(v.invoice_id AS CHAR) id,CAST(i.inquiry_id AS CHAR) orderId,CAST(p.po_id AS CHAR) purchaseOrderId,CAST(q.quotation_id AS CHAR) quotationId,q.quotation_no quotationReference,${purchaseOrderReferenceSql()} purchaseOrderReference,p.po_no legacyPurchaseOrderReference,CONCAT('INV-',LPAD(CAST(v.invoice_id AS CHAR),GREATEST(3,CHAR_LENGTH(CAST(v.invoice_id AS CHAR))),'0')) reference,v.invoice_no legacyInvoiceReference,v.invoice_date issuedOn,(SELECT DATE_FORMAT(e.occurred_at,'%Y-%m-%dT%H:%i:%s.%fZ') FROM audit_event e WHERE e.subject_type='sales_invoice' AND e.subject_id=v.invoice_id AND e.action='invoice.issued' ORDER BY e.audit_event_id ASC LIMIT 1) issuedAt,NULL sentAt,v.due_date dueOn,v.total_amount amount,v.payment_terms paymentTermCode,v.status,q.downpayment_amount requiredDownpayment,
   COALESCE((SELECT SUM(t.amount) FROM payment_transaction t WHERE t.invoice_id=v.invoice_id AND t.transaction_type='DOWNPAYMENT' AND t.approval_status='approved'),0) verifiedDownpaymentAmount,
   COALESCE((SELECT SUM(t.amount) FROM payment_transaction t WHERE t.invoice_id=v.invoice_id AND t.approval_status='approved'),0) verifiedAmount,
   v.total_amount-COALESCE((SELECT SUM(t.amount) FROM payment_transaction t WHERE t.invoice_id=v.invoice_id AND t.approval_status='approved'),0) outstandingAmount`;
 export const deliveryFrom = 'delivery d JOIN job_order j ON j.jo_id=d.jo_id JOIN purchase_order p ON p.po_id=j.po_id JOIN quotation q ON q.quotation_id=p.quotation_id JOIN inquiry i ON i.inquiry_id=q.inquiry_id JOIN client c ON c.client_id=i.client_id JOIN delivery_method dm ON dm.delivery_method_id=d.delivery_method_id';
-export const deliveryColumns = `CAST(d.delivery_id AS CHAR) id,CAST(d.jo_id AS CHAR) jobOrderId,CAST(i.inquiry_id AS CHAR) orderId,${inquiryReferenceSql()} orderReference,i.inquiry_no legacyOrderReference,c.company_name companyName,j.jo_no jobOrderReference,dm.method_name deliveryMethodLabel,CAST(dm.delivery_method_id AS CHAR) deliveryMethodId,d.status,d.tracking_link trackingLink,d.dispatch_date dispatchedAt,d.delivered_date deliveredAt,d.estimated_delivery_date estimatedDeliveryDate,d.driver_name driverName,d.driver_contact driverPhone,d.vehicle_plate vehiclePlate,d.received_by receivedBy`;
+export const deliveryColumns = `CAST(d.delivery_id AS CHAR) id,CAST(d.jo_id AS CHAR) jobOrderId,CAST(i.inquiry_id AS CHAR) orderId,${inquiryReferenceSql()} orderReference,i.inquiry_no legacyOrderReference,c.company_name companyName,${jobOrderReferenceSql()} jobOrderReference,dm.method_name deliveryMethodLabel,CAST(dm.delivery_method_id AS CHAR) deliveryMethodId,d.status,d.tracking_link trackingLink,d.dispatch_date dispatchedAt,d.delivered_date deliveredAt,d.estimated_delivery_date estimatedDeliveryDate,d.driver_name driverName,d.driver_contact driverPhone,d.vehicle_plate vehiclePlate,d.received_by receivedBy`;
 const pick = (row, keys) => Object.fromEntries(keys.filter(k => Object.hasOwn(row, k)).map(k => [k, row[k]]));
 const publicInquiry = (row, client) => {
 const value = pick(row, [
@@ -218,6 +220,7 @@ export function createPhase2Reads({
         if (clientId) {
           for (const key of Object.keys(q)) if (!['id', 'reference', 'revisionNumber', 'isCurrent', 'isLatestRevision', 'status', 'issuedOn', 'validUntil', 'createdAt', 'decidedAt', 'paymentTermCode', 'totalAmount', 'subtotal', 'addonsTotal', 'downpaymentPercent', 'downpaymentAmount', 'sentAt', 'timeOfDelivery', 'placeOfDelivery', 'note', 'highlightTag', 'requiresDownpayment'].includes(key)) delete q[key];
         }
+        Object.assign(q, await quotationDeliveryMethod(c, q.id, false));
         Object.assign(q, quotationAliasFields(aliases, q.id, q.reference));
         q.noteHighlighted=q.highlightTag==='NOTE';
         q.decision = ['accepted', 'rejected'].includes(q.status) ? q.status : null;
@@ -255,7 +258,7 @@ for (const addon of q.addons) {
     purchaseOrder: inquiryId => read(db, async c => {
       await owned(c, inquiryId);
       const records = await rows(c, `SELECT CAST(p.po_id AS CHAR) id,p.po_no reference,CAST(p.quotation_id AS CHAR) acceptedQuotationId,p.received_date receivedAt,
-        DATE_FORMAT(p.created_at,'%Y-%m-%dT%H:%i:%s.%fZ') submittedAt,p.payment_terms paymentTermCode,CAST(p.delivery_method_id AS CHAR) deliveryMethodId,
+        DATE_FORMAT(p.created_at,'%Y-%m-%dT%H:%i:%s.%fZ') submittedAt,p.payment_terms paymentTermCode,CAST(p.delivery_method_id AS CHAR) deliveryMethodId,(SELECT dm.method_name FROM delivery_method dm WHERE dm.delivery_method_id=p.delivery_method_id) deliveryMethodLabel,
         CAST(p.po_document_id AS CHAR) fileId,d.storage_status documentStatus,d.file_name originalFilename,d.mime_type mimeType,d.size_bytes sizeBytes,
         DATE_FORMAT(d.uploaded_at,'%Y-%m-%dT%H:%i:%s.%fZ') uploadedAt,q.quotation_no acceptedQuotationReference,
         (SELECT e.action FROM audit_event e WHERE e.subject_type='purchase_order' AND e.subject_id=p.po_id AND e.action IN ('purchase_order.validated','purchase_order.rejected') ORDER BY e.audit_event_id DESC LIMIT 1) decisionAction,
@@ -283,7 +286,7 @@ for (const addon of q.addons) {
         // PO clearance means Sales validation, not payment clearance. Only the
         // latest decision for this exact submission can supply its timestamp.
         const clearedAt = status === 'validated' ? latest?.decidedAt ?? null : null;
-        const safe = pick(row, ['id','reference','acceptedQuotationId','acceptedQuotationReference','receivedAt','submittedAt','uploadedAt','paymentTermCode','deliveryMethodId','fileId','documentStatus','originalFilename','mimeType','sizeBytes']);
+        const safe = pick(row, ['id','reference','acceptedQuotationId','acceptedQuotationReference','receivedAt','submittedAt','uploadedAt','paymentTermCode','deliveryMethodId','deliveryMethodLabel','fileId','documentStatus','originalFilename','mimeType','sizeBytes']);
         const { revisionDisplayReference } = quotationAliasFields(aliases, row.acceptedQuotationId, row.acceptedQuotationReference);
         return {
           ...termDisplay(publicPurchaseOrder(safe)), businessReference, status, submissionNumber: index + 1,
@@ -300,12 +303,12 @@ for (const addon of q.addons) {
     }, 'purchaseOrder'),
     jobOrders: inquiryId => read(db, async c => {
       await owned(c, inquiryId);
-      const jobs = await rows(c, `SELECT CAST(j.jo_id AS CHAR) id,j.jo_no reference,CAST(j.po_id AS CHAR) purchaseOrderId,j.status,j.payment_terms paymentTermCode,CASE j.payment_terms WHEN 'NET15' THEN '15-Day Terms' WHEN 'NET30' THEN '30-Day Terms' END paymentTermLabel,j.jo_date joDate,j.created_at createdAt,j.due_date productionDueDate,j.completed_at completedAt,(SELECT SUM(ji.quantity) FROM job_order_item ji WHERE ji.jo_id=j.jo_id) quantity,(SELECT ps.stage_order-1 FROM job_order_stage js JOIN production_stage ps ON ps.stage_id=js.stage_id WHERE js.jo_id=j.jo_id AND js.status<>'completed' ORDER BY ps.stage_order LIMIT 1) currentStageCursor,(SELECT ps.stage_name FROM job_order_stage js JOIN production_stage ps ON ps.stage_id=js.stage_id WHERE js.jo_id=j.jo_id AND js.status<>'completed' ORDER BY ps.stage_order LIMIT 1) currentStageLabel,(SELECT COUNT(*) FROM cost_estimate_material cm JOIN cost_estimate ce ON ce.estimate_id=cm.estimate_id JOIN job_order_item ji ON ji.quotation_item_id=ce.quotation_item_id WHERE ji.jo_id=j.jo_id) bomLineCount FROM job_order j JOIN purchase_order p ON p.po_id=j.po_id JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=? ORDER BY j.jo_id`, [inquiryId]);
+      const jobs = await rows(c, `SELECT CAST(j.jo_id AS CHAR) id,${jobOrderReferenceSql()} reference,j.jo_no legacyReference,CAST(j.po_id AS CHAR) purchaseOrderId,j.status,j.payment_terms paymentTermCode,CASE j.payment_terms WHEN 'NET15' THEN '15-Day Terms' WHEN 'NET30' THEN '30-Day Terms' END paymentTermLabel,j.jo_date joDate,j.created_at createdAt,j.due_date productionDueDate,CAST(j.delivery_method_id AS CHAR) deliveryMethodId,(SELECT dm.method_name FROM delivery_method dm WHERE dm.delivery_method_id=j.delivery_method_id) deliveryMethodLabel,j.completed_at completedAt,(SELECT SUM(ji.quantity) FROM job_order_item ji WHERE ji.jo_id=j.jo_id) quantity,(SELECT ps.stage_order-1 FROM job_order_stage js JOIN production_stage ps ON ps.stage_id=js.stage_id WHERE js.jo_id=j.jo_id AND js.status<>'completed' ORDER BY ps.stage_order LIMIT 1) currentStageCursor,(SELECT ps.stage_name FROM job_order_stage js JOIN production_stage ps ON ps.stage_id=js.stage_id WHERE js.jo_id=j.jo_id AND js.status<>'completed' ORDER BY ps.stage_order LIMIT 1) currentStageLabel,(SELECT COUNT(*) FROM cost_estimate_material cm JOIN cost_estimate ce ON ce.estimate_id=cm.estimate_id JOIN job_order_item ji ON ji.quotation_item_id=ce.quotation_item_id WHERE ji.jo_id=j.jo_id) bomLineCount FROM job_order j JOIN purchase_order p ON p.po_id=j.po_id JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=? ORDER BY j.jo_id`, [inquiryId]);
       if (!clientId) for (const job of jobs) job.productionEvents = await rows(c, 'SELECT CAST(e.stage_event_id AS CHAR) id,s.stage_name stageLabel,s.stage_order-1 stagePosition,e.action,e.reason,e.occurred_at occurredAt FROM production_stage_event e JOIN job_order_stage js ON js.jo_stage_id=e.jo_stage_id JOIN production_stage s ON s.stage_id=js.stage_id WHERE js.jo_id=? ORDER BY e.stage_event_id', [job.id]);
       return ok({
         orderId: inquiryId,
         jobOrders: clientId ? jobs.map(j => ({
-          ...pick(j, ['id', 'reference', 'purchaseOrderId', 'quantity', 'productionDueDate', 'completedAt', 'paymentTermCode', 'paymentTermLabel']),
+          ...pick(j, ['id', 'reference', 'purchaseOrderId', 'quantity', 'productionDueDate', 'deliveryMethodId', 'deliveryMethodLabel', 'completedAt', 'paymentTermCode', 'paymentTermLabel']),
           statusCode: j.status,
           status: {
             prepared: 'Prepared',

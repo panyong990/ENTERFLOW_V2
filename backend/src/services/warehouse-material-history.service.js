@@ -1,3 +1,4 @@
+import { jobOrderReferenceSql } from '../phase2/job-order-reference.js';
 import { ok, rows, failure } from '../phase2/core.js';
 import { readWarehouseSnapshot } from './warehouse-read-snapshot.js';
 
@@ -70,7 +71,7 @@ export function createWarehouseMaterialHistoryService({ db }) {
               um.abbreviation AS unit,
               sm.movement_reason AS reason,
               sm.reference_no AS reference,
-              j.jo_no AS jobOrder
+              ${jobOrderReferenceSql()} AS jobOrder
             FROM stock_movement sm
             JOIN user_account u
               ON u.user_id = sm.performed_by_user_id

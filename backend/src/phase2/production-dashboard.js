@@ -1,3 +1,4 @@
+import { jobOrderReferenceSql } from './job-order-reference.js';
 import { ok, read, rows } from './core.js';
 import { progress } from './production-read.js';
 
@@ -24,7 +25,7 @@ WITH metrics AS (
 preview AS (
   SELECT
     j.jo_id,
-    j.jo_no reference,
+    ${jobOrderReferenceSql()} reference,
     cl.company_name clientName,
     DATE_FORMAT(j.due_date,'%Y-%m-%d') productionDueDate,
     j.status,

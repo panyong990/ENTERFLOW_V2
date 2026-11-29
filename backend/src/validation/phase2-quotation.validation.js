@@ -9,7 +9,8 @@ export function validatePhase2Quotation(input) {
     return work();
   };
   try {
-    object(input, ['status', 'intent', 'reference', 'baseQuotationId', 'issuedOn', 'validUntil', 'paymentTermCode', 'timeOfDelivery', 'placeOfDelivery', 'note', 'noteHighlighted', 'downpaymentPercent', 'vatType', 'vatRate', 'includeLabor', 'applyMarkup', 'applyVat', 'discountPercent', 'packaging', 'shipping', 'costing']);
+    object(input, ['status', 'intent', 'reference', 'baseQuotationId', 'issuedOn', 'validUntil', 'paymentTermCode', 'timeOfDelivery', 'placeOfDelivery', 'note', 'noteHighlighted', 'downpaymentPercent', 'vatType', 'vatRate', 'includeLabor', 'applyMarkup', 'applyVat', 'discountPercent', 'packaging', 'shipping', 'deliveryMethodId', 'costing']);
+    check('deliveryMethodId', 'Select a configured delivery method before sending.', () => requireThat(input.status === 'draft' && input.deliveryMethodId == null || id(input.deliveryMethodId)));
     check('status', 'Choose draft or sent.', () => { requireThat(['draft', 'sent'].includes(input.status)); });
     check('intent', 'Save Draft must use draft; Send to Client must use sent.', () => requireThat(input.intent === undefined ||
       input.intent === 'save_draft' && input.status === 'draft' ||

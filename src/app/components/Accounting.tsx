@@ -1,3 +1,4 @@
+import { SecureDocumentPreview } from "./SecureDocumentPreview";
 import { Fragment, useState, useEffect, useMemo, useRef } from "react";
 import { FileText, ClipboardList, Search, Plus, CheckCircle2, X, Send, AlertTriangle, ChevronDown, ChevronUp, PlusCircle, Receipt, Eye, History, Pencil, Download } from "lucide-react";
 import { formatMoney, fromMoneyCents, hasValidSignedDeliveryReceipt, paymentSubmissionAllowance, paymentDaysRemaining, paymentRecords, paymentState, poNumberForDisplay, toMoneyCents, useOrders, type Inquiry, type PaymentRecord, type PaymentType } from "../store/orders";
@@ -1019,20 +1020,35 @@ function AccountingLedger() {
           {remote.reviewError && <span role="alert">{remote.reviewError}</span>}
         </div>}
         <div className="bg-white rounded-xl border border-slate-200/70 overflow-x-auto" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
-          <table className="w-full min-w-[1180px] table-fixed">
+          <table className={realMode ? "w-full min-w-[960px] table-fixed" : "w-full min-w-[1180px] table-fixed"}>
             <colgroup>
-              <col style={{ width: 115 }} />
-              <col style={{ width: 120 }} />
-              <col style={{ width: 120 }} />
-              <col style={{ width: 140 }} />
-              <col style={{ width: 175 }} />
-              <col style={{ width: 110 }} />
-              <col style={{ width: 165 }} />
-              <col style={{ width: 235 }} />
-            </colgroup>
+  {realMode ? (
+    <>
+      <col style={{ width: "11%" }} />
+      <col style={{ width: "10%" }} />
+      <col style={{ width: "10%" }} />
+      <col style={{ width: "14%" }} />
+      <col style={{ width: "12%" }} />
+      <col style={{ width: "14%" }} />
+      <col style={{ width: "17%" }} />
+      <col style={{ width: "12%" }} />
+    </>
+  ) : (
+    <>
+      <col style={{ width: 115 }} />
+      <col style={{ width: 120 }} />
+      <col style={{ width: 120 }} />
+      <col style={{ width: 140 }} />
+      <col style={{ width: 175 }} />
+      <col style={{ width: 110 }} />
+      <col style={{ width: 165 }} />
+      <col style={{ width: 235 }} />
+    </>
+  )}
+</colgroup>
             <thead style={{ backgroundColor: "#F4F6F9" }}>
               <tr>
-                {["Date", "Invoice No.", "Source PO No.", "Client", "Item", "Amount", "Payment", "Status"].map((h) => (
+                {["Date", "Invoice No.", "Source PO No.", "Client", ...(!realMode ? ["Item"] : []), "Amount", "Payment", "Status", ...(realMode ? ["Action"] : [])].map((h) => (
                   <th key={h} className="font-dm text-left px-4 py-3" style={{ fontSize: 11, fontWeight: 600, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>{h}</th>
                 ))}
               </tr>
@@ -1082,7 +1098,7 @@ function AccountingLedger() {
                       <td className="px-4 py-3 font-mono-jb" style={{ fontSize: 12, fontWeight: 600, color: "#1A2B4A" }}>{r.inv}</td>
                       <td className="px-4 py-3 font-mono-jb" style={{ fontSize: 12, color: "#475569" }}>{r.po}</td>
                       <td className="px-4 py-3 font-dm break-words" style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{r.client}</td>
-                      <td className="px-4 py-3 font-dm break-words" style={{ fontSize: 13, color: "#475569" }}>{r.item}</td>
+                      {!realMode && <td className="px-4 py-3 font-dm break-words" style={{ fontSize: 13, color: "#475569" }}>{r.item}</td>}
                       <td className="px-4 py-3 font-dm" style={{ fontSize: 13, color: "#475569" }}>{r.backend ? accountingMoney(r.backend.invoice.amount) : `₱${formatMoney(r.amount)}`}</td>
                       <td className="px-4 py-3 font-dm" style={{ fontSize: 12, color: "#475569" }}>
                         <div style={{ fontWeight: 700, color: "#1A2B4A" }}>{r.paymentType}</div>
@@ -1102,8 +1118,7 @@ function AccountingLedger() {
                             </button>
                           )}
                         </div>
-                        {realMode && r.backend && <button type="button" className="text-xs font-semibold text-blue-700 underline"
-                          onClick={event => { event.stopPropagation(); void openInvoicePreview(r.id); }}>View Invoice</button>}
+
                         {view === "history" && !realMode && (
                           <div className="flex flex-col items-start gap-1">
                             {r.officialReceipt ? (
@@ -1123,6 +1138,22 @@ function AccountingLedger() {
                           </div>
                         )}
                       </td>
+    {realMode && (
+      <td className="px-4 py-3 align-middle">
+        {r.backend && (
+          <button
+            type="button"
+            className="font-dm whitespace-nowrap rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            onClick={event => {
+              event.stopPropagation();
+              void openInvoicePreview(r.id);
+            }}
+          >
+            View Invoice
+          </button>
+        )}
+      </td>
+    )}
                     </tr>
                     {isOpen && (() => {
                       const pmts = realMode ? [] : payments[r.id] ?? [];
@@ -1158,7 +1189,7 @@ function AccountingLedger() {
                         <tr style={{ backgroundColor: "#FAFBFC" }}>
                           <td colSpan={8} className="px-6 py-5">
                             {/* Header: client ledger info */}
-                            <div className="flex items-start justify-between mb-4 pb-4 border-b border-slate-200">
+                            <div className="flex flex-wrap items-start justify-between gap-4 mb-4 pb-4 border-b border-slate-200">
                               <div>
                                 <div className="font-syne" style={{ fontSize: 15, fontWeight: 700, color: "#0F172A" }}>{r.client} — {r.inv}</div>
                                 <div className="font-dm mt-0.5" style={{ fontSize: 12, color: "#64748B" }}>
@@ -1186,7 +1217,18 @@ function AccountingLedger() {
                               </div>
                             </div>
 
-                            <div className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
+                            {realMode && (
+  <div className="mb-4 rounded-lg border border-slate-200 bg-white px-4 py-3">
+    <div className="font-dm text-[11px] font-bold uppercase text-slate-500">
+      Item / Product
+    </div>
+    <div className="mt-1 font-dm text-sm font-semibold text-slate-900 break-words">
+      {r.item}
+    </div>
+  </div>
+)}
+{(!realMode || section.key !== "downpayment") && (
+<div className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
                               <div className="font-syne mb-3" style={{ fontSize: 13, fontWeight: 800, color: "#0F172A" }}>DELIVERY &amp; PAYMENT CYCLE</div>
                               <div className="mb-3 flex flex-wrap items-center gap-2">
                                 <span className="rounded-full px-3 py-1.5 font-dm" style={{
@@ -1255,6 +1297,7 @@ function AccountingLedger() {
                                 </div>
                               )}
                             </div>
+)}
 
                             {clientPayments.length > 0 && (
                               <div className="rounded-lg p-4 mb-4" style={{ backgroundColor: "#EFF6FF", border: "1.5px solid #BFDBFE" }}>
@@ -1317,7 +1360,7 @@ function AccountingLedger() {
                                         <span>OUTSTANDING BALANCE</span><strong>{r.backend ? accountingMoney(r.backend.invoice.outstandingAmount) : `₱${formatMoney(r.paymentState.remainingInvoiceBalance)}`}</strong>
                                       </>}
                                       <span>Submitted Amount</span><strong>{backendPayment ? accountingMoney(backendPayment.submittedAmount) : `₱${formatMoney(p.submittedAmount)}`}</strong>
-                                      <span>Remaining Balance</span><strong>{realMode ? "Unavailable" : `₱${formatMoney(remainingAfter)}`}</strong>
+                                      <span>Remaining Balance</span><strong>{r.backend ? accountingMoney(r.backend.invoice.outstandingAmount) : `₱${formatMoney(remainingAfter)}`}</strong>
                                       <span>Date Submitted</span><strong>{backendPayment ? backendPayment.submittedAt ?? "—" : p.paymentDate}</strong>
                                       {backendPayment && <><span>Date Paid</span><strong>{backendPayment.paidOn ?? "—"}</strong><span>Verified Amount</span><strong>{accountingMoney(backendPayment.verifiedAmount)}</strong></>}
                                       <span>Payment Method</span><strong>{p.method ?? "Not specified"}</strong>
@@ -1327,11 +1370,67 @@ function AccountingLedger() {
                                     </div>
                                     {p.rejectionReason && <p className="mt-2 font-dm text-xs text-red-700">Reason for Rejection: {p.rejectionReason}</p>}
                                     <div className="flex flex-wrap items-center gap-2 mt-2 pt-2 border-t border-blue-100">
-                                      <button onClick={() => {
-                                        if (!p.receiptDataUrl) return;
-                                        if (realMode) window.open(p.receiptDataUrl, "_blank", "noopener,noreferrer");
-                                        else setProofToView({ filename: p.receiptFile ?? "Uploaded receipt", dataUrl: p.receiptDataUrl });
-                                      }} disabled={!p.receiptDataUrl} className="font-dm flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-blue-200 hover:bg-blue-50 disabled:opacity-40 disabled:cursor-not-allowed" style={{ fontSize: 11, fontWeight: 700, color: "#2563EB" }}><Eye size={11} /> VIEW PROOF OF PAYMENT</button>
+                                      <>
+  <button
+    type="button"
+    onClick={(event) => {
+      if (!p.receiptDataUrl) return;
+
+      if (realMode) {
+        const dialog = event.currentTarget.nextElementSibling as HTMLDialogElement;
+        dialog.showModal();
+      } else {
+        setProofToView({
+          filename: p.receiptFile ?? "Uploaded receipt",
+          dataUrl: p.receiptDataUrl
+        });
+      }
+    }}
+    disabled={!p.receiptDataUrl}
+    className="font-dm flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-blue-200 hover:bg-blue-50 disabled:opacity-40 disabled:cursor-not-allowed"
+    style={{ fontSize: 11, fontWeight: 700, color: "#2563EB" }}
+  >
+    <Eye size={11} /> VIEW PROOF OF PAYMENT
+  </button>
+
+  {realMode && p.receiptDataUrl && (
+    <dialog
+      aria-label="Proof of Payment"
+      className="fixed m-auto w-[90vw] max-w-4xl max-h-[90vh] rounded-xl p-0 shadow-xl backdrop:bg-black/50"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          event.currentTarget.close();
+        }
+      }}
+    >
+      <div className="bg-white rounded-xl overflow-hidden">
+        <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-slate-200">
+          <div>
+            <div className="font-syne font-bold text-slate-900">
+              Proof of Payment
+            </div>
+            <div className="font-dm text-xs text-slate-500 mt-1">
+              {r.client} · {r.inv}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={(event) => event.currentTarget.closest("dialog")?.close()}
+            className="rounded-md p-2 text-slate-500 hover:bg-slate-100"
+            aria-label="Close preview"
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        <SecureDocumentPreview
+          path={p.receiptDataUrl}
+          label={p.receiptFile || "Proof of Payment"}
+        />
+      </div>
+    </dialog>
+  )}
+</>
                                       {p.verificationStatus === "pending" && <>
                                         <button onClick={() => handleRejectClientPayment(r, p)} disabled={realMode && !remote.canReview(p.id)} title={realMode && !remote.canReview(p.id) ? "Refresh records; only pending backend proof submissions can be reviewed." : undefined} className="font-dm flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-red-200 hover:bg-red-50 disabled:opacity-40" style={{ fontSize: 11, fontWeight: 700, color: "#C8102E" }}><X size={11} /> Reject Payment</button>
                                         <button onClick={() => handleVerifyClientPayment(r, p)} disabled={realMode ? !remote.canReview(p.id) : !p.receiptDataUrl || p.submittedAmount <= 0} className="font-dm flex items-center gap-1 px-2.5 py-1.5 rounded-md text-white hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed" style={{ fontSize: 11, fontWeight: 700, backgroundColor: "#15803D" }}><CheckCircle2 size={11} /> VERIFY PAYMENT</button>
@@ -1343,7 +1442,7 @@ function AccountingLedger() {
                                 })}
                               </div>
                             )}
-                            <div className="grid gap-6" style={{ gridTemplateColumns: "3fr 2fr" }}>
+                            <div className="grid gap-6" style={{ gridTemplateColumns: realMode ? "minmax(0, 1fr)" : "3fr 2fr" }}>
                               {/* Running balance ledger */}
                               <div>
                                 <div className="font-dm mb-2" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Payment Ledger</div>
@@ -1362,17 +1461,49 @@ function AccountingLedger() {
                                         <td className="px-3 py-2.5 font-mono-jb" style={{ fontSize: 11, color: "#1A2B4A", fontWeight: 600 }}>{r.inv} · Invoice Raised</td>
                                         <td className="px-3 py-2.5 font-dm" style={{ fontSize: 12, color: "#C8102E", fontWeight: 600 }}>{r.backend ? accountingMoney(r.backend.invoice.amount) : `₱${formatMoney(r.amount)}`}</td>
                                         <td className="px-3 py-2.5 font-dm" style={{ fontSize: 12, color: "#94A3B8" }}>—</td>
-                                        <td className="px-3 py-2.5 font-syne" style={{ fontSize: 12, fontWeight: 700, color: "#C8102E" }}>{realMode ? "Unavailable" : `₱${formatMoney(r.amount)}`}</td>
+                                        <td className="px-3 py-2.5 font-syne" style={{ fontSize: 12, fontWeight: 700, color: "#C8102E" }}>{r.backend ? accountingMoney(r.backend.invoice.amount) : `₱${formatMoney(r.amount)}`}</td>
                                       </tr>
-                                      {r.backend?.payments.filter(payment => payment.verificationStatus === "verified").map(payment => (
+                                      {r.backend?.payments
+  .filter(payment => payment.verificationStatus === "verified")
+  .sort((a, b) =>
+    (a.paidOn ?? "").localeCompare(b.paidOn ?? "") ||
+    a.id.localeCompare(b.id, undefined, { numeric: true })
+  )
+  .map((payment, index, verifiedPayments) => (
                                         <tr key={payment.id} className="bg-white border-b border-slate-100">
-                                          <td className="px-3 py-2.5 font-dm text-xs text-slate-600">{payment.paidOn ?? "—"}</td>
+                                          <td className="px-3 py-2.5 font-dm text-xs text-slate-600">{payment.paidOn ? new Date(payment.paidOn).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Manila" }) : "—"}</td>
                                           <td className="px-3 py-2.5 font-dm text-xs text-slate-900">{payment.paymentType.replaceAll("_", " ")} · {payment.method ?? "—"} {payment.referenceNumber ?? ""}
                                             <button disabled title="Receipt updates are unavailable." className="ml-2 text-slate-400" aria-label="Edit receipt"><Pencil size={11} /></button>
                                           </td>
                                           <td className="px-3 py-2.5 text-xs text-slate-400">—</td>
                                           <td className="px-3 py-2.5 text-xs text-green-700">{accountingMoney(payment.verifiedAmount)}</td>
-                                          <td className="px-3 py-2.5 text-xs text-slate-500">Unavailable</td>
+                                          <td className="px-3 py-2.5 text-xs font-semibold text-slate-900">
+  {(() => {
+    const cents = (value: unknown): bigint | null => {
+      const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value ?? ""));
+      if (!match) return null;
+      return BigInt(match[1]) * BigInt(100) +
+        BigInt((match[2] ?? "").padEnd(2, "0"));
+    };
+
+    const total = cents(r.backend?.invoice.amount);
+    if (total === null) return "Unavailable";
+
+    let balance = total;
+
+    for (const entry of verifiedPayments.slice(0, index + 1)) {
+      const credit = cents(entry.verifiedAmount);
+      if (credit === null) return "Unavailable";
+      balance -= credit;
+    }
+
+    if (balance < BigInt(0)) return "Unavailable";
+
+    const amount = `${balance / BigInt(100)}.${String(balance % BigInt(100)).padStart(2, "0")}`;
+
+    return accountingMoney(amount);
+  })()}
+</td>
                                         </tr>
                                       ))}
                                       {!realMode && pmts.reduce((acc, p) => {
@@ -1425,7 +1556,7 @@ function AccountingLedger() {
                               </div>
 
                               {/* Record new payment */}
-                              {realMode && <p className="font-dm text-xs text-slate-500">Clients submit payment proofs in the Client Portal. Review pending proofs here when they become available.</p>}
+
                               {view === "active" && !realMode && (
                               <div className="flex flex-col gap-3">
                                 <div className="font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Record Payment</div>

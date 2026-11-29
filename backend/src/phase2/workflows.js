@@ -1,4 +1,9 @@
+import { planJobOrderInventory, applyJobOrderInventory } from './job-order-inventory.js';
 import { validateProductionStageCatalog } from './production-stage-policy.js';
+import { validateJobOrderAttachments } from './job-order-attachments.js';
+import { createDocumentWorkflowsService } from './documents.js';
+import { configuredDeliveryMethod, quotationDeliveryMethod } from './delivery-method.js';
+import { calculateProductionDeadline } from '../../../shared/productionDeadline.js';
 import { createQuotationDiagnostics } from '../controllers/service-failure-log.js';
 import { currentRequestId } from '../config/request-context.js';
 import { inquiryReference, inquiryReferenceSql } from './inquiry-reference.js';
@@ -335,10 +340,11 @@ export function createClientPortalService({
     requireThat(id(body.documentId));
     const q = await one(c, "SELECT CAST(quotation_id AS CHAR) id,terms_of_payment paymentTermCode,downpayment_percent downpaymentPercent,downpayment_amount downpaymentAmount FROM quotation WHERE inquiry_id=? AND is_current=1 AND status='accepted' FOR UPDATE", [inquiryId]);
     requireThat(q && (!body.quotationId || body.quotationId === q.id), 'QUOTATION_NOT_ACCEPTED');
+    const delivery = await quotationDeliveryMethod(c, q.id);
     requireThat(await one(c, "SELECT document_id FROM document WHERE document_id=? AND uploaded_by_user_id=? AND storage_status='available'", [body.documentId, a.userId]), 'NOT_FOUND');
     await allowPurchaseOrderSubmission(c, inquiryId);
     const ref = reference('PO'),
-      poId = await insert(c, 'INSERT INTO purchase_order(po_no,quotation_id,po_document_id,received_date,payment_terms,recorded_by_user_id) VALUES (?,?,?,UTC_DATE(),?,?)', [ref, q.id, body.documentId, paymentTerm(q.paymentTermCode), a.userId]);
+      poId = await insert(c, 'INSERT INTO purchase_order(po_no,quotation_id,po_document_id,received_date,payment_terms,delivery_method_id,recorded_by_user_id) VALUES (?,?,?,UTC_DATE(),?,?,?)', [ref, q.id, body.documentId, paymentTerm(q.paymentTermCode), delivery.deliveryMethodId, a.userId]);
     await changed(c, "UPDATE inquiry SET status='po' WHERE inquiry_id=?", [inquiryId]);
     await audit(c, a, 'purchase_order.received', 'purchase_order', poId, null, {
       inquiryId,
@@ -351,6 +357,7 @@ export function createClientPortalService({
       reference: purchaseOrderReference(poId),
       legacyReference: ref,
       acceptedQuotationId: q.id,
+      ...delivery,
       status: 'received',
       downpaymentPercent: Number(q.downpaymentPercent),
       downpaymentAmount: Number(q.downpaymentAmount)
@@ -368,7 +375,7 @@ export function createClientPortalService({
   return service;
 }
 export function createSalesOrdersService({
-  db, logger = console
+  db, logger = console, storage
 }) {
   const r = createPhase2Reads({
     db
@@ -511,7 +518,7 @@ export function createSalesOrdersService({
   s.createQuotation = (inquiryId, body, actor) => {
     const diagnostics = createQuotationDiagnostics({ logger, requestId: currentRequestId() ?? actor?.requestId });
     return transaction(db, actor, ['sales'], async (c, a) => {
-    object(body, ['status', 'reference', 'baseQuotationId', 'issuedOn', 'validUntil', 'paymentTermCode', 'timeOfDelivery', 'placeOfDelivery', 'note', 'noteHighlighted', 'downpaymentPercent', 'vatType', 'vatRate', 'includeLabor', 'applyMarkup', 'applyVat', 'discountPercent', 'packaging', 'shipping', 'costing']);
+    object(body, ['status', 'reference', 'baseQuotationId', 'issuedOn', 'validUntil', 'paymentTermCode', 'timeOfDelivery', 'placeOfDelivery', 'note', 'noteHighlighted', 'downpaymentPercent', 'vatType', 'vatRate', 'includeLabor', 'applyMarkup', 'applyVat', 'discountPercent', 'packaging', 'shipping', 'deliveryMethodId', 'costing']);
     requireThat(['draft', 'sent'].includes(body.status));
     requireThat([20, 50].includes(Number(body.downpaymentPercent)));
     paymentTerm(body.paymentTermCode);
@@ -522,6 +529,9 @@ export function createSalesOrdersService({
     diagnostics.stage('inquiry_lock');
     const i = await lockInquiry(c, inquiryId);
     requireThat(['inquiry', 'quotation'].includes(i.status), 'INVALID_STATE');
+    const delivery = body.deliveryMethodId ? await configuredDeliveryMethod(c, body.deliveryMethodId) : null;
+    requireThat(body.status !== 'sent' || delivery, 'DELIVERY_METHOD_REQUIRED');
+    if (body.shipping) requireThat(delivery && body.shipping.label === delivery.deliveryMethodLabel, 'DELIVERY_METHOD_REQUIRED');
     diagnostics.stage('quotation_lookup');
     const current = await one(c, 'SELECT CAST(quotation_id AS CHAR) id,revision_no revisionNumber,status FROM quotation WHERE inquiry_id=? AND is_current=1 FOR UPDATE', [inquiryId]);
     requireThat((body.baseQuotationId ?? null) === (current?.id ?? null), 'QUOTATION_STALE');
@@ -641,10 +651,10 @@ export function createSalesOrdersService({
       addonRecords.push({
         kind: 'shipping',
         materialId: null,
-        label: text(body.shipping.label, 80),
+        label: delivery.deliveryMethodLabel,
         quantity: '1.0000',
         unitPrice: format(shippingAmount, 2),
-        includeInUnitPrice: body.shipping.includeInUnitPrice,
+        includeInUnitPrice: body.shipping?.includeInUnitPrice ?? false,
         totalCents: shippingAmount
       });
     }
@@ -716,6 +726,8 @@ export function createSalesOrdersService({
     await audit(c, a, body.status === 'sent' ? 'quotation.sent' : 'quotation.drafted', 'quotation', quote, null, {
       inquiryId,
       revisionNumber: rev,
+      deliveryMethodId: delivery?.deliveryMethodId ?? null,
+      deliveryMethodLabel: delivery?.deliveryMethodLabel ?? null,
       totalAmount:amount,noteHighlighted:body.noteHighlighted??false,
       discountPercent: body.discountPercent ?? 0,
       pricingSummary: {
@@ -748,6 +760,8 @@ export function createSalesOrdersService({
     requireThat(saved && saved.status === body.status && Number(saved.isCurrent) === 1 && (body.status === 'sent' ? Boolean(saved.sentAt) : saved.sentAt == null), 'SERVICE_UNAVAILABLE');
     return ok({
       ...saved,
+      deliveryMethodId: delivery?.deliveryMethodId ?? null,
+      deliveryMethodLabel: delivery?.deliveryMethodLabel ?? null,
       noteHighlighted:body.noteHighlighted??false,
       rawMaterialCost: money(prepared.reduce((n, p) => n + p.raw * BigInt(p.item.quantity), 0n)),
       laborCost: money(prepared.reduce((n, p) => n + (body.includeLabor ? p.labor : 0n) * BigInt(p.item.quantity), 0n)),
@@ -766,6 +780,8 @@ export function createSalesOrdersService({
     requireThat(po.quoteStatus === 'accepted' && po.documentStatus === 'available', 'PURCHASE_ORDER_NOT_FOUND');
     const prior = await one(c, "SELECT action FROM audit_event WHERE subject_type='purchase_order' AND subject_id=? AND action IN ('purchase_order.validated','purchase_order.rejected') ORDER BY audit_event_id DESC LIMIT 1", [String(po.po_id)]);
     requireThat(!prior, 'PURCHASE_ORDER_ALREADY_DECIDED');
+    const delivery = await quotationDeliveryMethod(c, String(po.quotation_id), body.decision === 'validated');
+    if (body.decision === 'validated') requireThat(String(po.delivery_method_id) === delivery.deliveryMethodId, 'DELIVERY_METHOD_REQUIRED');
     const reason = body.decision === 'rejected' ? text(body.reason) : null;
     await audit(c, a, `purchase_order.${body.decision}`, 'purchase_order', String(po.po_id), null, {
       inquiryId,
@@ -774,6 +790,7 @@ export function createSalesOrdersService({
     await notifyClient(c, i.clientId, 'Purchase order decision', body.decision === 'rejected' ? `Purchase Order rejected. Reason: ${reason}` : body.decision, 'purchase_order');
     return ok({
       id: String(po.po_id),
+      ...delivery,
       validated: body.decision === 'validated',
       status: body.decision
     });
@@ -795,6 +812,7 @@ export function createSalesOrdersService({
           WHERE ae.subject_type='quotation_revision_request' AND ae.subject_id=rr.request_id
             AND ae.action='quotation.revision_fulfilled')
       ORDER BY rr.request_id DESC LIMIT 1 FOR UPDATE`, [inquiryId]);
+    await quotationDeliveryMethod(c, quoteId);
     const status = 'sent';
     await changed(c, "UPDATE quotation SET status=?,approved_by_user_id=?,sent_at=IF(?='sent',UTC_TIMESTAMP(3),NULL) WHERE quotation_id=?", [status, a.userId, status, quoteId]);
     await changed(c, "UPDATE inquiry SET status='quotation' WHERE inquiry_id=?", [inquiryId]);
@@ -842,13 +860,14 @@ export function createSalesOrdersService({
     await notifyClient(c, inquiry.clientId, 'Invoice issued', `Invoice ${ref} is available in your Client Portal.`, 'invoice');
     return ok(invoiceDisplay(issued));
   });
-  s.createJobOrders = (inquiryId, actor, body = {}) => transaction(db, actor, ['sales'], async (c, a) => {
+  s.createJobOrders = (inquiryId, actor, body = {}, context = {}) =>
+    createDocumentWorkflowsService({ db, logger, storage })
+      .withJobOrderSketches(actor, async (c, a, saveSketch, saveAttachment) => {
     const i = await lockInquiry(c, inquiryId);
     requireThat(i.status === 'po', 'INVALID_STATE');
     requireThat(body.poVerified === true && body.specsVerified === true && body.termsVerified === true);
-    object(body, ['dueDate', 'productionDueDate', 'poVerified', 'specsVerified', 'termsVerified']);
-    const dueDate = date(body.dueDate ?? body.productionDueDate);
-    const po = await one(c, 'SELECT p.*,q.downpayment_amount,q.downpayment_percent,q.total_amount,q.quotation_id FROM purchase_order p JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=? AND q.status=? AND q.is_current=1 ORDER BY p.po_id DESC LIMIT 1 FOR UPDATE', [inquiryId, 'accepted']);
+    object(body, ['dueDate', 'productionDueDate', 'poVerified', 'specsVerified', 'termsVerified', 'finalItems', 'deliveryMethodId', 'attachments']);
+    const po = await one(c, 'SELECT p.*,q.downpayment_amount,q.downpayment_percent,q.total_amount,q.quotation_id,q.time_of_delivery FROM purchase_order p JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=? AND q.status=? AND q.is_current=1 ORDER BY p.po_id DESC LIMIT 1 FOR UPDATE', [inquiryId, 'accepted']);
     requireThat(po, 'PURCHASE_ORDER_NOT_FOUND');
     requireThat(validDownpayment(po.downpayment_percent, po.downpayment_amount, po.total_amount), 'QUOTATION_NOT_ELIGIBLE');
     requireThat(await one(c, "SELECT audit_event_id FROM audit_event WHERE subject_type='purchase_order' AND subject_id=? AND action='purchase_order.validated'", [String(po.po_id)]), 'PURCHASE_ORDER_NOT_VALIDATED');
@@ -856,6 +875,27 @@ export function createSalesOrdersService({
     requireThat(invoice, 'INVOICE_NOT_ISSUED');
     const paid = await one(c, "SELECT COALESCE(SUM(amount),0) amount FROM payment_transaction WHERE invoice_id=? AND transaction_type='DOWNPAYMENT' AND approval_status='approved'", [String(invoice.invoice_id)]);
     requireThat(decimal(paid.amount, 2) >= decimal(po.downpayment_amount, 2), 'DOWNPAYMENT_NOT_VERIFIED');
+    const quotationDelivery = await quotationDeliveryMethod(
+      c, String(po.quotation_id), false
+    );
+
+    if (quotationDelivery.deliveryMethodId) {
+      requireThat(
+        String(po.delivery_method_id) === quotationDelivery.deliveryMethodId,
+        'DELIVERY_METHOD_REQUIRED'
+      );
+    }
+
+    const delivery = await configuredDeliveryMethod(
+      c, body.deliveryMethodId
+    );
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Manila', year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(new Date());
+    const part = key => Number(parts.find(p => p.type === key).value);
+    const philippineToday = new Date(part('year'), part('month') - 1, part('day'));
+    const deadline = calculateProductionDeadline(po.time_of_delivery, delivery.deliveryMethodLabel, philippineToday);
+    requireThat(deadline, 'PRODUCTION_DEADLINE_INVALID');
+    const dueDate = deadline.productionDueDate;
+    requireThat(date(body.productionDueDate ?? body.dueDate) === dueDate, 'PRODUCTION_DEADLINE_INVALID');
     const stages = validateProductionStageCatalog(
       await rows(c, `
         SELECT CAST(stage_id AS CHAR) stage_id,
@@ -869,14 +909,218 @@ export function createSalesOrdersService({
     const lines = await rows(c, 'SELECT qi.quotation_item_id,qi.quantity quotationQuantity,ii.* FROM quotation_item qi JOIN inquiry_item ii ON ii.inquiry_item_id=qi.inquiry_item_id WHERE qi.quotation_id=? ORDER BY qi.line_no', [String(po.quotation_id)]);
     requireThat(lines.length, 'INVALID_STATE');
     requireThat(lines.every(line => String(line.inquiry_id) === inquiryId && decimal(line.quantity) === decimal(line.quotationQuantity)), 'ORDER_QUOTATION_CONFLICT');
+    const finalItems = new Map();
+
+    const dimensionFields = {
+      od1: 'od1_mm',
+      od2: 'od2_mm',
+      id1: 'id1_mm',
+      id2: 'id2_mm',
+      height: 'height_mm',
+      overallHeight: 'overall_height_mm'
+    };
+
+    const textFields = {
+      enterFilPN: ['enterfil_pn', 160],
+      endCap: ['end_cap', 255],
+      media: ['filter_media', 255],
+      innerCore: ['inner_core', 255],
+      outerCore: ['outer_core', 255],
+      oring: ['o_ring', 255],
+      gasket: ['gasket', 255],
+      oem: ['oem_pn', 160],
+      brand: ['brand', 160],
+      others: ['other_specs', 10000]
+    };
+
+    if (body.finalItems !== undefined) {
+      requireThat(Array.isArray(body.finalItems));
+      requireThat(body.finalItems.length === lines.length);
+
+      for (const item of body.finalItems) {
+        requireThat(item && typeof item === 'object');
+        object(item, [
+          'inquiryItemId',
+          ...Object.keys(dimensionFields),
+          ...Object.keys(textFields)
+        ]);
+
+        const itemId = String(item.inquiryItemId);
+
+        requireThat(lines.some(line =>
+          String(line.inquiry_item_id) === itemId
+        ));
+
+        requireThat(!finalItems.has(itemId));
+
+        const final = {};
+
+        for (const [key, column] of Object.entries(dimensionFields)) {
+          if (item[key] === undefined) continue;
+
+          requireThat(
+            item[key] === null ||
+            typeof item[key] === 'string'
+          );
+
+          const value = item[key] === null
+            ? ''
+            : item[key].trim();
+
+          requireThat(
+            value === '' ||
+            /^\d{1,11}(?:\.\d{1,4})?$/.test(value)
+          );
+
+          final[column] = value || null;
+        }
+
+        for (const [key, config] of Object.entries(textFields)) {
+          if (item[key] === undefined) continue;
+
+          const [column, maxLength] = config;
+
+          requireThat(
+            item[key] === null ||
+            typeof item[key] === 'string'
+          );
+
+          const value = item[key] === null
+            ? ''
+            : item[key].trim();
+
+          requireThat(value.length <= maxLength);
+
+          final[column] = value || null;
+        }
+
+        requireThat(Boolean(final.enterfil_pn));
+
+        finalItems.set(itemId, final);
+      }
+    }
+
+    const uploadedSketches = new Map();
+
+    requireThat(Array.isArray(context.sketchFiles));
+
+    const sketchFiles = context.sketchFiles.filter(
+      file => /^sketch_/.test(file.fieldName)
+    );
+
+    const optionalFiles = context.sketchFiles.filter(
+      file => !/^sketch_/.test(file.fieldName)
+    );
+
+    let attachments;
+    try {
+      attachments = validateJobOrderAttachments(
+        body.attachments === undefined ? [] : body.attachments,
+        optionalFiles,
+        sketchFiles
+      );
+    } catch {
+      requireThat(false, 'VALIDATION_ERROR');
+    }
+
+    requireThat(sketchFiles.length === lines.length);
+
+    for (const file of sketchFiles) {
+      const match = /^sketch_([1-9][0-9]*)$/.exec(file.fieldName);
+
+      requireThat(Boolean(match));
+
+      const itemId = match[1];
+
+      requireThat(
+        lines.some(line =>
+          String(line.inquiry_item_id) === itemId
+        )
+      );
+
+      requireThat(!uploadedSketches.has(itemId));
+
+      uploadedSketches.set(itemId, file);
+    }
+
+    const inventoryPlan = await planJobOrderInventory(
+      c,
+      String(po.quotation_id),
+      lines
+    );
+
     const ref = reference('JO'),
-      jo = await insert(c, "INSERT INTO job_order(jo_no,po_id,jo_date,due_date,status,payment_terms,delivery_method_id,po_verified,specs_verified,terms_verified,prepared_by_user_id) VALUES (?,?,UTC_DATE(),?,'prepared',?,?,1,1,1,?)", [ref, String(po.po_id), dueDate, paymentTerm(po.payment_terms), String(po.delivery_method_id), a.userId]);
-    for (const line of lines) await insert(c, `INSERT INTO job_order_item(jo_id,quotation_item_id,line_no,item_name,quantity,od1_mm,od2_mm,id1_mm,id2_mm,height_mm,overall_height_mm,filter_media,inner_core,outer_core,o_ring,gasket,template_specifications_snapshot,final_sketch_document_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [jo, String(line.quotation_item_id), line.line_no, line.filter_name, String(line.quantity), line.od1_mm, line.od2_mm, line.id1_mm, line.id2_mm, line.height_mm, line.overall_height_mm, line.filter_media, line.inner_core, line.outer_core, line.o_ring, line.gasket, typeof line.template_specifications === 'string' ? line.template_specifications : JSON.stringify(line.template_specifications), line.sketch_document_id]);
+      jo = await insert(c, "INSERT INTO job_order(jo_no,po_id,jo_date,due_date,status,payment_terms,delivery_method_id,po_verified,specs_verified,terms_verified,prepared_by_user_id) VALUES (?,?,UTC_DATE(),?,'prepared',?,?,1,1,1,?)", [ref, String(po.po_id), dueDate, paymentTerm(po.payment_terms), delivery.deliveryMethodId, a.userId]);
+    for (const line of lines) {
+      const final = finalItems.get(
+        String(line.inquiry_item_id)
+      ) ?? {};
+
+      const value = column =>
+        Object.prototype.hasOwnProperty.call(final, column)
+          ? final[column]
+          : line[column] ?? null;
+
+      await insert(c,
+        "INSERT INTO job_order_item(" +
+        "jo_id,quotation_item_id,line_no,item_name,quantity," +
+        "od1_mm,od2_mm,id1_mm,id2_mm,height_mm,overall_height_mm," +
+        "filter_media,inner_core,outer_core,o_ring,gasket," +
+        "end_cap,oem_pn,brand,other_specs,enterfil_pn," +
+        "template_specifications_snapshot,final_sketch_document_id" +
+        ") VALUES (" + Array(23).fill("?").join(",") + ")",
+        [
+          jo,
+          String(line.quotation_item_id),
+          line.line_no,
+          line.filter_name,
+          String(line.quotationQuantity),
+          value("od1_mm"),
+          value("od2_mm"),
+          value("id1_mm"),
+          value("id2_mm"),
+          value("height_mm"),
+          value("overall_height_mm"),
+          value("filter_media"),
+          value("inner_core"),
+          value("outer_core"),
+          value("o_ring"),
+          value("gasket"),
+          value("end_cap"),
+          value("oem_pn"),
+          value("brand"),
+          value("other_specs"),
+          final.enterfil_pn ?? null,
+          typeof line.template_specifications === "string"
+            ? line.template_specifications
+            : JSON.stringify(line.template_specifications),
+          await saveSketch(
+            uploadedSketches.get(String(line.inquiry_item_id)),
+            jo
+          )
+        ]
+      );
+    }
+    for (const attachment of attachments) {
+      await saveAttachment(
+        attachment.file,
+        jo,
+        attachment.documentName
+      );
+    }
+
     for (const stage of stages) await insert(c, "INSERT INTO job_order_stage(jo_id,stage_id,status) VALUES (?,?,'pending')", [jo, String(stage.stage_id)]);
+    await applyJobOrderInventory(
+      c, a, jo, ref, inventoryPlan
+    );
+
     await changed(c, "UPDATE inquiry SET status='jo' WHERE inquiry_id=?", [inquiryId]);
     await audit(c, a, 'job_order.created', 'job_order', jo, null, {
       inquiryId,
-      purchaseOrderId: String(po.po_id)
+      purchaseOrderId: String(po.po_id),
+      quotationDeliveryMethodId: quotationDelivery.deliveryMethodId,
+      ...delivery,
+      productionDueDate: dueDate
     });
     await notifyRole(c, 'production', 'Job order prepared', ref, 'production');
     return ok({
@@ -887,6 +1131,8 @@ export function createSalesOrdersService({
         id: jo,
         reference: ref,
         status: 'prepared',
+        ...delivery,
+        productionDueDate: dueDate,
         quantity: lines.reduce((n, line) => n + Number(line.quotationQuantity), 0)
       }]
     });

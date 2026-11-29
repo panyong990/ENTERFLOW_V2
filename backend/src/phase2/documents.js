@@ -1,3 +1,4 @@
+import { quotationDeliveryMethod } from './delivery-method.js';
 
 import { createHash, randomUUID } from 'node:crypto';
 import { purchaseOrderReference } from './purchase-order-reference.js';
@@ -183,6 +184,29 @@ export function createDocumentWorkflowsService({
   });
 
   const service = {
+    withJobOrderSketches: (actor, work) =>
+      withObjects(actor, ['sales'], (c, a, staged) =>
+        work(
+          c,
+          a,
+          (file, joId) =>
+            store(c, a, file, 'sketch', 'job-order-sketches', joId, staged),
+          async (file, joId, documentName) => {
+            const documentId = await store(
+              c, a, file, 'sketch',
+              'job-order-attachments', joId, staged
+            );
+
+            await insert(c,
+              'INSERT INTO job_order_document(jo_id,document_id,document_name) VALUES (?,?,?)',
+              [joId, documentId, documentName]
+            );
+
+            return documentId;
+          }
+        )
+      ),
+
     uploadPurchaseOrder: ({
       clientId,
       userId,
@@ -216,6 +240,7 @@ export function createDocumentWorkflowsService({
           'QUOTATION_NOT_ACCEPTED'
         );
 
+        const delivery = await quotationDeliveryMethod(c, q.id);
         diagnostics.stage('duplicate_check');
         await allowPurchaseOrderSubmission(c, orderId);
 
@@ -235,12 +260,13 @@ export function createDocumentWorkflowsService({
         diagnostics.stage('po_insert');
         const po = await insert(
           c,
-          'INSERT INTO purchase_order(po_no,quotation_id,po_document_id,received_date,payment_terms,recorded_by_user_id) VALUES (?,?,?,UTC_DATE(),?,?)',
+          'INSERT INTO purchase_order(po_no,quotation_id,po_document_id,received_date,payment_terms,delivery_method_id,recorded_by_user_id) VALUES (?,?,?,UTC_DATE(),?,?,?)',
           [
             poReference,
             q.id,
             doc,
             paymentTerm(q.paymentTermCode),
+            delivery.deliveryMethodId,
             a.userId
           ]
         );
@@ -271,7 +297,9 @@ export function createDocumentWorkflowsService({
           id: po,
           reference: purchaseOrderReference(po),
           legacyReference: poReference,
-          fileId: doc
+          fileId: doc,
+          acceptedQuotationId: q.id,
+          ...delivery
         });
       },
       createPoUploadDiagnostics({ logger, requestId: currentRequestId() ?? context.requestId })

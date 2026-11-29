@@ -39,8 +39,9 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
       ? `${savedLeadTimeDays} ${savedLeadTimeDays === 1 ? "day" : "days"}`
       : "—"
   );
-  const transitEstimateValue = doc.shipping?.transitEstimate ?? getDeliveryTransitEstimate(doc.shipping?.label);
-  const transitEstimate = formatTransitTimeEstimate(transitEstimateValue, doc.shipping?.label);
+  const deliveryMethod = doc.deliveryMethod ?? doc.shipping?.label;
+  const transitEstimateValue = doc.shipping?.transitEstimate ?? getDeliveryTransitEstimate(deliveryMethod);
+  const transitEstimate = formatTransitTimeEstimate(transitEstimateValue, deliveryMethod);
 
   return (
     <div className="quotation-preview-print-root fixed inset-0 z-[100] flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,0.7)" }} onClick={onClose}>
@@ -195,14 +196,7 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                   <Term label="Terms of payment" value={doc.termsOfPayment || "—"} />
                   <Term label="Time of delivery" value={timeOfDelivery} />
                   <Term label="Place of delivery" value={doc.placeOfDelivery || "—"} />
-                  {doc.shipping?.label && doc.shipping.label !== "Shipping" && (
-                    <Term
-                      label="Delivery method"
-                      value={doc.shipping.includeInUnit
-                        ? `${doc.shipping.label} · ₱${doc.shipping.amount.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} included in unit price`
-                        : doc.shipping.label}
-                    />
-                  )}
+                  <Term label="Delivery method" value={deliveryMethod && deliveryMethod !== "Shipping" ? deliveryMethod : "Not recorded"} />
                   {transitEstimate && (
                     <>
                       <Term

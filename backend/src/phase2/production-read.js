@@ -1,3 +1,4 @@
+import { jobOrderReferenceSql } from './job-order-reference.js';
 import {
   isGeneratedQuotationReference,
   quotationAliasFields,
@@ -19,7 +20,8 @@ const FROM = `job_order j JOIN purchase_order p ON p.po_id=j.po_id
 
 const HEADER = `
   CAST(j.jo_id AS CHAR) id,
-  j.jo_no reference,
+  ${jobOrderReferenceSql()} reference,
+  j.jo_no legacyReference,
   CAST(j.po_id AS CHAR) purchaseOrderId,
   ${purchaseOrderReferenceSql()} purchaseOrderReference,
   p.po_no legacyPurchaseOrderReference,
@@ -115,13 +117,13 @@ export function createProductionReadMethods(db) {
 
       if (query.q) {
         const search = `%${text(query.q, 254)}%`;
-        where.push(`(j.jo_no LIKE ? OR i.inquiry_no LIKE ?
+        where.push(`(j.jo_no LIKE ? OR ${jobOrderReferenceSql()} LIKE ? OR i.inquiry_no LIKE ?
           OR ${inquiryReferenceSql()} LIKE ?
           OR cl.company_name LIKE ? OR p.po_no LIKE ?
           OR ${purchaseOrderReferenceSql()} LIKE ?
           OR EXISTS(SELECT 1 FROM job_order_item ji
             WHERE ji.jo_id=j.jo_id AND ji.item_name LIKE ?))`);
-        params.push(search, search, search, search, search, search, search);
+        params.push(search, search, search, search, search, search, search, search);
       }
 
       if (query.status && query.status !== 'all') {

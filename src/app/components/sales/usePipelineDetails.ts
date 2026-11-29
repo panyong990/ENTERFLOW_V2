@@ -17,8 +17,26 @@ export function usePipelineDetails(rows: SalesOrderRow[] | undefined, enabled: b
         const row = rows[next++];
         try {
           const data = mapSalesOrder(await getSalesOrder(row.id, controller.signal)) as SalesOrderDetail;
+
+          if (String(row.id) === "15" && !controller.signal.aborted) {
+            const { readyForJobOrder, pipelineColumn } = await import("./pipelineModel.mjs");
+
+            console.log("[INQ-015 Diagnostic]", {
+              ready: readyForJobOrder(data),
+              column: pipelineColumn(row, data),
+              rowPurchaseOrderId: row.purchaseOrderId,
+              detailPurchaseOrderId: data.purchaseOrderId,
+              stage: data.stageCode,
+              purchaseOrders: data.purchaseOrders,
+              quotations: data.quotations,
+              invoices: data.invoices,
+              payments: data.payments,
+              jobOrders: data.jobOrders
+            });
+          }
           if (sequence.current === token && !controller.signal.aborted) setState(current => ({ ...current, records: { ...current.records, [row.id]: data } }));
         } catch (cause) {
+          if (!controller.signal.aborted) console.error("[Sales pipeline] Failed to load order", row.id, cause);
           if (sequence.current === token && !controller.signal.aborted) setState(current => ({ ...current, errors: { ...current.errors, [row.id]: cause instanceof Error ? cause.message : "Order detail unavailable" } }));
         }
       }

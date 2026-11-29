@@ -40,3 +40,14 @@ test('reopening an accepted quotation retains its identity instead of restoring 
   assert.equal(restored.latest.id,'2');assert.equal(restored.latest.status,'accepted');
   assert.equal(quotes[0].status,'sent');assert.equal(quotes[1].status,'accepted');
 });
+
+
+test('free delivery method and its actual database ID survive draft and revision restoration', () => {
+  const quotes = [{id:'101',status:'sent',revisionNumber:1,deliveryMethodId:'82',deliveryMethodLabel:'AP Cargo'},
+    {id:'102',status:'draft',revisionNumber:2,deliveryMethodId:'90071992547409931',deliveryMethodLabel:'Client Pick-up'}];
+  const restored=restoreQuotationInputs(quotes,[]);
+  assert.equal(restored.document.deliveryMethod,'Client Pick-up');
+  assert.equal(restored.document.deliveryMethodId,'90071992547409931');
+  assert.equal(restored.document.shipping,undefined);
+  assert.equal(quotes[0].deliveryMethodLabel,'AP Cargo');
+});

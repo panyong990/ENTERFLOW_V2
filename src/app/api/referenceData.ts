@@ -9,7 +9,7 @@ export interface ReferenceUnit {
 interface ReferenceData {
   units: ReferenceUnit[];
   deliveryMethods: { id: string; name: string }[];
-  paymentMethods?: { id: string; name: string }[];
+  paymentMethods?: { id: string; name: string; instructions: string | null }[];
 }
 
 export function getReferenceData(signal?: AbortSignal) {

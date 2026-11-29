@@ -1,3 +1,4 @@
+import { jobOrderReferenceSql } from '../phase2/job-order-reference.js';
 import { rows } from '../phase2/core.js';
 
 export async function loadReadyForDispatch(
@@ -9,6 +10,7 @@ export async function loadReadyForDispatch(
       SELECT
         j.jo_id,
         j.jo_no,
+        j.jo_date,
         j.po_id,
         j.status,
         j.completed_at,
@@ -33,7 +35,7 @@ export async function loadReadyForDispatch(
     )
     SELECT
       CAST(p.jo_id AS CHAR) AS id,
-      p.jo_no AS joNumber,
+      ${jobOrderReferenceSql('p')} AS joNumber,
       p.status,
       CAST(p.total AS CHAR) AS total,
       p.completed_at AS completedAt,
@@ -60,6 +62,7 @@ export async function loadReadyForDispatch(
     GROUP BY
       p.jo_id,
       p.jo_no,
+      p.jo_date,
       p.status,
       p.completed_at,
       p.total
@@ -100,7 +103,7 @@ export async function loadWaybillActivity(
         'generated' AS kind,
         w.generated_at AS eventDate,
         w.waybill_no AS waybillNumber,
-        j.jo_no AS joNumber,
+        ${jobOrderReferenceSql()} AS joNumber,
         w.generated_by_user_id AS actorId
       FROM waybill w
       JOIN delivery d
@@ -119,7 +122,7 @@ export async function loadWaybillActivity(
         END AS kind,
         a.occurred_at AS eventDate,
         w.waybill_no AS waybillNumber,
-        j.jo_no AS joNumber,
+        ${jobOrderReferenceSql()} AS joNumber,
         a.actor_user_id AS actorId
       FROM audit_event a
       JOIN waybill w
@@ -141,7 +144,7 @@ export async function loadWaybillActivity(
         'printed-record' AS kind,
         w.printed_at AS eventDate,
         w.waybill_no AS waybillNumber,
-        j.jo_no AS joNumber,
+        ${jobOrderReferenceSql()} AS joNumber,
         NULL AS actorId
       FROM waybill w
       JOIN delivery d
@@ -214,7 +217,7 @@ export async function loadJOHandoverActivity(
   const records = await queryRows(connection, `
     SELECT
       CAST(j.jo_id AS CHAR) AS id,
-      j.jo_no AS joNumber,
+      ${jobOrderReferenceSql()} AS joNumber,
       j.completed_at AS date,
       (
         SELECT ji.item_name

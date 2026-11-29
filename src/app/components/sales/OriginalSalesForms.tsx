@@ -652,7 +652,7 @@ function SecurePOPreview({ path, label }: { path: string; label: string }) {
 /* ---- Generate JO confirmation w/ final specs + physical document uploads ---- */
 interface UploadedDoc { id: string; name: string; size: number; ts: string; label?: string }
 
-export function GenerateJOModal(props: { inquiry: Inquiry; onClose: () => void; onConfirm: (data: FinalizeJOData | FinalizeJOData[]) => void; real?: { footer: React.ReactNode } }) {
+export function GenerateJOModal(props: { inquiry: Inquiry; onClose: () => void; onConfirm: (data: FinalizeJOData | FinalizeJOData[]) => void; real?: { footer: React.ReactNode; quotationTimeframe?: string; quotationMethod?: string; onDeliveryMethodChange?: (method: string) => void; verifiedAt?: string; onFinalItemsChange?: (items: Record<string, string>[]) => void; onSketchFilesChange?: (files: { inquiryItemId: string; file: File }[]) => void; onOtherFilesChange?: (files: { documentName: string; file: File }[]) => void; busy?: boolean; onChecksChange?: (checks: { poVerified: boolean; specsVerified: boolean; termsVerified: boolean }) => void } }) {
   const session = useSession();
   if (session.mode === "real") return <GenerateJOForm {...props} generateJONumber={() => "Assigned by server"} />;
   return <DemoGenerateJOModal {...props} />;
@@ -663,14 +663,49 @@ function DemoGenerateJOModal(props: { inquiry: Inquiry; onClose: () => void; onC
 }
 function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }: {
   generateJONumber: () => string;
-  real?: { footer: React.ReactNode };
+  real?: { footer: React.ReactNode; quotationTimeframe?: string; quotationMethod?: string; onDeliveryMethodChange?: (method: string) => void; verifiedAt?: string; onFinalItemsChange?: (items: Record<string, string>[]) => void; onSketchFilesChange?: (files: { inquiryItemId: string; file: File }[]) => void; onOtherFilesChange?: (files: { documentName: string; file: File }[]) => void; busy?: boolean; onChecksChange?: (checks: { poVerified: boolean; specsVerified: boolean; termsVerified: boolean }) => void };
   inquiry: Inquiry;
   onClose: () => void;
   onConfirm: (data: FinalizeJOData | FinalizeJOData[]) => void;
 }) {
-  const [otherDocs, setOtherDocs] = useState<UploadedDoc[]>([]);
+  const [otherDocs, setOtherDocs] =
+    useState<(UploadedDoc & { file?: File })[]>([]);
+  const [otherDocError, setOtherDocError] = useState("");
+  const publishOtherFiles = real?.onOtherFilesChange;
+
+  useEffect(() => {
+    if (!publishOtherFiles) return;
+    publishOtherFiles(otherDocs.flatMap(doc =>
+      doc.file ? [{
+        documentName: doc.label || "Other document",
+        file: doc.file
+      }] : []
+    ));
+  }, [otherDocs, publishOtherFiles]);
   const [otherLabel, setOtherLabel] = useState("");
-  const [checks, setChecks] = useState({ verified: false, matches: false, terms: false, dpConfirmed: false });
+  const [checks, setChecks] = useState({
+    verified: false,
+    matches: false,
+    terms: false,
+    dpConfirmed: false
+  });
+
+  const publishChecks = real?.onChecksChange;
+
+  useEffect(() => {
+    if (!publishChecks) return;
+
+    publishChecks({
+      poVerified: checks.verified,
+      specsVerified: checks.matches,
+      termsVerified: checks.terms
+    });
+  }, [
+    publishChecks,
+    checks.verified,
+    checks.matches,
+    checks.terms
+  ]);
   const [poFullscreen, setPoFullscreen] = useState(false);
   const [showSpecs, setShowSpecs] = useState(true);
   /* Active product tab for multi-product JO editing */
@@ -708,32 +743,102 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
     setProductSpecs((prev) => prev.map((s, i) => i === pIdx ? { ...s, [k]: v } : s));
 
   /* Per-product sketch docs */
-  const [productSketches, setProductSketches] = useState<UploadedDoc[][]>(() => inquiry.products.map(() => []));
+  const [productSketches, setProductSketches] = useState<(UploadedDoc & { file?: File })[][]>(() => inquiry.products.map(() => []));
   const addSketch = (pIdx: number, file: File) => {
-    const doc: UploadedDoc = {
+    if (real && (
+      !["application/pdf", "image/jpeg", "image/png"].includes(file.type) ||
+      file.size === 0 ||
+      file.size > 10 * 1024 * 1024
+    )) {
+      toast.error("Select a PDF, JPG, or PNG file up to 10 MB.");
+      return;
+    }
+    const doc: UploadedDoc & { file?: File } = {
+      file,
       id: `sketch-${pIdx}-${Date.now()}`,
       name: file.name,
       size: file.size,
       ts: new Date().toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
     };
-    setProductSketches((prev) => prev.map((arr, i) => i === pIdx ? [...arr, doc] : arr));
+    setProductSketches((prev) => prev.map((arr, i) => i === pIdx ? (real ? [doc] : [...arr, doc]) : arr));
   };
   const removeSketch = (pIdx: number, id: string) =>
     setProductSketches((prev) => prev.map((arr, i) => i === pIdx ? arr.filter((d) => d.id !== id) : arr));
 
   /* Per-product Enter-Fil PN */
-  const [enterFilPNs, setEnterFilPNs] = useState<string[]>(() => inquiry.products.map((p) => p.oem ?? ""));
+  const [enterFilPNs, setEnterFilPNs] = useState<string[]>(
+    () => inquiry.products.map(p => real ? "" : p.oem ?? "")
+  );
+
+  const publishSketchFiles = real?.onSketchFilesChange;
+
+  const sketchProductIds = JSON.stringify(
+    inquiry.products.map(product => String(product.id))
+  );
+
+  useEffect(() => {
+    if (!publishSketchFiles) return;
+
+    const ids: string[] = JSON.parse(sketchProductIds);
+    const files: { inquiryItemId: string; file: File }[] = [];
+
+    productSketches.forEach((docs, index) => {
+      const file = docs[0]?.file;
+      if (file && ids[index]) {
+        files.push({
+          inquiryItemId: ids[index],
+          file
+        });
+      }
+    });
+
+    publishSketchFiles(files);
+  }, [productSketches, sketchProductIds, publishSketchFiles]);
+
+  const publishFinalItems = real?.onFinalItemsChange;
+  const productIds = JSON.stringify(
+    inquiry.products.map(product => String(product.id))
+  );
+
+  useEffect(() => {
+    if (!publishFinalItems) return;
+
+    const ids: string[] = JSON.parse(productIds);
+
+    const keys = [
+      "od1", "od2", "id1", "id2",
+      "height", "overallHeight",
+      "endCap", "media", "innerCore",
+      "outerCore", "oring", "gasket",
+      "oem", "brand", "others"
+    ] as const;
+
+    publishFinalItems(ids.map((id, index) => {
+      const item: Record<string, string> = {
+        inquiryItemId: id,
+        enterFilPN: enterFilPNs[index] ?? ""
+      };
+
+      for (const key of keys) {
+        item[key] = String(productSpecs[index]?.[key] ?? "");
+      }
+
+      return item;
+    }));
+  }, [publishFinalItems, productIds, productSpecs, enterFilPNs]);
 
   /* Payment terms (set by Enter-Fil during quotation, can be edited here after negotiation) */
   const [paymentTerms, setPaymentTerms] = useState<"15-Day Terms" | "30-Day Terms">(inquiry.paymentTerms);
   /* Delivery method (Enter-Fil's final say) */
   const [deliveryMethod, setDeliveryMethod] = useState<NonNullable<Inquiry["deliveryMethod"]>>(() => {
-    if (real) return inquiry.deliveryMethod ?? "" as NonNullable<Inquiry["deliveryMethod"]>;
-    const quotationMethod = inquiry.quotationDoc?.shipping?.label;
+    if (real) return (real.quotationMethod ?? "") as NonNullable<Inquiry["deliveryMethod"]>;
+    const quotationMethod = inquiry.quotationDoc?.deliveryMethod ?? inquiry.quotationDoc?.shipping?.label;
     return ["Lalamove", "AP Cargo", "Fast Cargo", "Company Vehicle", "Client Pick-up"].includes(quotationMethod ?? "")
       ? quotationMethod as NonNullable<Inquiry["deliveryMethod"]>
       : "Company Vehicle";
   });
+  const publishDeliveryMethod = real?.onDeliveryMethodChange;
+  useEffect(() => { publishDeliveryMethod?.(deliveryMethod); }, [publishDeliveryMethod, deliveryMethod]);
   /* Sales-invoice issuance — some orders skip SI */
   const [issueSI, setIssueSI] = useState(true);
 
@@ -746,8 +851,29 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
   const isImage = poFile ? /\.(jpe?g|png|gif|webp)$/i.test(poFile) : false;
 
   const addOtherDoc = (file: File, label?: string) => {
-    const doc: UploadedDoc = {
-      id: `other-${Date.now()}`,
+    if (real) {
+      if (!["application/pdf", "image/jpeg", "image/png"].includes(file.type)
+          || file.size === 0 || file.size > 10 * 1024 * 1024) {
+        setOtherDocError("Select a PDF, JPG or PNG file up to 10 MB.");
+        return;
+      }
+
+      if (otherDocs.length >= 5) {
+        setOtherDocError("A maximum of five optional documents is allowed.");
+        return;
+      }
+
+      if ((label || "").trim().length > 255) {
+        setOtherDocError("Document name must not exceed 255 characters.");
+        return;
+      }
+    }
+
+    setOtherDocError("");
+
+    const doc: UploadedDoc & { file?: File } = {
+      ...(real ? { file } : {}),
+      id: `other-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       name: file.name, size: file.size,
       ts: new Date().toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
       label,
@@ -756,8 +882,9 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
   };
 
   const productionDeadline = calculateProductionDeadline(
-    inquiry.quotationDoc?.timeOfDelivery,
+    real ? real.quotationTimeframe : inquiry.quotationDoc?.timeOfDelivery,
     deliveryMethod,
+    real ? new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Manila" })) : new Date(),
   );
   const deliveryTransitEstimate = getDeliveryTransitEstimate(deliveryMethod);
 
@@ -784,20 +911,26 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
     .map((payment) => payment.verifiedAt)
     .filter((verifiedAt): verifiedAt is string => !!verifiedAt && !Number.isNaN(Date.parse(verifiedAt)))
     .sort((a, b) => Date.parse(b) - Date.parse(a));
-  const latestPaymentVerifiedAt = paymentVerificationDates[0];
+  const latestPaymentVerifiedAt = real ? real.verifiedAt : paymentVerificationDates[0];
   const latestPaymentVerifiedDisplay = latestPaymentVerifiedAt
-    ? new Date(latestPaymentVerifiedAt).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })
+    ? new Date(latestPaymentVerifiedAt).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Manila" })
     : "Not recorded";
-  const clientDeliveryDate = inquiry.dueDate || "Not provided";
-  const quotedDeliveryTerm = inquiry.quotationDoc?.timeOfDelivery || "Not recorded";
+  const clientDeliveryDate = inquiry.dueDate && !Number.isNaN(Date.parse(inquiry.dueDate))
+    ? new Date(inquiry.dueDate).toLocaleDateString("en-US", {
+        month: "long", day: "numeric", year: "numeric",
+        timeZone: "Asia/Manila"
+      })
+    : "Not provided";
+  const quotedDeliveryTerm = (real ? real.quotationTimeframe : inquiry.quotationDoc?.timeOfDelivery) || "Not recorded";
 
   const totalQty = inquiry.products.reduce((s, p) => s + p.qty, 0);
   const summary = inquiry.products.map((p) => `${p.type}${p.od1 ? ` ${p.od1}×${p.id1}×${p.height}mm` : ""} · Qty ${p.qty}`).join(" · ");
 
   return (
     <ModalShell title="Generate Job Order" subtitle={`${inquiry.code} · ${inquiry.clientName}`} onClose={onClose} size="lg">
-      {real && <p role="status" className="mb-4 rounded border border-amber-200 bg-amber-50 p-3 text-sm">Final specification editing, attachments, negotiated terms, delivery overrides and manual JO numbering are unavailable from the Sales API. Recorded specifications are shown below. Production due date can be submitted after server prerequisites are verified.</p>}
-      <fieldset disabled={Boolean(real)}>
+
+      {real && <p role="status" className="mb-4 rounded border border-amber-200 bg-amber-50 p-3 text-sm">Final technical specifications and Enter-Fil PN can now be edited. Sketch selection is enabled, but server storage is pending. Other document uploads, additional template dimensions, negotiated payment terms and manual JO numbering remain unavailable.</p>}
+      <fieldset disabled={Boolean(real?.busy)}>
 
       {/* ─── PO Document Preview ─── */}
       {poFile && (
@@ -809,7 +942,7 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
               <span className="font-mono-jb" style={{ fontSize: 11, color: "#64748B" }}>{poFile}</span>
             </div>
             <button
-              onClick={() => setPoFullscreen(true)}
+              disabled={Boolean(real)} onClick={() => setPoFullscreen(true)}
               className="flex items-center gap-1.5 font-dm px-3 py-1.5 rounded-md border border-slate-200 hover:bg-white"
               style={{ fontSize: 11, fontWeight: 600, color: "#1A2B4A" }}
             >
@@ -904,7 +1037,7 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
                 <div className="font-dm mt-0.5" style={{ fontSize: 11, color: "#64748B" }}>{product.filterName ?? product.type} · Qty {product.qty}</div>
               </div>
               <input
-                value={joNumbers[pIdx] ?? ""}
+                disabled={Boolean(real)} value={joNumbers[pIdx] ?? ""}
                 onChange={(e) => setJoNumbers((prev) => prev.map((n, i) => i === pIdx ? e.target.value : n))}
                 className="form-input"
                 style={{ maxWidth: 200, fontFamily: '"Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif', fontWeight: 700, color: "#1A2B4A" }}
@@ -951,7 +1084,7 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
                         {dimKeys.map((k) => (
                           <div key={k} className="flex flex-col gap-1">
                             <label className="font-dm" style={{ fontSize: 11, fontWeight: 600, color: "#64748B" }}>{DIMENSION_LABELS_CATALOG[k] ?? k}</label>
-                            <input value={(curSpecs as any)[k] ?? ""} onChange={(e) => setSpecForProduct(pIdx, k as keyof JOSpecs, e.target.value)} className="form-input-sm" placeholder="—" />
+                            <input disabled={Boolean(real) && !["od1","od2","id1","id2","height","overallHeight"].includes(k)} value={(curSpecs as any)[k] ?? ""} onChange={(e) => setSpecForProduct(pIdx, k as keyof JOSpecs, e.target.value)} className="form-input-sm" placeholder="—" />
                           </div>
                         ))}
                       </div>
@@ -994,13 +1127,13 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
                   <div className="font-dm mb-3" style={{ fontSize: 12, color: attached ? "#15803D" : "#7F1D1D" }}>
                     Each filter needs its own approved drawing — production will follow this exact sketch.
                   </div>
-                  <UploadSlot
+                  <fieldset disabled={Boolean(real?.busy)}><UploadSlot
                     label="Upload Sketch / Drawing"
                     help="PDF, JPG, or PNG · the approved drawing for this specific filter"
                     files={sketches}
                     onAdd={(f) => addSketch(pIdx, f)}
                     onRemove={(id) => removeSketch(pIdx, id)}
-                  />
+                  /></fieldset>
                 </div>
               );
             })()}
@@ -1016,13 +1149,14 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
         </div>
         <div className="grid grid-cols-2 gap-4">
           <Field label="Payment Terms (Enter-Fil's decision)">
-            <select value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value as any)} className="form-input">
+            <select disabled={Boolean(real)} value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value as any)} className="form-input">
               <option value="15-Day Terms">15-Day Terms · post-delivery</option>
               <option value="30-Day Terms">30-Day Terms · post-delivery</option>
             </select>
           </Field>
           <Field label="Delivery Method (Enter-Fil's final say)">
             <select value={deliveryMethod} onChange={(e) => setDeliveryMethod(e.target.value as NonNullable<Inquiry["deliveryMethod"]>)} className="form-input">
+              <option value="" disabled>Select a delivery method</option>
               <option value="Company Vehicle">Company Vehicle — Batangas / Laguna / nearby</option>
               <option value="Lalamove">Lalamove — local, urgent</option>
               <option value="AP Cargo">AP Cargo — Cagayan / Isabela / north</option>
@@ -1033,14 +1167,12 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
               {deliveryMethod === "Client Pick-up"
                 ? "No transit days are deducted for client pick-up."
                 : `Estimated transit: ${formatDeliveryTransitEstimate(deliveryMethod)}.`}
-              {deliveryTransitEstimate?.isPlaceholder && (
-                <div className="mt-0.5" style={{ fontSize: 10 }}>{DELIVERY_TRANSIT_ESTIMATE_NOTICE}</div>
-              )}
+
             </div>
           </Field>
         </div>
         <label className="flex items-start gap-2 mt-3 p-2 rounded-md cursor-pointer hover:bg-white" style={{ backgroundColor: issueSI ? "transparent" : "#FFFBEB" }}>
-          <input type="checkbox" checked={issueSI} onChange={(e) => setIssueSI(e.target.checked)} style={{ accentColor: "#C8102E", marginTop: 3 }} />
+          <input type="checkbox" disabled={Boolean(real)} checked={issueSI} onChange={(e) => setIssueSI(e.target.checked)} style={{ accentColor: "#C8102E", marginTop: 3 }} />
           <div>
             <div className="font-dm" style={{ fontSize: 12, fontWeight: 700, color: "#0F172A" }}>Issue Sales Invoice on delivery</div>
             <div className="font-dm" style={{ fontSize: 11, color: "#64748B" }}>Uncheck if this order has no SI (e.g. internal sample, special arrangement)</div>
@@ -1057,11 +1189,11 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
           </div>
           <div className="rounded-md border border-blue-200 bg-blue-50 p-3">
             <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#1E40AF", textTransform: "uppercase" }}>Latest payment verified at</div>
-            <div className="font-dm mt-1" style={{ fontSize: 13, fontWeight: 700, color: "#1E3A8A" }}>{latestPaymentVerifiedDisplay}</div>
+            <div className="font-dm mt-1" style={{ fontSize: 13, fontWeight: 700, color: "#1E3A8A" }}>{latestPaymentVerifiedDisplay}{latestPaymentVerifiedAt ? " (Philippine time)" : ""}</div>
           </div>
         </div>
         <div className="font-dm mb-3" style={{ fontSize: 12, color: "#64748B" }}>
-          Original quotation timeframe: {quotedDeliveryTerm} · Quotation method: {inquiry.quotationDoc?.shipping?.label || "Not recorded"}.
+          Original quotation timeframe: {quotedDeliveryTerm} · Quotation method: {(real ? real.quotationMethod : inquiry.quotationDoc?.deliveryMethod ?? inquiry.quotationDoc?.shipping?.label) || "Not recorded"}.
           <br />
           Final JO method: {deliveryMethod} · Transit estimate: {formatDeliveryTransitEstimate(deliveryMethod) ?? "Not configured"}.
         </div>
@@ -1072,11 +1204,9 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
               {new Date(`${productionDeadline.productionDueDate}T00:00:00`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}
             </div>
             <div className="font-dm mt-1" style={{ fontSize: 11, color: "#1E40AF" }}>
-              {productionDeadline.quotationCalendarDays} calendar days (quotation timeframe) − {productionDeadline.maximumTransitCalendarDays} calendar days (maximum final JO transit) = {productionDeadline.productionCalendarDays} calendar days of production, counted as working days excluding Saturdays and Sundays.
+              {productionDeadline.quotationCalendarDays} calendar days (quotation timeframe) − {productionDeadline.maximumTransitCalendarDays} calendar days (maximum final JO transit) = {productionDeadline.productionCalendarDays} working days of production, counted excluding Saturdays and Sundays.
             </div>
-            {deliveryTransitEstimate?.isPlaceholder && (
-              <div className="font-dm mt-1" style={{ fontSize: 10, color: "#92400E" }}>{DELIVERY_TRANSIT_ESTIMATE_NOTICE}</div>
-            )}
+
           </div>
         ) : (
           <p role="alert" className="font-dm rounded-md border border-amber-200 bg-amber-50 p-3" style={{ fontSize: 12, color: "#92400E" }}>
@@ -1093,19 +1223,23 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
         </div>
         <div className="flex flex-col gap-2 max-w-md">
           <input
-            value={otherLabel}
+            disabled={Boolean(real?.busy)} maxLength={255} value={otherLabel}
             onChange={(e) => setOtherLabel(e.target.value)}
             placeholder="Document name (e.g. Lab Test Cert)"
             className="form-input-sm"
           />
-          <UploadSlot
+          <fieldset disabled={Boolean(real?.busy)}><UploadSlot
             label="Upload any other document"
-            help="Label it above so it's searchable later"
+            help="PDF, JPG or PNG, up to 10 MB each"
             files={otherDocs}
             onAdd={(f) => addOtherDoc(f, otherLabel || "Other document")}
-            onRemove={(id) => setOtherDocs((prev) => prev.filter((d) => d.id !== id))}
+            onRemove={(id) => {
+              setOtherDocs(prev => prev.filter(d => d.id !== id));
+              setOtherDocError("");
+            }}
             compact
-          />
+          /></fieldset>
+          {otherDocError && <p role="alert" className="text-xs text-red-600">{otherDocError}</p>}
         </div>
       </div>
 
@@ -1143,11 +1277,11 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
                   <div className="font-dm mb-1" style={{ fontSize: 11, fontWeight: 700, color: "#92400E" }}>
                     ⚠️ Downpayment required before JO generation: {inquiry.downpaymentPercent}%{inquiry.downpaymentAmount ? ` = ₱${inquiry.downpaymentAmount.toLocaleString("en-PH")}` : ""}
                   </div>
-                  <Check
+                  <fieldset disabled={Boolean(real)}><Check
                     label="Downpayment proof received and confirmed by accounting"
                     checked={checks.dpConfirmed}
                     onChange={(v) => setChecks((p) => ({ ...p, dpConfirmed: v }))}
-                  />
+                  /></fieldset>
                 </div>
               )}
             </div>

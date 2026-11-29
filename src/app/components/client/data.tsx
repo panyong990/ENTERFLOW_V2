@@ -128,7 +128,12 @@ export function useSettings(loadPaymentMethods = false) {
     void getReferenceData(controller.signal).then(data => {
       if (!controller.signal.aborted) setPaymentMethods((data.paymentMethods ?? [])
         .filter(method => method.id && method.name?.trim())
-        .map(method => ({ id: method.id, label: method.name, type: '', details: 'Instructions unavailable' })));
+        .map(method => ({
+    id: method.id,
+    label: method.name,
+    type: '',
+    details: method.instructions?.trim() || 'Instructions unavailable'
+})));
     }).catch(() => { if (!controller.signal.aborted) setPaymentMethods([]); });
     return () => controller.abort();
   }, [loadPaymentMethods]);

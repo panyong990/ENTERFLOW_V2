@@ -94,7 +94,7 @@ export function QuotationBuilder({ inquiry, productBoms, manufacturingUnitCost, 
   const [packagingInUnit, setPackagingInUnit] = useState(inquiry.quotationDoc?.packaging?.includeInUnit ?? true);
 
   /* Shipping */
-  const savedShippingLabel = inquiry.quotationDoc?.shipping?.label ?? "";
+  const savedShippingLabel = inquiry.quotationDoc?.deliveryMethod ?? inquiry.quotationDoc?.shipping?.label ?? "";
   const savedShippingMethod = SHIPPING_METHODS.find((method) => method.id === savedShippingLabel)?.id ?? "";
   const [shippingOpen, setShippingOpen] = useState(!!inquiry.quotationDoc?.shipping);
   const [shippingMethod, setShippingMethod] = useState<ShippingMethod | "">(savedShippingMethod);
@@ -227,6 +227,7 @@ export function QuotationBuilder({ inquiry, productBoms, manufacturingUnitCost, 
     packaging: packagingOpen && selectedPackaging
       ? { materialId: selectedPackaging.databaseId ?? selectedPackaging.id, materialName: selectedPackaging.name, qty: packagingQty, unitPrice: packagingUnitPrice, includeInUnit: packagingInUnit }
       : undefined,
+    deliveryMethod: shippingMethod || undefined,
     shipping: shippingOpen
       ? {
         label: selectedShippingMethod || "Shipping",
@@ -254,8 +255,8 @@ const handlePreview = () => {
 };
 
   const handleSend = () => {
-    if (serverPreparation) { serverPreparation.onSendToClient(buildDoc()); return; }
     if (!validateBeforeSend()) return;
+    if (serverPreparation) { serverPreparation.onSendToClient(buildDoc()); return; }
     const doc = { ...buildDoc(), sentAt: new Date().toISOString(), sentBy: session.name };
     onSendToClient(doc, grandTotal, defaultLeadDays);
   };
@@ -274,7 +275,7 @@ const handlePreview = () => {
       toast.error("Enter a valid non-negative shipping amount");
       return false;
     }
-    if (shippingOpen && !shippingMethod && (!savedShippingLabel || savedShippingLabel === "Shipping")) {
+    if (!shippingMethod) {
       toast.error("Select a delivery method");
       return false;
     }
@@ -396,15 +397,8 @@ const handlePreview = () => {
             <IncludeToggle on={packagingInUnit} onChange={setPackagingInUnit} />
           </AddonRow>
 
-          {/* Shipping */}
-          <AddonRow
-            open={shippingOpen}
-            onToggle={() => setShippingOpen(v => !v)}
-            label="🚚 Add shipping / freight cost"
-            color="#7C3AED"
-          >
-            <div className="grid grid-cols-3 gap-3 items-end">
-              <Field label="Delivery Method" full>
+          <div className="mb-3">
+              <Field label="Delivery Method (required)" full>
                 <select
                   value={shippingMethod}
                   onChange={(e) => setShippingMethod(e.target.value as ShippingMethod)}
@@ -420,15 +414,18 @@ const handlePreview = () => {
                     <option key={method.id} value={method.id}>{method.id} — {method.description}</option>
                   ))}
                 </select>
-                {formatDeliveryTransitEstimate(selectedShippingMethod) && (
-                  <div className="font-dm mt-1.5" style={{ fontSize: 10, color: "#92400E" }}>
-                    Estimated transit: <strong>{formatDeliveryTransitEstimate(selectedShippingMethod)}</strong>
-                    {selectedShippingTransitEstimate?.isPlaceholder && (
-                      <> · temporary placeholder, not confirmed.<div className="mt-0.5">{DELIVERY_TRANSIT_ESTIMATE_NOTICE}</div></>
-                    )}
-                  </div>
-                )}
+
               </Field>
+          </div>
+
+          {/* Shipping */}
+          <AddonRow
+            open={shippingOpen}
+            onToggle={() => setShippingOpen(v => !v)}
+            label="🚚 Add shipping / freight cost"
+            color="#7C3AED"
+          >
+            <div className="grid grid-cols-3 gap-3 items-end">
               <Field label="Amount (₱)">
                 <input type="number" step="0.01" value={shippingAmount} onChange={(e) => setShippingAmount(Number(e.target.value))} className="font-mono-jb w-full px-2 py-1.5 rounded border border-slate-200 bg-white outline-none focus:border-slate-400" style={{ fontSize: 12 }} />
               </Field>

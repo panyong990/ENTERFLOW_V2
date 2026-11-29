@@ -139,6 +139,7 @@ function QuotationPreparationForm({ orderId, detail, onClose, onSaved, history }
       return changed ? next : current;
     });
   }, [restoredBoms]);
+  const [deliveryMethods, setDeliveryMethods] = useState<{ id: string; name: string }[]>([]);
   const [pcsUomId, setPcsUomId] = useState<string | null>(null);
 const [uomLoading, setUomLoading] = useState(true);
 
@@ -147,6 +148,7 @@ useEffect(() => {
 
   getReferenceData(controller.signal)
     .then(data => {
+      setDeliveryMethods(data.deliveryMethods);
 const pcs = data.units.find(
   unit =>
     unit.abbreviation?.trim().toLowerCase() === "pc" ||
@@ -203,6 +205,9 @@ if (!pcsUomId) {
       setError("Apply a BOM for every product in Cost & Material Estimation before saving or sending.");
       return;
     }
+    const deliveryMethod = deliveryMethods.find(method => method.name === doc.deliveryMethod);
+    if (doc.deliveryMethod && !deliveryMethod) { setError("Selected delivery method is unavailable in database reference data. Refresh and try again."); return; }
+    if (status === "sent" && !deliveryMethod) { setError("Select a valid delivery method before sending the quotation."); return; }
     if (!doc.placeOfDelivery.trim()) { setError("Place of delivery is required."); return; }
     if (!doc.timeOfDelivery.trim()) { setError("Time of delivery is required."); return; }
     if (![20, 50].includes(doc.downpaymentPercent ?? 0)) { setError("Select the required 20% or 50% downpayment."); return; }
@@ -295,6 +300,7 @@ for (let index = 0; index < detail.items.length; index++) {
       const result = await persist(orderId, {
         baseQuotationId: restored.latest?.id ?? null, issuedOn: new Date().toISOString().slice(0, 10), validUntil: /^\d{4}-\d{2}-\d{2}$/.test(doc.validUntil) ? doc.validUntil : `${validity.getFullYear()}-${String(validity.getMonth()+1).padStart(2,"0")}-${String(validity.getDate()).padStart(2,"0")}`,
         paymentTermCode: doc.termsOfPayment === "15-Day Terms" ? "NET15" : "NET30", timeOfDelivery: doc.timeOfDelivery, placeOfDelivery: doc.placeOfDelivery,
+        deliveryMethodId: deliveryMethod?.id,
         note: doc.note || undefined, noteHighlighted: doc.noteHighlighted, downpaymentPercent: doc.downpaymentPercent,
         vatType: config.vatType,
 vatRate: config.vatRate,

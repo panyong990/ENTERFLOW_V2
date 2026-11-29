@@ -33,9 +33,11 @@ function submissions(firstId = '1000') {
   let next = BigInt(firstId);
   const h = fixture({ role: 'client', handler(sql, p, state) {
     if (sql.includes('FROM user_account u JOIN role r') && !sql.includes('FOR SHARE')) return [];
+    if (sql.includes('FROM delivery_method WHERE')) return [{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}];
+    if (sql.includes('FROM quotation_addon qa')) return [{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}];
     if (sql.includes('FROM quotation WHERE inquiry_id=')) return [{ id: '59', paymentTermCode: 'NET15', downpaymentPercent: '20', downpaymentAmount: '20.00' }];
     if (sql.startsWith('SELECT CAST(p.po_id')) return pos.length ? [{ id: pos.at(-1).id }] : [];
-    if (sql.startsWith('SELECT p.*,q.status')) return pos.length ? [{ ...pos.at(-1), po_id: pos.at(-1).id, quoteStatus: 'accepted', documentStatus: 'available' }] : [];
+    if (sql.startsWith('SELECT p.*,q.status')) return pos.length ? [{ ...pos.at(-1), po_id: pos.at(-1).id, quoteStatus: 'accepted', documentStatus: 'available',quotation_id:'59',delivery_method_id:'82' }] : [];
     if (sql.startsWith('SELECT action FROM audit_event')) return decisions.has(p[0]) ? [{ action: decisions.get(p[0]) }] : [];
     if (sql.startsWith('SELECT invoice_id') || sql.startsWith('SELECT jo_id')) return [];
     if (sql.startsWith('INSERT INTO purchase_order')) {
@@ -60,7 +62,8 @@ test('upload-only submission and corrected resubmission use distinct PO IDs and 
   assert.equal(first.legacyReference, h.pos[0].reference);
   assert.match(first.legacyReference, /^PO-[a-f0-9-]{36}$/);
   assert.equal(h.wrote('purchase_order')[0].params[2], first.fileId);
-  assert(!h.wrote('purchase_order')[0].sql.includes('delivery_method_id'));
+  assert(h.wrote('purchase_order')[0].sql.includes('delivery_method_id'));
+  assert.equal(h.wrote('purchase_order')[0].params[4], '82');
   result(await service.uploadPurchaseOrder({ clientId: '29', userId: '9', orderId: '19', file: pdf }), 'PURCHASE_ORDER_ALREADY_EXISTS');
   h.decisions.set(first.id, 'purchase_order.rejected');
   const second = result(await service.uploadPurchaseOrder({ clientId: '29', userId: '9', orderId: '19', file: pdf }));

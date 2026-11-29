@@ -1,3 +1,4 @@
+import { jobOrderReferenceSql } from '../phase2/job-order-reference.js';
 import {
   ok, read, rows, id, requireThat, paging, failure
 } from '../phase2/core.js';
@@ -68,7 +69,7 @@ export function createWaybillHistoryService({ db }) {
         if (search) {
           where.push(`(
             LOCATE(LOWER(?), LOWER(w.waybill_no)) > 0 OR
-            LOCATE(LOWER(?), LOWER(j.jo_no)) > 0 OR
+            LOCATE(LOWER(?), LOWER(${jobOrderReferenceSql()})) > 0 OR
             LOCATE(LOWER(?), LOWER(c.company_name)) > 0 OR
             EXISTS (
               SELECT 1
@@ -104,7 +105,7 @@ export function createWaybillHistoryService({ db }) {
             CAST(d.delivery_id AS CHAR) deliveryId,
             w.waybill_no waybillNo,
             a.occurred_at verifiedAt,
-            j.jo_no jo,
+            ${jobOrderReferenceSql()} jo,
             c.company_name client,
             dm.method_name method,
             p.po_no po,

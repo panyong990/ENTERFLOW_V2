@@ -1,3 +1,4 @@
+import { SecureDocumentPreview } from "./SecureDocumentPreview";
 import { formatWorkflowDate, formatWorkflowTimestamp } from "../workflowTimestamps.mjs";
 import { isConciseQuotationReference, matchesQuotationReference } from "../quotationReferences.mjs";
 import { PurchaseOrderHistory, purchaseOrderStatusLabel } from "./PurchaseOrderHistory";
@@ -2032,14 +2033,43 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
                     <span>Uploaded {formatWorkflowTimestamp(inquiry.poUploadedAt)}</span>
                     {realMode && <span>Submitted {formatWorkflowTimestamp(inquiry.poSubmittedAt)}</span>}
                     {(realMode ? inquiry.poFileId : inquiry.poFileDataUrl) && (
-                      <a
-                        href={realMode ? `/api/documents/client/purchase-order-files/${encodeURIComponent(inquiry.poFileId)}?purchaseOrderId=${encodeURIComponent(inquiry.source.purchaseOrder?.id ?? "")}` : inquiry.poFileDataUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        download={inquiry.poFileName}
-                        className="rounded border border-current px-2 py-1 font-dm"
-                        style={{ fontSize: 11, fontWeight: 700 }}
-                      >View / Download latest PO</a>
+                      <>
+  <button
+    type="button"
+    className="font-dm text-xs font-bold text-blue-700 underline"
+    onClick={(e) => {
+      (e.currentTarget.nextElementSibling as HTMLDialogElement).showModal();
+    }}
+  >
+    View / Download latest PO
+  </button>
+  <dialog
+    aria-label="Purchase Order"
+    className="fixed m-auto w-[90vw] max-w-4xl max-h-[90vh] rounded-xl p-0 shadow-xl backdrop:bg-black/50"
+    onClick={(e) => {
+      if (e.target === e.currentTarget) e.currentTarget.close();
+    }}
+  >
+    <div className="bg-white rounded-xl overflow-hidden">
+      <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
+        <span className="font-dm font-bold text-slate-900">
+          Purchase Order
+        </span>
+        <button
+          type="button"
+          className="px-3 py-1 rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200"
+          onClick={(e) => e.currentTarget.closest("dialog")?.close()}
+        >
+          Close
+        </button>
+      </div>
+      <SecureDocumentPreview
+        path={realMode ? `/api/documents/client/purchase-order-files/${encodeURIComponent(inquiry.poFileId)}?purchaseOrderId=${encodeURIComponent(inquiry.source.purchaseOrder?.id ?? "")}` : inquiry.poFileDataUrl}
+        label={inquiry.poFileName || "Purchase Order"}
+      />
+    </div>
+  </dialog>
+</>
                     )}
                   </div>
                   {status.id === "poRejected" && poSubmissions[poSubmissions.length - 1]?.rejectionReason && (
@@ -2083,10 +2113,43 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
             <div className="mt-3 rounded-md border border-slate-200 p-3 font-dm text-xs text-slate-600">
               <strong>{purchaseOrderStatusLabel(liveView.source.purchaseOrder.status)}</strong>
               {inquiry.poFileName && <> · {inquiry.poFileName}</>}
-              {inquiry.poFileId && <a
-                className="ml-2 font-semibold text-blue-700 underline"
-                href={`/api/documents/client/purchase-order-files/${encodeURIComponent(inquiry.poFileId)}?purchaseOrderId=${encodeURIComponent(liveView.source.purchaseOrder.id)}`}
-                target="_blank" rel="noreferrer">View / Download latest PO</a>}
+              {inquiry.poFileId && <>
+  <button
+    type="button"
+    className="font-dm text-xs font-bold text-blue-700 underline"
+    onClick={(e) => {
+      (e.currentTarget.nextElementSibling as HTMLDialogElement).showModal();
+    }}
+  >
+    View / Download latest PO
+  </button>
+  <dialog
+    aria-label="Purchase Order"
+    className="fixed m-auto w-[90vw] max-w-4xl max-h-[90vh] rounded-xl p-0 shadow-xl backdrop:bg-black/50"
+    onClick={(e) => {
+      if (e.target === e.currentTarget) e.currentTarget.close();
+    }}
+  >
+    <div className="bg-white rounded-xl overflow-hidden">
+      <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
+        <span className="font-dm font-bold text-slate-900">
+          Purchase Order
+        </span>
+        <button
+          type="button"
+          className="px-3 py-1 rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200"
+          onClick={(e) => e.currentTarget.closest("dialog")?.close()}
+        >
+          Close
+        </button>
+      </div>
+      <SecureDocumentPreview
+        path={`/api/documents/client/purchase-order-files/${encodeURIComponent(inquiry.poFileId)}?purchaseOrderId=${encodeURIComponent(liveView.source.purchaseOrder.id)}`}
+        label={inquiry.poFileName || "Purchase Order"}
+      />
+    </div>
+  </dialog>
+</>}
             </div>
           )}
           {"source" in inquiry && <PurchaseOrderHistory purchaseOrder={(inquiry as ClientView).source.purchaseOrder} scope="client" collapsible archivedAccess={isInvoiceSent} />}
@@ -3874,9 +3937,43 @@ function ClientAccountingTab({ clientName, focusInvoiceId }: { clientName: strin
                                         <div className="flex items-center gap-2">
                                           <span className="rounded-full px-2 py-1 font-dm text-[9px] font-extrabold" style={{ color: paymentStatus.color, backgroundColor: paymentStatus.bg }}>{paymentStatus.label}</span>
                                           {(realMode ? payment.proofFileId : payment.receiptDataUrl) && (
-                                            <a href={realMode ? `/api/documents/client/payment-files/${encodeURIComponent(payment.proofFileId)}?paymentId=${encodeURIComponent(payment.id)}` : payment.receiptDataUrl} target="_blank" rel="noreferrer" className="font-dm text-xs font-bold text-blue-700 underline">
-                                              VIEW PROOF{payment.receiptFile ? ` · ${payment.receiptFile}` : ""}
-                                            </a>
+                                            <>
+  <button
+    type="button"
+    className="font-dm text-xs font-bold text-blue-700 underline"
+    onClick={(e) => {
+      const dialog = e.currentTarget.nextElementSibling as HTMLDialogElement;
+      dialog.showModal();
+    }}
+  >
+    VIEW PROOF
+  </button>
+  <dialog
+    className="fixed m-auto w-[90vw] max-w-4xl rounded-xl p-0 shadow-xl backdrop:bg-black/50"
+    onClick={(e) => {
+      if (e.target === e.currentTarget) e.currentTarget.close();
+    }}
+  >
+    <div className="bg-white rounded-xl overflow-hidden">
+      <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
+        <span className="font-dm font-bold text-slate-900">
+          Proof of Payment
+        </span>
+        <button
+          type="button"
+          className="px-3 py-1 rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200"
+          onClick={(e) => e.currentTarget.closest("dialog")?.close()}
+        >
+          Close
+        </button>
+      </div>
+      <SecureDocumentPreview
+  path={realMode ? `/api/documents/client/payment-files/${encodeURIComponent(payment.proofFileId)}?paymentId=${encodeURIComponent(payment.id)}` : payment.receiptDataUrl}
+  label={payment.receiptFile || "Proof of Payment"}
+/>
+    </div>
+  </dialog>
+</>
                                           )}
                                         </div>
                                       </div>
@@ -3890,14 +3987,59 @@ function ClientAccountingTab({ clientName, focusInvoiceId }: { clientName: strin
                             <>
                             <div className="rounded-lg p-4 flex flex-col gap-2 mb-3" style={{ backgroundColor: "#FFFFFF", border: "1px solid #E2E8F0" }}>
                               <div className="font-dm mb-1" style={{ fontSize: 11, fontWeight: 700, color: "#475569", letterSpacing: 0.5, textTransform: "uppercase" }}>Payment Instructions</div>
-                              {realMode && <div role="status" className="font-dm text-xs text-slate-500">{settings.paymentMethods.length ? "Bank instructions are unavailable. Confirm payment details with Accounting." : "Payment methods and bank instructions are unavailable."}</div>}
+                              {realMode && (!selectedMethod?.details?.trim() || selectedMethod.details === "Instructions unavailable") && (
+  <div role="status" className="font-dm text-xs text-slate-500">
+    {settings.paymentMethods.length
+      ? "Payment instructions are unavailable. Confirm payment details with Accounting."
+      : "Payment methods and instructions are unavailable."}
+  </div>
+)}
                               <select aria-label="Payment method" disabled={!settings.paymentMethods.length} value={rf.methodId ?? selectedMethod?.id ?? ""} onChange={(e) => setReceiptForm(p => ({ ...p, [r.id]: { ...rf, methodId: e.target.value } }))} className="font-dm px-3 py-2 rounded-md border border-slate-200 bg-white outline-none focus:border-slate-400" style={{ fontSize: 12 }}>
                                 {settings.paymentMethods.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
                               </select>
                               {selectedMethod ? (
                                 <>
-                                  <Row label="Method" value={selectedMethod.label} />
-                                  <Row label="Instructions" value={selectedMethod.details} />
+                                  {realMode && selectedMethod.details.includes("Account Name:") ? (
+  <div className="flex flex-col gap-2">
+    {[
+      ["Account Name", selectedMethod.details.match(/Account Name:\s*([^|]+)/i)?.[1]?.trim()],
+      ["Account Number", selectedMethod.details.match(/(?:Account Number|GCash Number):\s*([^|]+)/i)?.[1]?.trim()]
+    ].map(([label, value]) => (
+      <div key={label} className="grid grid-cols-[110px_minmax(0,1fr)] gap-3 font-dm text-[13px]">
+        <span className="text-slate-500">{label}</span>
+        <span className="text-right font-semibold text-slate-900 break-words">
+          {value || "Unavailable"}
+        </span>
+      </div>
+    ))}
+    {selectedMethod.details.startsWith("TEST ONLY") && (
+      <span className="text-[10px] text-slate-400">
+        Demo details - do not transfer money.
+      </span>
+    )}
+  </div>
+) : (
+  <>
+    {realMode ? (
+  <div className="flex flex-col gap-2 font-dm text-[13px]">
+    <span className="text-slate-500">Pickup Instructions</span>
+    <span className="font-semibold text-slate-900 leading-relaxed">
+      {selectedMethod.details.replace(/^TEST ONLY\s*-\s*/i, "")}
+    </span>
+    {selectedMethod.details.startsWith("TEST ONLY") && (
+      <span className="text-[10px] text-slate-400">
+        Demo details only.
+      </span>
+    )}
+  </div>
+) : (
+  <>
+    <Row label="Method" value={selectedMethod.label} />
+    <Row label="Instructions" value={selectedMethod.details} />
+  </>
+)}
+  </>
+)}
                                 </>
                               ) : (
                                 <>

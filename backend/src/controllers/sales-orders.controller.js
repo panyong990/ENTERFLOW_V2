@@ -47,7 +47,15 @@ export function createSalesOrdersController({ service, logger = console }) {
         : operation === 'quotations' ? await service.quotations(request.params.id)
         : operation === 'processPurchaseOrder' ? await service.processPurchaseOrder(request.params.id, request.auth, request.body, { requestId: request.requestId })
           : operation === 'generateInvoice' ? await service.generateInvoice(request.params.id, request.auth, { requestId: request.requestId })
-          : operation === 'createJobOrders' ? await service.createJobOrders(request.params.id, request.auth, request.body, { requestId: request.requestId })
+          : operation === 'createJobOrders' ? await service.createJobOrders(
+            request.params.id,
+            request.auth,
+            request.body,
+            {
+              requestId: request.requestId,
+              sketchFiles: request.documentUpload?.files
+            }
+          )
           : operation === 'purchaseOrder' ? await service.purchaseOrder(request.params.id)
             : operation === 'jobOrders' ? await service.jobOrders(request.params.id)
               : operation === 'delivery' ? await service.delivery(request.params.id)

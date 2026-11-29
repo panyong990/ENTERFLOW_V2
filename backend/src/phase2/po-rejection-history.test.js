@@ -92,9 +92,11 @@ test('Sales list retains the latest submission reference and separately exposes 
 });
 
 function decisionFixture() {
-  const submissions = [{ po_id: '17', quotation_id: '301', quoteStatus: 'accepted', documentStatus: 'available' }];
+  const submissions = [{ po_id: '17', quotation_id: '301', delivery_method_id:'82', quoteStatus: 'accepted', documentStatus: 'available' }];
   const decisions = new Map();
   const h = fixture({ handler(sql, params) {
+    if (sql.includes('FROM delivery_method WHERE')) return [{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}];
+    if (sql.includes('FROM quotation_addon qa')) return [{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}];
     if (sql.startsWith('SELECT p.*,q.status')) {
       assert.match(sql, /LEFT JOIN document .*WHERE q.inquiry_id=\? ORDER BY p.po_id DESC LIMIT 1 FOR UPDATE$/);
       assert.deepEqual(params, ['19']);

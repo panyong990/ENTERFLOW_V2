@@ -50,10 +50,11 @@ export function ProductionShortageControls({
     const controller = new AbortController();
 
     setMaterials([]);
+    setMaterialId("");
     setLoading(true);
     setLoadError("");
 
-    api<{ materials: Material[] }>("/api/inventory", {
+    api<{ materials: Material[] }>(`/api/production/job-orders/${encodeURIComponent(record.id)}/materials`, {
       signal: controller.signal
     }).then(result => {
       if (controller.signal.aborted) return;
@@ -77,7 +78,7 @@ export function ProductionShortageControls({
     });
 
     return () => controller.abort();
-  }, [reporting,reload]);
+  }, [reporting,reload,record.id]);
 
   const reports = Array.isArray(record.shortages)
     ? record.shortages as Shortage[] : null;
@@ -217,7 +218,7 @@ export function ProductionShortageControls({
           </div>}
 
           {!loading && !loadError && materials.length === 0 &&
-            <p>No active raw materials recorded.</p>}
+            <p>No raw materials recorded for this Job Order.</p>}
 
           <label className="block">
             Raw Material

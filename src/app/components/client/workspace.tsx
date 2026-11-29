@@ -36,9 +36,9 @@ export function useOrders(surface: Surface = 'orders') {
   const real = useOrderAdapter(data as State, surface);
   return (data.realMode ? real : data.demo!.orders) as ReturnType<typeof useOrderAdapter> & ReturnType<typeof useDemoOrders>;
 }
-export function useSettings() {
-  const { demo } = useClientData();
-  const real = useRealSettings();
+export function useSettings(loadPaymentMethods = false) {
+  const { demo, realMode } = useClientData();
+  const real = useRealSettings(realMode && loadPaymentMethods);
   return demo?.settings ?? real;
 }
 export function useNotifications() {

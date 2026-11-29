@@ -43,7 +43,7 @@ export function product(item: ClientOrderDetail['items'][number]): ProductLine {
 function quote(q: ClientQuotation): QuotationDoc {
   const packagingAddon = q.addons?.find(addon => addon.kind === "packaging");
   const shippingAddon = q.addons?.find(addon => addon.kind === "shipping");
-  return { quotationNo: q.reference, displayReference: q.displayReference, revisionDisplayReference: q.revisionDisplayReference, date: q.issuedOn ?? '—', validUntil: q.validUntil ?? '—',
+  return { deliveryMethod: q.deliveryMethodLabel ?? shippingAddon?.label, deliveryMethodId: q.deliveryMethodId ?? undefined, quotationNo: q.reference, displayReference: q.displayReference, revisionDisplayReference: q.revisionDisplayReference, date: q.issuedOn ?? '—', validUntil: q.validUntil ?? '—',
     termsOfPayment: q.paymentTermLabel ?? '—', timeOfDelivery: q.timeOfDelivery ?? '—', placeOfDelivery: q.placeOfDelivery ?? '—',
     total: draftMoney(q.totalAmount), downpaymentPercent: Number(q.downpaymentPercent), downpaymentAmount: draftMoney(q.downpaymentAmount),
     note: q.note ?? '', noteHighlighted: Boolean(q.noteHighlighted),
@@ -59,7 +59,7 @@ function quote(q: ClientQuotation): QuotationDoc {
       unitPrice: Number(packagingAddon.unitPrice),
       includeInUnit: Boolean(packagingAddon.includeInUnitPrice),
     } : undefined,
-    shipping: shippingAddon ? {
+    shipping: shippingAddon && Number(shippingAddon.quantity) * Number(shippingAddon.unitPrice) > 0 ? {
       label: shippingAddon.label,
       amount: Number(shippingAddon.quantity) * Number(shippingAddon.unitPrice),
       includeInUnit: Boolean(shippingAddon.includeInUnitPrice),

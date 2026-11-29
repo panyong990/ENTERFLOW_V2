@@ -36,6 +36,8 @@ export interface WarehouseStockResponseSnapshot {
 }
 
 export interface QuotationDoc {
+  deliveryMethod?: string;
+  deliveryMethodId?: string;
   revisionNumber?: number;
   subtotal?: number;
   addonsTotal?: number;

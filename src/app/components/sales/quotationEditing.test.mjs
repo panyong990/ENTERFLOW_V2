@@ -37,9 +37,9 @@ test('editing a restored draft under a short inquiry reference uses internal inq
     const n=index++;
     let value=typeof initial==='function'?initial():initial;
     if(phase==='outer'&&n===0)value=history;
-    if(phase==='form'&&n===1)value='1'; // Loaded reference-data unit.
-    if(phase==='form'&&n===2)value=false;
-    return [value,next=>{if(phase==='form'&&n===7)errors.push(next);}];
+    if(phase==='form'&&n===2)value='1'; // Loaded reference-data unit.
+    if(phase==='form'&&n===3)value=false;
+    return [value,next=>{if(phase==='form'&&n===8)errors.push(next);}];
   }};
   const drafts=compile('./drafts.ts',{'sonner':{toast:{}}});
   const {RealQuotationPreparation}=compile('./RealQuotationPreparation.tsx',{

@@ -72,7 +72,7 @@ export function createPhase2OperationsRouter({
   router.patch('/notifications/:id/read',permission('notifications','update'), origin, action(req => notifications.markRead(req.auth.userId, req.params.id)));
   router.get('/reference-data',(req,res,next)=>['orders','inventory','production','deliveries'].some(resource=>permissionChecker(req.auth.roleCode,resource,'read'))?next():res.status(403).json({success:false,code:'FORBIDDEN',message:'Reference access is not permitted.'}), action(() => read(db, async c => ok({
     filterTypes: await rows(c, 'SELECT CAST(filter_type_id AS CHAR) id,filter_type_name name,template_group templateGroup FROM filter_type WHERE is_active=1 ORDER BY filter_type_name'),
-    paymentMethods: await rows(c, 'SELECT CAST(payment_method_id AS CHAR) id,method_name name FROM payment_method WHERE is_active=1 ORDER BY method_name'),
+    paymentMethods: await rows(c, 'SELECT CAST(payment_method_id AS CHAR) id,method_name name,instructions FROM payment_method WHERE is_active=1 ORDER BY method_name'),
     deliveryMethods: await rows(c, 'SELECT CAST(delivery_method_id AS CHAR) id,method_name name FROM delivery_method WHERE is_active=1 ORDER BY method_name'),
     units: await rows(c, 'SELECT CAST(uom_id AS CHAR) id,uom_name name,abbreviation FROM unit_of_measure ORDER BY uom_name'),
     materialCategories: await rows(c, 'SELECT CAST(material_category_id AS CHAR) id,category_name name FROM material_category ORDER BY category_name'),

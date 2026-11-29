@@ -5,6 +5,8 @@ export interface SalesQuotationFile { id: string; purpose?: string | null; origi
 export interface SalesQuotationLine { id: string; quotationId: string; orderItemId: string; lineNumber: number; description: string; subDescription?: string | null; quantity: number; unitLabel: string; unitPrice: string | number | null }
 export interface SalesQuotationCosting { bomLines?: {lineNumber:number;materialId:string;materialName:string;unit:string;unitPrice:string;quantityPerFilter:string;wastePercent:string}[]; id: string; quotationId: string; orderItemId: string; laborCost: string | number | null; markupPercent: string | number | null; discountPercent: string | number | null; vatType: string | null; vatRate: string | number | null; includeLabor: boolean; applyMarkup: boolean; applyVat: boolean; calculatedUnitPrice: string | number | null; unitPrice?: string | number | null }
 export interface SalesQuotation {
+  deliveryMethodId?: string | null;
+  deliveryMethodLabel?: string | null;
   id: string;
   reference: string;
   displayReference?: string;

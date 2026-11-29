@@ -1,3 +1,4 @@
+import { loadJobOrderMaterials } from './production-job-materials.js';
 import { notifyProductionEvent } from './production-notifications.js';
 import { createProductionTransitionMethods } from './production-transitions.js';
 import { readProductionDashboard } from './production-dashboard.js';
@@ -185,6 +186,15 @@ export function createProductionJobOrdersService({
         [body.materialId]);
 
       requireThat(material,'MATERIAL_NOT_FOUND');
+
+      const jobMaterials = await loadJobOrderMaterials(
+        c,body.jobOrderId
+      );
+
+      requireThat(
+        jobMaterials.some(row => row.id === body.materialId),
+        'VALIDATION_ERROR'
+      );
 
       const needed = decimal(body.quantity);
       requireThat(needed > 0n);

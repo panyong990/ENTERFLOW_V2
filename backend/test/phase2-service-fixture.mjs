@@ -47,6 +47,7 @@ export function fixture({
       });
       const custom = await handler(sql, params, state);
       if (custom !== undefined) return [custom];
+      if (sql.includes("JSON_CONTAINS_PATH(after_value,'one','$.deliveryMethodId')")) return [[]];
       if (sql.includes('FROM user_account u JOIN role r') && sql.includes('FOR SHARE')) return [[{
         ...state.user
       }]];

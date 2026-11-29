@@ -35,7 +35,7 @@ test('actual quotation buttons keep Save Draft and Preview separate from explici
   const QuotationBuilder=builder();
   const actions=[];
   const inquiry={id:'19',clientName:'Client',products:[{id:'11',type:'AIRFIL',filterName:'Air Filter',qty:3}],paymentTerms:'15-Day Terms',
-    quotationDoc:{quotationNo:'QT-19',validUntil:'2099-12-31',placeOfDelivery:'Client site',timeOfDelivery:'14 days',downpaymentPercent:20,note:'Keep note',
+    quotationDoc:{deliveryMethod:'AP Cargo',quotationNo:'QT-19',validUntil:'2099-12-31',placeOfDelivery:'Client site',timeOfDelivery:'14 days',downpaymentPercent:20,note:'Keep note',
       lineItems:[{no:1,qty:3,unit:'pcs',description:'Air Filter',unitPrice:12.5}]}};
   const tree=QuotationBuilder({inquiry,manufacturingUnitCost:12.5,onSendToClient(){throw new Error('Demo send used');},
     serverPreparation:{busy:false,onSaveDraft:doc=>actions.push(['draft',doc]),onSendToClient:doc=>actions.push(['sent',doc])}});
@@ -49,6 +49,27 @@ test('actual quotation buttons keep Save Draft and Preview separate from explici
   save.props.onClick();assert.deepEqual(actions.map(([action])=>action),['draft']);
   assert.equal(actions[0][1].sentAt,undefined);
   assert.equal(actions[0][1].note,'Keep note');
+  assert.equal(actions[0][1].deliveryMethod,'AP Cargo');
+  assert.equal(actions[0][1].shipping,undefined);
   assert.equal(actions[0][1].lineItems[0].unitPrice,12.5);
   send.props.onClick();assert.deepEqual(actions.map(([action])=>action),['draft','sent']);
+});
+
+
+test('send requires a method even with free shipping; draft preserves an empty selection',()=>{
+  const actions=[];
+  const inquiry={id:'19',clientName:'Client',products:[{id:'11',type:'AIRFIL',qty:3}],paymentTerms:'15-Day Terms',
+    quotationDoc:{quotationNo:'QT-19',validUntil:'2099-12-31',placeOfDelivery:'Client site',timeOfDelivery:'14 days',downpaymentPercent:20,
+      lineItems:[{no:1,qty:3,unit:'pcs',description:'Air Filter',unitPrice:12.5}]}};
+  const tree=builder()({inquiry,manufacturingUnitCost:12.5,onSendToClient(){throw new Error('Demo send used');},
+    serverPreparation:{busy:false,onSaveDraft:doc=>actions.push(['draft',doc]),onSendToClient:doc=>actions.push(['sent',doc])}});
+  const buttons=nodes(tree).filter(node=>node.type==='button');
+  buttons.find(node=>label(node).includes('Send to Client')).props.onClick();
+  assert.deepEqual(actions,[]);
+  buttons.find(node=>label(node)==='Save draft').props.onClick();
+  assert.equal(actions[0][0],'draft');
+  assert.equal(actions[0][1].deliveryMethod,undefined);
+  const methods=nodes(tree).filter(node=>node.type==='select').flatMap(node=>React.Children.toArray(node.props.children))
+    .filter(node=>['Company Vehicle','Lalamove','AP Cargo','Fast Cargo','Client Pick-up'].includes(node.props?.value));
+  assert.equal(methods.length,5);
 });

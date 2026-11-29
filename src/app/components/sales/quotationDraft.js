@@ -21,6 +21,8 @@ export function restoreQuotationInputs(quotations, items) {
   const packagingAddon = latest.addons?.find(addon => addon.kind === "packaging");
   const shippingAddon = latest.addons?.find(addon => addon.kind === "shipping");
   return { costs, latest, document: {
+    deliveryMethod: latest.deliveryMethodLabel ?? shippingAddon?.label,
+    deliveryMethodId: latest.deliveryMethodId ?? undefined,
     packaging: packagingAddon ? {
       materialId: String(packagingAddon.materialId ?? ""),
       materialName: packagingAddon.label,
@@ -28,7 +30,7 @@ export function restoreQuotationInputs(quotations, items) {
       unitPrice: Number(packagingAddon.unitPrice),
       includeInUnit: Boolean(Number(packagingAddon.includeInUnitPrice)),
     } : undefined,
-    shipping: shippingAddon ? {
+    shipping: shippingAddon && Number(shippingAddon.quantity) * Number(shippingAddon.unitPrice) > 0 ? {
       label: shippingAddon.label,
       amount: Number(shippingAddon.quantity) * Number(shippingAddon.unitPrice),
       includeInUnit: Boolean(Number(shippingAddon.includeInUnitPrice)),

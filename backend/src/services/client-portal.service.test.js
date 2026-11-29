@@ -72,7 +72,7 @@ function harness({ profileRows = [], orderRows = [], itemRows = [], quotationRow
       if(sql.includes('FROM user_account u JOIN role r'))return [[]];
       if(sql.startsWith('UPDATE quotation SET'))return [{affectedRows:1}];
       if(sql.includes('FROM document WHERE'))return [[{document_id:'90'}]];
-      if(sql.includes('FROM delivery_method'))return [[{delivery_method_id:'1'}]];
+      if(sql.includes('FROM delivery_method WHERE'))return [[{delivery_method_id:'1'}]];
       if(sql.includes('FROM waybill')||sql.includes('FROM delivery_receipt')||sql.includes('FROM signed_delivery_receipt')||sql.startsWith('SELECT CAST(document_id AS CHAR) fileId FROM proof_of_payment_file'))return [[]];
       if(sql.includes('FROM proof_of_payment r JOIN sales_invoice'))return [paymentRows];
       if (/activeOrders/.test(sql)) return [[dashboardCounts]];
@@ -223,7 +223,7 @@ test('client quotation decisions are ownership-scoped, latest-revision-only, aud
       if(sql.includes('FROM user_account u JOIN role r'))return [[]];
       if(sql.startsWith('UPDATE quotation SET'))return [{affectedRows:1}];
       if(sql.includes('FROM document WHERE'))return [[{document_id:'90'}]];
-      if(sql.includes('FROM delivery_method'))return [[{delivery_method_id:'1'}]];
+      if(sql.includes('FROM delivery_method WHERE'))return [[{delivery_method_id:'1'}]];
       if(sql.includes('FROM waybill')||sql.includes('FROM delivery_receipt')||sql.includes('FROM signed_delivery_receipt')||sql.startsWith('SELECT CAST(document_id AS CHAR) fileId FROM proof_of_payment_file'))return [[]];
       if (sql.includes('FROM inquiry WHERE')) return [[{ id: '91', clientId: '21', reference: 'INQ-91', stageCode:stage,status:stage }]];
       if (sql.includes('FROM quotation WHERE quotation_id=')) return [[{ id: '301', reference: 'Q-91', revisionNumber: '2', status:'sent',is_current:1,valid_until:'2099-01-01',total_amount:'100.00',downpayment_percent:quoteDownpayment==='20.00'?'20':'0',downpayment_amount:quoteDownpayment }]];
@@ -267,7 +267,7 @@ test('client quotation revision request is owned, reasoned, audited, and duplica
       if(sql.includes('FROM user_account u JOIN role r'))return [[]];
       if(sql.startsWith('UPDATE quotation SET'))return [{affectedRows:1}];
       if(sql.includes('FROM document WHERE'))return [[{document_id:'90'}]];
-      if(sql.includes('FROM delivery_method'))return [[{delivery_method_id:'1'}]];
+      if(sql.includes('FROM delivery_method WHERE'))return [[{delivery_method_id:'1'}]];
       if(sql.includes('FROM waybill')||sql.includes('FROM delivery_receipt')||sql.includes('FROM signed_delivery_receipt')||sql.startsWith('SELECT CAST(document_id AS CHAR) fileId FROM proof_of_payment_file'))return [[]];
       if (sql.includes('FROM inquiry WHERE inquiry_id=? AND client_id=?')) return [[{ id: '91', clientId: '21', stageCode:'quotation',status:'quotation'}]];
       if (sql.includes('FROM quotation WHERE inquiry_id=?')) return [[{ id: '301', reference: 'Q-91', revisionNumber: '2', status: 'sent' }]];
@@ -325,9 +325,10 @@ test('client PO submission associates the latest accepted quotation, preserves d
       if(sql.includes('FROM user_account u JOIN role r'))return [[]];
       if(sql.startsWith('UPDATE quotation SET'))return [{affectedRows:1}];
       if(sql.includes('FROM document WHERE'))return [[{document_id:'90'}]];
-      if(sql.includes('FROM delivery_method'))return [[{delivery_method_id:'1'}]];
+      if(sql.includes('FROM delivery_method WHERE'))return [[{delivery_method_id:'1'}]];
       if(sql.includes('FROM waybill')||sql.includes('FROM delivery_receipt')||sql.includes('FROM signed_delivery_receipt')||sql.startsWith('SELECT CAST(document_id AS CHAR) fileId FROM proof_of_payment_file'))return [[]];
       if (sql.includes('FROM inquiry WHERE')) return [[{ id: '91', clientId: '21', reference: 'INQ-91' }]];
+      if (sql.includes('FROM quotation_addon qa')) return [[{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}]];
       if (sql.includes('FROM quotation WHERE')) return [[{ id: '301', reference: 'Q-91', revisionNumber: '2', status:'accepted',paymentTermCode:'NET15',totalAmount:'100.00',downpaymentPercent:'20.0000',downpaymentAmount:'20.00' }]];
       if (sql.includes('FROM audit_event')) return [[{ action: 'quotation.accepted' }]];
       if (sql.includes('FROM purchase_order')) return [[]];
@@ -484,7 +485,7 @@ test('Client cancellation request is ownership-scoped, deduplicated, timestamped
       if(sql.includes('FROM user_account u JOIN role r'))return [[]];
       if(sql.startsWith('UPDATE quotation SET'))return [{affectedRows:1}];
       if(sql.includes('FROM document WHERE'))return [[{document_id:'90'}]];
-      if(sql.includes('FROM delivery_method'))return [[{delivery_method_id:'1'}]];
+      if(sql.includes('FROM delivery_method WHERE'))return [[{delivery_method_id:'1'}]];
       if(sql.includes('FROM waybill')||sql.includes('FROM delivery_receipt')||sql.includes('FROM signed_delivery_receipt')||sql.startsWith('SELECT CAST(document_id AS CHAR) fileId FROM proof_of_payment_file'))return [[]];
       if (sql.includes('FROM inquiry WHERE inquiry_id=? AND client_id=?')) {
         return params[1] === '21' ? [[{ id: '91', clientId: '21', stageCode:'inquiry',status:'inquiry',archiveReason: null, archivedAt: null }]] : [[]];

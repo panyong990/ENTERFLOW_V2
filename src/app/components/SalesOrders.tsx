@@ -1643,7 +1643,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
         />
       )}
       {showStockRequests && (live ? <RealSalesStockRequests rows={live.rows ?? []} onClose={() => setShowStockRequests(false)} /> : <StockRequestsModal mode="sales" onClose={() => setShowStockRequests(false)} />)}
-      {liveAction && live && <LiveSalesModal key={`${liveAction.inquiry.id}-${liveAction.action}`} inquiry={liveAction.inquiry} action={liveAction.action} confirmedInvoice={live.invoiceActions[liveAction.inquiry.id]?.invoice} onClose={() => setLiveAction(null)} onSaved={live.refresh} renderJO={(inquiry, footer) => <GenerateJOModal inquiry={inquiry} real={{ footer }} onClose={() => setLiveAction(null)} onConfirm={() => {}} />} />}
+      {liveAction && live && <LiveSalesModal key={`${liveAction.inquiry.id}-${liveAction.action}`} inquiry={liveAction.inquiry} action={liveAction.action} confirmedInvoice={live.invoiceActions[liveAction.inquiry.id]?.invoice} onClose={() => setLiveAction(null)} onSaved={live.refresh} renderJO={(inquiry, footer, context) => <GenerateJOModal inquiry={inquiry} real={{ footer, ...context }} onClose={() => setLiveAction(null)} onConfirm={() => {}} />} />}
       {generatingJO && (
         <GenerateJOModal
           inquiry={generatingJO}

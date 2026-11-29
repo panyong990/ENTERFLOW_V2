@@ -1,3 +1,4 @@
+import { loadJobOrderMaterials } from '../phase2/production-job-materials.js';
 import { createProductionSketchService } from '../services/production-sketch.service.js';
 import { Router } from 'express';
 import { pool } from '../config/database.js';
@@ -76,6 +77,51 @@ export function createProductionRouter({ service = createProductionJobOrdersServ
         return res.status(200).send(file.buffer);
       } catch {
         return sketchFailure(res);
+      }
+    }
+  );
+
+  router.get('/job-orders/:id/materials',
+    createRoleMiddleware(['production','admin']),
+    async (req,res) => {
+      const target = req.params.id;
+
+      if (!/^[1-9][0-9]{0,19}$/.test(target) ||
+          BigInt(target)>18446744073709551615n) {
+        return res.status(400).json({
+          success:false,code:'VALIDATION_ERROR',
+          message:'Invalid Job Order.'
+        });
+      }
+
+      let c;
+      try {
+        c = await pool.getConnection();
+
+        const [jobs] = await c.execute(
+          'SELECT jo_id FROM job_order WHERE jo_id=?',
+          [target]
+        );
+
+        if (!jobs.length) {
+          return res.status(404).json({
+            success:false,code:'NOT_FOUND',
+            message:'Job Order was not found.'
+          });
+        }
+
+        const materials = await loadJobOrderMaterials(c,target);
+
+        return res.json({
+          success:true,data:{materials}
+        });
+      } catch {
+        return res.status(503).json({
+          success:false,code:'SERVICE_UNAVAILABLE',
+          message:'Unable to load Job Order materials.'
+        });
+      } finally {
+        c?.release();
       }
     }
   );

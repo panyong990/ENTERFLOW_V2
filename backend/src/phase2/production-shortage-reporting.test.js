@@ -18,7 +18,8 @@ const body = {
 function fixture({
   inquiryStatus='in_production',
   jobStatus='in_production',
-  delivery=false
+  delivery=false,
+  jobMaterialIds=['101']
 }={}) {
   const calls = [];
   let committed = false;
@@ -68,6 +69,19 @@ function fixture({
       if(sql.includes('FROM delivery')) {
         assert.deepEqual(params,['501']);
         return [delivery ? [{delivery_id:'41'}] : []];
+      }
+
+      if(sql.includes('FROM raw_material m') &&
+         sql.includes('FROM stock_movement sm')) {
+
+        assert.deepEqual(params,['501','501','501']);
+
+        return [jobMaterialIds.map(id=>({
+          id,
+          name:'Synthetic raw material',
+          itemCode:'TEST-MATERIAL-'+id,
+          unit:'pc'
+        }))];
       }
 
       if(sql.includes('FROM raw_material')) {
@@ -154,6 +168,29 @@ for(const scenario of [
 
     assert.equal(h.calls.some(call=>
       /UPDATE\s+raw_material/i.test(call.sql)
+    ),false);
+  });
+}
+
+for(const scenario of [
+  {name:'unrelated material',jobMaterialIds:['102']},
+  {name:'empty JO material list',jobMaterialIds:[]}
+]) {
+  test('Shortage rejects '+scenario.name,async()=>{
+    const h=fixture({
+      jobMaterialIds:scenario.jobMaterialIds
+    });
+
+    const result=await createProductionJobOrdersService(h)
+      .shortage(actor,body);
+
+    assert.equal(result.success,false);
+    assert.equal(result.code,'VALIDATION_ERROR');
+    assert.equal(h.committed(),false);
+    assert.equal(h.rolledBack(),true);
+
+    assert.equal(h.calls.some(call=>
+      /^\s*(INSERT|UPDATE|DELETE)\b/i.test(call.sql)
     ),false);
   });
 }

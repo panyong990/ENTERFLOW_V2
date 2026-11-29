@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Calculator, FileText, CheckCircle2, X, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import type { Inquiry } from "../../store/orders";
@@ -8,6 +8,8 @@ import { useSalesOrderDetail } from "../useSalesOrders";
 import { useSalesOrderDocuments } from "../useSalesOrderDocuments";
 import { getSalesOrder, mapSalesOrder, sumVerifiedPaymentAmounts } from "../../api/salesOrders.js";
 import { getSalesPurchaseOrder, processSalesPurchaseOrder, reviewSalesQuotationRevision } from "../../api/salesOrderDocuments.js";
+import { getReferenceData } from "../../api/referenceData";
+import { calculateProductionDeadline } from "../../store/productionDeadline";
 import { createSalesJobOrders } from "../../api/salesJobOrders.js";
 import { RealQuotationPreparation } from "./RealQuotationPreparation";
 import { ModalShell } from "./QuotationModalShell";
@@ -113,6 +115,19 @@ const approvedRevisionAwaitingQuote = Boolean(
           {invoice ? "VIEW INVOICE" : invoiceAction?.busy ? (invoiceAction.unconfirmed ? "CHECKING INVOICE STATUS…" : "GENERATING INVOICE…")
             : invoiceAction?.unconfirmed ? "CHECK INVOICE STATUS" : "GENERATE INVOICE"}
         </button>}
+      {!error && detail && readyForJobOrder(detail) && (
+        <button
+          type="button"
+          disabled={adapter.busy}
+          onClick={() => onAction("jo")}
+          className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-md text-white font-dm hover:opacity-90 disabled:opacity-40"
+          style={{ backgroundColor: "#C8102E", fontSize: 12, fontWeight: 700, letterSpacing: 0.5 }}
+        >
+          <FileText size={14} strokeWidth={2.5} />
+          GENERATE JO
+          <ArrowRight size={14} strokeWidth={2.5} />
+        </button>
+      )}
       {invoiceAction?.error && !invoice && <p role="alert" className="text-xs text-red-700">{invoiceAction.error}</p>}
     </>}
     {row.stageCode === "inquiry" && !row.archivedAt && <div className="border-t border-slate-100 pt-2">
@@ -121,18 +136,40 @@ const approvedRevisionAwaitingQuote = Boolean(
   </div>;
 }
 
-export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onSaved, renderJO }: { inquiry: LiveInquiry; action: string; confirmedInvoice?: ClientInvoice; onClose: () => void; onSaved: () => void; renderJO: (inquiry: Inquiry, footer: React.ReactNode) => React.ReactNode }) {
+export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onSaved, renderJO }: { inquiry: LiveInquiry; action: string; confirmedInvoice?: ClientInvoice; onClose: () => void; onSaved: () => void; renderJO: (inquiry: Inquiry, footer: React.ReactNode, context: { quotationTimeframe?: string; quotationMethod?: string; onDeliveryMethodChange?: (method: string) => void; verifiedAt?: string; onFinalItemsChange?: (items: Record<string, string>[]) => void; onSketchFilesChange?: (files: { inquiryItemId: string; file: File }[]) => void; onOtherFilesChange?: (files: { documentName: string; file: File }[]) => void; busy?: boolean; onChecksChange?: (checks: { poVerified: boolean; specsVerified: boolean; termsVerified: boolean }) => void }) => React.ReactNode }) {
   const remote = useSalesOrderDetail(true, inquiry.id);
   const documents = useSalesOrderDocuments(action !== "history" && action !== "invoice" && Boolean(remote.data) && !remote.loading && !remote.error, inquiry.id);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [reason, setReason] = useState("");
-  const [dueDate, setDueDate] = useState("");
+  const [finalDeliveryMethod, setFinalDeliveryMethod] = useState("");
+  const [deliveryMethods, setDeliveryMethods] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    if (action !== "jo") return;
+    const controller = new AbortController();
+    getReferenceData(controller.signal).then(data => { if (!controller.signal.aborted) setDeliveryMethods(data.deliveryMethods); })
+      .catch(() => { if (!controller.signal.aborted) setError("Delivery reference data could not be loaded. Reopen this form to retry."); });
+    return () => controller.abort();
+  }, [action]);
+  const [finalItems, setFinalItems] =
+    useState<Record<string, string>[]>([]);
+  const [sketchFiles, setSketchFiles] = useState<
+    { inquiryItemId: string; file: File }[]
+  >([]);
+
+  const [joChecks, setJoChecks] = useState({
+    poVerified: false,
+    specsVerified: false,
+    termsVerified: false
+  });
   const reviewingPO = action === "approve" || action === "reject";
   const reviewedPOId = reviewingPO ? inquiry.salesRecord.purchaseOrderId : undefined;
   const writeKey = reviewedPOId ? `${inquiry.id}:${action}:${reviewedPOId}` : `${inquiry.id}:${action}`;
   const [uncertain, setUncertain] = useState(unresolvedWrites.has(writeKey));
   const lock = useRef(false);
+  const [otherFiles, setOtherFiles] = useState<
+    { documentName: string; file: File }[]
+  >([]);
   const close = () => { if (!lock.current) onClose(); };
   const detail = remote.data;
   const write = async (operation: (latest: SalesOrderDetail) => Promise<unknown>) => {
@@ -186,11 +223,127 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
   const purchaseOrder = documents.purchaseOrder;
   const loadedPO = !documents.purchaseOrderLoading && !documents.purchaseOrderError &&
     purchaseOrder?.id === detail.purchaseOrderId ? purchaseOrder : null;
-  if (action === "jo") return <>{renderJO(inquiry, <div className="mt-5 border-t border-slate-200 pt-4"><p className="text-sm text-slate-600">Generate from recorded specifications and accepted quotation quantities. Creation does not reserve or deduct stock, or start production.</p><label className="mt-3 block text-xs font-bold">Production due date<input type="date" aria-label="Production due date" value={dueDate} disabled={saving || uncertain} onChange={event => setDueDate(event.target.value)} className="mt-2 block rounded border border-slate-300 p-2" /></label><button disabled={saving || uncertain || !readyForJobOrder(detail) || !dueDate} onClick={() => void write(async latest => {
+  const joQuote = detail.quotations.find(
+    (quote: any) => quote.status === "accepted" &&
+      detail.invoices.some((invoice: any) =>
+        String(invoice.quotationId) === String(quote.id) &&
+        String(invoice.purchaseOrderId) === String(detail.purchaseOrderId))
+  ) as { id?: string; timeOfDelivery?: string; deliveryMethodLabel?: string; deliveryMethodId?: string } | undefined;
+
+  const joInvoiceIds = new Set(detail.invoices.filter((invoice: any) =>
+    String(invoice.quotationId) === String(joQuote?.id) &&
+    String(invoice.purchaseOrderId) === String(detail.purchaseOrderId)
+  ).map((invoice: any) => String(invoice.id)));
+  const joVerifiedAt = detail.payments
+    .filter((payment: any) => payment.verificationStatus === "verified" && joInvoiceIds.has(String(payment.invoiceId)))
+    .map((payment: any) => payment.reviewedAt ?? payment.verifiedAt)
+    .filter((value: unknown): value is string =>
+      typeof value === "string" && !Number.isNaN(Date.parse(value)))
+    .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+
+  const joInquiry = {
+    ...inquiry,
+    payments: detail.payments,
+    deliveryMethod: joQuote?.deliveryMethodLabel,
+    quotationDoc: inquiry.quotationDoc
+      ? {
+          ...inquiry.quotationDoc,
+          deliveryMethod: joQuote?.deliveryMethodLabel,
+          timeOfDelivery: joQuote?.timeOfDelivery ?? ""
+        }
+      : inquiry.quotationDoc
+  } as Inquiry;
+
+  const attachmentsReady =
+    otherFiles.length <= 5 &&
+    sketchFiles.length + otherFiles.length <= 10 &&
+    [...sketchFiles, ...otherFiles].reduce(
+      (total, entry) => total + entry.file.size, 0
+    ) <= 25 * 1024 * 1024;
+
+  const sketchesReady =
+    sketchFiles.length === inquiry.products.length &&
+    sketchFiles.length <= 5 &&
+    sketchFiles.reduce((total, entry) => total + entry.file.size, 0) <= 25 * 1024 * 1024 &&
+    inquiry.products.every(product =>
+      sketchFiles.filter(entry =>
+        entry.inquiryItemId === String(product.id)
+      ).length === 1
+    );
+
+    const finalMethod = deliveryMethods.find(method => method.name === finalDeliveryMethod);
+  const joDeadline = calculateProductionDeadline(joQuote?.timeOfDelivery, finalDeliveryMethod,
+    new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Manila" })));
+  const joMissingRequirements = [
+    !readyForJobOrder(detail) && "Approved PO and verified downpayment",
+    !finalMethod && "Configured final delivery method",
+    !joDeadline && "Valid production deadline",
+    (finalItems.length !== inquiry.products.length ||
+      !finalItems.every(item => item.enterFilPN?.trim())) &&
+      "Enter-Fil PN for every filter",
+    !sketchesReady && "Required sketch for every filter",
+    !attachmentsReady && "Combined attachment upload limits",
+    !Object.values(joChecks).every(Boolean) &&
+      "Completed verification checklist"
+  ].filter(Boolean);
+
+  if (action === "jo") return <>{renderJO(joInquiry, <div className="mt-5 border-t border-slate-200 pt-4"><p className="text-sm text-slate-600">Generate from recorded specifications and accepted quotation quantities. Creation automatically deducts the required raw materials from inventory and forwards the Job Order to Production. Manufacturing does not start automatically.</p>
+    {joMissingRequirements.length > 0 && (
+      <div role="status" className="mt-3 text-xs text-amber-700">
+        <strong>Remaining requirements:</strong>
+        <ul className="list-disc pl-5 mt-1">
+          {joMissingRequirements.map(requirement => (
+            <li key={String(requirement)}>{requirement}</li>
+          ))}
+        </ul>
+      </div>
+    )}
+    <button disabled={saving || uncertain || !readyForJobOrder(detail) || !finalMethod || !joDeadline || finalItems.length !== inquiry.products.length || !finalItems.every(item => item.enterFilPN?.trim()) || !sketchesReady || !attachmentsReady || !Object.values(joChecks).every(Boolean)} onClick={() => void write(async latest => {
     if (!readyForJobOrder(latest)) throw new Error("Job Order prerequisites are no longer satisfied. Refresh the order before continuing.");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) throw new Error("Select a valid production due date.");
-    return createSalesJobOrders(inquiry.id, { productionDueDate: dueDate });
-  })} className={`${actionClass} mt-4 bg-[#C8102E] text-white`}>{saving ? "Creating…" : "CONFIRM & GENERATE JO"}</button>{feedback}</div>)}</>;
+    const deadline = calculateProductionDeadline(joQuote?.timeOfDelivery, finalDeliveryMethod,
+      new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Manila" })));
+    if (!finalMethod || !deadline) throw new Error("Select a valid final delivery method and verify the production deadline.");
+    if (!Object.values(joChecks).every(Boolean)) throw new Error("Complete the final verification checklist.");
+    if (!sketchesReady) {
+      throw new Error("Attach one valid sketch for every filter.");
+    }
+
+    if (!attachmentsReady) {
+      throw new Error("Combined JO uploads must not exceed 25 MB or ten files.");
+    }
+
+    const payload = {
+      attachments: otherFiles.map((entry, index) => ({
+        fieldName: "attachment_" + index,
+        documentName: entry.documentName.trim() || "Other document"
+      })),
+      productionDueDate: deadline.productionDueDate,
+      deliveryMethodId: finalMethod.id,
+      ...joChecks,
+      finalItems
+    };
+
+    const form = new FormData();
+    form.append("payload", JSON.stringify(payload));
+
+    for (const entry of sketchFiles) {
+      form.append(
+        "sketch_" + entry.inquiryItemId,
+        entry.file,
+        entry.file.name
+      );
+    }
+
+    otherFiles.forEach((entry, index) => {
+      form.append(
+        "attachment_" + index,
+        entry.file,
+        entry.file.name
+      );
+    });
+
+    return createSalesJobOrders(inquiry.id, form);
+  })} className={`${actionClass} mt-4 bg-[#C8102E] text-white`}>{saving ? "Creating..." : "GENERATE JOB ORDER"}</button>{feedback}</div>, { quotationTimeframe: joQuote?.timeOfDelivery, quotationMethod: joQuote?.deliveryMethodLabel, onDeliveryMethodChange: setFinalDeliveryMethod, verifiedAt: joVerifiedAt, onFinalItemsChange: setFinalItems, onSketchFilesChange: setSketchFiles, onOtherFilesChange: setOtherFiles, onChecksChange: setJoChecks, busy: saving || uncertain })}</>;
   const canReview = Boolean(reviewedPOId && loadedPO?.id === reviewedPOId &&
     canDecidePurchaseOrder(loadedPO, detail.quotations) && !detail.invoices[0]);
   return <ModalShell title={`${action === "reject" ? "Reject" : "Approve"} Purchase Order · ${detail.reference}`} subtitle={detail.companyName} onClose={close} size="lg">

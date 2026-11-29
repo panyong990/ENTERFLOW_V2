@@ -1,6 +1,6 @@
 import Busboy from 'busboy';
 
-export function createDocumentUploadMiddleware({ maxBytes = 10 * 1024 * 1024, multiple = false } = {}) {
+export function createDocumentUploadMiddleware({ maxBytes = 10 * 1024 * 1024, multiple = false, extraFields = [], maxFiles = multiple ? 5 : 1, maxFieldBytes = 8192 } = {}) {
   return (request, response, next) => {
     if (!String(request.headers['content-type'] ?? '').toLowerCase().startsWith('multipart/form-data')) {
       return response.status(415).json({ success: false, code: 'INVALID_DOCUMENT', message: 'A multipart document upload is required.' });
@@ -9,9 +9,9 @@ export function createDocumentUploadMiddleware({ maxBytes = 10 * 1024 * 1024, mu
     const files = [];
     let failed = null;
     let parser,total=0;
-    try {parser = Busboy({ headers: request.headers, limits: { files: multiple?5:1, fileSize: maxBytes, fields: 10, fieldSize:8192, parts: multiple?16:12 } });}
+    try {parser = Busboy({ headers: request.headers, limits: { files: maxFiles, fileSize: maxBytes, fields: 10, fieldSize:maxFieldBytes, parts: maxFiles + 11 } });}
     catch{return response.status(400).json({success:false,code:'INVALID_DOCUMENT',message:'Invalid multipart upload.'});}
-    parser.on('field', (name, value,info) => { if(Object.hasOwn(fields,name)||info.valueTruncated||!['reference','invoiceId','amount','method','paymentMethodId','referenceNumber','note','deliveryMethodId','quotationId'].includes(name))failed={code:'INVALID_DOCUMENT',message:'Invalid upload fields.'};else fields[name] = value; });
+    parser.on('field', (name, value,info) => { if(Object.hasOwn(fields,name)||info.valueTruncated||!['reference','invoiceId','amount','method','paymentMethodId','referenceNumber','note','deliveryMethodId','quotationId', ...extraFields].includes(name))failed={code:'INVALID_DOCUMENT',message:'Invalid upload fields.'};else fields[name] = value; });
     parser.on('file', (name, stream, info) => {
       const chunks = [];
       let size = 0;

@@ -1,4 +1,6 @@
+import { calculateProductionDeadline } from '../../../shared/productionDeadline.js';
 import test from 'node:test';
+import { createMockDocumentStorage } from '../storage/document-storage.js';
 import assert from 'node:assert/strict';
 import { createSalesOrdersService } from './sales-orders.service.js';
 
@@ -105,22 +107,94 @@ test('Sales order list rejects unsupported query fields', async () => {
   assert.equal(h.calls.length, 0);
 });
 
-function stockDatabase({quantityStatus='verified',materialQuantity='4',unmapped=false,required='6.00000000'}={}){
- const calls=[],connection={release(){},async execute(sql,p){calls.push({sql,params:p});if(sql==='SELECT inquiry_id FROM inquiry WHERE inquiry_id=?')return [[{inquiry_id:'9007199254740993'}]];assert.match(sql,/FROM quotation q JOIN quotation_item/);assert.match(sql,/SUM\(cm.qty_per_filter\*qi.quantity\)/);return [unmapped?[]:[{materialId:'61',materialName:'Approved material',quantityStatus,quantityOnHand:materialQuantity,requiredQuantity:required,unitCode:'pcs'}]];}};return {calls,db:{getConnection:async()=>connection}};
+function stockDatabase({
+  quantityStatus = 'verified',
+  materialQuantity = '4',
+  unmapped = false,
+  required = '6.00000000'
+} = {}) {
+  const calls = [];
+
+  const connection = {
+    release() {},
+
+    async execute(sql, params) {
+      calls.push({ sql, params });
+
+      const normalized = sql.replace(/\s+/g, ' ').trim();
+
+      assert.equal(
+        (normalized.match(/\?/g) ?? []).length,
+        params.length
+      );
+
+      if (normalized ===
+          'SELECT inquiry_id FROM inquiry WHERE inquiry_id=?') {
+        return [[{ inquiry_id: '9007199254740993' }]];
+      }
+
+      if (normalized ===
+          'SELECT CAST(inquiry_item_id AS CHAR) itemId FROM inquiry_item WHERE inquiry_id=?') {
+        return [[{ itemId: '11' }]];
+      }
+
+      if (normalized ===
+          'SELECT CAST(quotation_id AS CHAR) id FROM quotation WHERE inquiry_id=? AND is_current=1') {
+        return [unmapped ? [] : [{ id: '101' }]];
+      }
+
+      if (
+        normalized.includes('COUNT(cm.estimate_material_id) materialCount') &&
+        normalized.includes('GROUP BY qi.quotation_item_id,qi.inquiry_item_id')
+      ) {
+        assert.equal(String(params[0]), '101');
+
+        return [[{
+          itemId: '11',
+          materialCount: 1,
+          invalidCount: 0
+        }]];
+      }
+
+      assert.match(normalized, /FROM quotation q JOIN quotation_item/);
+      assert.match(normalized, /SUM\(cm.qty_per_filter\*qi.quantity\)/);
+
+      return [unmapped ? [] : [{
+        materialId: '61',
+        materialName: 'Approved material',
+        quantityStatus,
+        quantityOnHand: materialQuantity,
+        requiredQuantity: required,
+        unitCode: 'pcs'
+      }]];
+    }
+  };
+
+  return {
+    calls,
+    db: {
+      getConnection: async () => connection
+    }
+  };
 }
 for(const [quantityStatus,materialQuantity,status,available,shortage]of [
  ['verified','4','insufficient','4.0000','2.0000'],['verified','0','insufficient','0.0000','6.0000'],['verified','6','available','6.0000','0.0000'],['verified','8','available','8.0000','0.0000'],['unknown',null,'inventory_unavailable',null,null],['unknown','10','inventory_unavailable',null,null],['provisional_sample','10','inventory_unavailable',null,null],['provisional_sample','0','inventory_unavailable',null,null],['verified',null,'inventory_unavailable',null,null],['verified','-1','inventory_unavailable',null,null],['invalid','10','inventory_unavailable',null,null],
-])test('Sales availability preserves '+quantityStatus+' '+materialQuantity+' without stock allocation',async()=>{const h=stockDatabase({quantityStatus,materialQuantity}),r=await createSalesOrdersService(h).stockAvailability('9007199254740993');assert.equal(r.success,true);assert.equal(r.data.assessments[0].status,status);assert.equal(r.data.materials[0].availableQuantity,available);assert.equal(r.data.materials[0].shortageQuantity,shortage);assert.equal(r.data.stockChanged,false);assert(h.calls.every(c=>c.sql.startsWith('SELECT')));});
+])test('Sales availability preserves '+quantityStatus+' '+materialQuantity+' without stock allocation',async()=>{const h=stockDatabase({quantityStatus,materialQuantity}),r=await createSalesOrdersService(h).stockAvailability('9007199254740993');assert.equal(r.success,true);assert.equal(r.data.assessments[0].status,status);assert.equal(r.data.materials[0].availableQuantity,available);assert.equal(r.data.materials[0].shortageQuantity,shortage);assert.equal(r.data.stockChanged,false);assert(h.calls.every(c=>c.sql.trimStart().startsWith('SELECT')));});
 test('No stored costing means availability is unknown, not zero stock or an invented BOM',async()=>{const h=stockDatabase({unmapped:true}),r=await createSalesOrdersService(h).stockAvailability('9007199254740993');assert.equal(r.data.overallStatus,'unmapped');assert.equal(r.data.requirementsAvailable,false);assert.deepEqual(r.data.materials,[]);assert(h.calls.every(c=>!c.sql.includes('finished_good')));});
 test('Availability never truncates integer trailing zeroes and rounds fractional requirements upward',async()=>{for(const [required,expected]of [['100.00000000','100.0000'],['0.00000001','0.0001']]){const r=await createSalesOrdersService(stockDatabase({required,materialQuantity:'0'})).stockAvailability('9007199254740993');assert.equal(r.data.materials[0].shortageQuantity,expected);}});
 test('Malformed requirements fail closed rather than inventing availability',async()=>{const r=await createSalesOrdersService(stockDatabase({required:'unknown'})).stockAvailability('9007199254740993');assert.equal(r.code,'VALIDATION_ERROR');});
 test('Availability rejects an invalid inquiry ID before SQL',async()=>{const h=stockDatabase();assert.equal((await createSalesOrdersService(h).stockAvailability('0')).code,'VALIDATION_ERROR');assert.equal(h.calls.length,0);});
 
-function quotationDatabase({missingPrice=false,unitPrice='10',existingQuotes=[],failSql}={}){
+function quotationDatabase({missingPrice=false,unitPrice='10',existingQuotes=[],approvedRevision=null,failSql}={}){
  const calls=[],savedQuotes=existingQuotes.map((q,k)=>({...q,isCurrent:k===existingQuotes.length-1}));let serial=100,snapshot;
  const connection={release(){},async beginTransaction(){calls.push({sql:'BEGIN'});snapshot=structuredClone(savedQuotes);},async commit(){calls.push({sql:'COMMIT'});},async rollback(){calls.push({sql:'ROLLBACK'});savedQuotes.splice(0,savedQuotes.length,...snapshot);},async execute(sql,params=[]){calls.push({sql,params});assert.equal((sql.match(/\?/g)??[]).length,params.length);if(failSql?.test(sql))throw new Error('Synthetic write failure');
   if(sql.includes('FROM user_account u JOIN role r')&&sql.includes('FOR SHARE'))return [[{userId:'8',roleCode:'sales',status:'active',clientId:null,mustChangePassword:0}]];
+  if(sql.includes('FROM delivery_method WHERE'))return [[{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}]];
   if(sql.includes('FROM inquiry WHERE'))return [[{id:'91',clientId:'7',status:'inquiry',reference:'INQ-91',paymentTermCode:'NET15'}]];
+  if(sql.includes('FROM quotation_revision_request rr')){
+    assert.deepEqual(params,['91']);
+    return [approvedRevision ? [approvedRevision] : []];
+  }
   if(sql.includes('FROM quotation WHERE inquiry_id='))return [savedQuotes.filter(q=>q.isCurrent)];
   if(sql.includes('FROM inquiry_item WHERE'))return [[{inquiry_item_id:'11',inquiry_id:'91',line_no:1,quantity:2,filter_name:'Oil separator'}]];
   if(sql.includes('FROM unit_of_measure'))return [[{uom_id:'1'}]];
@@ -137,7 +211,7 @@ function quotationDatabase({missingPrice=false,unitPrice='10',existingQuotes=[],
 }
 
 const quotationBody = {
-  status: 'sent', issuedOn: '2026-11-18', validUntil: '2026-12-18', paymentTermCode: 'NET15',
+  deliveryMethodId:'82', status: 'sent', issuedOn: '2026-11-18', validUntil: '2026-12-18', paymentTermCode: 'NET15',
   timeOfDelivery: '14 days', placeOfDelivery: 'Client site', note: 'Prepared estimate', noteHighlighted: false,
   downpaymentPercent: 20, vatType: 'Exclusive', vatRate: 12, includeLabor: true, applyMarkup: true, applyVat: false,
   discountPercent: 0, costing:[{orderItemId:'11',uomId:'1',laborCost:5,markupPercent:10,materials:[{rawMaterialId:'61',qtyPerFilter:'2',uomId:'1'}]}]
@@ -234,7 +308,9 @@ test('draft edits append revisions and sending preserves history', async () => {
 });
 
 for (const withDraft of [false, true]) test(`sending keeps the new revision sent and supersedes earlier sent rows${withDraft ? ' after a draft' : ''}`, async () => {
-  const h = quotationDatabase({ existingQuotes: [
+  const h = quotationDatabase({
+    approvedRevision: { requestId: '501', quotationId: '31' },
+    existingQuotes: [
     { id: '31', reference: 'Q-1', revisionNumber: 1, status: 'sent' },
     ...(withDraft ? [{ id: '32', reference: 'Q-1', revisionNumber: 2, status: 'draft' }] : [])
   ] });
@@ -247,7 +323,7 @@ for (const withDraft of [false, true]) test(`sending keeps the new revision sent
 });
 
 test('failed quotation child write rolls back the revision and leaves prior sent quotation intact', async () => {
-  const h = quotationDatabase({ existingQuotes: [{ id: '31', reference: 'Q-1', revisionNumber: 1, status: 'sent' }], failSql: /^INSERT INTO cost_estimate/ });
+  const h = quotationDatabase({ existingQuotes: [{ id: '31', reference: 'Q-1', revisionNumber: 1, status: 'sent' }], approvedRevision: { requestId: '501', quotationId: '31' }, failSql: /^INSERT INTO cost_estimate/ });
   const result = await createSalesOrdersService(h).createQuotation('91',{...quotationBody,baseQuotationId:h.savedQuotes.at(-1)?.id??null}, { userId: '8', roleCode: 'sales', accountType: 'employee' });
   assert.equal(result.code, 'SERVICE_UNAVAILABLE');
   assert.deepEqual(h.savedQuotes.map(row => [row.id, row.status]), [['31', 'sent']]);
@@ -331,18 +407,38 @@ test('Sales quotation preparation requires a mandatory 20% or 50% downpayment', 
   }
 });
 
-function jobOrderDatabase({poDecision='purchase_order.validated',existingJobs=[],verifiedAmount='20.00',invoiceRows=[{id:'601'}],paymentRows,paymentFiles=[],quotedQuantity='10.0000'}={}){
+function currentProductionDueDate() {
+ const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Manila',year:'numeric',month:'numeric',day:'numeric'}).formatToParts(new Date());
+ const part=key=>Number(parts.find(p=>p.type===key).value);
+ return calculateProductionDeadline('14 days','Lalamove',new Date(part('year'),part('month')-1,part('day'))).productionDueDate;
+}
+
+function mockJOSketchContext() {
+  return {
+    sketchFiles: [{
+      fieldName: 'sketch_11',
+      filename: 'approved-drawing.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.4\nMock drawing\n%%EOF')
+    }]
+  };
+}
+
+function jobOrderDatabase({poDecision='purchase_order.validated',existingJobs=[],verifiedAmount='20.00',invoiceRows=[{id:'601'}],paymentRows,paymentFiles=[],quotedQuantity='10.0000',materialStock='14.0000',missingBOM=false,failInventoryUpdate=false,failAfterDeduction=false}={}){
  const calls=[];let serial=501;
  // Legacy proof scenarios are mapped to their resulting approved ledger rows.
  // File multiplicity can never multiply money; invalid/unowned proofs produce no ledger row.
  const ledger=paymentRows?.filter(p=>p.submittedBy==='71'&&p.orderId==='91'&&p.verificationStatus==='verified'&&paymentFiles.some(f=>f.paymentId===p.id)).map(p=>({invoiceId:p.invoiceId,type:p.paymentType,amount:p.verifiedAmount}));
- const c={release(){},async beginTransaction(){calls.push({sql:'BEGIN'});},async commit(){calls.push({sql:'COMMIT'});},async rollback(){calls.push({sql:'ROLLBACK'});},async execute(sql,p=[]){calls.push({sql,params:p});
+ const c={release(){},async beginTransaction(){calls.push({sql:'BEGIN'});},async commit(){calls.push({sql:'COMMIT'});},async rollback(){calls.push({sql:'ROLLBACK'});},async execute(sql,p=[]){sql=sql.trimStart();calls.push({sql,params:p});
   if(sql.includes('FROM user_account u JOIN role r')&&sql.includes('FOR SHARE'))return [[{userId:'8',roleCode:'sales',status:'active',clientId:null,mustChangePassword:0}]];
   if(sql.includes('FROM inquiry WHERE'))return [[{id:'91',clientId:'7',status:'po',paymentTermCode:'NET15'}]];
-  if(sql.includes('FROM purchase_order p JOIN quotation'))return [[{po_id:'401',quotation_id:'31',payment_terms:'NET15',delivery_method_id:'1',downpayment_percent:'20',downpayment_amount:'20.00',total_amount:'100.00'}]];
+  if(sql.includes('FROM purchase_order p JOIN quotation'))return [[{po_id:'401',quotation_id:'31',payment_terms:'NET15',delivery_method_id:'82',time_of_delivery:'14 days',downpayment_percent:'20',downpayment_amount:'20.00',total_amount:'100.00'}]];
   if(sql.includes("subject_type='purchase_order'"))return [poDecision==='purchase_order.validated'?[{audit_event_id:'1'}]:[]];
   if(sql.includes('FROM sales_invoice WHERE'))return [invoiceRows.map(r=>({invoice_id:r.id,status:'issued',po_id:'401'}))];
   if(sql.includes('FROM payment_transaction WHERE')){assert.match(sql,/SUM\(amount\)/);assert.match(sql,/invoice_id=\? AND transaction_type='DOWNPAYMENT' AND approval_status='approved'/);assert.doesNotMatch(sql,/JOIN|SUM\(DISTINCT/);assert.deepEqual(p,['601']);if(ledger===undefined)return [[{amount:verifiedAmount}]];const n=ledger.filter(p=>p.invoiceId==='601'&&p.type==='DOWNPAYMENT').reduce((n,p)=>n+BigInt(p.amount.replace('.','')),0n);return [[{amount:String(n/100n)+'.'+String(n%100n).padStart(2,'0')}]];}
+  if(sql.includes("JSON_CONTAINS_PATH(after_value,'one','$.deliveryMethodId')"))return [[]];
+  if(sql.includes('FROM quotation_addon qa'))return [[{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}]];
+  if(sql.includes('FROM delivery_method WHERE'))return [[{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}]];
   if(sql.includes('FROM production_stage')) return [[
     'Molding',
     'Cutting of Steel Plate',
@@ -360,43 +456,121 @@ function jobOrderDatabase({poDecision='purchase_order.validated',existingJobs=[]
     is_active:1
   }))];
   if(sql.includes('FROM job_order WHERE'))return [existingJobs];
+  if(sql.includes('FROM quotation_item qi') &&
+     sql.includes('quantityPerFilter')) {
+    assert.deepEqual(p,['31']);
+    return [missingBOM ? [] : [{
+      quotationItemId:'51',
+      materialId:'1',
+      uomId:'11',
+      quantityPerFilter:'1.0000',
+      orderedQuantity:quotedQuantity
+    }]];
+  }
+  if(sql.includes('FROM raw_material') &&
+     sql.includes('FOR UPDATE')) {
+    assert.deepEqual(p,['1']);
+    return [[{
+      materialId:'1',
+      uomId:'11',
+      quantityOnHand:materialStock,
+      quantityStatus:'verified',
+      isActive:1
+    }]];
+  }
+  if(sql.trimStart().startsWith('UPDATE raw_material')) {
+    return [{affectedRows:failInventoryUpdate ? 0 : 1}];
+  }
+  if(failAfterDeduction &&
+     sql.startsWith("UPDATE inquiry SET status='jo'")) {
+    throw new Error('Synthetic post-deduction failure');
+  }
   if(sql.includes('FROM quotation_item qi JOIN inquiry_item'))return [[{quotation_item_id:'51',inquiry_item_id:'11',inquiry_id:'91',line_no:1,quantity:10,quotationQuantity:quotedQuantity,filter_name:'Snapshot',od1_mm:null,od2_mm:null,id1_mm:null,id2_mm:null,height_mm:null,overall_height_mm:null,filter_media:null,inner_core:null,outer_core:null,o_ring:null,gasket:null,template_specifications:null,sketch_document_id:null}]];
   if(sql.includes('FROM user_account u JOIN role r'))return [[]];
   if(sql.startsWith('INSERT'))return [{affectedRows:1,insertId:String(serial++)}];
   if(sql.startsWith('UPDATE'))return [{affectedRows:1}];throw new Error('Unhandled offline JO SQL: '+sql);
- }};return {calls,db:{getConnection:async()=>c}};
+ }};return {calls,storage:createMockDocumentStorage(),db:{getConnection:async()=>c}};
 }
 
-test('Job Order creation requires a validated PO and preserves accepted quote quantities without inventory or production writes', async () => {
+test('Job Order creation preserves accepted quantities and deducts inventory exactly once', async () => {
   const h = jobOrderDatabase();
-  const result = await createSalesOrdersService(h).createJobOrders('91', { userId: '8', roleCode: 'sales', accountType: 'employee' }, {productionDueDate:'2026-12-31',poVerified:true,specsVerified:true,termsVerified:true});
+  const result = await createSalesOrdersService(h).createJobOrders('91', { userId: '8', roleCode: 'sales', accountType: 'employee' }, {productionDueDate:currentProductionDueDate(),deliveryMethodId:'82',poVerified:true,specsVerified:true,termsVerified:true}, mockJOSketchContext());
   assert.equal(result.success, true);
   assert.equal(result.data.jobOrders[0].status,'prepared');
   assert.equal(result.data.jobOrders[0].quantity, 10);
   assert.equal(result.data.acceptedQuotationId, '31');
   assert.equal(result.data.purchaseOrderId, '401');
-  assert.equal(h.calls.some(call => /inventory|material_movements|production_events/i.test(call.sql)), false);
+  const movements = h.calls.filter(call =>
+    call.sql.trimStart().startsWith('INSERT INTO stock_movement')
+  );
+  const updates = h.calls.filter(call =>
+    call.sql.trimStart().startsWith('UPDATE raw_material')
+  );
+
+  assert.equal(movements.length,1);
+  assert.equal(updates.length,1);
+
+  const movement = movements[0];
+  const update = updates[0];
+
+  assert.equal(movement.params[0],'1');
+  assert.equal(movement.params[2],'14.0000');
+  assert.equal(movement.params[3],'4.0000');
+  assert.equal(movement.params[4],'-10.0000');
+  assert.deepEqual(update.params,[
+    '4.0000','1','14.0000','11'
+  ]);
+
+  const jo = h.calls.find(call =>
+    call.sql.startsWith('INSERT INTO job_order(')
+  );
+
+  assert.ok(jo);
+  assert.equal(movement.params[6],jo.params[0]);
+  assert.equal(movement.params[8],'8');
+  assert.equal(
+    movement.params[9],
+    'jo-consumption:'+movement.params[7]+':1'
+  );
+
+  assert.ok(
+    h.calls.indexOf(update) <
+    h.calls.findIndex(call=>call.sql==='COMMIT')
+  );
+
+  assert.equal(h.calls.some(call =>
+    /material_movements|production_events/i.test(call.sql)
+  ),false);
   assert.equal(h.calls.some(call => call.sql === 'COMMIT'), true);
 });
 
 test('Job Order creation rejects unvalidated or duplicate transactions before writes', async () => {
   const rejected = jobOrderDatabase({ poDecision: 'purchase_order.rejected' });
-  assert.equal((await createSalesOrdersService(rejected).createJobOrders('91', { userId: '8', roleCode: 'sales', accountType: 'employee' }, {productionDueDate:'2026-12-31',poVerified:true,specsVerified:true,termsVerified:true})).code, 'PURCHASE_ORDER_NOT_VALIDATED');
+  assert.equal((await createSalesOrdersService(rejected).createJobOrders('91', { userId: '8', roleCode: 'sales', accountType: 'employee' }, {productionDueDate:currentProductionDueDate(),deliveryMethodId:'82',poVerified:true,specsVerified:true,termsVerified:true}, mockJOSketchContext())).code, 'PURCHASE_ORDER_NOT_VALIDATED');
   assert.equal(rejected.calls.some(call => /^INSERT/i.test(call.sql)), false);
   const duplicate = jobOrderDatabase({ existingJobs: [{ id: '501', reference: 'JO-2026-0001' }] });
-  assert.equal((await createSalesOrdersService(duplicate).createJobOrders('91', { userId: '8', roleCode: 'sales', accountType: 'employee' }, {productionDueDate:'2026-12-31',poVerified:true,specsVerified:true,termsVerified:true})).code, 'JOB_ORDER_ALREADY_EXISTS');
+  assert.equal((await createSalesOrdersService(duplicate).createJobOrders('91', { userId: '8', roleCode: 'sales', accountType: 'employee' }, {productionDueDate:currentProductionDueDate(),deliveryMethodId:'82',poVerified:true,specsVerified:true,termsVerified:true}, mockJOSketchContext())).code, 'JOB_ORDER_ALREADY_EXISTS');
+
+  assert.equal(duplicate.calls.some(call =>
+    /^(INSERT INTO stock_movement|UPDATE raw_material)/i
+      .test(call.sql.trimStart())
+  ),false);
+
+  assert.equal(duplicate.calls.some(call =>
+    call.sql==='COMMIT'
+  ),false);
 });
 
 test('Job Order creation requires Accounting verification of the authoritative quotation downpayment', async () => {
   const pending = jobOrderDatabase({ verifiedAmount: '0.00' });
-  const result = await createSalesOrdersService(pending).createJobOrders('91', { userId: '8', roleCode: 'sales', accountType: 'employee' }, {productionDueDate:'2026-12-31',poVerified:true,specsVerified:true,termsVerified:true});
+  const result = await createSalesOrdersService(pending).createJobOrders('91', { userId: '8', roleCode: 'sales', accountType: 'employee' }, {productionDueDate:currentProductionDueDate(),deliveryMethodId:'82',poVerified:true,specsVerified:true,termsVerified:true}, mockJOSketchContext());
   assert.equal(result.code, 'DOWNPAYMENT_NOT_VERIFIED');
   assert.equal(pending.calls.some(call => /^INSERT/i.test(call.sql)), false);
 });
 
 test('Job Order creation requires an issued invoice before payment verification can qualify', async () => {
   const missingInvoice = jobOrderDatabase({ invoiceRows: [] });
-  const result = await createSalesOrdersService(missingInvoice).createJobOrders('91', { userId: '8', roleCode: 'sales', accountType: 'employee' }, {productionDueDate:'2026-12-31',poVerified:true,specsVerified:true,termsVerified:true});
+  const result = await createSalesOrdersService(missingInvoice).createJobOrders('91', { userId: '8', roleCode: 'sales', accountType: 'employee' }, {productionDueDate:currentProductionDueDate(),deliveryMethodId:'82',poVerified:true,specsVerified:true,termsVerified:true}, mockJOSketchContext());
   assert.equal(result.code, 'INVOICE_NOT_ISSUED');
   assert.equal(missingInvoice.calls.some(call => /^INSERT/i.test(call.sql)), false);
 });
@@ -450,7 +624,7 @@ for (const scenario of [
 ]) {
   test(`D07 JO aggregation: ${scenario.name}`, async () => {
     const h = jobOrderDatabase({ paymentRows: scenario.rows, paymentFiles: scenario.links });
-    const result = await createSalesOrdersService(h).createJobOrders('91', { userId: '8', roleCode: 'sales', accountType: 'employee' }, {productionDueDate:'2026-12-31',poVerified:true,specsVerified:true,termsVerified:true});
+    const result = await createSalesOrdersService(h).createJobOrders('91', { userId: '8', roleCode: 'sales', accountType: 'employee' }, {productionDueDate:currentProductionDueDate(),deliveryMethodId:'82',poVerified:true,specsVerified:true,termsVerified:true}, mockJOSketchContext());
     if (scenario.eligible) {
       assert.equal(result.success, true);
       assert.equal(result.data.jobOrders[0].status,'prepared');
@@ -475,8 +649,206 @@ test('D07 Sales summaries retain independent verified totals and do not mark a d
   assert.doesNotMatch(h.calls[1].sql, /payment_files|SUM\(DISTINCT/i);
 });
 
-test('JO compares actual DECIMAL quotation quantities exactly and rejects a mismatched snapshot',async()=>{const h=jobOrderDatabase({quotedQuantity:'9.0000'});const result=await createSalesOrdersService(h).createJobOrders('91',{userId:'8',roleCode:'sales',accountType:'employee'},{productionDueDate:'2026-12-31',poVerified:true,specsVerified:true,termsVerified:true});assert.equal(result.code,'ORDER_QUOTATION_CONFLICT');assert(!h.calls.some(c=>c.sql.startsWith('INSERT')));assert(h.calls.some(c=>c.sql==='ROLLBACK'));});
+test('JO compares actual DECIMAL quotation quantities exactly and rejects a mismatched snapshot',async()=>{const h=jobOrderDatabase({quotedQuantity:'9.0000'});const result=await createSalesOrdersService(h).createJobOrders('91',{userId:'8',roleCode:'sales',accountType:'employee'},{productionDueDate:currentProductionDueDate(),deliveryMethodId:'82',poVerified:true,specsVerified:true,termsVerified:true}, mockJOSketchContext());assert.equal(result.code,'ORDER_QUOTATION_CONFLICT');assert(!h.calls.some(c=>c.sql.startsWith('INSERT')));assert(h.calls.some(c=>c.sql==='ROLLBACK'));});
 
 test('A highlighted quotation note persists in the actual highlight_tag field',async()=>{const h=quotationDatabase();const r=await createSalesOrdersService(h).createQuotation('91',{...quotationBody,noteHighlighted:true},{userId:'8',roleCode:'sales',accountType:'employee'});assert.equal(r.success,true);assert.equal(r.data.noteHighlighted,true);const insert=h.calls.find(c=>c.sql.startsWith('INSERT INTO quotation('));assert.match(insert.sql,/sent_at,highlight_tag/);assert.equal(insert.params.at(-1),'NOTE');});
 
 
+
+
+test('JO creation rejects missing required sketches without committing', async () => {
+  const h = jobOrderDatabase();
+
+  const result = await createSalesOrdersService(h).createJobOrders(
+    '91',
+    { userId: '8', roleCode: 'sales', accountType: 'employee' },
+    {productionDueDate:currentProductionDueDate(),deliveryMethodId:'82',poVerified:true,specsVerified:true,termsVerified:true},
+    { sketchFiles: [] }
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(result.code, 'VALIDATION_ERROR');
+  assert.equal(h.calls.some(call => /^INSERT/i.test(call.sql)), false);
+  assert.equal(h.calls.some(call => call.sql === 'COMMIT'), false);
+  assert.equal(h.calls.some(call => call.sql === 'ROLLBACK'), true);
+});
+
+function optionalAttachmentBody() {
+  return {
+    productionDueDate: currentProductionDueDate(),
+    deliveryMethodId: '82',
+    poVerified: true,
+    specsVerified: true,
+    termsVerified: true,
+    attachments: [{
+      fieldName: 'attachment_0',
+      documentName: 'Lab Test Certificate'
+    }]
+  };
+}
+
+function optionalAttachmentContext() {
+  const context = mockJOSketchContext();
+
+  return {
+    ...context,
+    sketchFiles: [
+      ...context.sketchFiles,
+      {
+        fieldName: 'attachment_0',
+        filename: 'certificate.pdf',
+        mimeType: 'application/pdf',
+        buffer: Buffer.from('%PDF-1.4\nCertificate\n%%EOF')
+      }
+    ]
+  };
+}
+
+test('JO optional document persists with its custom label', async () => {
+  const h = jobOrderDatabase();
+
+  const result = await createSalesOrdersService(h).createJobOrders(
+    '91',
+    { userId: '8', roleCode: 'sales', accountType: 'employee' },
+    optionalAttachmentBody(),
+    optionalAttachmentContext()
+  );
+
+  assert.equal(result.success, true, JSON.stringify(result));
+
+  const links = h.calls.filter(call =>
+    /INSERT INTO job_order_document\(/i.test(call.sql)
+  );
+
+  assert.equal(links.length, 1);
+
+  const documents = h.calls.filter(call =>
+    /INSERT INTO document\(/i.test(call.sql)
+  );
+
+  assert.equal(documents.length, 2);
+  assert.equal(h.calls.some(call => call.sql === 'COMMIT'), true);
+});
+
+test('JO rejects missing optional document before inserting records', async () => {
+  const h = jobOrderDatabase();
+
+  const result = await createSalesOrdersService(h).createJobOrders(
+    '91',
+    { userId: '8', roleCode: 'sales', accountType: 'employee' },
+    optionalAttachmentBody(),
+    mockJOSketchContext()
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(h.calls.some(call => /^INSERT/i.test(call.sql)), false);
+  assert.equal(h.calls.some(call => call.sql === 'COMMIT'), false);
+  assert.equal(h.calls.some(call => call.sql === 'ROLLBACK'), true);
+});
+
+test('JO rolls back when optional document signature is invalid', async () => {
+  const h = jobOrderDatabase();
+  const context = optionalAttachmentContext();
+
+  context.sketchFiles[1].buffer = Buffer.from('Not a valid PDF');
+
+  const result = await createSalesOrdersService(h).createJobOrders(
+    '91',
+    { userId: '8', roleCode: 'sales', accountType: 'employee' },
+    optionalAttachmentBody(),
+    context
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(h.calls.some(call => call.sql === 'COMMIT'), false);
+  assert.equal(h.calls.some(call => call.sql === 'ROLLBACK'), true);
+});
+
+
+
+test('JO insufficient inventory blocks creation', async () => {
+  const h=jobOrderDatabase({materialStock:'9.0000'});
+
+  const result=await createSalesOrdersService(h).createJobOrders(
+    '91',
+    {userId:'8',roleCode:'sales',accountType:'employee'},
+    {
+      productionDueDate:currentProductionDueDate(),
+      deliveryMethodId:'82',
+      poVerified:true,
+      specsVerified:true,
+      termsVerified:true
+    },
+    mockJOSketchContext()
+  );
+
+  assert.equal(result.code,'INVENTORY_UNAVAILABLE');
+  assert.equal(h.calls.some(c=>
+    /^(INSERT|UPDATE)/i.test(c.sql.trimStart())
+  ),false);
+  assert.equal(h.calls.some(c=>c.sql==='COMMIT'),false);
+  assert.equal(h.calls.some(c=>c.sql==='ROLLBACK'),true);
+});
+
+test('JO missing BOM blocks creation', async () => {
+  const h=jobOrderDatabase({missingBOM:true});
+
+  const result=await createSalesOrdersService(h).createJobOrders(
+    '91',
+    {userId:'8',roleCode:'sales',accountType:'employee'},
+    {
+      productionDueDate:currentProductionDueDate(),
+      deliveryMethodId:'82',
+      poVerified:true,
+      specsVerified:true,
+      termsVerified:true
+    },
+    mockJOSketchContext()
+  );
+
+  assert.equal(result.code,'INVENTORY_UNAVAILABLE');
+  assert.equal(h.calls.some(c=>
+    /^(INSERT|UPDATE)/i.test(c.sql.trimStart())
+  ),false);
+  assert.equal(h.calls.some(c=>c.sql==='COMMIT'),false);
+  assert.equal(h.calls.some(c=>c.sql==='ROLLBACK'),true);
+});
+
+for(const [name,options] of [
+  ['inventory update failure',{failInventoryUpdate:true}],
+  ['failure after deduction',{failAfterDeduction:true}]
+]) {
+  test('JO rolls back on '+name,async()=>{
+    const h=jobOrderDatabase(options);
+
+    const result=await createSalesOrdersService(h).createJobOrders(
+      '91',
+      {userId:'8',roleCode:'sales',accountType:'employee'},
+      {
+        productionDueDate:currentProductionDueDate(),
+        deliveryMethodId:'82',
+        poVerified:true,
+        specsVerified:true,
+        termsVerified:true
+      },
+      mockJOSketchContext()
+    );
+
+    assert.equal(result.success,false);
+
+    assert.equal(h.calls.some(c=>
+      c.sql.startsWith('INSERT INTO job_order(')
+    ),true);
+
+    assert.equal(h.calls.some(c=>
+      c.sql.trimStart().startsWith('INSERT INTO stock_movement')
+    ),true);
+
+    assert.equal(h.calls.some(c=>
+      c.sql.trimStart().startsWith('UPDATE raw_material')
+    ),true);
+
+    assert.equal(h.calls.some(c=>c.sql==='COMMIT'),false);
+    assert.equal(h.calls.some(c=>c.sql==='ROLLBACK'),true);
+  });
+}

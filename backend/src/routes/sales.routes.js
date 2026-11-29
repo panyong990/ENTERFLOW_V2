@@ -1,3 +1,4 @@
+import { createDocumentUploadMiddleware } from '../middleware/document-upload.middleware.js';
 import { Router, json } from 'express';
 import { createOriginMiddleware } from '../middleware/origin.middleware.js';
 import { pool } from '../config/database.js';
@@ -73,7 +74,33 @@ export function createSalesRouter({
   router.get('/orders/:id/purchase-order', permission('orders', 'read'), createSalesOrdersController({ service: ordersService })('purchaseOrder'));
   router.post('/orders/:id/purchase-order/process', permission('orders', 'update'), createOriginMiddleware(), json({ limit: '16kb' }), createSalesOrdersController({ service: ordersService })('processPurchaseOrder'));
   router.post('/orders/:id/invoice', permission('orders', 'update'), permission('invoices', 'create'), createOriginMiddleware(), createSalesOrdersController({ service: ordersService })('generateInvoice'));
-  router.post('/orders/:id/job-orders', permission('orders', 'update'), createOriginMiddleware(), json({ limit: '8kb' }), createSalesOrdersController({ service: ordersService })('createJobOrders'));
+  router.post('/orders/:id/job-orders', permission('orders', 'update'), createOriginMiddleware({ allowMultipart: true }),
+    (request, response, next) => {
+      if (request.is('multipart/form-data')) {
+        return createDocumentUploadMiddleware({ multiple: true, extraFields: ['payload'], maxFiles: 10, maxFieldBytes: 65536 })(request, response, next);
+      }
+      return json({ limit: '8kb' })(request, response, next);
+    },
+    (request, response, next) => {
+      if (!request.documentUpload) return next();
+
+      try {
+        const payload = JSON.parse(request.documentUpload.fields.payload);
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          throw new Error('Invalid payload');
+        }
+
+        request.body = payload;
+        return next();
+      } catch {
+        return response.status(400).json({
+          success: false,
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid Job Order payload.'
+        });
+      }
+    },
+    createSalesOrdersController({ service: ordersService })('createJobOrders'));
   router.get('/orders/:id/job-orders', permission('orders', 'read'), createSalesOrdersController({ service: ordersService })('jobOrders'));
   router.get('/orders/:id/delivery', permission('orders', 'read'), createSalesOrdersController({ service: ordersService })('delivery'));
   router.get('/orders/:id/stock-availability', permission('orders', 'read'), permission('inventory', 'read'), createSalesOrdersController({ service: ordersService })('stockAvailability'));

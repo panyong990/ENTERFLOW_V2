@@ -41,6 +41,8 @@ export interface WarehouseStockResponseSnapshot {
 }
 
 export interface QuotationDoc {
+  deliveryMethod?: string;
+  deliveryMethodId?: string;
   revisionDisplayReference?: string;
   quotationNo: string;       // "Q-2026-001"
   date: string;              // "Apr 26, 2026"

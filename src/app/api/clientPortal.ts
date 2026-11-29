@@ -24,6 +24,8 @@ export interface ClientOrderDetail extends ClientOrder {
 }
 export interface ClientQuotationLine { id: string; quotationId: string; lineNumber: number; description: string; subDescription: string | null; quantity: string | number; unitLabel: string | null; unitPrice: string; lineTotal?: string }
 export interface ClientQuotation {
+  deliveryMethodId?: string | null;
+  deliveryMethodLabel?: string | null;
   subtotal?: string;
   addonsTotal?: string;
   discountPercent?: string | number | null;

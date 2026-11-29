@@ -40,10 +40,12 @@ const pdf = { filename: 'official.pdf', mimeType: 'application/pdf', buffer: Buf
 const input = { clientId: '29', userId: '9', orderId: '19', quotationId: '59', file: pdf, context: { requestId } };
 const failure = code => Object.assign(new Error(secret), { code, sql: secret, sqlMessage: secret, path: secret, stack: secret });
 
-function harness({ failSql, error = failure('ER_NO_DEFAULT_FOR_FIELD'), commitLost = false } = {}) {
+function harness({ failSql, error = failure('ER_NO_DEFAULT_FOR_FIELD'), commitLost = false, deliveryMissing = false } = {}) {
   const entries = [], timing = [];
   const h = fixture({ role: 'client', commitLost, handler(sql, params, state) {
     if (failSql?.test(sql)) throw error;
+    if (sql.includes('FROM delivery_method WHERE')) return [{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}];
+    if (sql.includes('FROM quotation_addon qa')) return deliveryMissing ? [] : [{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}];
     if (sql.includes('FROM quotation WHERE inquiry_id=')) return [{ id: '59', paymentTermCode: 'NET15' }];
     if (sql.startsWith('SELECT CAST(p.po_id')) return [];
     if (/^(INSERT INTO (document|purchase_order)|UPDATE document)/.test(sql)) {
@@ -165,7 +167,9 @@ test('successful PO upload is silent and retains the existing persistence contra
   assert.equal(result.success, true);
   assert.match(result.data.reference, /^PO-/);
   assert.deepEqual(h.entries, []);
-  assert.doesNotMatch(h.wrote('purchase_order')[0].sql, /delivery_method_id/);
+  assert.match(h.wrote('purchase_order')[0].sql, /delivery_method_id/);
+  assert.equal(h.wrote('purchase_order')[0].params[4], '82');
+  assert.equal(result.data.deliveryMethodLabel, 'Lalamove');
   assert.ok(h.calls.some(call => call.sql === 'COMMIT'));
 });
 
@@ -217,4 +221,13 @@ test('PO route preserves HTTP 503 envelopes for converted failures and escaped e
     assert.equal(h.entries[0].stage, escaped ? 'service_call' : 'po_insert');
     assert.equal(JSON.stringify(h.entries).includes(secret), false);
   }
+});
+
+
+test('PO upload without an accepted quotation method stops before document or PO persistence', async () => {
+  const h=harness({deliveryMissing:true});
+  assert.deepEqual(await h.service().uploadPurchaseOrder(input),{success:false,code:'DELIVERY_METHOD_REQUIRED'});
+  assert.equal(h.wrote('document').length,0);
+  assert.equal(h.wrote('purchase_order').length,0);
+  h.assertRolledBack();
 });

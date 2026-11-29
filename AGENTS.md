@@ -44,3 +44,101 @@
 - Preserve all existing security, RBAC, business rules, database approval/reporting, and Git safeguards.
 - No Task 002 reruns, migrations, or test infrastructure teardown without separate approval.
 - Task 003 is not automatically authorized.
+
+## Shared Development Database Standing Authorization
+
+The shared Phase 2 development database permits routine, non-destructive
+development changes by authorized team members.
+
+The following users have equal development authorization:
+- enterflow_dev_amiaz
+- enterflow_dev_lawa
+
+Standing authorization covers:
+- Read-only inspections and SELECT queries.
+- Task-scoped INSERT and UPDATE operations preserving existing business data.
+- Creation and testing of migration files.
+- Applying additive, backward-compatible migrations to the shared
+  development database after checking current schema and dependencies.
+- Creating new tables, adding nullable columns, and adding compatible indexes.
+- Non-destructive development testing with clearly identified test records.
+
+The following still require explicit approval:
+- DROP, TRUNCATE, destructive or irreversible migrations.
+- Bulk deletion, mass overwrites, or replacement of existing business records.
+- Changes to primary keys, foreign keys, or critical constraints.
+- Database account creation, privilege changes, or global permissions.
+- Production operations and protected Migration 007.
+- Changes to application RBAC or established business rules.
+
+Before every shared database write:
+1. Verify the approved shared development database identity.
+2. Check affected tables and dependencies.
+3. Preserve existing records and use safe migration procedures.
+4. Stop if the operation is destructive or outside the approved scope.
+5. Produce a concise Database Change Report afterward.
+
+This standing authorization removes the need for repeated individual
+approval of routine development operations. It does not bypass MySQL
+permissions, database identity checks, or other security safeguards.
+
+## Independent Development Authorization - Verified
+
+Both authorized developers have equal standing authorization
+to independently perform routine, non-destructive development
+operations on the shared Phase 2 database.
+
+Verified environment:
+- Database engine: MySQL 8.4.13.
+- Container: enterflow-phase2-stephanie.
+- Database: enterflow_phase2_db.
+- Server UUID: be8fec6b-e6db-11f1-9b34-06d4adf80920.
+- Remote connectivity: Tailscale.
+- Authorized accounts: enterflow_dev_amiaz and enterflow_dev_lawa.
+- Both accounts have 17 database-level privileges.
+- DROP and global administrative privileges are not granted.
+
+### No additional owner approval required
+
+- Routine SELECT, INSERT and UPDATE operations.
+- Adding verified reference data, including payment methods.
+- Creating new tables and adding columns.
+- Backward-compatible alterations to existing columns.
+- Adding indexes and compatible, non-critical constraints.
+- Creating and applying non-destructive migrations.
+- Deleting clearly identified disposable test records
+  after confirming ownership and dependencies.
+- Routine module development and integration testing.
+
+AI coding assistants must not repeatedly request owner
+approval for operations within this standing authorization.
+
+### Explicit owner approval required
+
+- Bulk deletion, mass overwriting or large-scale data repair.
+- Major ERD restructuring.
+- Destructive column or table changes.
+- Changes to critical primary keys and foreign keys.
+- Operations affecting established business rules or RBAC.
+- Database credentials, permissions and infrastructure changes.
+- Production database operations.
+
+Protected Migration 007 remains strictly prohibited
+from inspection, execution, alteration or modification.
+
+### Mandatory safeguards
+
+Before database writes:
+1. Verify the approved database and server identity.
+2. Inspect the affected records, schema and dependencies.
+3. Preserve existing business data and groupmate contributions.
+4. Use transactions where supported.
+5. Back up affected data before risky changes.
+6. Document the operation and its result.
+
+MySQL privileges do not distinguish minor and massive
+operations. ALTER, UPDATE and DELETE must therefore
+remain subject to these development safeguards.
+
+This authorization does not override existing security,
+business rules, Migration 007 protection, or Git restrictions.

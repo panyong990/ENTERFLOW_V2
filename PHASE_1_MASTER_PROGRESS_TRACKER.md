@@ -2,6 +2,28 @@
 
 Date: November 18, 2026 (Asia/Manila). Branch: integration/dev-phase-merge.
 
+## Warehouse Waybill API integration — November 26, 2026
+
+- [x] Real shipment/Waybill/verification controls integrated into MAIN Dispatch Labels; redundant shipment section removed. 22 focused frontend checks passed; no backend/live rerun. UI integration (local evidence: `WAREHOUSE_DISPATCH_UI_INTEGRATION_2026-11-26.md`; not tracked in Git).
+
+- [x] Authenticated Warehouse scan route and Real Mode identifier submission implemented; 24 focused offline tests and in-memory production bundle passed.
+- [x] Isolated authenticated API-to-MySQL live validation — **9/9 scoped checks PASS**; scan audit **8** added for Waybill **6** only; original grants restored and Task 014 preserved. Live results (local evidence: `WAREHOUSE_WAYBILL_SCAN_LIVE_RESULTS_2026-11-26.md`; not tracked in Git).
+- [x] Real Mode camera-to-API integration implemented — user-initiated permission, shared manual/camera request guard, stream cleanup; 11 distinct offline checks and in-memory production bundle passed. Camera report (local evidence: `WAREHOUSE_WAYBILL_REAL_CAMERA_INTEGRATION_2026-11-26.md`; not tracked in Git).
+- [ ] Physical camera/browser and device-to-live-API validation — pending separate scope; native production password-login acceptance remains outside the earlier operator-session scope.
+- [ ] PDF printing validation — **PENDING / DEFERRED** at the user's request. Existing implementation, records, timestamps, audits and evidence retained; do not rerun its harness under this task.
+- [ ] Physical paper printing validation — **PENDING / DEFERRED**; no physical acceptance claimed.
+- Report and proposed live scope: Warehouse scan API integration (local evidence: `WAREHOUSE_WAYBILL_SCAN_API_INTEGRATION_2026-11-26.md`; not tracked in Git). Task 014 remains completed and accepted.
+
+## Task 014 — COMPLETED AND ACCEPTED (November 26, 2026)
+
+- [x] All **9/9 real-MySQL Waybill integration cases passed**, accumulated across preserved six-pass, seven-pass and final-two execution evidence.
+- [x] Final audit reconciliation: **1,0,1,0,1** for Waybills 1–5; exactly **three committed `waybill.scan_verified` audits** in `enterflow_it_3923c519cc350480`.
+- [x] Restricted TLS execution, exclusive locking, concurrent first-write/idempotency, real rollback and injected unknown-commit outcome accepted within the isolated test scope.
+- Final report: Task 014 acceptance and closure (local evidence: `TASK_014_FINAL_ACCEPTANCE_2026-11-26.md`; not tracked in Git). Protected stage reports remain unchanged; no tests or SQL were rerun for closure.
+- Production routes, frontend camera integration, deployment, cleanup and original-container recovery remain outside this acceptance. No automatic next task or rerun is authorized. Other Phase 1 holds below retain their historical scope.
+
+## Historical Phase 1 baseline (November 18, 2026)
+
 **Phase 1 is not complete. No workflow is declared fully accepted here.**
 
 Latest November 18 update: **dependency remediation review BLOCKED**. Registry latest picomatch 4.0.7 remains within advisory <=4.0.7; primary advisory lists no patched version. Latest Vite 6 is installed 6.4.6; npm's proposed 6.2.7 downgrade is outside root ^6.4.6 and conflicts with pnpm pin. Fresh audit remains exit 1 / **4 high affected entries**, no new advisory observed. Stopped before package/lockfile/install changes under the user's explicit rule. Full suites/build/scanner NOT RUN in this review; earlier passing results remain historical, not post-remediation verification. [Review, exact commands/paths/versions and next decision](docs/stabilization/dependency-review-2026-11-18/REVIEW.md). No force/suppression or security acceptance. Dependency and external-script holds remain open; Phase 1 incomplete.

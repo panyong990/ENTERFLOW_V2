@@ -1,5 +1,36 @@
 # ENTER-FLOW test procedures
 
+## MAIN Dispatch Labels Real Mode binding — offline (2026-11-26)
+
+22 distinct frontend checks passed across the focused run and affected-case reruns: real dispatch data/selection/search, preview/generation/read-back, mocked confirmation/reprint, manual verification and synthetic-camera cleanup. Retained Demo table markup matches integrated MAIN. No backend or live tests were repeated; PDF/paper remain deferred. Scope, commands and evidence (local evidence: `WAREHOUSE_DISPATCH_UI_INTEGRATION_2026-11-26.md`; not tracked in Git).
+
+## Real Mode Waybill camera integration — offline (2026-11-26)
+
+11 distinct focused checks passed across synthetic-camera/actual-ZXing browser tests (5 groups) and manual/API regressions (6 checks). Full-page fixture defines Vite's DEV flag. Every HTTP request is intercepted and media streams are synthetic: no live service, hardware camera or database. Production bundle passed in memory. Evidence and pending device acceptance (local evidence: `WAREHOUSE_WAYBILL_REAL_CAMERA_INTEGRATION_2026-11-26.md`; not tracked in Git).
+
+```powershell
+node --test src/app/components/warehouse-waybill-camera.browser.test.mjs src/app/components/warehouse-waybill-scan.browser.test.mjs src/app/api/warehouseWaybillScan.test.mjs
+```
+
+Do not run completed live scan tests, PDF or physical printing validation under this offline scope.
+
+## Warehouse scan API integration — offline (2026-11-26)
+
+24 focused checks passed (18 actual-router/backend boundary checks; 6 frontend/API/browser checks). Live database imports are blocked in backend tests; browser network responses are intercepted. In-memory production bundle passed. This is separate from the closed Task 014 real-MySQL acceptance.
+
+```powershell
+node --import ./backend/test/support/mock-database.js --test backend/src/routes/waybill-scan.http.integration.test.js backend/src/routes/warehouse.http.integration.test.js backend/src/phase2/waybillScanHttp.test.js
+node --test src/app/api/warehouseWaybillScan.test.mjs src/app/components/warehouse-waybill-scan.browser.test.mjs
+```
+
+See implementation and approval boundary (local evidence: `WAREHOUSE_WAYBILL_SCAN_API_INTEGRATION_2026-11-26.md`; not tracked in Git). Live scan operations require approval. Camera activation is pending. PDF and physical paper printing validation are both deferred/pending; do not run their harnesses as part of this task.
+
+## Task 014 — accepted real-MySQL results (2026-11-26)
+
+**COMPLETE AND ACCEPTED: 9/9 cases passed** in isolated persistent database `enterflow_it_3923c519cc350480`. Final scan audit distribution for Waybills 1–5: **1,0,1,0,1**, total **3**. Six original passes, the subsequent rollback pass and the final concurrency/unknown-outcome passes are preserved in protected stage evidence; they are nine distinct accepted cases, not a rerun of completed tests.
+
+See final acceptance, evidence hashes, change report and limits (local evidence: `TASK_014_FINAL_ACCEPTANCE_2026-11-26.md`; not tracked in Git). This records existing live evidence only. No test rerun, SQL, credential access, cleanup, production route/camera activation or new execution is authorized by closure. Earlier Task 014 execution plans remain historical preparation records.
+
 > Task 002 runtime update, 2026-11-21: the authorized single Warehouse scenario
 > and guarded cleanup **PASSED**; all 11 schema hashes matched. The documented
 > second fresh-run criterion remains pending, so overall acceptance is

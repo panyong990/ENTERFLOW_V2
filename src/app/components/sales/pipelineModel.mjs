@@ -25,17 +25,36 @@ export function verifiedInvoicePaid(order, invoiceId, required) {
   const total = values.reduce((sum, value) => sum + value.integer * 10n ** BigInt(scale - value.scale), 0n);
   return total >= decimal(required).integer * 10n ** BigInt(scale - decimal(required).scale);
 }
+export function currentSalesPurchaseOrder(order, expectedId) {
+  const po = order?.purchaseOrders?.[0];
+  return po?.id && po.id === expectedId && po.id === order.purchaseOrderId ? po : undefined;
+}
+export function canDecidePurchaseOrder(po, quotations) {
+  return Boolean(po?.id && po.acceptedQuotationId && po.documentStatus === 'available' &&
+    ['received', 'pending'].includes(po.status) &&
+    quotations?.some(quote => quote.id === po.acceptedQuotationId && quote.status === 'accepted'));
+}
+export function canGenerateInvoiceForPurchaseOrder(order, po) {
+  return Boolean(po?.id && po.status === 'validated' && ['NET15', 'NET30'].includes(po.paymentTermCode) &&
+    order.quotations?.some(quote => quote.id === po.acceptedQuotationId && quote.status === 'accepted' &&
+      (quote.isCurrent === true || quote.isCurrent === 1 || quote.isLatestRevision === true)));
+}
 export function readyForJobOrder(order) {
   if (!order || order.archivedAt || order.stageCode !== 'po' || !Array.isArray(order.jobOrders) || order.jobOrders.length || !Array.isArray(order.purchaseOrders) || order.purchaseOrders.length !== 1) return false;
   const po = order.purchaseOrders[0];
-  if (!po.receivedAt || !po.clearedAt || !po.acceptedQuotationId) return false;
-  if (!order.quotations?.some(q => String(q.id) === String(po.acceptedQuotationId))) return false;
+  if (!order.id || !po.id || po.id !== order.purchaseOrderId || po.status !== 'validated' || !po.receivedAt || !po.clearedAt || !po.acceptedQuotationId) return false;
+  if (!order.quotations?.some(q => q.id === po.acceptedQuotationId && q.status === 'accepted' && (q.isCurrent === true || q.isCurrent === 1))) return false;
   if (!order.invoices?.length) return false;
   return order.invoices.every(invoice => {
-    if (!invoice.sentAt || !decimal(invoice.amount) || !decimal(invoice.requiredDownpayment)) return false;
+    if (!invoice.id || invoice.orderId !== order.id || invoice.purchaseOrderId !== po.id ||
+      !['issued', 'partially_paid', 'paid'].includes(invoice.status) || !invoice.issuedAt ||
+      !decimal(invoice.amount) || !decimal(invoice.requiredDownpayment)) return false;
     const amount = decimal(invoice.amount);
     if (amount.integer <= 0n) return false;
     const required = decimal(invoice.requiredDownpayment).integer > 0n ? invoice.requiredDownpayment : invoice.amount;
+    // The backend aggregate counts only approved DOWNPAYMENT transactions for
+    // this invoice. General verified payments cannot substitute for it.
+    if (decimal(invoice.requiredDownpayment).integer > 0n && !moneyAtLeast(invoice.verifiedDownpaymentAmount, required)) return false;
     // Only verified amounts assigned to this invoice satisfy its requirement.
     return verifiedInvoicePaid(order, invoice.id, required);
   });
@@ -43,5 +62,5 @@ export function readyForJobOrder(order) {
 export function pipelineColumn(row, detail) {
   if (row.archivedAt || !['inquiry', 'quotation', 'po'].includes(row.stageCode)) return 'other';
   if (row.stageCode === 'inquiry') return 'inquiry';
-  return readyForJobOrder(detail) ? 'ready' : 'quotation';
+  return row.id === detail?.id && row.purchaseOrderId === detail?.purchaseOrderId && readyForJobOrder(detail) ? 'ready' : 'quotation';
 }

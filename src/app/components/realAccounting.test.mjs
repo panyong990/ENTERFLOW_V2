@@ -39,7 +39,8 @@ test("Accounting mutations remain explicitly unavailable in Real Mode", () => {
   assert.match(source, /<fieldset disabled=\{realMode\}/);
   assert.match(source, /disabled=\{realMode \|\| remaining > 0\}/);
   assert.match(source, /disabled=\{realMode\} title=\{realMode \? "Paid and closed history/);
-  assert.match(source, /Official Receipt issuance is unavailable/);
+  assert.match(source, /all payments are verified and the balance is zero/);
+  assert.match(source, /view === "active" && !realMode/);
 });
 
 test("Real Accounting reads invoices and payments from the backend APIs", () => {
@@ -73,6 +74,15 @@ const invoice = { id: 'invoice-real', orderId: 'order-real', orderReference: 'OR
 const payment = { id: 'payment-real', orderId: invoice.orderId, invoiceId: invoice.id, paymentType: 'DOWNPAYMENT', submittedAmount: '15.50', verifiedAmount: null, method: null, referenceNumber: null, rejectionReason: null, verificationStatus: 'pending', paidOn: null, submittedAt: '2026-11-19T00:00:00Z', reviewedAt: null, proofFileId: 'file-real' };
 const proof = { ...payment, fileId: payment.proofFileId, companyName: invoice.companyName, orderReference: invoice.orderReference, invoiceReference: invoice.reference };
 
+test('Accounting uses the business PO reference and retains the exact approved submission', () => {
+  const source = {...invoice, purchaseOrderId:'16', purchaseOrderReference:'PO-016', businessPurchaseOrderReference:'PO-015', legacyPurchaseOrderReference:'PO-b0effe61-c2b5-4402-8b91-b88fa2bab855'};
+  const row = adapter.accountingInvoiceRow(source, [payment]);
+  assert.equal(row.po, 'PO-015');
+  assert.equal(row.backend.invoice.purchaseOrderId, '16');
+  assert.equal(row.backend.invoice.legacyPurchaseOrderReference, source.legacyPurchaseOrderReference);
+  assert.equal(row.id, invoice.id);
+});
+
 test('API projection retains backend values without deriving balances, percentages, fulfillment, or settlement', () => {
   const row = adapter.accountingInvoiceRow(invoice, [payment, { ...payment, id: 'wrong-invoice', invoiceId: 'another' }, { ...payment, id: 'wrong-order', orderId: 'another' }]);
   assert.deepEqual(row.paymentRecords.map(item => item.id), [payment.id]);
@@ -86,8 +96,8 @@ test('API projection retains backend values without deriving balances, percentag
   assert.equal(row.paymentCycleStartedAt, undefined);
   assert.equal(row.deliveredDate, undefined);
   assert.equal(row.po, '—');
-  assert.equal(row.item, '—');
-  assert.equal(adapter.accountingMoney(invoice.amount), '₱9007199254740993.25');
+  assert.equal(row.item, 'Unavailable');
+  assert.equal(adapter.accountingMoney(invoice.amount), '₱9,007,199,254,740,993.25');
   assert.equal(adapter.accountingMoney(null), '—');
   assert.equal(adapter.accountingMoney(Number.NaN), '—');
   assert.equal(adapter.accountingMoney('0.00'), '₱0.00');
@@ -95,6 +105,18 @@ test('API projection retains backend values without deriving balances, percentag
   assert.match(row.paymentRecords[0].receiptDataUrl, /payment-files\/file-real\?paymentId=payment-real$/);
   const verified = adapter.accountingInvoiceRow({ ...invoice, verifiedAmount: invoice.amount }, [{ ...payment, verificationStatus: 'verified', verifiedAmount: invoice.amount }]);
   assert.equal(verified.status, 'unavailable', 'even an equal verified amount is not a clearing contract');
+});
+
+test('an unpaid invoice exposes authoritative ledger fields and an exact outstanding balance', () => {
+  const record = { ...invoice, itemNames:'Air Filter', status:'issued', latestProofStatus:null, hasPendingProof: false,
+    issuedOn:'2026-11-28T00:00:00.000Z', paymentTermLabel:'30-Day Terms', requiredDownpayment:'77415.52',
+    amount:'154831.04', outstandingAmount:'154831.04', verifiedAmount:'0.00', verifiedDownpaymentAmount:'0.00' };
+  const row = adapter.accountingInvoiceRow(record, []);
+  assert.deepEqual([row.client,row.item,row.date,row.payment,row.paymentType], ['Backend Client','Air Filter','Nov 28, 2026','30-Day Terms','No payment proof submitted']);
+  assert.equal(adapter.accountingMoney(row.backend.invoice.outstandingAmount), '₱154,831.04');
+  assert.equal(adapter.accountingMoney(row.backend.invoice.requiredDownpayment), '₱77,415.52');
+  assert.equal(adapter.accountingMoney(row.backend.invoice.verifiedAmount), '₱0.00');
+  assert.deepEqual(row.paymentRecords, []);
 });
 
 test('record loading joins proof and payment invoices outside the bounded lists', async () => {
@@ -107,7 +129,7 @@ test('record loading joins proof and payment invoices outside the bounded lists'
       : path.endsWith('/payment-proof-queue') ? [proof]
       : path.endsWith(`/payments/${payment.id}`) ? payment
       : path.endsWith(`/invoices/${invoice.id}`) ? invoice : assert.fail(path);
-    return { ok: true, status: 200, json: async () => ({ success: true, data }) };
+    return Response.json({ success: true, data });
   };
   try {
     const records = await adapter.loadAccountingRecords(new AbortController().signal);
@@ -121,7 +143,9 @@ test('record loading joins proof and payment invoices outside the bounded lists'
 test('a failed proof queue preserves invoice/payment reads but exposes review unavailability', async () => {
   const originalFetch = globalThis.fetch;
   adapter.enableRealRequests(true);
-  globalThis.fetch = async path => ({ ok: !path.endsWith('/payment-proof-queue'), status: 503, json: async () => path.endsWith('/payment-proof-queue') ? { success: false, message: 'Proof review offline' } : { success: true, data: path.includes('/invoices?') ? [invoice] : [payment] } });
+  globalThis.fetch = async path => path.endsWith('/payment-proof-queue')
+    ? Response.json({ success: false, message: 'Proof review offline' }, { status: 503 })
+    : Response.json({ success: true, data: path.includes('/invoices?') ? [invoice] : [payment] });
   try {
     const records = await adapter.loadAccountingRecords(new AbortController().signal);
     assert.deepEqual(records.invoices, [invoice]);
@@ -182,18 +206,19 @@ test('backend proof reviews lock duplicate submissions, reload authoritative rec
       if (rejectNext) throw new Error('connection lost');
       await new Promise(resolve => { release = resolve; });
       reviewed = true;
-      return { ok: true, status: 200, json: async () => ({ success: true, data: { paymentId: payment.id, verificationStatus: 'verified' } }) };
+      return Response.json({ success: true, data: { paymentId: payment.id, verificationStatus: 'verified' } });
     }
     const data = path.includes('/invoices?') ? [{ ...invoice, verifiedAmount: reviewed ? '7.25' : '0.00' }]
       : path.includes('/payments?') ? [{ ...payment, verificationStatus: reviewed ? 'verified' : 'pending', verifiedAmount: reviewed ? '7.25' : null }]
       : [{ ...proof, verificationStatus: reviewed ? 'verified' : 'pending' }];
-    return { ok: true, status: 200, json: async () => ({ success: true, data }) };
+    return Response.json({ success: true, data });
   };
   try {
     host.setEnabled(false); await host.settle(service);
     assert.equal(host.value.rows.length, 0);
     assert.equal(host.value.canReview(payment.id), false);
     host.setEnabled(true); await host.settle(service);
+    assert.equal(host.value.error, '', 'Accounting records must load before proof review is available');
     assert.equal(host.value.canReview(payment.id), true);
     assert.equal(await host.value.reviewPayment(payment.id, 'reject', '  '), false);
     const pending = host.value.reviewPayment(payment.id, 'verify');
@@ -223,11 +248,14 @@ test('backend proof reviews lock duplicate submissions, reload authoritative rec
 
 test('original Accounting rows and expanded details render Real records without duplicate API panels', async () => {
   const row = adapter.accountingInvoiceRow(invoice, [payment, { ...payment, id: 'verified-payment', verificationStatus: 'verified', verifiedAmount: '12.30' }]);
-  globalThis.__accountingRegression = { rows: [row], loading: false, error: '', proofError: '', reviewError: '', busy: false, refresh() {}, canReview() { return true; }, reviewPayment() {} };
+  const unpaid = adapter.accountingInvoiceRow({ ...invoice, id:'unpaid', reference:'INV-existing', purchaseOrderId:'2',
+    businessPurchaseOrderReference:'PO-001', itemNames:'Air Filter', status:'issued', hasPendingProof:false, latestProofStatus:null,
+    requiredDownpayment:'77415.52', amount:'154831.04', outstandingAmount:'154831.04', verifiedAmount:'0.00', verifiedDownpaymentAmount:'0.00' }, []);
+  globalThis.__accountingRegression = { rows: [row, unpaid], loading: false, error: '', proofError: '', reviewError: '', busy: false, refresh() {}, canReview() { return true; }, reviewPayment() {} };
   const ui = await fixture("export {Accounting} from './src/app/components/Accounting.tsx';", [{ name: 'accounting-only-dependencies', setup(build) {
     build.onResolve({ filter: /RealAccounting$|store\/session$|store\/orders$|store\/notifications$|NotificationBell$|OfficialReceiptPreviewModal$/ }, args => ({ path: args.path, namespace: 'accounting-fixture' }));
     build.onLoad({ filter: /.*/, namespace: 'accounting-fixture' }, args => {
-      if (args.path.endsWith('RealAccounting')) return { contents: "export const useRealAccounting = () => globalThis.__accountingRegression; export const accountingMoney = value => value == null || value === '' || (typeof value === 'number' && !Number.isFinite(value)) ? '—' : '₱' + value;" };
+      if (args.path.endsWith('RealAccounting')) return { contents: "export const useRealAccounting = () => globalThis.__accountingRegression; export const accountingInvoicePreview = () => {throw Error('Fixture requires an explicit preview click')}; export const accountingMoney = value => value == null || value === '' || (typeof value === 'number' && !Number.isFinite(value)) ? '—' : '₱' + value;" };
       if (args.path.endsWith('store/session')) return { contents: "export const useSession = () => ({mode:'real', name:'Accounting'});" };
       if (args.path.endsWith('store/notifications')) return { contents: "export const useNotifications = () => ({push(){throw new Error('Real mode must not emit demo notifications')}});" };
       if (args.path.endsWith('store/orders')) return { contents: "export const useOrders = () => ({inquiriesByStage:()=>[], byClient:()=>{throw new Error('Real mode must not read demo client receipts')}}); export const paymentDaysRemaining=()=>undefined; export const formatMoney=v=>Number.isFinite(v)?String(v):'INVALID'; export const toMoneyCents=()=>{throw new Error('Real mode must not calculate finances')}; export const fromMoneyCents=toMoneyCents; export const paymentState=toMoneyCents; export const paymentRecords=toMoneyCents; export const hasValidSignedDeliveryReceipt=toMoneyCents; export const paymentSubmissionAllowance=toMoneyCents; export const poNumberForDisplay=toMoneyCents;" };
@@ -236,9 +264,9 @@ test('original Accounting rows and expanded details render Real records without 
   } }]);
   try {
     const markup = renderToStaticMarkup(React.createElement(ui.Accounting));
-    for (const marker of ['SI-BACKEND', 'Backend Client', 'ORDER-BACKEND', '₱9007199254740993.25', '₱12.30', 'DOWNPAYMENT / PAYMENT SETUP', 'ACTIVE PAYMENT CYCLE', 'Client Payment Submissions', 'Payment Ledger', 'Record Payment', 'FULFILLMENT UNAVAILABLE', 'PAYMENT CYCLE UNAVAILABLE', 'Issue Official Receipt']) assert.ok(markup.includes(marker), marker);
-    assert.match(markup, /<fieldset disabled=""/);
-    for (const forbidden of ['Issued invoices', 'Payment records</h2>', 'Record detail', 'Invoice records', 'NaN', 'INVALID', 'FULLY PAID', '₱0.00']) assert.ok(!markup.includes(forbidden), forbidden);
+    for (const marker of ['SI-BACKEND', 'Backend Client', 'ORDER-BACKEND', '₱9007199254740993.25', '₱12.30', 'DOWNPAYMENT / PAYMENT SETUP', 'ACTIVE PAYMENT CYCLE', 'Client Payment Submissions', 'Payment Ledger', 'View Invoice', 'FULFILLMENT UNAVAILABLE', 'Awaiting Verification', 'Review pending proofs']) assert.ok(markup.includes(marker), marker);
+    for (const forbidden of ['Issued invoices', 'Payment records</h2>', 'Record detail', 'Invoice records', 'NaN', 'INVALID', 'FULLY PAID', '₱0.00', 'Record Payment', 'Issue Official Receipt', 'Mark Cleared']) assert.ok(!markup.includes(forbidden), forbidden);
+    assert.match(markup, /INV-existing.*PO-001.*Air Filter.*No payment proof submitted.*Awaiting Downpayment/s);
   } finally { delete globalThis.__accountingRegression; }
 });
 

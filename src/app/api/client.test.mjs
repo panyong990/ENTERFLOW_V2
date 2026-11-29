@@ -7,6 +7,23 @@ const require=createRequire(import.meta.url);
 function client(){const compiled=transformSync(readFileSync(new URL('./client.ts',import.meta.url),'utf8'),{loader:'ts',format:'cjs'});const module=new Module(new URL('./client.fixture.cjs',import.meta.url).pathname);module.paths=require.resolve.paths('react');module._compile(compiled.code,'client.fixture.cjs');return module.exports;}
 function mock(t,fetch){const original=globalThis.fetch;globalThis.fetch=fetch;t.after(()=>{globalThis.fetch=original;});}
 
+test('503 retains a validated request ID and never retries the write',async t=>{
+  let calls=0;
+  const requestId='12345678-1234-4567-89ab-123456789abc';
+  mock(t,async()=>{calls++;return Response.json({success:false,code:'SERVICE_UNAVAILABLE',message:'Sales order service is temporarily unavailable.'},
+    {status:503,headers:{'X-Request-ID':requestId}});});
+  const c=client();c.enableRealRequests(true);
+  await assert.rejects(c.api('/api/sales/orders/19/quotations',{method:'POST',body:{status:'draft'}}),
+    error=>error.status===503&&error.code==='SERVICE_UNAVAILABLE'&&error.requestId===requestId);
+  assert.equal(calls,1);
+});
+
+test('arbitrary request ID header contents are not retained',async t=>{
+  mock(t,async()=>Response.json({success:false},{status:503,headers:{'X-Request-ID':'private-value'}}));
+  const c=client();c.enableRealRequests(true);
+  await assert.rejects(c.api('/api/sales/orders/19/quotations'),error=>error.requestId===undefined);
+});
+
 test('multipart uses cookie authentication and a retry header without overriding its boundary', async t => {
   let captured;
   mock(t, async (path, options) => { captured = options; return Response.json({ success: true, data: { id: '91' } }); });

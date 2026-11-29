@@ -1,3 +1,4 @@
+import { formatWorkflowDate, formatWorkflowTimestamp } from "../../workflowTimestamps.mjs";
 import { useClientData, unavailable } from './data';
 
 // Preserve all API relationships and exact decimal strings; never fill missing fields with Demo data.
@@ -11,15 +12,15 @@ export function RelatedRecords({ surface }: { surface: string }) {
         {bundle.errors.length > 0 && <div role="alert" className="rounded border border-red-200 bg-red-50 p-3">Some data could not be loaded: {bundle.errors.join(' ')}</div>}
         {surface === 'orders' && <>
           <p>Current stage: {bundle.order.stageLabel ?? 'Unavailable'}. Requested delivery: {bundle.order.requestedDeliveryDate ?? 'Unavailable'}.</p>
-          {bundle.quotations.map(q => <div key={q.id} className="rounded border p-3"><b>{q.reference} · Revision {q.revisionNumber} · {q.status}</b><p>Total: ₱{q.totalAmount} · Required downpayment: ₱{q.downpaymentAmount}</p>{q.lines.map(line => <p key={line.id}>{line.description} · {line.quantity} {line.unitLabel} · ₱{line.unitPrice}</p>)}</div>)}
+          {bundle.quotations.map(q => <div key={q.id} className="rounded border p-3"><b>{q.revisionDisplayReference || q.reference} · Revision {q.revisionNumber} · {q.status}</b><p>Total: ₱{q.totalAmount} · Required downpayment: ₱{q.downpaymentAmount}</p>{q.lines.map(line => <p key={line.id}>{line.description} · {line.quantity} {line.unitLabel} · ₱{line.unitPrice}</p>)}</div>)}
           <p>PO: {bundle.purchaseOrder?.reference ?? 'No PO returned'}. PO review/submission history and file contents: unavailable from the Client API.</p>
         </>}
         {surface === 'status' && <>
-          {bundle.jobOrders.map(job => <div key={job.id} className="rounded border p-3"><b>{job.reference}</b><p>{job.quantity} pcs · {job.status ?? 'Status unavailable'} · {job.productionStageLabel ?? 'Stage unavailable'}</p><p>Due: {job.productionDueDate ?? 'Unavailable'} · Completed: {job.completedAt ?? 'Not confirmed'}</p></div>)}
+          {bundle.jobOrders.map(job => <div key={job.id} className="rounded border p-3"><b>{job.reference}</b><p>{job.quantity} pcs · {job.status ?? 'Status unavailable'} · {job.productionStageLabel ?? 'Stage unavailable'}</p><p>Due: {formatWorkflowDate(job.productionDueDate)} · Completed: {formatWorkflowTimestamp(job.completedAt, 'Not confirmed')}</p></div>)}
           <p>Job-to-product associations and internal stage event history are unavailable from the Client API.</p>
         </>}
         {surface === 'logistics' && <>
-          {bundle.shipments.map(s => <div key={s.id} className="rounded border p-3"><b>{s.deliveryMethodLabel} · {s.status ?? 'Status unavailable'}</b><p>Job: {bundle.jobOrders.find(j => j.id === s.jobOrderId)?.reference ?? s.jobOrderId} · Tracking: {s.trackingReference ?? 'Unavailable'}</p><p>Estimated delivery: {s.estimatedDeliveryDate ?? 'Unavailable'} · Pickup: {s.expectedPickupDate ?? 'Unavailable'}</p><p>Dispatched: {s.dispatchedAt ?? 'Unavailable'} · Delivered: {s.deliveredAt ?? 'Unavailable'}</p></div>)}
+          {bundle.shipments.map(s => <div key={s.id} className="rounded border p-3"><b>{s.deliveryMethodLabel} · {s.status ?? 'Status unavailable'}</b><p>Job: {bundle.jobOrders.find(j => j.id === s.jobOrderId)?.reference ?? s.jobOrderId} · Tracking: {s.trackingReference ?? 'Unavailable'}</p><p>Estimated delivery: {formatWorkflowDate(s.estimatedDeliveryDate)} · Pickup: {formatWorkflowDate(s.expectedPickupDate)}</p><p>Dispatched: {formatWorkflowDate(s.dispatchedAt)} · Delivered: {formatWorkflowDate(s.deliveredAt)}</p></div>)}
           <p>Tracking links, delivery receipt documents, signed receipts and handoff history: unavailable from the Client API.</p>
           <button className="rounded border px-3 py-2" onClick={() => unavailable()}>View / Download Receipt · Not connected</button>
         </>}

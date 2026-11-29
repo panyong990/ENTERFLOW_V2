@@ -17,6 +17,7 @@ export interface SalesOrderFilters {
 }
 
 export interface SalesOrderRow {
+  legacyReference?: string;
   id: string;
   reference: string;
   clientId: string | null;
@@ -44,6 +45,9 @@ export interface SalesOrderRow {
   latestQuotationStatus: string | null;
   latestQuotationRevision: number | null;
   purchaseOrderReference: string | null;
+  purchaseOrderId?: string | null;
+  businessPurchaseOrderReference?: string | null;
+  legacyPurchaseOrderReference?: string | null;
   purchaseOrderReceivedAt: string | null;
   jobOrderCount: number;
   invoiceReference: string | null;
@@ -53,6 +57,8 @@ export interface SalesOrderRow {
 
 export interface SalesOrderItem {
   id: string;
+  sketchDocumentId?: string | null;
+  templateSpecifications?: unknown;
   lineNumber: number;
   quantity: number;
   specificationId: string;
@@ -95,10 +101,12 @@ export interface SalesPayment {
   verificationStatus: string | null;
   submittedAt: string | null;
   reviewedAt: string | null;
+  files?: { fileId: string; uploadedAt?: string | null }[];
 }
 
 export type SalesOrderDetail = SalesOrderRow & {
-  revisionRequests?: {id:string;quotationId:string;quotationReference?:string;revisionNumber:number;reason:string;status:string;requestedAt:string;fulfilled?:boolean}[];
+  cancellationHistory?: unknown[];
+  revisionRequests?: {id:string;quotationId:string;quotationReference?:string;quotationDisplayReference?:string;revisionNumber:number;reason:string;status:string;requestedAt:string;fulfilled?:boolean}[];
   items: SalesOrderItem[];
   quotations: unknown[];
   purchaseOrders: unknown[];

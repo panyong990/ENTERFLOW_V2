@@ -1,3 +1,4 @@
+import { formatWorkflowTimestamp, purchaseOrderFileUploadedAt } from "../../workflowTimestamps.mjs";
 import type { ClientProfile, ClientOrderDetail, ClientQuotation, ClientPurchaseOrder, ClientJobOrder, ClientShipment, ClientInvoice, ClientPayment } from '../../api/clientPortal';
 import type { Inquiry, ProductLine, QuotationDoc, Stage } from './model';
 
@@ -42,7 +43,7 @@ export function product(item: ClientOrderDetail['items'][number]): ProductLine {
 function quote(q: ClientQuotation): QuotationDoc {
   const packagingAddon = q.addons?.find(addon => addon.kind === "packaging");
   const shippingAddon = q.addons?.find(addon => addon.kind === "shipping");
-  return { quotationNo: q.reference, date: q.issuedOn ?? '—', validUntil: q.validUntil ?? '—',
+  return { quotationNo: q.reference, displayReference: q.displayReference, revisionDisplayReference: q.revisionDisplayReference, date: q.issuedOn ?? '—', validUntil: q.validUntil ?? '—',
     termsOfPayment: q.paymentTermLabel ?? '—', timeOfDelivery: q.timeOfDelivery ?? '—', placeOfDelivery: q.placeOfDelivery ?? '—',
     total: draftMoney(q.totalAmount), downpaymentPercent: Number(q.downpaymentPercent), downpaymentAmount: draftMoney(q.downpaymentAmount),
     note: q.note ?? '', noteHighlighted: Boolean(q.noteHighlighted),
@@ -63,44 +64,59 @@ function quote(q: ClientQuotation): QuotationDoc {
       amount: Number(shippingAddon.quantity) * Number(shippingAddon.unitPrice),
       includeInUnit: Boolean(shippingAddon.includeInUnitPrice),
     } : undefined,
-    lineItems: q.lines.map(line => ({ no: line.lineNumber, qty: Number(line.quantity), unit: line.unitLabel ?? '—', description: line.description, subDescription: line.subDescription ?? undefined, unitPrice: quotationUnitPrice(line.unitPrice) })),
+    lineItems: q.lines.map(line => ({ no: line.lineNumber, qty: Number(line.quantity), unit: line.unitLabel ?? '—', description: line.description, subDescription: line.subDescription ?? undefined, unitPrice: quotationUnitPrice(line.unitPrice), lineTotal: line.lineTotal == null ? undefined : draftMoney(line.lineTotal) })),
   } as QuotationDoc;
 }
 // Public Client contracts expose labels rather than internal stage codes. Unknown labels stay unknown.
 const stages: Record<string, Stage> = { Inquiry: 'inquiry', 'New Inquiry': 'inquiry', Quotation: 'quotation', 'Quotation Sent': 'quotation', 'Purchase Order': 'po', 'PO Received': 'po', 'Job Order': 'jo', 'In Production': 'in_production', 'Quality Inspection': 'quality_inspection', 'Ready for Dispatch': 'ready_for_dispatch', Dispatched: 'dispatched', Delivered: 'delivered', Paid: 'paid', Overdue: 'overdue' };
+const normalizedStages = new Map(Object.entries({ ...stages, 'PO Validation': 'po', 'PO Submitted': 'po' } as Record<string, Stage>)
+  .map(([label, stage]) => [label.toLowerCase(), stage]));
+export function normalizeClientStage(label: string | null | undefined): Stage {
+  return normalizedStages.get(label?.trim().replace(/\s+/g, ' ').toLowerCase() ?? '') ?? 'unavailable';
+}
 export function project(bundle: OrderBundle, profile: ClientProfile, surface: Surface): ClientView[] {
   const { order, quotations, purchaseOrder } = bundle;
   const latest = quotations.at(-1);
   const base = { archived:!!order.archivedAt,archiveReason:order.archiveReason??undefined,archiveNote:order.archiveNote??undefined,archiveDate:order.archivedAt??undefined, id: order.id, orderId: order.id, source: bundle, publicStage: order.stageLabel ?? 'Stage unavailable',
-    code: order.reference, clientName: profile.companyName, contactPerson: profile.contactPerson ?? '—',
-    paymentTerms: order.paymentTermLabel ?? '—', submittedDate: order.submittedAt ? new Date(order.submittedAt).toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'}) : 'Unavailable',
-    stage: stages[order.stageLabel ?? ''] ?? 'unavailable', products: order.items.map(product),
+    code: order.reference, legacyReference: order.legacyReference, clientName: profile.companyName, contactPerson: profile.contactPerson ?? '—',
+    paymentTerms: order.paymentTermLabel ?? '—', submittedDate: formatWorkflowTimestamp(order.submittedAt, 'Unavailable'),
+    stage: normalizeClientStage(order.stageLabel), products: order.items.map(product),
     dueDate: order.requestedDeliveryDate ?? undefined, quotationDoc: latest ? quote(latest) : undefined,
     quotationId: latest?.id, quotationStatus: latest?.isLatestRevision === false ? 'superseded' : (order.latestQuotationStatus ?? latest?.status), quotationIsLatestRevision: latest?.isLatestRevision, quotationDecision: latest?.decision ?? (latest?.status === 'accepted' || latest?.status === 'rejected' ? latest.status : null), quotationDecisionReason: latest?.decisionReason ?? null, quotationDecidedAt: latest?.decidedAt ?? null,
     quotationDownpaymentValid: latest?.downpaymentValid,
     quotationHistory: quotations.slice(0, -1).map(quote), quotedTotal: latest ? draftMoney(latest.totalAmount) : NaN,
     revisionRequests: order.revisionRequests?.map(request => ({
-      id: request.id, note: request.reason, requestedAt: request.requestedAt,
+      id: request.id, quotationNo: request.quotationDisplayReference || request.quotationReference, note: request.reason, requestedAt: request.requestedAt,
       status: request.status === 'pending' ? 'pending' : 'processed',
       processedAt: request.decidedAt ?? undefined,
     })),
     pendingCancellation: order.pendingCancellation ?? undefined,
     cancellationHistory: order.cancellationHistory ?? [],
-    poNumber: purchaseOrder?.clientReference ?? purchaseOrder?.reference, poUploadedAt: purchaseOrder?.uploadedAt, poFileName: purchaseOrder?.files?.[0]?.originalFilename ?? undefined, poFileId: purchaseOrder?.files?.[0]?.id ?? undefined,
+    poNumber: purchaseOrder?.businessReference ?? purchaseOrder?.reference, poLegacyReference: purchaseOrder?.legacyReference, poSubmissionReference: purchaseOrder?.reference, poUploadedAt: purchaseOrderFileUploadedAt(purchaseOrder, purchaseOrder?.files?.[0]) ?? undefined, poSubmittedAt: purchaseOrder?.submittedAt, poFileName: purchaseOrder?.files?.[0]?.originalFilename ?? undefined, poFileId: purchaseOrder?.files?.[0]?.id ?? undefined,
     // Review state comes from the explicit API status, never from timestamps.
     poUploaded: Boolean(purchaseOrder?.files?.length),
     poStatus: purchaseOrder?.status === 'validated' ? 'Approved' : purchaseOrder?.status === 'rejected' ? 'Rejected' : purchaseOrder?.status === 'received' || purchaseOrder?.status === 'pending' ? 'Pending Sales Review' : undefined,
     poRejectionReason: purchaseOrder?.decisionReason ?? undefined,
     payments: [],
   } as unknown as ClientView;
-  const invoices = bundle.invoices.map(invoice => ({ ...base, id: invoice.id, sourceInvoice: invoice,
+  const invoices = bundle.invoices.filter(invoice => !invoice.orderId || invoice.orderId === order.id).map(invoice => {
+    // Use the quotation and PO that issued this invoice, never the latest revision by assumption.
+    const invoiceQuotation = quotations.find(quotation => quotation.id === invoice.quotationId);
+    const invoicePO = [purchaseOrder, ...(purchaseOrder?.submissions ?? [])].find(po => po?.id === invoice.purchaseOrderId);
+    return { ...base, id: invoice.id, sourceInvoice: invoice,
     invoiceNo: invoice.reference, invoiceAmount: draftMoney(invoice.amount), invoiceDate: invoice.issuedOn,
-    invoiceSentAt: invoice.sentAt, invoiceDueDate: invoice.dueOn ?? undefined, paymentCycleStartedAt: invoice.paymentCycleStartedAt ?? undefined,
+    invoiceIssuedAt: invoice.issuedAt ?? undefined, invoiceStatus: invoice.status,
+    invoiceVerifiedAmount: invoice.verifiedAmount == null ? undefined : draftMoney(invoice.verifiedAmount),
+    invoiceVerifiedDownpaymentAmount: invoice.verifiedDownpaymentAmount == null ? undefined : draftMoney(invoice.verifiedDownpaymentAmount),
+    invoiceSentAt: invoice.sentAt ?? undefined, invoiceDueDate: invoice.dueOn ?? undefined, paymentCycleStartedAt: invoice.paymentCycleStartedAt ?? undefined,
     // Required DP is authoritative; do not recompute it from a different quotation revision.
-    downpaymentAmount: draftMoney(invoice.requiredDownpayment), quotationDoc: undefined,
+    downpaymentAmount: draftMoney(invoice.requiredDownpayment), quotationDoc: invoiceQuotation ? quote(invoiceQuotation) : undefined,
+    downpaymentPercent: invoiceQuotation?.downpaymentPercent,
+    poNumber: invoicePO?.businessReference ?? invoicePO?.reference ?? invoice.purchaseOrderReference,
     paymentTerms: invoice.paymentTermLabel,
-    payments: bundle.payments.filter(p => p.invoiceId === invoice.id).map(p => ({ id: p.id, inquiryId: order.id, invoiceNo: invoice.reference, paymentType: p.paymentType, submittedAmount: draftMoney(p.submittedAmount), verifiedAmount: p.verifiedAmount == null ? undefined : draftMoney(p.verifiedAmount), method: p.method ?? undefined, referenceNumber: p.referenceNumber ?? undefined, rejectionReason: p.rejectionReason ?? undefined, proofFileId: p.proofFileId ?? undefined, proofFilename: p.proofFilename ?? undefined, paymentDate: p.paidOn, verificationStatus: p.verificationStatus, submittedAt: p.submittedAt })),
-  } as ClientView));
+    payments: bundle.payments.filter(p => p.invoiceId === invoice.id).map(p => ({ id: p.id, inquiryId: order.id, invoiceNo: invoice.reference, paymentType: p.paymentType, submittedAmount: draftMoney(p.submittedAmount), verifiedAmount: p.verifiedAmount == null ? undefined : draftMoney(p.verifiedAmount), method: p.method ?? undefined, referenceNumber: p.referenceNumber ?? undefined, rejectionReason: p.rejectionReason ?? undefined, proofFileId: p.proofFileId ?? undefined, proofFilename: p.proofFilename ?? undefined, paymentDate: p.paidOn, verificationStatus: p.verificationStatus, submittedAt: p.submittedAt, reviewedAt: p.reviewedAt, proofUploadedAt: p.proofFileId ? p.files?.find(file => file.fileId === p.proofFileId)?.uploadedAt : undefined })),
+  } as ClientView;
+  });
   if (surface === 'invoices') return invoices;
   if (surface === 'shipments') return bundle.shipments.map(shipment => ({ ...base, id: shipment.id, sourceShipment: shipment,
     joNumber: bundle.jobOrders.find(j => j.id === shipment.jobOrderId)?.reference,

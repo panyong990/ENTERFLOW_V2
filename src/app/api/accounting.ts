@@ -4,15 +4,34 @@ export interface AccountingInvoice {
   id: string;
   orderId: string;
   orderReference: string;
+  purchaseOrderId?: string;
+  purchaseOrderReference?: string;
+  businessPurchaseOrderReference?: string;
+  legacyPurchaseOrderReference?: string;
   companyName: string;
+  contactPerson?: string | null;
+  itemNames?: string | null;
   reference: string;
+  quotationReference?: string;
+  quotationId?: string;
+  quotationDisplayReference?: string;
   issuedOn: string | null;
+  issuedAt?: string | null;
+  status?: string;
   amount: string;
   requiredDownpayment: string;
+  downpaymentPercent?: string;
+  placeOfDelivery?: string;
   paymentTermCode: string | null;
+  paymentTermLabel?: string | null;
   dueOn: string | null;
   sentAt: string | null;
   verifiedAmount: string;
+  verifiedDownpaymentAmount?: string;
+  outstandingAmount?: string;
+  hasPendingProof?: number | boolean;
+  latestProofStatus?: string | null;
+  lines?: { id: string; lineNumber: number; description: string; subDescription?: string | null; quantity: number; unitPrice: string; lineTotal: string }[];
 }
 
 export interface AccountingPayment {

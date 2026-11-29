@@ -1,3 +1,32 @@
+const connectionErrorCategories = new Set(['ECONNREFUSED','ETIMEDOUT','ENOTFOUND','EHOSTUNREACH','ER_ACCESS_DENIED_ERROR','HANDSHAKE_SSL_ERROR','ERR_TLS_CERT_ALTNAME_INVALID','SELF_SIGNED_CERT_IN_CHAIN','UNABLE_TO_VERIFY_LEAF_SIGNATURE']);
+const transportAndCertificateCodes = new Set([
+  ...connectionErrorCategories, 'ECONNRESET', 'ECONNABORTED', 'EPIPE', 'EAI_AGAIN',
+  'ENETUNREACH', 'EACCES', 'EPERM', 'CERT_HAS_EXPIRED', 'CERT_NOT_YET_VALID',
+  'DEPTH_ZERO_SELF_SIGNED_CERT', 'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'CERT_SIGNATURE_FAILURE'
+]);
+
+// Read only data properties: never invoke getters or serialize an exception.
+function errorField(error, name) {
+  try {
+    return Object.getOwnPropertyDescriptor(error, name)?.value;
+  } catch {
+    return undefined;
+  }
+}
+
+function connectionErrorMetadata(error) {
+  const code = errorField(error, 'code');
+  const errno = errorField(error, 'errno');
+  const sqlState = errorField(error, 'sqlState');
+  return {
+    code: typeof code === 'string' && (transportAndCertificateCodes.has(code) ||
+      /^(?:ER_|WARN_|ERR_|PROTOCOL_|AUTH_|HANDSHAKE_|POOL_)[A-Z0-9_]{1,70}$/u.test(code)) ? code : 'UNKNOWN',
+    errno: Number.isSafeInteger(errno) && errno >= 0 && errno <= 65535 ? errno : null,
+    sqlState: typeof sqlState === 'string' && /^[A-Z0-9]{5}$/u.test(sqlState) ? sqlState : null
+  };
+}
+
 // Enforce target identity on every checkout before any business SQL is issued.
 export function guardPhase2Pool(rawPool, runtime) {
   if (!runtime.phase2) return rawPool;
@@ -8,9 +37,18 @@ export function guardPhase2Pool(rawPool, runtime) {
       try {
         c = await rawPool.getConnection();
       } catch (error) {
-        const code = typeof error?.code === 'string' ? error.code : 'UNKNOWN';
-        const category = ['ECONNREFUSED','ETIMEDOUT','ENOTFOUND','EHOSTUNREACH','ER_ACCESS_DENIED_ERROR','HANDSHAKE_SSL_ERROR','ERR_TLS_CERT_ALTNAME_INVALID','SELF_SIGNED_CERT_IN_CHAIN','UNABLE_TO_VERIFY_LEAF_SIGNATURE'].includes(code) ? code : 'OTHER';
-        console.error('PHASE2_CONNECTION_ERROR_CATEGORY=' + category);
+        try {
+          const metadata = connectionErrorMetadata(error);
+          const category = connectionErrorCategories.has(metadata.code) ? metadata.code : 'OTHER';
+          console.error('PHASE2_CONNECTION_ERROR_CATEGORY=' + category);
+          const cause = errorField(error, 'cause');
+          console.error(JSON.stringify({
+            event: 'phase2_connection_failed',
+            stage: 'connection_acquire',
+            ...metadata,
+            ...(cause && typeof cause === 'object' ? { cause: connectionErrorMetadata(cause) } : {})
+          }));
+        } catch { /* Diagnostic failures must not replace the connection error. */ }
         throw error;
       }
       console.log('PHASE2_CHECK=CONNECTED');

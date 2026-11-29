@@ -1,5 +1,5 @@
 export class ApiError extends Error {
-  constructor(public status: number, message: string, public code?: string, public errors?: Record<string,string>) { super(message); }
+  constructor(public status: number, message: string, public code?: string, public errors?: Record<string,string>, public requestId?: string) { super(message); }
 }
 let realRequestsEnabled = false;
 export function enableRealRequests(enabled: boolean) { realRequestsEnabled = enabled; }
@@ -14,15 +14,17 @@ export async function api<T>(path: string, options: { method?: string; body?: un
       headers:{ Accept:'application/json', ...(options.body!==undefined && !isFormData ? {'Content-Type':'application/json'} : {}), ...(options.idempotencyKey ? {'Idempotency-Key':options.idempotencyKey} : {}) },
       ...(options.body===undefined?{}:{body:isFormData ? options.body as FormData : JSON.stringify(options.body)}),signal: options.signal ? AbortSignal.any([timeout,options.signal]) : timeout});
   } catch { throw new ApiError(0, 'The request could not be confirmed. Refresh before retrying any change.', 'NETWORK_ERROR'); }
+  const responseRequestId = response.headers.get('X-Request-ID');
+  const requestId = responseRequestId && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(responseRequestId) ? responseRequestId : undefined;
   let result: {success?:boolean;data:T;message?:string;code?:string;errors?:Record<string,string>};
-  try { result=await response.json(); } catch { throw new ApiError(response.status,'The service returned an invalid response. Refresh before retrying.','INVALID_RESPONSE'); }
+  try { result=await response.json(); } catch { throw new ApiError(response.status,'The service returned an invalid response. Refresh before retrying.','INVALID_RESPONSE',undefined,requestId); }
   if (!result || typeof result !== 'object' || Array.isArray(result) || typeof result.success !== 'boolean') {
-    throw new ApiError(response.status,'The service returned an invalid response. Refresh before retrying.','INVALID_RESPONSE');
+    throw new ApiError(response.status,'The service returned an invalid response. Refresh before retrying.','INVALID_RESPONSE',undefined,requestId);
   }
   if (!response.ok || result.success!==true) {
     if(response.status===401 && !options.public) window.dispatchEvent(new Event('enterflow:session-expired'));
     if(response.status===403 && !options.public && result.code !== 'PASSWORD_CHANGE_REQUIRED') window.dispatchEvent(new Event('enterflow:session-recheck'));
-    throw new ApiError(response.status,result.message ?? 'Request failed.',result.code,result.errors);
+    throw new ApiError(response.status,result.message ?? 'Request failed.',result.code,result.errors,requestId);
   }
   return result.data;
 }

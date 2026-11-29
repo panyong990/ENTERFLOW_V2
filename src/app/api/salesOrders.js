@@ -20,6 +20,14 @@ export function createSalesQuotation(id, body, signal) {
   return api(`/api/sales/orders/${encodeURIComponent(id)}/quotations`, { method: 'POST', body, signal });
 }
 
+export function saveSalesQuotationDraft(id, body, signal) {
+  return createSalesQuotation(id, { ...body, status: 'draft', intent: 'save_draft' }, signal);
+}
+
+export function sendSalesQuotation(id, body, signal) {
+  return createSalesQuotation(id, { ...body, status: 'sent', intent: 'send_to_client' }, signal);
+}
+
 export function mapSalesPayment(payment) {
   return {
     ...payment,

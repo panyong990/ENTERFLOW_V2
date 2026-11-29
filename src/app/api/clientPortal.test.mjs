@@ -78,6 +78,16 @@ test('purchase-order upload carries only the accepted revision and actual docume
   assert.equal(await document.text(),await file.text());
 });
 
+test('payment proof carries the approved method identity independently of the invoice and order', () => {
+  const file = new File(['%PDF-1.4 offline'], 'receipt.pdf', { type: 'application/pdf' });
+  const result = adapter().uploadPaymentProof('15', { invoiceId: '72', amount: '77415.52', paymentMethodId: '5', file });
+  assert.equal(result.path, '/api/documents/client/orders/15/payment-proof');
+  assert.equal(result.options.body.get('invoiceId'), '72');
+  assert.equal(result.options.body.get('paymentMethodId'), '5');
+  assert.equal(result.options.body.get('method'), null);
+  assert.equal(result.options.body.get('amount'), '77415.52');
+});
+
 // Execute the actual modal callback and data adapter without mounting the full portal
 // or contacting a backend. Native FormData enforces the File/Blob contract.
 function poSubmission(quotations) {
@@ -91,6 +101,7 @@ function poSubmission(quotations) {
   dataModule.require = request => {
     if (request === 'react') return { createContext: () => ({}), useMemo: factory => factory() };
     if (request === 'sonner') return { toast: {} };
+    if (request === '../../api/referenceData') return { getReferenceData: () => { throw Error('Reference data is unused in this fixture'); } };
     if (request === '../../api/clientPortal') return { clientPortalApi: {
       uploadPurchaseOrderDocument: (...args) => { const result = api.uploadPurchaseOrderDocument(...args); requests.push(result); return result; },
     } };

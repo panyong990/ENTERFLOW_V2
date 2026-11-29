@@ -61,6 +61,7 @@ test('purchase-order read returns accepted quotation, lifecycle timestamps, meta
   assert.equal(result.data.acceptedQuotationId, '31');
   assert.equal(result.data.received, false);
   assert.equal(result.data.files[0].id, '101');
+  assert.equal(result.data.files[0].purchaseOrderId, '91');
   assert.equal('objectPath' in result.data.files[0], false);
 });
 

@@ -1,5 +1,8 @@
 import { ok, read, rows, one, id, text, paging, object, requireThat, transaction, lockInquiry, inquiryFor, decimal, format, insert, changed, audit, notifyClient } from './core.js';
-import { invoiceFrom, invoiceColumns, invoiceDisplay } from './reads.js';
+import { presentInvoiceQuotationReferences } from './quotation-display-reference.js';
+import { invoiceFrom, invoiceColumns, invoiceDisplay, quotationLineSpecifications } from './reads.js';
+import { inquiryReferenceSql } from './inquiry-reference.js';
+import { purchaseOrderReferenceSql } from './purchase-order-reference.js';
 export function createAccountingService({
   db
 }) {
@@ -22,8 +25,25 @@ export function createAccountingService({
       where.push('i.inquiry_id=?');
       p.push(query.orderId);
     }
-    const data = await rows(c, `SELECT ${invoiceColumns} FROM ${invoiceFrom} WHERE ${where.join(' AND ')} ORDER BY v.invoice_id DESC LIMIT ?`, [...p, String(pageSize)]);
-    return target ? data[0] ? ok(invoiceDisplay(data[0])) : {
+    const records = await rows(c, `SELECT ${invoiceColumns}, ${inquiryReferenceSql()} orderReference, c.company_name companyName,
+      i.contact_person contactPerson, q.downpayment_percent downpaymentPercent, q.place_of_delivery placeOfDelivery,
+      (SELECT ${purchaseOrderReferenceSql('first_po.po_id')} FROM purchase_order first_po JOIN quotation first_q ON first_q.quotation_id=first_po.quotation_id
+        WHERE first_q.inquiry_id=i.inquiry_id ORDER BY first_po.po_id LIMIT 1) businessPurchaseOrderReference,
+      EXISTS(SELECT 1 FROM proof_of_payment rp WHERE rp.invoice_id=v.invoice_id AND rp.review_status='pending') hasPendingProof,
+      (SELECT rp.review_status FROM proof_of_payment rp WHERE rp.invoice_id=v.invoice_id ORDER BY rp.receipt_id DESC LIMIT 1) latestProofStatus,
+      (SELECT GROUP_CONCAT(DISTINCT COALESCE(NULLIF(ii.filter_name,''),qi.description) SEPARATOR ', ') FROM quotation_item qi
+        LEFT JOIN inquiry_item ii ON ii.inquiry_item_id=qi.inquiry_item_id WHERE qi.quotation_id=q.quotation_id) itemNames
+      FROM ${invoiceFrom} JOIN client c ON c.client_id=i.client_id
+      WHERE ${where.join(' AND ')} ORDER BY v.invoice_id DESC LIMIT ?`, [...p, String(pageSize)]);
+    const data = await presentInvoiceQuotationReferences(c, records);
+    if (target && data[0]) {
+      const record = data[0];
+      const lines = await rows(c, `SELECT CAST(qi.quotation_item_id AS CHAR) id,qi.line_no lineNumber,qi.description,${quotationLineSpecifications},
+        qi.quantity,qi.unit_price unitPrice,qi.line_total lineTotal FROM quotation_item qi
+        LEFT JOIN inquiry_item ii ON ii.inquiry_item_id=qi.inquiry_item_id WHERE qi.quotation_id=? ORDER BY qi.line_no`, [record.quotationId]);
+      return ok({ ...invoiceDisplay(record), lines });
+    }
+    return target ? {
       success: false,
       code: 'NOT_FOUND'
     } : ok(data.map(invoiceDisplay));

@@ -1,4 +1,6 @@
 import { ok, read, rows, id, paging, requireThat, notify, object } from './core.js';
+import { inquiryReferenceSql, presentInquiryReferences } from './inquiry-reference.js';
+import { purchaseOrderReferenceSql, presentPurchaseOrderReferences } from './purchase-order-reference.js';
 export async function recordInquiryRejectionNotification(c, order, actorId, reason) {
   const [r] = await c.execute('SELECT CAST(client_user_id AS CHAR) id FROM client_user WHERE client_id=?', [order.clientId]);
   if (r[0]) await notify(c, r[0].id, 'Inquiry rejected', reason, 'inquiry');
@@ -23,15 +25,16 @@ export function createSalesNotificationsService({
         where = ['user_id=?'];
       if (query.unread === true || query.unread === 'true' || query.status === 'unread') where.push('is_read=0');else if (query.status === 'read') where.push('is_read=1');
       if (query.q) {
-        where.push('(title LIKE ? OR message LIKE ?)');
-        params.push('%' + query.q + '%', '%' + query.q + '%');
+        where.push(`(title LIKE ? OR message LIKE ? OR EXISTS(SELECT 1 FROM inquiry ni WHERE ${inquiryReferenceSql('ni.inquiry_id')} LIKE ? AND (LOCATE(ni.inquiry_no,title)>0 OR LOCATE(ni.inquiry_no,message)>0)) OR EXISTS(SELECT 1 FROM purchase_order np WHERE (np.po_no LIKE ? OR ${purchaseOrderReferenceSql('np.po_id')} LIKE ?) AND (LOCATE(np.po_no,title)>0 OR LOCATE(np.po_no,message)>0 OR LOCATE(${purchaseOrderReferenceSql('np.po_id')},title)>0 OR LOCATE(${purchaseOrderReferenceSql('np.po_id')},message)>0)))`);
+        params.push(...Array(5).fill('%' + query.q + '%'));
       }
       const filter = where.join(' AND '),
         direction = query.sort === 'created-asc' ? 'ASC' : 'DESC';
       const [[summary]] = await c.execute(`SELECT COUNT(*) total,COALESCE(SUM(is_read=0),0) unread FROM notification WHERE ${filter}`, params);
       const [items] = await c.execute(`SELECT CAST(notification_id AS CHAR) id,title,message,notification_type type,is_read isRead,created_at createdAt,read_at readAt FROM notification WHERE ${filter} ORDER BY created_at ${direction},notification_id ${direction} LIMIT ? OFFSET ?`, [...params, String(pageSize), String(offset)]);
+      const presented = await presentPurchaseOrderReferences(c, await presentInquiryReferences(c, items));
       return ok({
-        items: items.map(r => ({
+        items: presented.map(r => ({
           ...r,
           isRead: Boolean(Number(r.isRead))
         })),

@@ -41,6 +41,7 @@ export interface WarehouseStockResponseSnapshot {
 }
 
 export interface QuotationDoc {
+  revisionDisplayReference?: string;
   quotationNo: string;       // "Q-2026-001"
   date: string;              // "Apr 26, 2026"
   validUntil: string;        // "May 26, 2026"
@@ -277,6 +278,7 @@ export interface CancellationRequestHistory {
 }
 
 export interface Inquiry {
+  legacyReference?: string;
   id: string;
   code: string;
   clientName: string;
@@ -290,6 +292,8 @@ export interface Inquiry {
   poUploaded?: boolean;
   poFileName?: string;
   poNumber?: string;
+  poLegacyReference?: string;
+  poSubmissionReference?: string;
   poFileDataUrl?: string;
   poUploadedAt?: string;
   /** Sales confirmation state for a client-uploaded PO. */
@@ -492,6 +496,7 @@ export function resolveProductBOM(inquiry: Inquiry, productIndex: number): BOMLi
 
 export function poNumberForDisplay(inquiry: Pick<Inquiry, "poNumber" | "poFileName">): string | undefined {
   const storedPONumber = inquiry.poNumber?.trim();
+  if ('salesRecord' in inquiry) return storedPONumber || undefined;
   if (storedPONumber && /^PO-\d{4}-\d+$/i.test(storedPONumber)) return storedPONumber;
 
   const filenameReference = inquiry.poFileName?.replace(/\.[^.]+$/, "");

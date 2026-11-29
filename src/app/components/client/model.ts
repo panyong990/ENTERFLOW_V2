@@ -7,6 +7,7 @@ export interface QuotationLineItem {
   description: string;      // "FILTER BAG"
   subDescription?: string;  // "SIZE : 135mm × 99 INCHES"
   unitPrice: number;
+  lineTotal?: number;
   materialAvailability?: {
     materialId: string;
     materialName: string;
@@ -39,6 +40,8 @@ export interface QuotationDoc {
   subtotal?: number;
   addonsTotal?: number;
   pricingSummary?: {discountAmount:number;vatType:string;vatRate:string;applyVat:boolean;vatAmount:number};
+  displayReference?: string;
+  revisionDisplayReference?: string;
   quotationNo: string;       // "Q-2026-001"
   date: string;              // "Apr 26, 2026"
   validUntil: string;        // "May 26, 2026"
@@ -215,6 +218,9 @@ export interface PaymentRecord {
   receiptDataUrl?: string;
   paymentDate: string;
   verificationStatus: PaymentVerificationStatus;
+  submittedAt?: string | null;
+  reviewedAt?: string | null;
+  proofUploadedAt?: string | null;
   verifiedAt?: string;
   rejectionReason?: string;
   proofFileId?: string;
@@ -280,6 +286,7 @@ export interface CancellationRequestHistory {
 }
 
 export interface Inquiry {
+  legacyReference?: string;
   id: string;
   code: string;
   clientName: string;
@@ -294,8 +301,11 @@ export interface Inquiry {
   poFileName?: string;
   poFileId?: string;
   poNumber?: string;
+  poLegacyReference?: string;
+  poSubmissionReference?: string;
   poFileDataUrl?: string;
   poUploadedAt?: string;
+  poSubmittedAt?: string | null;
   /** Sales confirmation state for a client-uploaded PO. */
   poReceived?: boolean;
   poStatus?: "Pending Sales Review" | "Approved" | "Rejected";
@@ -327,6 +337,10 @@ export interface Inquiry {
   paymentCycleStartedAt?: string;
   /** Invoice exists as a Sales draft until Sales explicitly sends it. */
   invoiceSentAt?: string;
+  invoiceIssuedAt?: string;
+  invoiceStatus?: string;
+  invoiceVerifiedAmount?: number;
+  invoiceVerifiedDownpaymentAmount?: number;
   /* — client-uploaded payment receipts — */
   clientPaymentReceipts?: ClientReceipt[];
   /* — confirmed payments (secretary-confirmed amounts that show on the client side) — */
@@ -511,6 +525,18 @@ export function poNumberForDisplay(inquiry: Pick<Inquiry, "poNumber" | "poFileNa
     : undefined;
 }
 
+export function primaryOrderReference(inquiry: Inquiry): string {
+  if ('source' in inquiry) {
+    if (invoiceAvailable(inquiry)) return inquiry.invoiceNo!;
+    const source = inquiry.source as { purchaseOrder?: { reference?: string | null; businessReference?: string | null } | null; invoices?: { reference: string; status?: string; purchaseOrderId?: string }[] } | undefined;
+    const po = source?.purchaseOrder as { id?: string } | undefined;
+    const issued = po?.id && source?.invoices?.findLast(invoice => invoice.purchaseOrderId === po.id && ['issued', 'partially_paid', 'paid'].includes(invoice.status ?? ''));
+    if (issued) return issued.reference;
+    return source?.purchaseOrder?.businessReference?.trim() || source?.purchaseOrder?.reference?.trim() || inquiry.code;
+  }
+  return poNumberForDisplay(inquiry) ?? inquiry.code;
+}
+
 export interface FinalizeJOData {
   joNumber: string;
   productionDueDate: string;
@@ -543,6 +569,13 @@ export const formatMoney = (amount: number): string =>
     maximumFractionDigits: 2,
   });
 
+export function invoiceAvailable(inquiry: Pick<Inquiry, 'invoiceNo' | 'invoiceStatus' | 'invoiceSentAt'>): boolean {
+  if (!inquiry.invoiceNo) return false;
+  return inquiry.invoiceStatus
+    ? ['issued', 'partially_paid', 'paid'].includes(inquiry.invoiceStatus)
+    : Boolean(inquiry.invoiceSentAt); // Existing Demo/legacy sending contract only.
+}
+
 export const invoiceTotal = (inq: Inquiry): number =>
   fromMoneyCents(toMoneyCents(inq.invoiceAmount ?? inq.quotedTotal ?? quotationTotal(inq)));
 
@@ -563,10 +596,11 @@ export const paymentState = (inq: Inquiry): PaymentStateSummary => {
   const totalCents = toMoneyCents(total);
   const requiredDpCents = toMoneyCents(requiredDp);
   const verified = verifiedPayments(inq);
-  const verifiedDpCents = verified
+  const verifiedDpCents = inq.invoiceVerifiedDownpaymentAmount != null
+    ? toMoneyCents(inq.invoiceVerifiedDownpaymentAmount) : verified
     .filter((payment) => payment.paymentType === "DOWNPAYMENT")
     .reduce((sum, payment) => sum + toMoneyCents(payment.verifiedAmount ?? payment.submittedAmount), 0);
-  const totalVerifiedCents = verified.reduce(
+  const totalVerifiedCents = inq.invoiceVerifiedAmount != null ? toMoneyCents(inq.invoiceVerifiedAmount) : verified.reduce(
     (sum, payment) => sum + toMoneyCents(payment.verifiedAmount ?? payment.submittedAmount),
     0,
   );

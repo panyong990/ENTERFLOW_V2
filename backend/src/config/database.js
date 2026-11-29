@@ -4,6 +4,7 @@ import { guardIntegrationPool, verifyIntegrationDatabaseIdentity } from './integ
 import { loadDatabaseCa } from './database-ca.js';
 import { loadRuntimeEnvironment, validateRuntimeConfig } from './runtime-config.js';
 import {guardPhase2Pool} from './phase2-pool.js';
+import { installPhase2HandshakeDiagnostics } from './phase2-handshake-diagnostics.js';
 
 loadRuntimeEnvironment();
 const runtime = validateRuntimeConfig(process.env);
@@ -36,6 +37,7 @@ const rawPool = mysql.createPool({
   bigNumberStrings: true,
   decimalNumbers: false
 });
+if (runtime.phase2?.shared) installPhase2HandshakeDiagnostics(rawPool);
 export const pool = guardPhase2Pool(guardIntegrationPool(rawPool, runtime),runtime);
 
 export async function testDatabaseConnection() {

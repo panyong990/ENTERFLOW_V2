@@ -38,7 +38,9 @@ test('creates a client-owned inquiry and specification/item rows in one transact
   const result = await h.service.createInquiry('21', '9', input);
   assert.equal(result.success, true);
   assert.equal(result.data.id, '91');
-  assert.match(result.data.reference,/^INQ-[a-f0-9-]{36}$/);
+  assert.equal(result.data.reference,'INQ-091');
+  assert.match(result.data.legacyReference,/^INQ-[a-f0-9-]{36}$/);
+  assert.equal(h.calls.find(call=>call.sql?.includes('INSERT INTO inquiry(')).params[0],result.data.legacyReference);
   assert.equal(result.data.stageCode, 'inquiry');
   assert.equal(result.data.itemCount, 1);
   assert.equal(h.calls[0], 'begin');

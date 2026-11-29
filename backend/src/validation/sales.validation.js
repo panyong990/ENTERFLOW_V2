@@ -117,12 +117,13 @@ export function validatePurchaseOrderSubmission(body) {
   } catch { return fail({ body: 'Invalid purchase-order submission.' }); }
 }export function validatePurchaseOrderDecision(body) {
   try {
-    const input = ownData(body, ['decision', 'reason']);
+    const input = ownData(body, ['purchaseOrderId', 'decision', 'reason']);
     if (!input || !['validated', 'rejected'].includes(input.decision)) return fail({ decision: 'A purchase-order decision must be validated or rejected.' });
+    if (!validateApplicationId(input.purchaseOrderId).success) return fail({ purchaseOrderId: 'The reviewed purchase-order submission is required.' });
     if (input.reason !== undefined && (typeof input.reason !== 'string' || input.reason.length > 1000 || !input.reason.isWellFormed())) return fail({ reason: 'The purchase-order decision reason is invalid.' });
     const reason = input.reason?.trim() || null;
     if (input.decision === 'rejected' && !reason) return fail({ reason: 'A rejection reason is required.' });
-    return { success: true, data: { decision: input.decision, reason } };
+    return { success: true, data: { purchaseOrderId: input.purchaseOrderId, decision: input.decision, reason } };
   } catch { return fail({ body: 'Invalid purchase-order decision.' }); }
 }
 

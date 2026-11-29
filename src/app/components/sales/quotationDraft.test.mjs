@@ -32,3 +32,11 @@ test('a superseded latest record can seed a fresh revision without changing its 
   assert.equal(restored.latest.id, quote.id);
   assert.equal(quote.status, 'superseded');
 });
+
+test('reopening an accepted quotation retains its identity instead of restoring an older sent version',()=>{
+  const quotes=[{id:'1',status:'sent',revisionNumber:1,downpaymentPercent:20},
+    {id:'2',status:'accepted',revisionNumber:2,downpaymentPercent:50}];
+  const restored=restoreQuotationInputs(quotes,[]);
+  assert.equal(restored.latest.id,'2');assert.equal(restored.latest.status,'accepted');
+  assert.equal(quotes[0].status,'sent');assert.equal(quotes[1].status,'accepted');
+});

@@ -34,6 +34,6 @@ test('Sales review uses the existing authenticated order list and detail APIs', 
 test('Real Sales review preserves authenticated rejection behavior and does not infer unsupported PO states', () => {
   assert.match(adapter, /rejectSalesInquiry\(inquiry\.id, reason\.trim\(\), detail\.revision\)/);
   assert.match(adapter, /locks\.current/);
-  assert.match(details, /purchaseOrder\.status \|\| "Unavailable"/);
+  assert.match(details, /label="Processing status" value=\{purchaseOrderStatusLabel\(purchaseOrder\.status\)\}/);
   assert.match(actions, /No inventory or Job Order is created by this action/);
 });

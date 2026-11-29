@@ -23,7 +23,10 @@ import { EngineerSketches } from "./EngineerSketches";
 import { readyForJobOrder } from "./sales/pipelineModel.mjs";
 import { matchesOriginalSalesStatus } from "./sales/originalSalesStatus.mjs";
 import type { LiveInquiry, OriginalSalesAdapter } from "./sales/useOriginalSalesAdapter";
+import { isConciseQuotationReference, matchesQuotationReference } from "../quotationReferences.mjs";
 import { LiveSalesCardActions, LiveSalesModal } from "./sales/LiveSalesActions";
+import { QuotationHistoryPanel } from "./sales/QuotationHistoryPanel";
+import { SalesCardStatusLabels } from "./sales/SalesCardStatusLabels";
 import { RealSalesStockRequests } from "./sales/RealSalesStockRequests";
 import {
   AlertDialog,
@@ -37,7 +40,7 @@ import {
 } from "./ui/alert-dialog";
 
 const columns: { id: Stage | "readyForJobOrder"; title: string; tint: string }[] = [
-  { id: "inquiry", title: "NEW INQUIRY / DRAFT", tint: "#64748B" },
+  { id: "inquiry", title: "NEW INQUIRY", tint: "#64748B" },
   { id: "quotation", title: "QUOTATION SENT", tint: "#D97706" },
   { id: "readyForJobOrder", title: "READY FOR JOB ORDER", tint: "#C9A84C" },
 ];
@@ -186,8 +189,13 @@ function OperationsSalesMonitoring({ inquiries, completedJOs, unavailable }: { i
 
     return [...monitoringRecords]
       .filter((inquiry) => {
-        const matchesQuery = !needle || [
+        const matchesQuery = "salesRecord" in inquiry && isConciseQuotationReference(needle)
+          ? matchesQuotationReference((inquiry as LiveInquiry).salesDetail?.quotations, needle)
+          : !needle || matchesQuotationReference((inquiry as LiveInquiry).salesDetail?.quotations, needle) || [
           inquiry.code,
+          inquiry.legacyReference,
+        inquiry.poLegacyReference,
+        inquiry.poSubmissionReference,
           inquiry.clientName,
           inquiry.contactPerson,
           inquiry.poNumber,
@@ -255,9 +263,9 @@ function OperationsSalesMonitoring({ inquiries, completedJOs, unavailable }: { i
     const normalized = selectedId.trim();
     return (
       monitoringRecords.find((inquiry) => inquiry.id === normalized)
-      ?? monitoringRecords.find((inquiry) => inquiry.code.toLowerCase() === normalized.toLowerCase())
+      ?? monitoringRecords.find((inquiry) => [inquiry.code, inquiry.legacyReference].some(reference => reference?.toLowerCase() === normalized.toLowerCase()))
       ?? visibleInquiries.find((inquiry) => inquiry.id === normalized)
-      ?? visibleInquiries.find((inquiry) => inquiry.code.toLowerCase() === normalized.toLowerCase())
+      ?? visibleInquiries.find((inquiry) => [inquiry.code, inquiry.legacyReference].some(reference => reference?.toLowerCase() === normalized.toLowerCase()))
       ?? null
     );
   }, [monitoringRecords, selectedId, visibleInquiries]);
@@ -1118,8 +1126,15 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
   const filtered = useMemo(
     () => inquiries.filter((i) => {
       const needle = query.trim().toLowerCase();
-      const matchesSearch = !needle
+      const matchesSearch = "salesRecord" in i && isConciseQuotationReference(needle)
+        ? matchesQuotationReference((i as LiveInquiry).salesDetail?.quotations, needle)
+        : !needle
         || i.code.toLowerCase().includes(needle)
+        || matchesQuotationReference((i as LiveInquiry).salesDetail?.quotations, needle)
+        || Boolean(i.legacyReference?.toLowerCase().includes(needle))
+        || Boolean(i.poNumber?.toLowerCase().includes(needle))
+        || Boolean(i.poLegacyReference?.toLowerCase().includes(needle))
+        || Boolean(i.poSubmissionReference?.toLowerCase().includes(needle))
         || i.clientName.toLowerCase().includes(needle)
         || Boolean(i.revisionNote?.toLowerCase().includes(needle))
         || Boolean(i.revisionRequests?.some((request) => request.note.toLowerCase().includes(needle)));
@@ -1628,7 +1643,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
         />
       )}
       {showStockRequests && (live ? <RealSalesStockRequests rows={live.rows ?? []} onClose={() => setShowStockRequests(false)} /> : <StockRequestsModal mode="sales" onClose={() => setShowStockRequests(false)} />)}
-      {liveAction && live && <LiveSalesModal key={`${liveAction.inquiry.id}-${liveAction.action}`} inquiry={liveAction.inquiry} action={liveAction.action} onClose={() => setLiveAction(null)} onSaved={live.refresh} renderJO={(inquiry, footer) => <GenerateJOModal inquiry={inquiry} real={{ footer }} onClose={() => setLiveAction(null)} onConfirm={() => {}} />} />}
+      {liveAction && live && <LiveSalesModal key={`${liveAction.inquiry.id}-${liveAction.action}`} inquiry={liveAction.inquiry} action={liveAction.action} confirmedInvoice={live.invoiceActions[liveAction.inquiry.id]?.invoice} onClose={() => setLiveAction(null)} onSaved={live.refresh} renderJO={(inquiry, footer) => <GenerateJOModal inquiry={inquiry} real={{ footer }} onClose={() => setLiveAction(null)} onConfirm={() => {}} />} />}
       {generatingJO && (
         <GenerateJOModal
           inquiry={generatingJO}
@@ -1845,7 +1860,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
             {open ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
           </button>
         )}
-        {hasVisibleStatusBadges && (
+        {live ? <SalesCardStatusLabels inquiry={inquiry as LiveInquiry} unavailable={Boolean(live.details.errors[inquiry.id])} /> : hasVisibleStatusBadges && (
           <div className="flex flex-col items-start gap-1.5">
             {showRevisionBadge && (
               <span className="font-dm px-2.5 py-1 rounded-full" style={{ fontSize: 10, fontWeight: 800, color: "#92400E", backgroundColor: "#FEF3C7" }}>
@@ -1920,11 +1935,9 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
       )}
 
       {live ? <LiveSalesCardActions inquiry={inquiry as LiveInquiry} adapter={live} onAction={onLiveAction!} onReject={onReject} /> : <>
-      {((inquiry.revisionRequests?.length ?? 0) > 0 || inquiry.revisionNote || (inquiry.quotationHistory?.length ?? 0) > 0) && (
-        <section className="mb-4 rounded-md border border-amber-200 bg-amber-50 p-3">
-          <div className="font-dm mb-2" style={{ fontSize: 11, fontWeight: 800, color: "#92400E", letterSpacing: 0.4, textTransform: "uppercase" }}>
-            Quotation Revision &amp; Document History
-          </div>
+      {(inquiry.stage === "inquiry" || inquiry.stage === "quotation")
+        && ((inquiry.revisionRequests?.length ?? 0) > 0 || inquiry.revisionNote || (inquiry.quotationHistory?.length ?? 0) > 0) && (
+        <div className="mb-4"><QuotationHistoryPanel>
           {(inquiry.revisionRequests?.length
             ? inquiry.revisionRequests
             : inquiry.revisionNote
@@ -1972,7 +1985,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
               </div>
             </div>
           )}
-        </section>
+        </QuotationHistoryPanel></div>
       )}
 
       {!inquiry.archived && inquiry.stage === "inquiry" && (
@@ -2025,7 +2038,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
           <div className="flex flex-col gap-2">
             {inquiry.poSubmissions?.map((submission, index) => (
               <div key={submission.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 font-dm" style={{ fontSize: 11, color: "#475569" }}>
-                <span style={{ fontWeight: 700 }}>#{index + 1}{index === (inquiry.poSubmissions?.length ?? 0) - 1 ? " · Latest" : ""} · {submission.fileName}</span>
+                <span style={{ fontWeight: 700 }}>#{index + 1}{index === (inquiry.poSubmissions?.length ?? 0) - 1 ? " · Latest" : ""} · {submission.poNumber} · {submission.fileName}</span>
                 <span>{new Date(submission.submittedAt).toLocaleString()}</span>
                 <span className="rounded-full px-2 py-0.5" style={{
                   backgroundColor: submission.status === "Approved" ? "#DCFCE7" : submission.status === "Rejected" ? "#FEE2E2" : "#DBEAFE",
@@ -2058,13 +2071,6 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
               Remaining Balance: <strong>{peso(payment.remainingInvoiceBalance)}</strong>
             </div>
           </div>
-          <button
-            onClick={onGenerateJO}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-md text-white font-dm hover:opacity-90"
-            style={{ backgroundColor: "#C8102E", fontSize: 12, fontWeight: 700, letterSpacing: 0.5 }}
-          >
-            <FileText size={14} strokeWidth={2.5} /> GENERATE JO <ArrowRight size={14} strokeWidth={2.5} />
-          </button>
         </div>
       )}
       {!inquiry.pendingCancellation && inquiry.stage === "po" && !isReadyForJobOrder && hasPORecord(inquiry) && inquiry.poFileName && inquiry.poReceived && (
@@ -2113,7 +2119,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
               )}
               <button onClick={onViewInvoice} className="w-full mt-2 rounded-md px-3 py-2 font-dm" style={{ backgroundColor: "#FFFFFF", border: "1px solid #86EFAC", color: "#166534", fontSize: 11, fontWeight: 800 }}>VIEW INVOICE</button>
             </div>
-          ) : (
+          ) : inquiry.poStatus === "Approved" ? (
             <button
               onClick={onGenerateInvoice}
               className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-md text-white font-dm hover:opacity-90"
@@ -2121,7 +2127,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
             >
               <FileText size={14} strokeWidth={2.5} /> GENERATE INVOICE <ArrowRight size={14} strokeWidth={2.5} />
             </button>
-          )}
+          ) : null}
         </>
       )}
 

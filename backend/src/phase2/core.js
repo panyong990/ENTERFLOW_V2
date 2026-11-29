@@ -1,5 +1,6 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { currentRequestId } from '../config/request-context.js';
+import { inquiryReference } from './inquiry-reference.js';
 export const ok = data => ({
   success: true,
   data
@@ -214,7 +215,7 @@ export async function lockInquiry(c, inquiryId, clientId) {
   requireThat(id(inquiryId));
   const i = await one(c, `SELECT CAST(inquiry_id AS CHAR) id,CAST(client_id AS CHAR) clientId,inquiry_no reference,status,payment_terms paymentTermCode,contact_person contactPerson,updated_at updatedAt FROM inquiry WHERE inquiry_id=?${clientId ? ' AND client_id=?' : ''} FOR UPDATE`, clientId ? [inquiryId, clientId] : [inquiryId]);
   requireThat(i, 'NOT_FOUND');
-  return i;
+  return { ...i, legacyReference: i.reference, reference: inquiryReference(i.id) };
 }
 export async function inquiryFor(c, table, key, targetId) {
   const paths = {

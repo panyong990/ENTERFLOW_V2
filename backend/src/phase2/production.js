@@ -1,4 +1,7 @@
 import { ok, read, rows, one, id, text, object, requireThat, paging, transaction, lockInquiry, inquiryFor, insert, changed, audit, date, decimal, format } from './core.js';
+import { isGeneratedQuotationReference, quotationAliasFields, quotationDisplayReferences } from './quotation-display-reference.js';
+import { inquiryReferenceSql } from './inquiry-reference.js';
+import { publicPurchaseOrder } from './purchase-order-reference.js';
 export function createProductionJobOrdersService({
   db
 }) {
@@ -14,8 +17,8 @@ export function createProductionJobOrdersService({
         where = ['1=1'];
       if (query.q) {
         const search = text(query.q, 254);
-        where.push('(j.jo_no LIKE ? OR i.inquiry_no LIKE ? OR cl.company_name LIKE ?)');
-        params.push(...Array(3).fill('%' + search + '%'));
+        where.push(`(j.jo_no LIKE ? OR i.inquiry_no LIKE ? OR ${inquiryReferenceSql()} LIKE ? OR cl.company_name LIKE ?)`);
+        params.push(...Array(4).fill('%' + search + '%'));
       }
       if (query.status && query.status !== 'all') {
         requireThat(['jo', 'prepared', 'in_production', 'ready_for_dispatch', 'delivered', 'cancelled'].includes(query.status));
@@ -25,7 +28,7 @@ export function createProductionJobOrdersService({
       const from = 'job_order j JOIN purchase_order p ON p.po_id=j.po_id JOIN quotation q ON q.quotation_id=p.quotation_id JOIN inquiry i ON i.inquiry_id=q.inquiry_id JOIN client cl ON cl.client_id=i.client_id',
         filter = where.join(' AND ');
       const count = await one(c, `SELECT COUNT(*) total FROM ${from} WHERE ${filter}`, params);
-      const items = await rows(c, `SELECT CAST(j.jo_id AS CHAR) id,j.jo_no reference,CAST(j.po_id AS CHAR) purchaseOrderId,CAST(i.inquiry_id AS CHAR) orderId,CAST(i.client_id AS CHAR) clientId,cl.company_name clientName,i.inquiry_no inquiryReference,j.status,j.jo_date createdAt,j.due_date productionDueDate,j.completed_at completedAt,(SELECT SUM(ji.quantity) FROM job_order_item ji WHERE ji.jo_id=j.jo_id) quantity,EXISTS(SELECT 1 FROM production_plan pp WHERE pp.jo_id=j.jo_id AND pp.source='rush') rush FROM ${from} WHERE ${filter} ORDER BY rush DESC,j.due_date,j.jo_id LIMIT ? OFFSET ?`, [...params, String(pageSize), String(offset)]);
+      const items = await rows(c, `SELECT CAST(j.jo_id AS CHAR) id,j.jo_no reference,CAST(j.po_id AS CHAR) purchaseOrderId,CAST(i.inquiry_id AS CHAR) orderId,CAST(i.client_id AS CHAR) clientId,cl.company_name clientName,${inquiryReferenceSql()} inquiryReference,i.inquiry_no legacyInquiryReference,j.status,j.jo_date createdAt,j.due_date productionDueDate,j.completed_at completedAt,(SELECT SUM(ji.quantity) FROM job_order_item ji WHERE ji.jo_id=j.jo_id) quantity,EXISTS(SELECT 1 FROM production_plan pp WHERE pp.jo_id=j.jo_id AND pp.source='rush') rush FROM ${from} WHERE ${filter} ORDER BY rush DESC,j.due_date,j.jo_id LIMIT ? OFFSET ?`, [...params, String(pageSize), String(offset)]);
       return ok({
         items,
         total: Number(count.total),
@@ -40,7 +43,10 @@ export function createProductionJobOrdersService({
       const items = await rows(c, 'SELECT CAST(jo_item_id AS CHAR) id,CAST(quotation_item_id AS CHAR) quotationItemId,item_name itemName,quantity,od1_mm od1,od2_mm od2,id1_mm id1,id2_mm id2,height_mm height,overall_height_mm overallHeight,filter_media media,inner_core innerCore,outer_core outerCore,o_ring oring,gasket,template_specifications_snapshot templateSpecifications,CAST(final_sketch_document_id AS CHAR) sketchDocumentId FROM job_order_item WHERE jo_id=? ORDER BY line_no', [target]);
       const stages = await rows(c, 'SELECT CAST(js.jo_stage_id AS CHAR) id,CAST(js.stage_id AS CHAR) stageId,s.stage_name label,s.stage_order-1 position,js.status,js.started_at startedAt,js.completed_at completedAt FROM job_order_stage js JOIN production_stage s ON s.stage_id=js.stage_id WHERE js.jo_id=? ORDER BY s.stage_order', [target]);
       const events = await rows(c, 'SELECT CAST(e.stage_event_id AS CHAR) id,CAST(e.jo_stage_id AS CHAR) stageId,ps.stage_name stageLabel,ps.stage_order-1 stagePosition,e.action,e.reason,e.occurred_at occurredAt FROM production_stage_event e JOIN job_order_stage js ON js.jo_stage_id=e.jo_stage_id JOIN production_stage ps ON ps.stage_id=js.stage_id WHERE js.jo_id=? ORDER BY e.stage_event_id', [target]);
-      const po = await one(c, 'SELECT CAST(p.po_id AS CHAR) id,p.po_no reference,CAST(p.quotation_id AS CHAR) acceptedQuotationId,q.quotation_no acceptedQuotationReference,p.received_date receivedAt,d.storage_status documentStatus FROM purchase_order p JOIN quotation q ON q.quotation_id=p.quotation_id JOIN document d ON d.document_id=p.po_document_id WHERE p.po_id=?', [job.purchaseOrderId]);
+      const po = await one(c, 'SELECT CAST(p.po_id AS CHAR) id,p.po_no reference,CAST(p.quotation_id AS CHAR) acceptedQuotationId,q.quotation_no acceptedQuotationReference,CAST(q.inquiry_id AS CHAR) orderId,p.received_date receivedAt,d.storage_status documentStatus FROM purchase_order p JOIN quotation q ON q.quotation_id=p.quotation_id JOIN document d ON d.document_id=p.po_document_id WHERE p.po_id=?', [job.purchaseOrderId]);
+      const aliases = isGeneratedQuotationReference(po?.acceptedQuotationReference)
+        ? await quotationDisplayReferences(c, { inquiryIds: [po.orderId] }) : new Map();
+      const quotation = quotationAliasFields(aliases, po?.acceptedQuotationId, po?.acceptedQuotationReference);
       const plans=await rows(c,'SELECT CAST(plan_id AS CHAR) id,plan_code reference,source,planned_qty quantity,week_start_date weekStartDate,week_end_date weekEndDate FROM production_plan WHERE jo_id=? ORDER BY week_start_date,plan_id',[target]);
       const shortages=await rows(c,'SELECT CAST(r.report_id AS CHAR) id,CAST(r.jo_stage_id AS CHAR) stageId,CAST(r.raw_material_id AS CHAR) materialId,m.material_name materialName,r.qty_needed quantityNeeded,r.description,r.status,r.reported_at reportedAt,r.resolved_at resolvedAt FROM material_shortage_report r JOIN raw_material m ON m.material_id=r.raw_material_id WHERE r.jo_id=? ORDER BY r.report_id',[target]);
       return ok({
@@ -53,12 +59,15 @@ export function createProductionJobOrdersService({
         trace: {
           acceptedQuotationId: po?.acceptedQuotationId ?? null,
           acceptedQuotationReference: po?.acceptedQuotationReference ?? null,
+          ...(quotation.revisionDisplayReference ? { acceptedQuotationDisplayReference: quotation.revisionDisplayReference } : {}),
           purchaseOrderId: po?.id ?? null,
-          purchaseOrderReference: po?.reference ?? null
+          purchaseOrderReference: po ? publicPurchaseOrder(po).reference : null,
+          legacyPurchaseOrderReference: po?.reference ?? null
         },
         purchaseOrder: po ? {
           id: po.id,
-          reference: po.reference,
+          reference: publicPurchaseOrder(po).reference,
+          legacyReference: po.reference,
           receivedAt: po.receivedAt
         } : null,
         poDocumentAvailable: po?.documentStatus === 'available'

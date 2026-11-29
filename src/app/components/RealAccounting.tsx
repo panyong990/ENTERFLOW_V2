@@ -3,30 +3,49 @@ import { ApiError } from '../api/client';
 import { getAccountingInvoice, getAccountingPayment, listAccountingInvoices, listAccountingPayments, type AccountingInvoice, type AccountingPayment } from '../api/accounting';
 import { documentWorkflowApi, type PaymentProofQueueRow } from '../api/documentWorkflows';
 import type { Invoice } from './Accounting';
+import type { SalesOrderDetail } from './useSalesOrders';
+import { formatWorkflowDate } from '../workflowTimestamps.mjs';
+
+export function accountingInvoicePreview(invoice: AccountingInvoice): SalesOrderDetail {
+  return {
+    id: invoice.orderId, reference: invoice.orderReference, companyName: invoice.companyName, contactPerson: invoice.contactPerson,
+    items: [], jobOrders: [], payments: [],
+    invoices: [{ ...invoice, purchaseOrderReference: invoice.businessPurchaseOrderReference ?? invoice.purchaseOrderReference }],
+    quotations: invoice.quotationId && invoice.lines ? [{
+      id: invoice.quotationId, reference: invoice.quotationReference, revisionDisplayReference: invoice.quotationDisplayReference,
+      paymentTermLabel: invoice.paymentTermLabel, totalAmount: invoice.amount, placeOfDelivery: invoice.placeOfDelivery,
+      downpaymentPercent: invoice.downpaymentPercent, downpaymentAmount: invoice.requiredDownpayment, lines: invoice.lines,
+    }] : [],
+  } as SalesOrderDetail;
+}
 
 export function accountingMoney(value: string | number | null | undefined) {
   // Preserve backend decimal strings, including their precision. Missing is never zero.
   if (value == null || value === '' || (typeof value === 'number' && !Number.isFinite(value))) return '—';
-  return `₱${value}`;
+  const raw = String(value);
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(raw);
+  return match ? `₱${match[1]}${match[2].replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${(match[3] ?? '').padEnd(2, '0')}` : '—';
 }
 
 export function accountingInvoiceRow(invoice: AccountingInvoice, payments: AccountingPayment[]): Invoice {
   const records = payments.filter(payment => payment.invoiceId === invoice.id && payment.orderId === invoice.orderId);
   const types = [...new Set(records.map(payment => payment.paymentType).filter((value): value is string => Boolean(value)))];
   return {
-    id: invoice.id, date: invoice.issuedOn ?? '', inv: invoice.reference,
-    po: '—', client: invoice.companyName, item: '—', amount: Number(invoice.amount),
-    payment: invoice.paymentTermCode ?? 'Unavailable',
-    paymentType: types.length === 1 ? types[0].replaceAll('_', ' ') : types.length > 1 ? 'Payment history' : 'Payment proof submitted',
-    status: 'unavailable', fulfillmentCompleted: null, downpaymentPercent: Number.NaN,
-    dueDate: invoice.dueOn ?? undefined,
+    id: invoice.id, date: formatWorkflowDate(invoice.issuedOn, ''), inv: invoice.reference,
+    po: invoice.businessPurchaseOrderReference ?? invoice.purchaseOrderReference ?? '—', client: invoice.companyName || 'Unavailable', item: invoice.itemNames || 'Unavailable', amount: Number(invoice.amount),
+    payment: invoice.paymentTermLabel ?? 'Unavailable',
+    paymentType: types.length === 1 ? types[0].replaceAll('_', ' ') : types.length > 1 ? 'Payment history'
+      : invoice.hasPendingProof ? 'Payment proof submitted' : invoice.latestProofStatus === null ? 'No payment proof submitted'
+        : invoice.latestProofStatus ? 'Payment history' : 'Proof status unavailable',
+    status: 'unavailable', fulfillmentCompleted: null, downpaymentPercent: invoice.downpaymentPercent == null ? Number.NaN : Number(invoice.downpaymentPercent),
+    dueDate: invoice.dueOn ? formatWorkflowDate(invoice.dueOn) : undefined,
     // The legacy model uses numbers. NaN marks unavailable fields; Real rendering
     // reads the original decimal strings below and never runs Demo calculations.
     paymentState: {
       invoiceTotal: Number(invoice.amount), requiredDownpaymentAmount: Number(invoice.requiredDownpayment),
       totalVerifiedPayments: Number(invoice.verifiedAmount),
-      verifiedDownpaymentAmount: Number.NaN, remainingDownpayment: Number.NaN,
-      remainingInvoiceBalance: Number.NaN, downpaymentStatus: 'UNAVAILABLE',
+      verifiedDownpaymentAmount: invoice.verifiedDownpaymentAmount == null ? Number.NaN : Number(invoice.verifiedDownpaymentAmount), remainingDownpayment: Number.NaN,
+      remainingInvoiceBalance: invoice.outstandingAmount == null ? Number.NaN : Number(invoice.outstandingAmount), downpaymentStatus: 'UNAVAILABLE',
       currentPaymentType: null, state: 'UNAVAILABLE',
     },
     paymentRecords: records.map(payment => ({

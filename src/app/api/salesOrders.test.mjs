@@ -66,6 +66,14 @@ test('Sales quotation adapter posts to the order-scoped quotation endpoint', () 
   assert.deepEqual(result, { path: '/api/sales/orders/91/quotations', options: { method: 'POST', body: { status: 'draft' }, signal: undefined } });
 });
 
+test('draft and send adapters enforce distinct action intent despite stale body status',()=>{
+  const service=adapter();
+  const draft=service.saveSalesQuotationDraft('91',{status:'sent',intent:'send_to_client',note:'Keep terms'});
+  assert.deepEqual(draft.options.body,{status:'draft',intent:'save_draft',note:'Keep terms'});
+  const sent=service.sendSalesQuotation('91',{status:'draft',intent:'save_draft',baseQuotationId:'31'});
+  assert.deepEqual(sent.options.body,{status:'sent',intent:'send_to_client',baseQuotationId:'31'});
+});
+
 test('Sales order mapping preserves identifiers and monetary values without conversion', () => {
   const { mapSalesOrder, mapSalesPayment, sumVerifiedPaymentAmounts } = adapter();
   const result = mapSalesOrder({ id: '18446744073709551615', clientId: '9007199254740993', archived: 0, urgent: 1, invoiceAmount: '123456789012345678.90', payments: [{ id: '18446744073709551614', invoiceId: '9007199254740992', submittedAmount: '999999999999999999.99', verifiedAmount: '123456789012345678.90', verificationStatus: 'verified' }] });

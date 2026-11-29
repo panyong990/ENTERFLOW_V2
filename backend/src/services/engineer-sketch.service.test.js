@@ -66,7 +66,7 @@ function harness(options = {}) {
           const isClient = sql.includes('AND i.client_id=?');
           if (isClient && params[2] !== '21') return [[]];
           if (params[0] !== '91' || params[1] !== '201' || (sql.includes('AND d.document_id=?') && params.at(-1) !== '301')) return [[]];
-          return [[{ id: '301', originalFilename: 'drawing.pdf', mimeType: 'application/pdf', sizeBytes: 10, bucketName: 'private-test', objectKey: 'private/path', generation: '7' }]];
+          return [[{ id: '301', originalFilename: 'drawing.pdf', mimeType: 'application/pdf', sizeBytes: 10, uploadedAt: '2026-11-28T10:29:00Z', bucketName: 'private-test', objectKey: 'private/path', generation: '7' }]];
         }
         if(sql.startsWith('SELECT DATE_FORMAT(created_at'))return [[{submittedAt:'2026-11-22T00:00:00.000Z'}]];
         if(sql.includes('FROM filter_type'))return [[{id:'1'}]];
@@ -305,7 +305,8 @@ test('Client/Sales retrieval resolves the complete parent chain and pins bucket/
   const h = harness();
   const args = { orderId: '91', itemId: '201', fileId: '301', actor: { userId:'9',accountType: 'client', roleCode: 'client', clientId: '21' } };
   const list = await h.service.listSketches(args);
-  assert.deepEqual(Object.keys(list.data[0]).sort(), ['id', 'mimeType', 'originalFilename', 'sizeBytes']);
+  assert.deepEqual(Object.keys(list.data[0]).sort(), ['id', 'mimeType', 'originalFilename', 'sizeBytes', 'uploadedAt']);
+  assert.equal(list.data[0].uploadedAt, '2026-11-28T10:29:00Z');
   assert.equal((await h.service.retrieveSketch(args)).success, true);
   assert.deepEqual(h.state.read, { bucketName: 'private-test', objectKey: 'private/path', generation: '7' });
   assert.equal((await h.service.retrieveSketch({ ...args, actor: { ...args.actor,userId:'10', clientId: '22' } })).code, 'NOT_FOUND');

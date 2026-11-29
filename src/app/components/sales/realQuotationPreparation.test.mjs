@@ -33,16 +33,17 @@ test('uncertain quotation writes preserve edits and require history reconciliati
 test('Real quotation preparation is connected to the Sales inquiry detail and authenticated quotation adapter', () => {
   assert.match(liveActions, /<RealQuotationPreparation orderId=\{inquiry\.id\} detail=\{detail\}/);
   assert.match(pipeline, /onLiveAction=\{action => setLiveAction\(\{ inquiry: c as LiveInquiry, action \}\)\}/);
-  assert.match(source, /createSalesQuotation/);
+  assert.match(source, /saveSalesQuotationDraft/);
+  assert.match(source, /sendSalesQuotation/);
   assert.match(source, /useSalesStockAvailability/);
   assert.match(builder, /Save draft/);
   assert.match(builder, /Send to Client/);
 });
 
 test('Client inquiry, Sales quotation, and quotation revisions retain authoritative record references', () => {
-  assert.match(drafts, /id: order\.id, code: order\.reference, clientName: order\.companyName/);
+  assert.match(drafts, /id: order\.id, code: order\.reference, legacyReference: order\.legacyReference, clientName: order\.companyName/);
   assert.match(liveActions, /<RealQuotationPreparation orderId=\{inquiry\.id\} detail=\{detail\}/);
-  assert.match(source, /createSalesQuotation\(orderId/);
+  assert.match(source, /persist\(orderId/);
   assert.match(source, /detail\.reference/);
   assert.match(source, /baseQuotationId: restored\.latest\?\.id/);
 });
@@ -53,7 +54,8 @@ test('Real quotation preparation keeps costing inputs explicit and renders backe
   assert.match(source, /manufacturingUnitCost=\{Number.NaN\}/);
   assert.match(costing, /Raw Materials/);
   assert.match(builder, /Downpayment/);
-  assert.doesNotMatch(source, /useMaterials|useOrders|useStockRequests/);
+  assert.doesNotMatch(source, /useOrders|useStockRequests/);
+  assert.match(source, /material.source !== "database"/);
   assert.match(source, /costing: detail.items.map/);
 });
 

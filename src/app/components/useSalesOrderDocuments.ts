@@ -3,13 +3,17 @@ import { generateSalesInvoice, getSalesPurchaseOrder, listSalesQuotations, mapSa
 
 export interface SalesQuotationFile { id: string; purpose?: string | null; originalFilename?: string | null; mimeType?: string | null; sizeBytes?: number | string | null; state?: string | null; uploadedAt?: string | null; quotationId?: string | null }
 export interface SalesQuotationLine { id: string; quotationId: string; orderItemId: string; lineNumber: number; description: string; subDescription?: string | null; quantity: number; unitLabel: string; unitPrice: string | number | null }
-export interface SalesQuotationCosting { bomLines?: {lineNumber:number;materialId:string;materialName:string;unit:string;unitPrice:string;quantityPerFilter:string;wastePercent:string}[]; id: string; quotationId: string; orderItemId: string; laborCost: string | number | null; markupPercent: string | number | null; discountPercent: string | number | null; vatType: string | null; vatRate: string | number | null; includeLabor: boolean; applyMarkup: boolean; applyVat: boolean; calculatedUnitPrice: string | number | null }
+export interface SalesQuotationCosting { bomLines?: {lineNumber:number;materialId:string;materialName:string;unit:string;unitPrice:string;quantityPerFilter:string;wastePercent:string}[]; id: string; quotationId: string; orderItemId: string; laborCost: string | number | null; markupPercent: string | number | null; discountPercent: string | number | null; vatType: string | null; vatRate: string | number | null; includeLabor: boolean; applyMarkup: boolean; applyVat: boolean; calculatedUnitPrice: string | number | null; unitPrice?: string | number | null }
 export interface SalesQuotation {
   id: string;
   reference: string;
+  displayReference?: string;
+  revisionDisplayReference?: string;
   revisionNumber: number;
+  isLatestRevision?: boolean;
   status: string;
   issuedOn: string | null;
+  createdAt?: string | null;
   validUntil: string | null;
   paymentTermCode: string | null;
   paymentTermLabel: string | null;
@@ -36,12 +40,23 @@ export interface SalesQuotation {
 }
 
 export interface SalesPurchaseOrder {
+  businessReference?: string;
+  legacyReference?: string;
+  submissions?: SalesPurchaseOrder[];
+  decisions?: {status:string;reason:string|null;decidedAt:string|null}[];
+  decidedAt?: string | null;
   id: string;
   acceptedQuotationId: string | null;
   acceptedQuotationReference: string | null;
+  acceptedQuotationDisplayReference?: string;
   reference: string;
   clientReference: string | null;
   uploadedAt: string | null;
+  submittedAt?: string | null;
+  fileId?: string | null;
+  documentStatus?: string | null;
+  paymentTermCode?: string | null;
+  submissionNumber?: number;
   receivedAt: string | null;
   clearedAt: string | null;
   status?: "pending" | "received" | "validated" | "rejected";
@@ -67,12 +82,12 @@ export function useSalesOrderDocuments(enabled: boolean, orderId: string | null)
   const [version, setVersion] = useState(0);
   const sequence = useRef(0);
   const refresh = useCallback(() => setVersion(value => value + 1), []);
-  const processPurchaseOrder = useCallback(async (decision: "validated" | "rejected", reason?: string) => {
+  const processPurchaseOrder = useCallback(async (purchaseOrderId: string, decision: "validated" | "rejected", reason?: string) => {
     if (!orderId) return;
     setPurchaseOrderActionLoading(true);
     setPurchaseOrderActionError("");
     try {
-      await processSalesPurchaseOrder(orderId, { decision, ...(reason ? { reason } : {}) });
+      await processSalesPurchaseOrder(orderId, { purchaseOrderId, decision, ...(reason ? { reason } : {}) });
       refresh();
     } catch (cause) {
       setPurchaseOrderActionError(cause instanceof Error ? cause.message : "Unable to process the purchase order.");

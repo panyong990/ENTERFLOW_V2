@@ -35,10 +35,15 @@ const stages = new Set(['service_call', 'service_result', 'response',
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const poOperation = 'client.purchase_order.upload';
+const quotationOperation = 'sales.orders.createQuotation';
 operations.add(poOperation);
 for (const stage of ['inquiry_lock', 'quotation_lookup', 'duplicate_check',
   'document_validation', 'document_insert', 'storage_put', 'document_available',
   'po_reference', 'po_insert', 'inquiry_update', 'po_audit', 'storage_cleanup', 'cleanup_audit']) stages.add(stage);
+for (const stage of ['quotation_revision_lookup', 'quotation_costing', 'quotation_supersede', 'quotation_insert',
+  'quotation_addon_insert', 'quotation_item_insert', 'quotation_estimate_insert',
+  'quotation_material_insert', 'quotation_inquiry_update', 'quotation_audit',
+  'quotation_notification', 'quotation_readback']) stages.add(stage);
 // These extra classifiers and static messages apply only to the PO diagnostic.
 // Never use error.message/sqlMessage/stack: they can contain SQL values or paths.
 const poCategories = new Map([
@@ -74,6 +79,24 @@ const poBusinessStatuses = new Map([
   ['PURCHASE_ORDER_ALREADY_EXISTS', 409], ['INVALID_STATE', 409], ['STALE_RECORD', 409]
 ]);
 
+const quotationCategories = new Map([
+  ...categories,
+  ...['ER_NO_DEFAULT_FOR_FIELD', 'ER_BAD_NULL_ERROR', 'ER_DATA_TOO_LONG',
+    'ER_TRUNCATED_WRONG_VALUE', 'WARN_DATA_TRUNCATED', 'ER_NO_REFERENCED_ROW_2',
+    'ER_ROW_IS_REFERENCED_2', 'ER_DUP_ENTRY', 'ER_CHECK_CONSTRAINT_VIOLATED',
+    'ER_WARN_DATA_OUT_OF_RANGE'].map(code => [code, 'database_constraint_error'])
+]);
+
+export function createQuotationDiagnostics({ logger = console, requestId } = {}) {
+  let stage = 'service_call';
+  return {
+    stage: value => { stage = value; },
+    error: (error, failedStage = stage) => logServiceFailure({
+      logger, operation: quotationOperation, requestId, stage: failedStage, error
+    })
+  };
+}
+
 export function createPoUploadDiagnostics({ logger = console, requestId } = {}) {
   let stage = 'service_call';
   return {
@@ -96,7 +119,8 @@ export function logServiceFailure({ logger = console, operation, requestId, stag
   try {
     let code;
     try { code = error?.code; } catch { /* Treat inaccessible codes as unknown. */ }
-    const classifier = operation === poOperation ? poCategories : categories;
+    const classifier = operation === poOperation ? poCategories
+      : operation === quotationOperation ? quotationCategories : categories;
     const knownCode = typeof code === 'string' && classifier.has(code);
     const category = knownCode ? classifier.get(code) : stage === 'service_result' ? 'service_result_failure' : 'unhandled_error';
     logger.error(JSON.stringify({

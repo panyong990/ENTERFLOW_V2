@@ -9,7 +9,7 @@ function harness(rows = []) {
   const connection = {
     async execute(sql, params) {
       calls.push({ sql, params });
-      return [rows.map(r=>({...r,outstandingAmount:r.outstandingAmount??'0.00'}))];
+      return [sql.includes('WHERE qi.quotation_id=? ORDER BY') ? [] : rows.map(r=>({...r,outstandingAmount:r.outstandingAmount??'0.00'}))];
     },
     release() {}
   };
@@ -100,14 +100,20 @@ test('D07 Accounting preserves equal-value payments, status masking and payment-
 });
 
 test('D07 invoice list/detail keep the payment-only verified sum and exact totals', async () => {
-  const row = { id: '601', orderId: '91', amount: '100.00', requiredDownpayment: '20.00', verifiedAmount: '20.00',outstandingAmount:'80.00',paymentTermLabel:null,isOverdue:false };
+  const row = { id: '601', orderId: '91', quotationId:'9', businessPurchaseOrderReference:'PO-001', purchaseOrderId:'2',
+    companyName:'Fixture Client', itemNames:'Air Filter', amount: '100.00', requiredDownpayment: '20.00', verifiedAmount: '20.00',outstandingAmount:'80.00',paymentTermLabel:null,isOverdue:false };
   const h = harness([row]);
   const listed = await h.service.listInvoices(actor);
   const detail = await h.service.getInvoice(actor, row.id);
   assert.deepEqual(listed.data[0], row);
-  assert.deepEqual(detail.data, row);
-  for (const { sql } of h.calls) {
+  assert.deepEqual(detail.data, { ...row, lines: [] });
+  const lineQuery = h.calls.find(({sql}) => sql.includes('WHERE qi.quotation_id=? ORDER BY'));
+  assert.deepEqual(lineQuery.params, ['9']);
+  for (const { sql } of h.calls.filter(({sql}) => sql.includes('FROM sales_invoice'))) {
     assert.match(sql, /SELECT SUM\(t.amount\) FROM payment_transaction t WHERE t.invoice_id=v.invoice_id AND t.approval_status='approved'/);
     assert.doesNotMatch(sql, /payment_files|SUM\(DISTINCT/i);
+    assert.match(sql, /first_q.inquiry_id=i.inquiry_id ORDER BY first_po.po_id LIMIT 1/);
+    assert.match(sql, /JOIN client c ON c.client_id=i.client_id/);
+    assert.match(sql, /rp.invoice_id=v.invoice_id AND rp.review_status='pending'/);
   }
 });

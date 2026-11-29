@@ -63,3 +63,73 @@ test('preserves non-Phase-2 pool behavior', () => {
   const { raw } = fixture();
   assert.equal(guardPhase2Pool(raw, { phase2: null }), raw);
 });
+
+async function failedCheckout(t, error) {
+  const entries = [];
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', entry => entries.push(entry));
+  const pool = guardPhase2Pool({ async getConnection() { throw error; } }, { phase2: {} });
+  await assert.rejects(pool.getConnection(), actual => actual === error);
+  return entries;
+}
+
+test('connection diagnostic retains unclassified MySQL metadata and excludes private fields', async t => {
+  const secret = 'synthetic-private-value';
+  const error = Object.assign(new Error(secret), {
+    code: 'ER_DBACCESS_DENIED_ERROR', errno: 1044, sqlState: '42000',
+    sqlMessage: secret, sql: secret, password: secret, connection: { password: secret }
+  });
+  const entries = await failedCheckout(t, error);
+  assert.equal(entries[0], 'PHASE2_CONNECTION_ERROR_CATEGORY=OTHER');
+  assert.deepEqual(JSON.parse(entries[1]), {
+    event: 'phase2_connection_failed', stage: 'connection_acquire',
+    code: 'ER_DBACCESS_DENIED_ERROR', errno: 1044, sqlState: '42000'
+  });
+  assert(!entries.join('').includes(secret));
+});
+
+test('connection diagnostic preserves category and bounded cause metadata', async t => {
+  const cause = Object.assign(new Error('private TLS details'), {
+    code: 'CERT_HAS_EXPIRED', errno: 2026, sqlState: 'HY000'
+  });
+  cause.cause = cause;
+  const entries = await failedCheckout(t, Object.assign(new Error('private wrapper', { cause }), {
+    code: 'HANDSHAKE_SSL_ERROR'
+  }));
+  assert.equal(entries[0], 'PHASE2_CONNECTION_ERROR_CATEGORY=HANDSHAKE_SSL_ERROR');
+  assert.deepEqual(JSON.parse(entries[1]), {
+    event: 'phase2_connection_failed', stage: 'connection_acquire',
+    code: 'HANDSHAKE_SSL_ERROR', errno: null, sqlState: null,
+    cause: { code: 'CERT_HAS_EXPIRED', errno: 2026, sqlState: 'HY000' }
+  });
+});
+
+test('connection diagnostic rejects malformed metadata without invoking getters or coercion', async t => {
+  let getterCalls = 0;
+  const error = {
+    get code() { getterCalls++; throw new Error('private getter'); },
+    errno: { toJSON() { throw new Error('private errno'); } },
+    sqlState: 'private state',
+    get cause() { getterCalls++; throw new Error('private cause'); }
+  };
+  const entries = await failedCheckout(t, error);
+  assert.equal(getterCalls, 0);
+  assert.deepEqual(JSON.parse(entries[1]), {
+    event: 'phase2_connection_failed', stage: 'connection_acquire',
+    code: 'UNKNOWN', errno: null, sqlState: null
+  });
+});
+
+test('connection diagnostic rejects arbitrary text and does not replace errors when logging fails', async t => {
+  const entries = await failedCheckout(t, {
+    code: 'private\nPHASE2_CHECK=CONNECTED', errno: '1045', sqlState: '123456'
+  });
+  assert.deepEqual(JSON.parse(entries[1]), {
+    event: 'phase2_connection_failed', stage: 'connection_acquire',
+    code: 'UNKNOWN', errno: null, sqlState: null
+  });
+  const error = new Error('original connection error');
+  t.mock.method(console, 'error', () => { throw new Error('logging unavailable'); });
+  const pool = guardPhase2Pool({ async getConnection() { throw error; } }, { phase2: {} });
+  await assert.rejects(pool.getConnection(), actual => actual === error);
+});

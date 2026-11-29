@@ -1,7 +1,7 @@
 // Restore editable inputs only. Saved monetary strings stay in document history;
 // the server recalculates prices for every newly saved revision.
 export function restoreQuotationInputs(quotations, items) {
-  const latest = [...quotations].filter(q => ['draft', 'sent', 'superseded', 'rejected'].includes(q.status))
+  const latest = [...quotations].filter(q => ['draft', 'approved', 'sent', 'accepted', 'superseded', 'rejected', 'expired'].includes(q.status))
     .sort((a, b) => b.revisionNumber - a.revisionNumber)[0];
   if (!latest) return { costs: {}, document: undefined, latest: undefined };
   const costs = {};
@@ -33,7 +33,7 @@ export function restoreQuotationInputs(quotations, items) {
       amount: Number(shippingAddon.quantity) * Number(shippingAddon.unitPrice),
       includeInUnit: Boolean(Number(shippingAddon.includeInUnitPrice)),
     } : undefined,
-    quotationNo: latest.reference, date: latest.issuedOn ?? '', validUntil: latest.validUntil ?? '',
+    quotationNo: latest.reference, revisionDisplayReference: latest.revisionDisplayReference, date: latest.issuedOn ?? '', validUntil: latest.validUntil ?? '',
     lineItems: items.map((item, index) => ({
       no: index + 1, qty: item.quantity, unit: 'pcs',
       description: item.filterName || item.filterTypeCode || 'Unspecified filter type',

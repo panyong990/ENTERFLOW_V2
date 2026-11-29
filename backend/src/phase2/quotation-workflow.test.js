@@ -6,14 +6,26 @@ import { createPhase2Reads } from './reads.js';
 import { decimal, format, rounded } from './core.js';
 
 // An explicitly offline database double. It does not prove MySQL persistence.
-function workflow() {
+function workflow(options = {}) {
   let serial = 100;
   const quotes=[], lines=[], addons=[], requests=[], audits=[], pos=[];
-  const h=fixture({handler(sql,p,s) {
+  const h=fixture({...options,handler(sql,p,s) {
+    if(options.errorAt?.test(sql)) throw Object.assign(new Error('SYNTHETIC_PRIVATE_SQL_PASSWORD'), {code:'ER_NO_DEFAULT_FOR_FIELD'});
     if (sql.includes('FROM user_account u JOIN role r') && sql.includes('FOR SHARE')) return [{...s.user}];
     if (sql.includes('FROM user_account u JOIN role r')) return [];
+    if (sql.includes('FROM client_user WHERE client_id=')) return [{id:'39'}];
     if (sql.includes('FROM inquiry i JOIN client')) return [{...s.inquiry}];
     if (sql.includes('FROM inquiry WHERE inquiry_id=')) return [{...s.inquiry}];
+    if (sql.startsWith('WITH family_rows')) {
+      if (!p.includes(s.inquiry.id) && !p.includes(s.inquiry.inquiry_id)) return [];
+      const root = quotes.find(quote => quote.revisionNumber === 1);
+      if (!root) return [];
+      const displayReference = `QT-${root.id.padStart(3, '0')}`;
+      return quotes.map(quote => ({
+        quotationId: quote.id, inquiryId: p[0], reference: quote.reference, status: quote.status,
+        displayReference, revisionDisplayReference: `${displayReference}-R${String(quote.revisionNumber).padStart(2, '0')}`
+      }));
+    }
     if (sql.includes('FROM inquiry_item WHERE')) return [{inquiry_item_id:'11',line_no:1,quantity:3,filter_name:'Filter'}];
     if (sql.includes('FROM inquiry_item ii')) return [{id:'11',quantity:3,filterName:'Filter'}];
     if (sql.includes('FROM unit_of_measure')) return [{uom_id:'1'}];
@@ -25,10 +37,16 @@ function workflow() {
       return {affectedRows:1,insertId:id};
     }
     if (sql.startsWith('UPDATE quotation SET is_current')) { quotes.find(q=>q.id===p[0]).isCurrent=0; return {affectedRows:1}; }
-    if (sql.startsWith('UPDATE quotation SET status=?')) {quotes.find(q=>q.id===p[1]).status=p[0];return {affectedRows:1};}
+    if (sql.startsWith('UPDATE quotation SET status=?')) {
+      const q=quotes.find(q=>q.id===(p.length===4?p[3]:p[1]));
+      q.status=p[0];
+      if(p.length===4)q.sentAt=p[0]==='sent'?'2026-11-25T01:00:00Z':null;
+      return {affectedRows:1};
+    }
+    if (sql.startsWith('UPDATE cost_estimate ce')) return {affectedRows:1};
     if (sql.includes('FROM quotation WHERE quotation_id=')) {
       const q=quotes.find(q=>q.id===p[0]);
-      return q?[{...q,is_current:q.isCurrent,valid_until:q.validUntil,downpayment_percent:q.downpaymentPercent,downpayment_amount:q.downpaymentAmount,total_amount:q.totalAmount}]:[];
+      return q?[{...q,is_current:q.isCurrent,revision_no:q.revisionNumber,quotation_no:q.reference,valid_until:q.validUntil,downpayment_percent:q.downpaymentPercent,downpayment_amount:q.downpaymentAmount,total_amount:q.totalAmount}]:[];
     }
     if (sql.includes('FROM quotation WHERE inquiry_id=')) {
       let found=quotes;
@@ -68,13 +86,13 @@ function workflow() {
     if (sql.startsWith('INSERT INTO purchase_order')) {const id=String(++serial);pos.push({id,po_id:id,reference:p[0],quotation_id:p[1],acceptedQuotationId:p[1],receivedAt:'2026-11-25'});return {affectedRows:1,insertId:id};}
     if (sql.includes('FROM purchase_order p JOIN quotation')) return pos.map(po=>{
       const q=quotes.find(q=>q.id===po.acceptedQuotationId);
-      return {...po,quoteStatus:q.status,downpayment_percent:q.downpaymentPercent,downpayment_amount:q.downpaymentAmount,total_amount:q.totalAmount};
+      return {...po,quoteStatus:q.status,documentStatus:'available',downpayment_percent:q.downpaymentPercent,downpayment_amount:q.downpaymentAmount,total_amount:q.totalAmount};
     });
     if (sql.startsWith('INSERT INTO cost_estimate') || sql.startsWith('INSERT INTO notification')) return {affectedRows:1,insertId:String(++serial)};
     if (sql.startsWith('UPDATE inquiry')) {s.inquiry.status=sql.includes("'po'")?'po':'quotation';return {affectedRows:1};}
     if (sql.startsWith('SELECT')) return [];
   }});
-  const sales=createSalesOrdersService(h), client=createClientPortalService(h);
+  const sales=createSalesOrdersService({...h,logger:options.logger??{error(){}}}), client=createClientPortalService(h);
   const as=role=>{h.state.user.roleCode=role;h.state.user.clientId=role==='client'?'29':null;};
   return {...h,sales,client,as,quotes,lines,addons,requests,audits};
 }
@@ -90,6 +108,7 @@ test('connected offline quotation draft/send, client revision, revised send, acc
   assert.equal(sent.totalAmount,'94.16');
   h.as('client');let visible=result(await h.client.quotations('29','19'));
   assert.equal(visible.length,1);assert.equal(visible[0].totalAmount,sent.totalAmount);
+  assert.equal(visible[0].displayReference, `QT-${draft.id.padStart(3, '0')}`);
   assert.equal(visible[0].lines[0].unitPrice,'28.0533');assert.equal(visible[0].lines[0].unitLabel,'pc');
   assert.equal(visible[0].addons.length,2);assert.equal(visible[0].note,'Deliver to reception');
   assert.ok(visible[0].pricingSummary);assert.equal('costing' in visible[0],false);
@@ -103,6 +122,7 @@ test('connected offline quotation draft/send, client revision, revised send, acc
   assert.equal(h.quotes.find(q=>q.id===sent.id).status,'sent');assert.equal(h.quotes.find(q=>q.id===sent.id).isCurrent,0);
   assert(h.audits.some(e=>e.action==='quotation.revision_fulfilled' && e.subjectId===request.id));
   h.as('client');visible=result(await h.client.quotations('29','19'));assert.equal(visible.at(-1).id,revised.id);assert.equal(visible.at(-1).isLatestRevision,true);
+  assert.equal(visible.at(-1).revisionDisplayReference, `QT-${draft.id.padStart(3, '0')}-R03`);
   result(await h.client.decideQuotation('29','9','19',sent.id,{decision:'accepted'}),'QUOTATION_NOT_ELIGIBLE');
   result(await h.client.requestQuotationRevision('29','9','19',{quotationId:sent.id,reason:'Outdated request'}),'QUOTATION_NOT_ELIGIBLE');
   result(await h.client.submitPurchaseOrder('29','9','19',{quotationId:revised.id,documentId:'701'}),'QUOTATION_NOT_ACCEPTED');
@@ -112,7 +132,7 @@ test('connected offline quotation draft/send, client revision, revised send, acc
   assert.equal(po.acceptedQuotationId,revised.id);
   h.as('sales');assert.equal(result(await h.sales.purchaseOrder('19')).id,po.id);
   result(await h.sales.createJobOrders('19',actor('sales'),{dueDate:'2099-12-31',poVerified:true,specsVerified:true,termsVerified:true}),'PURCHASE_ORDER_NOT_VALIDATED');
-  assert.equal(result(await h.sales.processPurchaseOrder('19',actor('sales'),{decision:'validated'})).status,'validated');
+  assert.equal(result(await h.sales.processPurchaseOrder('19',actor('sales'),{purchaseOrderId:po.id,decision:'validated'})).status,'validated');
   result(await h.sales.createQuotation('19',{...body,baseQuotationId:revised.id},actor('sales')),'INVALID_STATE');
   assert.equal(h.quotes.length,3);
 });
@@ -123,6 +143,116 @@ test('a freshly sent quotation cannot be revised again without an approved clien
   result(await h.sales.createQuotation('19',{...body,baseQuotationId:sent.id},actor('sales')),'REVISION_REQUEST_REQUIRED');
   assert.equal(h.quotes.length,1);
   assert.equal(h.audits.some(e=>e.action==='quotation.revision_fulfilled'),false);
+});
+
+test('new, edited, reopened and reviewed drafts remain unsent across repeated saves', async()=>{
+  const h=workflow();
+  let latest;
+  for(let save=0;save<4;save++){
+    latest=result(await h.sales.createQuotation('19',{...body,status:'draft',intent:'save_draft',baseQuotationId:latest?.id??null,note:`Draft ${save}`},actor('sales')));
+    assert.equal(latest.status,'draft');assert.equal(latest.sentAt,null);
+    const readback=result(await h.sales.quotations('19')).at(-1);
+    assert.equal(readback.status,'draft');assert.equal(readback.sent,false);
+    assert.equal(readback.note,`Draft ${save}`);
+    assert.equal(result(await h.sales.approveQuotation('19',latest.id,actor('sales'),{send:false})).status,'draft');
+  }
+  assert.equal(h.quotes.length,4);
+  assert.equal(h.quotes.filter(q=>q.isCurrent).length,1);
+  assert.equal(h.state.inquiry.status,'inquiry');
+  assert(h.audits.every(e=>e.action==='quotation.drafted'));
+  assert.equal(h.calls.some(call=>call.sql.startsWith('INSERT INTO notification')),false);
+  assert.equal(h.calls.some(call=>call.sql.startsWith('UPDATE cost_estimate ce')),false);
+});
+
+test('draft action cannot request SENT and only explicit send records sent side effects', async()=>{
+  const h=workflow();
+  result(await h.sales.createQuotation('19',{...body,intent:'save_draft'},actor('sales')),'VALIDATION_ERROR');
+  assert.equal(h.quotes.length,0);
+  const draft=result(await h.sales.createQuotation('19',{...body,status:'draft',intent:'save_draft'},actor('sales')));
+  const sent=result(await h.sales.createQuotation('19',{...body,intent:'send_to_client',baseQuotationId:draft.id},actor('sales')));
+  assert.equal(sent.status,'sent');assert.ok(sent.sentAt);
+  assert.equal(h.audits.filter(e=>e.action==='quotation.sent').length,1);
+  assert(h.calls.some(call=>call.sql.startsWith('INSERT INTO notification')));
+  assert.equal(h.quotes[0].status,'draft');assert.equal(h.quotes[0].sentAt,null);
+});
+
+test('review never downgrades sent or accepted quotations and accepted edits are rejected', async()=>{
+  const h=workflow();
+  const sent=result(await h.sales.createQuotation('19',body,actor('sales')));
+  assert.equal(result(await h.sales.approveQuotation('19',sent.id,actor('sales'),{send:false})).status,'sent');
+  h.as('client');result(await h.client.decideQuotation('29','9','19',sent.id,{decision:'accepted'}));
+  h.as('sales');
+  const callsBefore=h.calls.length;
+  assert.equal(result(await h.sales.approveQuotation('19',sent.id,actor('sales'),{send:false})).status,'accepted');
+  assert.equal(h.calls.slice(callsBefore).some(call=>/^(UPDATE|INSERT|DELETE)/.test(call.sql)),false);
+  result(await h.sales.createQuotation('19',{...body,status:'draft',baseQuotationId:sent.id},actor('sales')),'INVALID_STATE');
+  assert.equal(h.quotes.at(-1).status,'accepted');assert.ok(h.quotes.at(-1).sentAt);
+});
+
+test('explicit approval send can send an initial draft without a review transition', async()=>{
+  const h=workflow();
+  const draft=result(await h.sales.createQuotation('19',{...body,status:'draft'},actor('sales')));
+  assert.equal(result(await h.sales.approveQuotation('19',draft.id,actor('sales'),{send:true})).status,'sent');
+  assert.equal(h.quotes[0].status,'sent');assert.ok(h.quotes[0].sentAt);
+  assert.equal(h.state.inquiry.status,'quotation');
+  assert.equal(h.audits.filter(e=>e.action==='quotation.sent').length,1);
+});
+
+test('saving revision drafts does not fulfill the request; explicit send fulfills it once',async()=>{
+  const h=workflow();
+  const sent=result(await h.sales.createQuotation('19',body,actor('sales')));
+  h.as('client');
+  const request=result(await h.client.requestQuotationRevision('29','9','19',{quotationId:sent.id,reason:'Change delivery timing'}));
+  h.as('sales');result(await h.sales.reviewRevision('19',request.id,{decision:'approved'},actor('sales')));
+  let draft=result(await h.sales.createQuotation('19',{...body,status:'draft',intent:'save_draft',baseQuotationId:sent.id},actor('sales')));
+  draft=result(await h.sales.createQuotation('19',{...body,status:'draft',intent:'save_draft',baseQuotationId:draft.id,timeOfDelivery:'21 days'},actor('sales')));
+  assert.equal(h.audits.some(e=>e.action==='quotation.revision_fulfilled'),false);
+  assert.equal(result(await h.sales.detail('19')).revisionRequests[0].fulfilled,false);
+  result(await h.sales.approveQuotation('19',draft.id,actor('sales'),{send:true}));
+  assert.equal(h.audits.filter(e=>e.action==='quotation.revision_fulfilled'&&e.subjectId===request.id).length,1);
+  assert.equal(result(await h.sales.detail('19')).revisionRequests[0].fulfilled,true);
+  result(await h.sales.createQuotation('19',{...body,baseQuotationId:draft.id},actor('sales')),'REVISION_REQUEST_REQUIRED');
+  assert.equal(h.quotes.find(q=>q.id===sent.id).status,'sent');
+});
+
+for(const [pattern,stage] of [
+  [/^INSERT INTO quotation\(/,'quotation_insert'],
+  [/^INSERT INTO quotation_item\(/,'quotation_item_insert'],
+  [/^INSERT INTO cost_estimate\(/,'quotation_estimate_insert'],
+  [/^INSERT INTO audit_event\(/,'quotation_audit'],
+  [/^SELECT CAST\(quotation_id AS CHAR\) id,quotation_no reference,revision_no revisionNumber,status,is_current/,'quotation_readback']
+]) test(`draft failure preserves the original safe SQL error at ${stage} before rollback`,async()=>{
+  const entries=[];
+  const h=workflow({errorAt:pattern,logger:{error:value=>entries.push(JSON.parse(value))}});
+  result(await h.sales.createQuotation('19',{...body,status:'draft'},actor('sales')),'SERVICE_UNAVAILABLE');
+  assert.equal(entries[0].operation,'sales.orders.createQuotation');
+  assert.equal(entries[0].stage,stage);assert.equal(entries[0].code,'ER_NO_DEFAULT_FOR_FIELD');
+  assert.equal(JSON.stringify(entries).includes('SYNTHETIC_PRIVATE'),false);
+  assert(h.calls.some(call=>call.sql==='ROLLBACK'));
+  assert.equal(h.calls.some(call=>call.sql==='COMMIT'),false);
+});
+
+test('replaying the same saved draft request cannot create a second revision',async()=>{
+  const h=workflow();
+  const input={...body,status:'draft',intent:'save_draft',baseQuotationId:null};
+  result(await h.sales.createQuotation('19',input,actor('sales')));
+  result(await h.sales.createQuotation('19',input,actor('sales')),'QUOTATION_STALE');
+  assert.equal(h.quotes.length,1);
+  assert.equal(h.audits.filter(e=>e.action==='quotation.drafted').length,1);
+  assert.equal(h.audits.some(e=>e.action==='quotation.sent'),false);
+});
+
+test('lost draft commit acknowledgement stays unknown and same-base replay is stopped',async()=>{
+  const entries=[];
+  const h=workflow({commitLost:true,logger:{error:value=>entries.push(JSON.parse(value))}});
+  const input={...body,status:'draft',baseQuotationId:null};
+  result(await h.sales.createQuotation('19',input,actor('sales')),'WRITE_OUTCOME_UNKNOWN');
+  assert.equal(entries[0].stage,'transaction_commit');
+  assert(h.calls.some(call=>call.sql==='DESTROY'));
+  // Model the possible committed outcome: the original quotation is visible.
+  result(await h.sales.createQuotation('19',input,actor('sales')),'QUOTATION_STALE');
+  assert.equal(h.quotes.length,1);assert.equal(h.quotes[0].status,'draft');
+  assert.equal(h.calls.filter(call=>call.sql==='COMMIT').length,1);
 });
 
 test('order detail reports the failing related read without hiding it or leaking SQL',async()=>{

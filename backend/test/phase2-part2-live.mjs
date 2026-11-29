@@ -270,6 +270,7 @@ try {
   const po = await add("INSERT INTO purchase_order(po_no,quotation_id,po_document_id,received_date,payment_terms,delivery_method_id,recorded_by_user_id) VALUES (?,?,?,UTC_DATE(),'NET15',?,?)", [fixture, sent.id, doc, dm, actors.sales.userId]);
   await logged("UPDATE inquiry SET status='po' WHERE inquiry_id=?", [inquiry]);
   success(await sales.processPurchaseOrder(inquiry, actors.sales, {
+    purchaseOrderId: String(po),
     decision: 'validated'
   }), 'Sales PO validation is audited against actual Phase 2 document');
   const invoice = success(await sales.generateInvoice(inquiry, actors.sales), 'Invoice creation uses PO and exact quote total');

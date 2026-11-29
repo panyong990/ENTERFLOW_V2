@@ -1,55 +1,74 @@
 import { object, id, requireThat, text, date, paymentTerm, decimal } from '../phase2/core.js';
 export function validatePhase2Quotation(input) {
+  // Static field paths/messages only. Never return rejected values or errors.
+  let failedField = 'body';
+  let fieldMessage = 'Use only the supported quotation fields.';
+  const check = (field, message, work) => {
+    failedField = field;
+    fieldMessage = message;
+    return work();
+  };
   try {
-    object(input, ['status', 'reference', 'baseQuotationId', 'issuedOn', 'validUntil', 'paymentTermCode', 'timeOfDelivery', 'placeOfDelivery', 'note', 'noteHighlighted', 'downpaymentPercent', 'vatType', 'vatRate', 'includeLabor', 'applyMarkup', 'applyVat', 'discountPercent', 'packaging', 'shipping', 'costing']);
-    requireThat(['draft', 'sent'].includes(input.status));
-    requireThat(input.baseQuotationId == null || id(input.baseQuotationId));
-    if (input.reference != null) text(input.reference, 45);
-    date(input.issuedOn);
-    date(input.validUntil);
-    requireThat(input.validUntil >= input.issuedOn);
-    paymentTerm(input.paymentTermCode);
-    text(input.timeOfDelivery, 255);
-    text(input.placeOfDelivery, 2000);
-    if (input.note != null) text(input.note, 4000, false);
-    requireThat(input.noteHighlighted === undefined || typeof input.noteHighlighted === 'boolean');
-    requireThat([20, 50].includes(Number(input.downpaymentPercent)));
-    requireThat(['Exclusive', 'Inclusive', 'Zero-Rated'].includes(input.vatType));
-    for (const key of ['includeLabor', 'applyMarkup', 'applyVat']) requireThat(typeof input[key] === 'boolean');
-    requireThat(decimal(input.vatRate) <= 1000000n && decimal(input.discountPercent ?? 0) <= 1000000n);
+    object(input, ['status', 'intent', 'reference', 'baseQuotationId', 'issuedOn', 'validUntil', 'paymentTermCode', 'timeOfDelivery', 'placeOfDelivery', 'note', 'noteHighlighted', 'downpaymentPercent', 'vatType', 'vatRate', 'includeLabor', 'applyMarkup', 'applyVat', 'discountPercent', 'packaging', 'shipping', 'costing']);
+    check('status', 'Choose draft or sent.', () => { requireThat(['draft', 'sent'].includes(input.status)); });
+    check('intent', 'Save Draft must use draft; Send to Client must use sent.', () => requireThat(input.intent === undefined ||
+      input.intent === 'save_draft' && input.status === 'draft' ||
+      input.intent === 'send_to_client' && input.status === 'sent'));
+    check('baseQuotationId', 'Use the saved quotation ID as a positive decimal string, or null for a new quotation.', () => { requireThat(input.baseQuotationId == null || id(input.baseQuotationId)); });
+    check('reference', 'Quotation reference must contain at most 45 characters.', () => { if (input.reference != null) text(input.reference, 45); });
+    check('issuedOn', 'Use a valid calendar date in YYYY-MM-DD format.', () => { date(input.issuedOn); });
+    check('validUntil', 'Use a valid calendar date in YYYY-MM-DD format.', () => { date(input.validUntil); });
+    check('validUntil', 'Validity must not end before the issue date.', () => { requireThat(input.validUntil >= input.issuedOn); });
+    check('paymentTermCode', 'Use NET15 or NET30.', () => { paymentTerm(input.paymentTermCode); });
+    check('timeOfDelivery', 'Delivery time is required and must contain at most 255 characters.', () => { text(input.timeOfDelivery, 255); });
+    check('placeOfDelivery', 'Delivery place is required and must contain at most 2000 characters.', () => { text(input.placeOfDelivery, 2000); });
+    check('note', 'Note must contain at most 4000 valid Unicode characters.', () => { if (input.note != null) text(input.note, 4000, false); });
+    check('noteHighlighted', 'Use a boolean highlight flag.', () => { requireThat(input.noteHighlighted === undefined || typeof input.noteHighlighted === 'boolean'); });
+    check('downpaymentPercent', 'Select exactly 20% or 50%.', () => { requireThat([20, 50].includes(Number(input.downpaymentPercent))); });
+    check('vatType', 'Choose Exclusive, Inclusive, or Zero-Rated.', () => { requireThat(['Exclusive', 'Inclusive', 'Zero-Rated'].includes(input.vatType)); });
+    for (const key of ['includeLabor', 'applyMarkup', 'applyVat']) check(key, 'Use a boolean costing switch.', () => requireThat(typeof input[key] === 'boolean'));
+    check('vatRate', 'Use a non-negative percentage up to 100 with at most four decimal places.', () => requireThat(decimal(input.vatRate) <= 1000000n));
+    check('discountPercent', 'Use a non-negative percentage up to 100 with at most four decimal places.', () => requireThat(decimal(input.discountPercent ?? 0) <= 1000000n));
     if (input.packaging != null) {
-      object(input.packaging, ['materialId', 'quantity', 'includeInUnitPrice']);
-      requireThat(id(input.packaging.materialId));
-      requireThat(decimal(input.packaging.quantity) > 0n && decimal(input.packaging.quantity) <= 999999999999999n);
-      requireThat(typeof input.packaging.includeInUnitPrice === 'boolean');
+      check('packaging', 'Use only materialId, quantity and includeInUnitPrice.', () => object(input.packaging, ['materialId', 'quantity', 'includeInUnitPrice']));
+      check('packaging.materialId', 'Use the configured packaging material ID as a positive decimal string.', () => requireThat(id(input.packaging.materialId)));
+      check('packaging.quantity', 'Provide an explicit positive quantity within range and at most four decimal places.', () => requireThat(decimal(input.packaging.quantity) > 0n && decimal(input.packaging.quantity) <= 999999999999999n));
+      check('packaging.includeInUnitPrice', 'Use a boolean inclusion flag.', () => requireThat(typeof input.packaging.includeInUnitPrice === 'boolean'));
     }
     if (input.shipping != null) {
-      object(input.shipping, ['label', 'amount', 'includeInUnitPrice']);
-      requireThat(['Company Vehicle', 'Lalamove', 'AP Cargo', 'Fast Cargo', 'Client Pick-up'].includes(input.shipping.label));
-      requireThat(decimal(input.shipping.amount, 2) <= 9999999999999n);
-      requireThat(typeof input.shipping.includeInUnitPrice === 'boolean');
+      check('shipping', 'Use only label, amount and includeInUnitPrice.', () => object(input.shipping, ['label', 'amount', 'includeInUnitPrice']));
+      check('shipping.label', 'Choose a configured shipping method.', () => requireThat(['Company Vehicle', 'Lalamove', 'AP Cargo', 'Fast Cargo', 'Client Pick-up'].includes(input.shipping.label)));
+      check('shipping.amount', 'Use a non-negative shipping amount within range and at most two decimal places.', () => requireThat(decimal(input.shipping.amount, 2) <= 9999999999999n));
+      check('shipping.includeInUnitPrice', 'Use a boolean inclusion flag.', () => requireThat(typeof input.shipping.includeInUnitPrice === 'boolean'));
     }
-    requireThat(Array.isArray(input.costing) && input.costing.length > 0 && input.costing.length <= 50);
+    check('costing', 'Provide costing for between 1 and 50 inquiry items.', () => { requireThat(Array.isArray(input.costing) && input.costing.length > 0 && input.costing.length <= 50); });
     const seen = new Set();
-    for (const row of input.costing) {
-      object(row, ['orderItemId', 'uomId', 'laborCost', 'markupPercent', 'materials']);
-      requireThat(id(row.orderItemId) && id(row.uomId) && !seen.has(row.orderItemId));
+    for (const [index, row] of input.costing.entries()) {
+      const path = `costing[${index}]`;
+      check(path, 'Use only supported line costing fields.', () => object(row, ['orderItemId', 'uomId', 'laborCost', 'markupPercent', 'materials']));
+      check(`${path}.orderItemId`, 'Use a unique inquiry item ID as a positive decimal string.', () => requireThat(id(row.orderItemId) && !seen.has(row.orderItemId)));
+      check(`${path}.uomId`, 'Use a configured line unit ID as a positive decimal string.', () => requireThat(id(row.uomId)));
       seen.add(row.orderItemId);
-      requireThat(decimal(row.laborCost) <= 999999999999999n && decimal(row.markupPercent) <= 10000000n);
-      requireThat(Array.isArray(row.materials) && row.materials.length > 0 && row.materials.length <= 100);
+      check(`${path}.laborCost`, 'Use a non-negative labor cost within range and at most four decimal places.', () => requireThat(decimal(row.laborCost) <= 999999999999999n));
+      check(`${path}.markupPercent`, 'Use markup between 0 and 1000 with at most four decimal places.', () => requireThat(decimal(row.markupPercent) <= 10000000n));
+      check(`${path}.materials`, 'Provide between 1 and 100 explicit material requirements.', () => requireThat(Array.isArray(row.materials) && row.materials.length > 0 && row.materials.length <= 100));
       const materials = new Set();
-      for (const m of row.materials) {
-        object(m, ['rawMaterialId', 'qtyPerFilter', 'uomId']);
-        requireThat(id(m.rawMaterialId) && !materials.has(m.rawMaterialId) && (!m.uomId || id(m.uomId)));
+      for (const [materialIndex, m] of row.materials.entries()) {
+        const materialPath = `${path}.materials[${materialIndex}]`;
+        check(materialPath, 'Use only rawMaterialId, qtyPerFilter and uomId.', () => object(m, ['rawMaterialId', 'qtyPerFilter', 'uomId']));
+        check(`${materialPath}.rawMaterialId`, 'Use a unique material ID as a positive decimal string.', () => requireThat(id(m.rawMaterialId) && !materials.has(m.rawMaterialId)));
+        check(`${materialPath}.uomId`, 'Use a configured material unit ID as a positive decimal string when supplied.', () => requireThat(!m.uomId || id(m.uomId)));
         materials.add(m.rawMaterialId);
-        const qty = decimal(m.qtyPerFilter);
-        requireThat(qty > 0n && qty <= 999999999999999n);
+        check(`${materialPath}.qtyPerFilter`, 'Provide an explicit positive quantity within range and at most four decimal places.', () => {
+          const qty = decimal(m.qtyPerFilter);
+          requireThat(qty > 0n && qty <= 999999999999999n);
+        });
       }
     }
     return {
       success: true,
       data: {
-        ...input,
+        ...Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'intent')),
         baseQuotationId: input.baseQuotationId ?? null,
         downpaymentPercent: Number(input.downpaymentPercent)
       }
@@ -59,7 +78,8 @@ export function validatePhase2Quotation(input) {
       success: false,
       code: 'VALIDATION_ERROR',
       errors: {
-        body: 'Valid quotation fields, configured units and explicit material quantities are required.'
+        body: 'Valid quotation fields, configured units and explicit material quantities are required.',
+        ...(failedField === 'body' ? {} : { [failedField]: fieldMessage })
       }
     };
   }

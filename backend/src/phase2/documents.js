@@ -1,5 +1,6 @@
 
 import { createHash, randomUUID } from 'node:crypto';
+import { purchaseOrderReference } from './purchase-order-reference.js';
 import {
   createLocalDocumentStorage,
   createGcsDocumentStorage,
@@ -268,7 +269,8 @@ export function createDocumentWorkflowsService({
 
         return ok({
           id: po,
-          reference: poReference,
+          reference: purchaseOrderReference(po),
+          legacyReference: poReference,
           fileId: doc
         });
       },
@@ -573,7 +575,7 @@ export function createDocumentWorkflowsService({
 
     const doc = await one(
       c,
-      `SELECT CAST(d.document_id AS CHAR) id,d.file_name originalFilename,d.mime_type mimeType,d.size_bytes sizeBytes,d.storage_bucket bucketName,d.storage_key objectKey,d.object_generation generation FROM document d JOIN inquiry_item ii ON ii.sketch_document_id=d.document_id JOIN inquiry i ON i.inquiry_id=ii.inquiry_id WHERE i.inquiry_id=? AND ii.inquiry_item_id=? AND d.storage_status='available'${a.accountType === 'client' ? ' AND i.client_id=?' : ''}${content ? ' AND d.document_id=?' : ''}`,
+      `SELECT CAST(d.document_id AS CHAR) id,d.file_name originalFilename,d.mime_type mimeType,d.size_bytes sizeBytes,d.uploaded_at uploadedAt,d.storage_bucket bucketName,d.storage_key objectKey,d.object_generation generation FROM document d JOIN inquiry_item ii ON ii.sketch_document_id=d.document_id JOIN inquiry i ON i.inquiry_id=ii.inquiry_id WHERE i.inquiry_id=? AND ii.inquiry_item_id=? AND d.storage_status='available'${a.accountType === 'client' ? ' AND i.client_id=?' : ''}${content ? ' AND d.document_id=?' : ''}`,
       [
         orderId,
         itemId,
@@ -589,7 +591,8 @@ export function createDocumentWorkflowsService({
         id: doc.id,
         originalFilename: doc.originalFilename,
         mimeType: doc.mimeType,
-        sizeBytes: doc.sizeBytes
+        sizeBytes: doc.sizeBytes,
+        uploadedAt: doc.uploadedAt ?? null
       }]);
     }
 

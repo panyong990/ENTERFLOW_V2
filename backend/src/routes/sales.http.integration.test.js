@@ -130,12 +130,13 @@ test('Sales purchase-order processing is authenticated and permissioned', async 
   assert.equal((await denied.request('/orders/91/purchase-order/process', true, { method: 'POST', headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json' }, body: JSON.stringify({ decision: 'validated' }) })).status, 403);
   assert.equal(denied.calls.length, 0);
   const h = await harness(t);
-  const response = await h.request('/orders/9007199254740993/purchase-order/process', true, { method: 'POST', headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json' }, body: JSON.stringify({ decision: 'rejected', reason: 'Reference does not match the accepted quotation.' }) });
+  const response = await h.request('/orders/9007199254740993/purchase-order/process', true, { method: 'POST', headers: { Origin: 'http://localhost:5173', 'Content-Type': 'application/json' }, body: JSON.stringify({ purchaseOrderId: '9007199254740994', decision: 'rejected', reason: 'Reference does not match the accepted quotation.' }) });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).data.status, 'rejected');
   assert.equal(h.calls[0][0], 'process-po');
   assert.equal(h.calls[0][1], '9007199254740993');
   assert.equal(h.calls[0][3].decision, 'rejected');
+  assert.equal(h.calls[0][3].purchaseOrderId, '9007199254740994');
 });
 
 test('Sales cancellation decisions require the authenticated Sales role and both update permissions', async t => {

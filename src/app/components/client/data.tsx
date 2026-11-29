@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { clientPortalApi, type ClientProfile, type ClientNotification, type ClientInquiryInput, type ClientInquiryCreated, type ClientQuotationDecision, type InquirySketchInput } from '../../api/clientPortal';
 import type { Inquiry } from './model';
 import { project, type OrderBundle, type Surface } from './adapters';
+import { getReferenceData } from '../../api/referenceData';
 
 export const unavailableMessage = 'This feature is not yet connected to the backend. Your draft has not been submitted.';
 export function unavailable(..._args: unknown[]) { toast.info(unavailableMessage); return false; }
@@ -108,7 +109,7 @@ export function useOrderAdapter({ profile, bundles, refresh }: State, surface: S
     refresh();
     return result;
   };
-  const submitPayment = async (orderId: string, invoiceId: string, input: { amount: string | number; method?: string; referenceNumber?: string; file: File }) => {
+  const submitPayment = async (orderId: string, invoiceId: string, input: { amount: string | number; method?: string; paymentMethodId?: string; referenceNumber?: string; file: File }) => {
     const result = await clientPortalApi.uploadPaymentProof(orderId, { invoiceId, ...input });
     refresh();
     return result;
@@ -119,8 +120,19 @@ export function useOrderAdapter({ profile, bundles, refresh }: State, surface: S
     generatePONumber: () => 'Assigned by backend on submission', savePendingSignedDeliveryReceipt: blocked, submitPendingSignedDeliveryReceipt: blocked, discardPendingSignedDeliveryReceipt: blocked,
   }), [rows, addInquiry, decideQuotation, submitPurchaseOrder, requestQuotationRevision, requestCancellation, submitPayment]);
 }
-export function useSettings() {
-  return { settings: { bankDetails: { bankName: 'Unavailable â€” not provided by the Client API', accountName: 'â€”', accountNumber: 'â€”' }, paymentMethods: [] as {id: string; label: string; type: string; details: string}[] } };
+export function useSettings(loadPaymentMethods = false) {
+  const [paymentMethods, setPaymentMethods] = useState<{ id: string; label: string; type: string; details: string }[]>([]);
+  useEffect(() => {
+    if (!loadPaymentMethods) return;
+    const controller = new AbortController();
+    void getReferenceData(controller.signal).then(data => {
+      if (!controller.signal.aborted) setPaymentMethods((data.paymentMethods ?? [])
+        .filter(method => method.id && method.name?.trim())
+        .map(method => ({ id: method.id, label: method.name, type: '', details: 'Instructions unavailable' })));
+    }).catch(() => { if (!controller.signal.aborted) setPaymentMethods([]); });
+    return () => controller.abort();
+  }, [loadPaymentMethods]);
+  return { settings: { bankDetails: { bankName: 'Unavailable', accountName: '—', accountNumber: '—' }, paymentMethods } };
 }
 export async function loadProductSketchAttachment(..._args: unknown[]) { return null as { fileName: string; dataUrl: string } | null; }
 // File reading prepares a transient draft only. It never opens the Demo IndexedDB.

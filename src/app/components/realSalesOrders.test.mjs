@@ -40,8 +40,8 @@ test('Original Sales history separates pending cancellation, cancelled, rejected
 test('Sales record history opens the authenticated quotation and purchase-order detail sections', () => {
   assert.match(actions, /View Quotation, PO &amp; Document History/);
   assert.match(actions, /action === "history"\) return <OrderDetail/);
-  assert.match(details, /<QuotationHistory quotations=\{documents\.quotations\}/);
-  assert.match(details, /<PurchaseOrderSection purchaseOrder=\{documents\.purchaseOrder\}/);
+  assert.match(details, /<QuotationHistory quotations=\{quotations\}/);
+  assert.match(details, /<PurchaseOrderSection compact purchaseOrder=\{documents\.purchaseOrder\}/);
   assert.match(details, /useSalesOrderDocuments/);
 });
 
@@ -55,7 +55,8 @@ test('Sales document history uses associated quotation and purchase-order record
 
 test('Authenticated Sales details load only returned product specifications', () => {
   assert.match(actions, /useSalesOrderDetail\(true, inquiry\.id\)/);
-  assert.match(details, /detail\.items\.map/);
+  assert.match(details, /const items = Array\.isArray\(detail\?\.items\)/);
+  assert.match(details, /items\.map\(item => <ItemCard/);
   assert.match(details, /No product specifications are available for this order/);
   assert.match(details, /Loading order details/);
   assert.match(details, /Retry/);

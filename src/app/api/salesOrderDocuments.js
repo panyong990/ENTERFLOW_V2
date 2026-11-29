@@ -46,14 +46,41 @@ export function mapSalesQuotation(quotation) {
 
 export function mapSalesPurchaseOrder(purchaseOrder) {
   if (!purchaseOrder) return null;
+  const id = stringId(purchaseOrder.id);
+  const fileId = stringId(purchaseOrder.fileId);
+  const files = (Array.isArray(purchaseOrder.files) ? purchaseOrder.files : []).filter(Boolean).map(file => ({
+    ...file,
+    id: stringId(file.id),
+    ...(file.purchaseOrderId == null ? {} : { purchaseOrderId: stringId(file.purchaseOrderId) }),
+  }));
+  // Older responses can return the PO's explicit document association
+  // separately from the nested file metadata.
+  if (validDocumentId(id) && validDocumentId(fileId)) {
+    const index = files.findIndex(file => file.id === fileId &&
+      (file.purchaseOrderId == null || file.purchaseOrderId === id));
+    const ownFile = index >= 0 ? files[index] : undefined;
+    const file = {
+      ...ownFile, id: fileId, purchaseOrderId: id,
+      originalFilename: ownFile?.originalFilename ?? purchaseOrder.originalFilename,
+      mimeType: ownFile?.mimeType ?? purchaseOrder.mimeType,
+      sizeBytes: ownFile?.sizeBytes ?? purchaseOrder.sizeBytes,
+      state: ownFile?.state ?? purchaseOrder.documentStatus,
+      ...(purchaseOrder.submittedAt !== undefined && ownFile?.uploadedAt == null
+        ? { uploadedAt: purchaseOrder.uploadedAt ?? null } : {}),
+    };
+    if (ownFile) files[index] = file;
+    else if (!files.some(other => other.id === fileId)) files.push(file);
+  }
   return {
     ...purchaseOrder,
-    id: stringId(purchaseOrder.id),
+    id,
+    ...(fileId == null ? {} : {fileId}),
     acceptedQuotationId: stringId(purchaseOrder.acceptedQuotationId),
-    files: (purchaseOrder.files ?? []).map(file => ({
-      ...file,
-      id: stringId(file.id),
-      ...(file.purchaseOrderId == null ? {} : { purchaseOrderId: stringId(file.purchaseOrderId) }),
-    })),
+    ...(Array.isArray(purchaseOrder.submissions) ? {submissions: purchaseOrder.submissions.filter(Boolean).map(mapSalesPurchaseOrder)} : {}),
+    files,
   };
+}
+
+export function validDocumentId(value) {
+  return typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value) && BigInt(value) <= 18446744073709551615n;
 }

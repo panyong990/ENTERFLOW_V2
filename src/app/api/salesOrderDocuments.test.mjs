@@ -25,9 +25,9 @@ test('quotation and purchase-order adapters construct exact order-scoped endpoin
   assert.equal(listSalesQuotations('18446744073709551615', signal).path, '/api/sales/orders/18446744073709551615/quotations');
   assert.equal(getSalesPurchaseOrder('18446744073709551615', signal).path, '/api/sales/orders/18446744073709551615/purchase-order');
   assert.equal(listSalesQuotations('1', signal).options.signal, signal);
-  assert.deepEqual(processSalesPurchaseOrder('18446744073709551615', { decision: 'validated' }, signal), {
+  assert.deepEqual(processSalesPurchaseOrder('18446744073709551615', { purchaseOrderId: '9007199254740993', decision: 'validated' }, signal), {
     path: '/api/sales/orders/18446744073709551615/purchase-order/process',
-    options: { method: 'POST', body: { decision: 'validated' }, signal },
+    options: { method: 'POST', body: { purchaseOrderId: '9007199254740993', decision: 'validated' }, signal },
   });
 });
 
@@ -61,4 +61,46 @@ test('document adapters do not create file URLs or file contents', () => {
     assert.equal(Object.hasOwn(file, 'downloadUrl'), false);
     assert.equal(Object.hasOwn(file, 'storagePath'), false);
   }
+});
+
+test('PO file mapping preserves its own parent identifier rather than substituting the outer PO', () => {
+  const { mapSalesPurchaseOrder } = adapter();
+  const mapped = mapSalesPurchaseOrder({ id: '17', files: [{ id: '701', purchaseOrderId: '16' }, { id: '702', purchaseOrderId: '17' }] });
+  assert.deepEqual(mapped.files.map(file => [file.id, file.purchaseOrderId]), [['701', '16'], ['702', '17']]);
+});
+
+test('split PO metadata restores the explicit file association for each submission without guessing missing IDs', () => {
+  const { mapSalesPurchaseOrder } = adapter();
+  const current = mapSalesPurchaseOrder({
+    id: '17', fileId: '9007199254740993', originalFilename: 'new.jpg', mimeType: 'image/jpeg', documentStatus: 'available',
+    files: [{ id: '9007199254740993', originalFilename: 'new.jpg' }],
+    submissions: [
+      { id: '15', fileId: '701', originalFilename: 'rejected.pdf', documentStatus: 'failed' },
+      { id: '16', files: [{ originalFilename: 'unlinked.pdf' }] }
+    ]
+  });
+  assert.deepEqual(current.files.map(file => [file.id, file.purchaseOrderId, file.mimeType, file.state]),
+    [['9007199254740993', '17', 'image/jpeg', 'available']]);
+  assert.deepEqual(current.submissions[0].files.map(file => [file.id, file.purchaseOrderId, file.originalFilename, file.state]),
+    [['701', '15', 'rejected.pdf', 'failed']]);
+  assert.equal(current.submissions[1].files[0].id, undefined);
+  assert.equal(current.submissions[1].files[0].purchaseOrderId, undefined);
+  const conflicting = mapSalesPurchaseOrder({ id: '17', fileId: '701', files: [{ id: '701', purchaseOrderId: '16' }] });
+  assert.deepEqual(conflicting.files, [{ id: '701', purchaseOrderId: '16' }]);
+});
+
+test('PO timestamp mapping preserves exact file upload times and keeps submission and receipt separate', () => {
+  const { mapSalesPurchaseOrder } = adapter();
+  const map = (submittedAt) => mapSalesPurchaseOrder({
+    id: '17', fileId: '701', uploadedAt: '2026-11-28T10:30:00Z', submittedAt, receivedAt: '2026-11-28',
+    files: [{ id: '701', purchaseOrderId: '17' }],
+    submissions: [{ id: '16', fileId: '699', submittedAt: '2026-11-27T09:33:00Z', uploadedAt: null,
+      files: [{ id: '699', purchaseOrderId: '16', uploadedAt: '2026-11-27T09:31:00Z' }] }],
+  });
+  const current = map('2026-11-28T10:35:00Z');
+  assert.equal(current.files[0].uploadedAt, '2026-11-28T10:30:00Z');
+  assert.equal(current.submittedAt, '2026-11-28T10:35:00Z');
+  assert.equal(current.receivedAt, '2026-11-28');
+  assert.equal(current.submissions[0].files[0].uploadedAt, '2026-11-27T09:31:00Z');
+  assert.equal(map(undefined).files[0].uploadedAt, undefined);
 });

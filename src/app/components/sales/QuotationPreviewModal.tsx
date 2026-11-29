@@ -7,10 +7,17 @@ interface Props {
   inquiry: Inquiry;
   doc: QuotationDoc;
   vatLabel: string;          // "VAT EXCLUSIVE" / "VAT INCLUSIVE" / "ZERO-RATED"
-  total: number;
+  total: number | string | null;
   preparedBy: string;
   onClose: () => void;
   serverRecord?: boolean;
+}
+
+function previewMoney(value: unknown) {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return `₱ ${value.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+  return typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value) ? `₱ ${value}` : "Unavailable";
 }
 
 /**
@@ -42,7 +49,7 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
         <div className="px-6 py-3 border-b border-slate-200 flex items-center justify-between shrink-0 print:hidden">
           <div>
             <h3 className="font-syne" style={{ fontSize: 15, fontWeight: 700, color: "#0F172A" }}>Quotation Preview</h3>
-            <p className="font-dm" style={{ fontSize: 11, color: "#64748B" }}>{doc.quotationNo} · {serverRecord ? "Sales record preview · Original file unavailable" : "UNSAVED DRAFT · Backend integration pending"}</p>
+            <p className="font-dm" style={{ fontSize: 11, color: "#64748B" }}>{doc.revisionDisplayReference || doc.quotationNo} · {serverRecord ? "Sales record preview · Original file unavailable" : "UNSAVED DRAFT · Backend integration pending"}</p>
           </div>
           <div className="flex items-center gap-2">
             <button onClick={handlePrint} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md font-dm hover:bg-slate-100" style={{ fontSize: 12, fontWeight: 700, color: "#1A2B4A", border: "1px solid #CBD5E1" }}>
@@ -147,8 +154,8 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                         </div>
                       )}
                     </td>
-                    <td className="font-mono-jb py-3 px-3" style={{ fontSize: 12, color: "#0F172A", textAlign: "right" }}>₱{li.unitPrice.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                    <td className="font-mono-jb py-3 px-3" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A", textAlign: "right" }}>₱{serverRecord ? exactLineAmount(li.unitPrice, li.qty) : (li.unitPrice * li.qty).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                    <td className="font-mono-jb py-3 px-3" style={{ fontSize: 12, color: "#0F172A", textAlign: "right" }}>{previewMoney(li.unitPrice)}</td>
+                    <td className="font-mono-jb py-3 px-3" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A", textAlign: "right" }}>{previewMoney(serverRecord ? exactLineAmount(li.unitPrice, li.qty) : li.unitPrice * li.qty)}</td>
                   </tr>
                 ))}
                 {doc.packaging && !doc.packaging.includeInUnit && (
@@ -217,11 +224,11 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                     <span>Total</span>
                   </div>
                   <div className="font-syne mt-1.5" style={{ fontSize: 26, lineHeight: 1.15, fontWeight: 800, textAlign: "right" }}>
-                    ₱ {total.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {previewMoney(total)}
                   </div>
                   {doc.discounts?.map((discount) => (
                     <div key={`${discount.label}-${discount.percent}`} className="font-dm mt-2 pt-2" style={{ fontSize: 11, fontWeight: 600, color: "#BBF7D0", textAlign: "right", borderTop: "1px solid rgba(187,247,208,0.25)" }}>
-                      {discount.label === "Discount" ? "Discount applied" : `${discount.label} discount`}: {discount.percent}%
+                      {discount.label === "Discount" ? "Discount applied" : `${discount.label} discount`}: {discount.percent == null ? "Unavailable" : `${discount.percent}%`}
                     </div>
                   ))}
                 </div>
@@ -231,17 +238,15 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                 {hasDownpayment ? (
                   <div className="rounded w-full font-dm" style={{ backgroundColor: "#EFF6FF", border: "1.5px solid #BFDBFE", padding: "12px 14px" }}>
                     <div style={{ fontSize: 10, fontWeight: 800, color: "#1E40AF", letterSpacing: 0.5, textTransform: "uppercase" }}>
-                      Downpayment Required — {downpaymentPercent ?? "—"}%
+                      Downpayment Required{downpaymentPercent == null ? "" : ` — ${downpaymentPercent}%`}
                     </div>
                     <div className="font-mono-jb mt-2" style={{ fontSize: 18, fontWeight: 800, color: "#1D4ED8", textAlign: "right" }}>
-                      {downpaymentAmount === undefined
-                        ? "—"
-                        : `₱ ${downpaymentAmount.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                      {previewMoney(downpaymentAmount)}
                     </div>
                     <div style={{ fontSize: 10, color: "#3B82F6", marginTop: 4 }}>
                       due before production begins
                     </div>
-                    {!serverRecord && downpaymentAmount !== undefined && (
+                    {!serverRecord && typeof total === "number" && downpaymentAmount !== undefined && (
                       <div style={{ fontSize: 10, color: "#60A5FA", marginTop: 6, paddingTop: 6, borderTop: "1px solid #BFDBFE" }}>
                         Balance: ₱{(total - downpaymentAmount).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} upon delivery
                       </div>

@@ -4,6 +4,7 @@ import { getSalesDelivery, mapSalesDelivery } from "../api/salesDelivery.js";
 export interface SalesShipment {
   id: string;
   jobOrderId: string | null;
+  jobOrderReference?: string | null;
   deliveryMethodCode?: string | null;
   deliveryMethodLabel?: string | null;
   status: string | null;
@@ -26,7 +27,7 @@ export interface SalesShipment {
 }
 
 export interface SalesWaybill { id: string; shipmentId: string | null; reference: string | null; printedAt: string | null; [key: string]: unknown; }
-export interface SalesSignedReceipt { id: string; deliveryReceiptId: string | null; fileId: string | null; uploadedAt: string | null; receivedAt: string | null; acceptedSlot: string | null; discardedAt: string | null; originalFilename: string | null; mimeType: string | null; sizeBytes: string | number | null; fileState: string | null; [key: string]: unknown; }
+export interface SalesSignedReceipt { id: string; deliveryReceiptId: string | null; fileId: string | null; uploadedAt: string | null; submittedAt?: string | null; receivedAt: string | null; acceptedSlot: string | null; discardedAt: string | null; originalFilename: string | null; mimeType: string | null; sizeBytes: string | number | null; fileState: string | null; [key: string]: unknown; }
 export interface SalesDeliveryReceipt { id: string; shipmentId: string | null; reference: string | null; generatedAt: string | null; sentToLogisticsAt: string | null; sentToClientAt: string | null; signedReceipts: SalesSignedReceipt[]; [key: string]: unknown; }
 export interface SalesDelivery { orderId: string; shipments: SalesShipment[]; waybills: SalesWaybill[]; deliveryReceipts: SalesDeliveryReceipt[]; }
 

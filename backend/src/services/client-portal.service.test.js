@@ -88,10 +88,10 @@ function harness({ profileRows = [], orderRows = [], itemRows = [], quotationRow
       if (/FROM purchase_order/.test(sql)) return [purchaseOrderRows];
       if (/FROM cancellation_request/.test(sql)) return [cancellationRequestRows];
       if (/FROM quotation_revision_request/.test(sql)) return [revisionRequestRows];
+      if (/FROM quotation WHERE/.test(sql)) return [quotationRows];
       if (/FROM audit_event/.test(sql)) return [[]];
       if (/FROM quotation_item/.test(sql)) return [quotationLineRows];
       if (/FROM quotation_addon/.test(sql)) return [[]];
-      if (/FROM quotation WHERE/.test(sql)) return [quotationRows];
       if (/FROM job_order/.test(sql)) return [jobOrderRows];
       if (/FROM delivery/.test(sql)) return [shipmentRows];
       if(/FROM sales_invoice/.test(sql))return [invoiceRows.map(r=>({...r,outstandingAmount:r.outstandingAmount??r.amount??'0.00',verifiedAmount:r.verifiedAmount??'0.00'}))];
@@ -177,7 +177,7 @@ test('invalid client identity is rejected before database access', async () => {
 test('quotation history is client-scoped, excludes drafts, marks an older sent quote as inactive, preserves decimals, and omits costing internals', async () => {
   const h = harness({
     orderRows: [{ id: '1' }],
-    quotationRows: [{ id: '9007199254740993', reference: 'Q-1', revisionNumber: '2', status: 'sent', isLatestRevision: 0, totalAmount: '1234567890123.45', downpaymentPercent: '20.0000', downpaymentAmount: '246913578024.69', internalNote: 'private' }],
+    quotationRows: [{ id: '9007199254740993', reference: 'Q-1', revisionNumber: '2', status: 'sent', isLatestRevision: 0, createdAt: '2026-11-28T10:21:00Z', sentAt: '2026-11-28T10:26:00Z', decidedAt: null, totalAmount: '1234567890123.45', downpaymentPercent: '20.0000', downpaymentAmount: '246913578024.69', internalNote: 'private' }],
     quotationLineRows: [{ id: '9007199254740994', quotationId: '9007199254740993', description: 'Filter', quantity: '2.00', unitPrice: '10.25', laborCost: 'private' }]
   });
   const result = await h.service.quotations('21', '1');
@@ -185,6 +185,11 @@ test('quotation history is client-scoped, excludes drafts, marks an older sent q
   assert.equal(result.data.length, 1);
   assert.equal(result.data[0].id, '9007199254740993');
   assert.equal(result.data[0].isLatestRevision, false);
+  assert.equal(result.data[0].reference, 'Q-1');
+  assert.equal(result.data[0].revisionNumber, '2');
+  assert.equal(result.data[0].createdAt, '2026-11-28T10:21:00Z');
+  assert.equal(result.data[0].sentAt, '2026-11-28T10:26:00Z');
+  assert.equal(result.data[0].decidedAt, null);
   assert.equal(result.data[0].totalAmount, '1234567890123.45');
   assert.equal(result.data[0].downpaymentValid, true);
   assert.equal(result.data[0].lines[0].id, '9007199254740994');

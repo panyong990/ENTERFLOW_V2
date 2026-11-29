@@ -5,7 +5,11 @@ import { useNotifications } from "../store/notifications";
 import { useSession } from "../store/session";
 import { NotificationBell } from "./NotificationBell";
 import { OfficialReceiptPreviewModal } from "./OfficialReceiptPreviewModal";
-import { accountingMoney, useRealAccounting } from "./RealAccounting";
+import { accountingInvoicePreview, accountingMoney, useRealAccounting } from "./RealAccounting";
+import { getAccountingInvoice } from "../api/accounting";
+import { SalesIssuedInvoice } from "./sales/SalesIssuedInvoice";
+import { ModalShell } from "./sales/QuotationModalShell";
+import { moneyAtLeast } from "./sales/pipelineModel.mjs";
 import type { AccountingInvoice, AccountingPayment } from "../api/accounting";
 import { Toaster, toast } from "sonner";
 
@@ -173,12 +177,15 @@ function hasActivePaymentCycle(inquiry: Inquiry): boolean {
     && inquiry.paymentCycleStartedAt === inquiry.signedDeliveryReceiptReceivedAt;
 }
 
-type GranularStatus = "Paid" | "Partial" | "Overdue" | "Pending" | "Awaiting Verification" | "Rejected" | "Verified" | "Paid/Completed" | "Unavailable";
+type GranularStatus = "Paid" | "Partial" | "Overdue" | "Pending" | "Awaiting Verification" | "Awaiting Downpayment" | "Payment Required" | "Rejected" | "Verified" | "Paid/Completed" | "Unavailable";
 function granularStatus(inv: Invoice, totalPaid: number, now = new Date()): GranularStatus {
   if (inv.backend) {
-    if (inv.paymentRecords.some(payment => payment.verificationStatus === "pending")) return "Awaiting Verification";
-    if (inv.paymentRecords.some(payment => payment.verificationStatus === "rejected")) return "Rejected";
-    return "Unavailable";
+    const row = inv.backend.invoice;
+    if (row.hasPendingProof || inv.paymentRecords.some(payment => payment.verificationStatus === "pending")) return "Awaiting Verification";
+    if (row.status === "paid") return "Paid";
+    if (row.latestProofStatus === "rejected") return "Rejected";
+    if (row.status === "partially_paid") return "Partial";
+    return row.status === "issued" ? "Payment Required" : "Unavailable";
   }
   if (inv.status === "paid") return "Paid";
   if (inv.paymentRecords.some((payment) => payment.verificationStatus === "pending")) return "Awaiting Verification";
@@ -206,6 +213,8 @@ const granularStyle: Record<GranularStatus, { bg: string; fg: string; border: st
   Pending: { bg: "#FFFBEB", fg: "#B45309", border: "#FDE68A" },
   Overdue: { bg: "#FEF2F2", fg: "#C8102E", border: "#FECACA" },
   "Awaiting Verification": { bg: "#FFFBEB", fg: "#B45309", border: "#FDE68A" },
+  "Awaiting Downpayment": { bg: "#FFFBEB", fg: "#B45309", border: "#FDE68A" },
+  "Payment Required": { bg: "#FFFBEB", fg: "#B45309", border: "#FDE68A" },
   Rejected: { bg: "#FEF2F2", fg: "#C8102E", border: "#FECACA" },
   Verified: { bg: "#ECFDF3", fg: "#15803D", border: "#BBF7D0" },
   "Paid/Completed": { bg: "#ECFDF3", fg: "#15803D", border: "#BBF7D0" },
@@ -224,11 +233,19 @@ function StatusPill({ status }: { status: GranularStatus }) {
 }
 
 function downpaymentDisplayStatus(inv: Invoice): GranularStatus {
+  if (inv.backend) {
+    const row = inv.backend.invoice;
+    const status = granularStatus(inv, inv.paymentState.totalVerifiedPayments);
+    if (status === "Awaiting Verification" || status === "Paid") return status;
+    const required = inv.paymentState.requiredDownpaymentAmount;
+    if (required > 0 && moneyAtLeast(row.verifiedDownpaymentAmount, row.requiredDownpayment)) return "Verified";
+    if (status === "Rejected") return status;
+    return (row.status === "issued" || row.status === "partially_paid") && required > 0 ? "Awaiting Downpayment" : status;
+  }
   const downpaymentRecords = inv.paymentRecords.filter((payment) => payment.paymentType === "DOWNPAYMENT");
   if (downpaymentRecords.some((payment) => payment.verificationStatus === "pending")) return "Awaiting Verification";
   if (downpaymentRecords.some((payment) => payment.verificationStatus === "verified")) return "Verified";
   if (downpaymentRecords.some((payment) => payment.verificationStatus === "rejected")) return "Rejected";
-  if (inv.backend) return "Unavailable";
   return inv.paymentState.downpaymentStatus === "COMPLETE" ? "Paid/Completed" : "Awaiting Verification";
 }
 
@@ -269,6 +286,17 @@ function AccountingLedger() {
   const { name: issuingStaff, mode = "demo" } = useSession();
   const realMode = mode === "real";
   const remote = useRealAccounting(realMode);
+  const [invoicePreview, setInvoicePreview] = useState<{ id: string; invoice?: AccountingInvoice; error?: string } | null>(null);
+  const openInvoicePreview = async (id: string) => {
+    const pending = { id };
+    setInvoicePreview(pending);
+    try {
+      const invoice = await getAccountingInvoice(id);
+      setInvoicePreview(current => current === pending ? { id, invoice } : current);
+    } catch {
+      setInvoicePreview(current => current === pending ? { id, error: "Invoice preview could not be loaded." } : current);
+    }
+  };
   const unavailableFinancialOperation = (operation: string) => {
     toast.info(`${operation} is unavailable`, { description: "This operation has no authenticated financial API; nothing was saved." });
   };
@@ -334,10 +362,10 @@ function AccountingLedger() {
   }, [realMode, invoiceInquiries]);
 
   const matchesSearch = (r: Invoice) =>
-    !query.trim() || [r.inv, r.po, r.client, r.backend?.invoice.orderReference].some(value => value?.toLowerCase().includes(query.trim().toLowerCase()));
+    !query.trim() || [r.inv, r.po, r.client, r.backend?.invoice.orderReference, r.backend?.invoice.legacyPurchaseOrderReference].some(value => value?.toLowerCase().includes(query.trim().toLowerCase()));
   const inDateRange = (r: Invoice) => {
     if (!dateFrom && !dateTo) return true;
-    const d = r.date;
+    const d = r.backend ? r.backend.invoice.issuedOn?.slice(0, 10) : r.date;
     if (!d) return false;
     if (dateFrom && d < dateFrom) return false;
     if (dateTo && d > dateTo) return false;
@@ -393,7 +421,7 @@ function AccountingLedger() {
     {
       key: "downpayment",
       label: "DOWNPAYMENT / PAYMENT SETUP",
-      description: "Downpayment-stage records, including awaiting verification, verified, and rejected submissions.",
+      description: "Invoices awaiting downpayment and submitted proofs under review.",
       rows: downpaymentRowsForFilter(downpaymentFilter),
     },
     {
@@ -842,7 +870,7 @@ function AccountingLedger() {
         </div>
       </header>
 
-      {realMode && <div role="status" className="border-b border-blue-200 bg-blue-50 px-8 py-3 font-dm text-xs text-blue-950">Invoice and payment records use the original ledger below. Balances, settlement and delivery-cycle state, paid history, reminders, exports, and receipt generation are unavailable. Lists return up to 100 invoices and payments, plus records linked to returned payments and proofs.</div>}
+      {realMode && <div role="status" className="border-b border-blue-200 bg-blue-50 px-8 py-3 font-dm text-xs text-blue-950">The ledger shows up to 100 invoices and payments, plus records linked to returned proofs. Global totals and account closure are unavailable.</div>}
 
       <div className="px-8 py-8 flex flex-col gap-6">
         <div className="grid grid-cols-4 gap-6">
@@ -1074,7 +1102,9 @@ function AccountingLedger() {
                             </button>
                           )}
                         </div>
-                        {(view === "history" || realMode) && (
+                        {realMode && r.backend && <button type="button" className="text-xs font-semibold text-blue-700 underline"
+                          onClick={event => { event.stopPropagation(); void openInvoicePreview(r.id); }}>View Invoice</button>}
+                        {view === "history" && !realMode && (
                           <div className="flex flex-col items-start gap-1">
                             {r.officialReceipt ? (
                               <button
@@ -1117,7 +1147,7 @@ function AccountingLedger() {
                         && cycleDaysRemaining !== undefined
                         && cycleDaysRemaining < 0
                         && r.paymentState.remainingInvoiceBalance > 0;
-                      const paymentStatus = realMode ? "PAYMENT CYCLE UNAVAILABLE" : r.status === "paid"
+                      const paymentStatus = realMode ? (section.key === "downpayment" ? downpaymentDisplayStatus(r) : granularStatus(r, totalPaid)).toUpperCase() : r.status === "paid"
                         ? "FULLY PAID"
                         : paymentCycleOverdue
                           ? "PAYMENT OVERDUE"
@@ -1132,7 +1162,7 @@ function AccountingLedger() {
                               <div>
                                 <div className="font-syne" style={{ fontSize: 15, fontWeight: 700, color: "#0F172A" }}>{r.client} — {r.inv}</div>
                                 <div className="font-dm mt-0.5" style={{ fontSize: 12, color: "#64748B" }}>
-                                  {r.backend && <>Order: {r.backend.invoice.orderReference} · </>}{r.payment} · Delivered: {r.deliveredDate ?? (realMode ? "Unavailable" : r.date)} · Due: <span style={{ fontWeight: 600, color: paymentCycleOverdue ? "#C8102E" : "#0F172A" }}>{r.dueDate ?? "—"}</span>
+                                  {r.backend && <>Order: {r.backend.invoice.orderReference} · </>}{r.backend?.invoice.quotationDisplayReference && <span title={r.backend.invoice.quotationReference}>Quotation {r.backend.invoice.quotationDisplayReference} · </span>}{r.payment} · Delivered: {r.deliveredDate ?? (realMode ? "Unavailable" : r.date)} · Due: <span style={{ fontWeight: 600, color: paymentCycleOverdue ? "#C8102E" : "#0F172A" }}>{r.dueDate ?? "—"}</span>
                                   {paymentCycleOverdue && <span className="ml-2 font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 10, fontWeight: 700, backgroundColor: "#FEE2E2", color: "#C8102E" }}>⚠️ {Math.abs(cycleDaysRemaining ?? 0)} DAYS OVERDUE</span>}
                                 </div>
                               </div>
@@ -1141,13 +1171,17 @@ function AccountingLedger() {
                                   <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Invoice Total</div>
                                   <div className="font-syne" style={{ fontSize: 18, fontWeight: 800, color: "#0F172A" }}>{r.backend ? accountingMoney(r.backend.invoice.amount) : `₱${formatMoney(r.amount)}`}</div>
                                 </div>
+                                {r.backend && <div>
+                                  <div className="font-dm text-[10px] font-bold uppercase text-slate-500">Required downpayment</div>
+                                  <div className="font-syne text-lg font-bold">{accountingMoney(r.backend.invoice.requiredDownpayment)}</div>
+                                </div>}
                                 <div>
                                   <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>{realMode ? "Verified" : "Paid"}</div>
                                   <div className="font-syne" style={{ fontSize: 18, fontWeight: 800, color: "#16A34A" }}>{r.backend ? accountingMoney(r.backend.invoice.verifiedAmount) : `₱${formatMoney(totalPaid)}`}</div>
                                 </div>
                                 <div>
                                   <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Balance Due</div>
-                                  <div className="font-syne" style={{ fontSize: 18, fontWeight: 800, color: realMode ? "#64748B" : remaining > 0 ? "#C8102E" : "#16A34A" }}>{realMode ? "Unavailable" : `₱${formatMoney(remaining)}`}</div>
+                                  <div className="font-syne" style={{ fontSize: 18, fontWeight: 800, color: remaining > 0 ? "#C8102E" : "#475569" }}>{r.backend ? accountingMoney(r.backend.invoice.outstandingAmount) : `₱${formatMoney(remaining)}`}</div>
                                 </div>
                               </div>
                             </div>
@@ -1274,13 +1308,13 @@ function AccountingLedger() {
                                       <span>PAYMENT TYPE</span><strong>{paymentType}</strong>
                                       <span>Invoice Total</span><strong>{r.backend ? accountingMoney(r.backend.invoice.amount) : `₱${formatMoney(r.paymentState.invoiceTotal)}`}</strong>
                                       {p.paymentType === "DOWNPAYMENT" ? <>
-                                        <span>DOWNPAYMENT REQUIRED</span><strong>{realMode ? "Percentage unavailable" : `${dpPercent}%`}</strong>
+                                        <span>DOWNPAYMENT REQUIRED</span><strong>{Number.isFinite(dpPercent) ? `${dpPercent}%` : "Percentage unavailable"}</strong>
                                         <span>Required Amount</span><strong>{r.backend ? accountingMoney(r.backend.invoice.requiredDownpayment) : `₱${formatMoney(r.paymentState.requiredDownpaymentAmount)}`}</strong>
                                       </> : p.paymentType === "BALANCE_PAYMENT" ? <>
                                         <span>{realMode ? "Verified Amount" : "Previously Verified"}</span><strong>{r.backend ? accountingMoney(r.backend.invoice.verifiedAmount) : `₱${formatMoney(r.paymentState.totalVerifiedPayments)}`}</strong>
-                                        <span>Balance Due</span><strong>{realMode ? "Unavailable" : `₱${formatMoney(r.paymentState.remainingInvoiceBalance)}`}</strong>
+                                        <span>Balance Due</span><strong>{r.backend ? accountingMoney(r.backend.invoice.outstandingAmount) : `₱${formatMoney(r.paymentState.remainingInvoiceBalance)}`}</strong>
                                       </> : <>
-                                        <span>FULL PAYMENT REQUIRED</span><strong>{realMode ? "Unavailable" : `₱${formatMoney(r.paymentState.remainingInvoiceBalance)}`}</strong>
+                                        <span>OUTSTANDING BALANCE</span><strong>{r.backend ? accountingMoney(r.backend.invoice.outstandingAmount) : `₱${formatMoney(r.paymentState.remainingInvoiceBalance)}`}</strong>
                                       </>}
                                       <span>Submitted Amount</span><strong>{backendPayment ? accountingMoney(backendPayment.submittedAmount) : `₱${formatMoney(p.submittedAmount)}`}</strong>
                                       <span>Remaining Balance</span><strong>{realMode ? "Unavailable" : `₱${formatMoney(remainingAfter)}`}</strong>
@@ -1391,10 +1425,10 @@ function AccountingLedger() {
                               </div>
 
                               {/* Record new payment */}
-                              {view === "active" && (
+                              {realMode && <p className="font-dm text-xs text-slate-500">Clients submit payment proofs in the Client Portal. Review pending proofs here when they become available.</p>}
+                              {view === "active" && !realMode && (
                               <div className="flex flex-col gap-3">
                                 <div className="font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Record Payment</div>
-                                {realMode && <p className="font-dm text-xs text-slate-500">Payment recording and account clearing are unavailable. Review submitted proofs above.</p>}
                                 <fieldset disabled={realMode} className="rounded-lg p-4 flex flex-col gap-3" style={{ backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0" }}>
                                   <div className="flex flex-col gap-1">
                                     <label className="font-dm" style={{ fontSize: 11, fontWeight: 600, color: "#475569" }}>Amount (₱)</label>
@@ -1483,6 +1517,12 @@ function AccountingLedger() {
       </div>
 
       {/* Overdue Reminders Modal */}
+      {invoicePreview && (invoicePreview.invoice
+        ? <SalesIssuedInvoice detail={accountingInvoicePreview(invoicePreview.invoice)} onClose={() => setInvoicePreview(null)} />
+        : <ModalShell title="Invoice preview" onClose={() => setInvoicePreview(null)}>
+          {invoicePreview.error ? <div role="alert">{invoicePreview.error} <button type="button" className="underline" onClick={() => void openInvoicePreview(invoicePreview.id)}>Retry preview</button></div>
+            : <p role="status">Loading invoice…</p>}
+        </ModalShell>)}
       {/* Edit Receipt Modal */}
       {paymentToReject && (
         <div className="fixed inset-0 z-[120] flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,.65)" }}>

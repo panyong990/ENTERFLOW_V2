@@ -5,12 +5,13 @@ import type { Inquiry } from "../../store/orders";
 import { inquiryDraft } from "./drafts";
 import { usePipelineDetails } from "./usePipelineDetails";
 import { uncertainWrite } from "./cancellationModel.mjs";
+import { useSalesInvoiceGeneration } from "./useSalesInvoiceGeneration";
 
 export type LiveInquiry = Inquiry & { salesRecord: SalesOrderRow; salesDetail?: SalesOrderDetail };
 
 export function originalSalesInquiry(row: SalesOrderRow, detail?: SalesOrderDetail): LiveInquiry {
-  const base = detail ? inquiryDraft(detail) : {
-    id: String(row.id), code: row.reference, clientName: row.companyName,
+  const base: Inquiry = detail ? inquiryDraft(detail) : {
+    id: String(row.id), code: row.reference, legacyReference: row.legacyReference, clientName: row.companyName,
     contactPerson: row.contactPerson || "Unavailable", paymentTerms: row.paymentTermLabel as Inquiry["paymentTerms"],
     products: [], stage: row.stageCode as Inquiry["stage"], submittedDate: row.submittedAt,
     urgent: row.urgent, generalNotes: row.generalNotes || undefined,
@@ -19,6 +20,9 @@ export function originalSalesInquiry(row: SalesOrderRow, detail?: SalesOrderDeta
   const pending = requests.find(request => request.kind === "cancellation" && request.status === "pending");
   return {
     ...base, salesRecord: row, salesDetail: detail,
+    poNumber: base.poNumber ?? row.businessPurchaseOrderReference ?? row.purchaseOrderReference ?? undefined,
+    poSubmissionReference: base.poSubmissionReference ?? row.purchaseOrderReference ?? undefined,
+    poLegacyReference: base.poLegacyReference ?? row.legacyPurchaseOrderReference ?? undefined,
     archived: Boolean(row.archivedAt), archiveReason: row.archiveReason as Inquiry["archiveReason"],
     archiveDate: row.archivedAt || undefined, archiveNote: row.archiveNote || undefined,
     fulfillmentCompletedAt: row.fulfillmentCompletedAt || undefined,
@@ -33,6 +37,7 @@ export function originalSalesInquiry(row: SalesOrderRow, detail?: SalesOrderDeta
 // The original pipeline has no page controls. Read every server page before
 // publishing a snapshot so history and column counts never silently truncate.
 export function useOriginalSalesAdapter() {
+  const invoiceGeneration = useSalesInvoiceGeneration();
   const [state, setState] = useState<{ rows?: SalesOrderRow[]; loading: boolean; error: string }>({ loading: true, error: "" });
   const [version, setVersion] = useState(0);
   const refresh = useCallback(() => setVersion(value => value + 1), []);
@@ -92,7 +97,7 @@ export function useOriginalSalesAdapter() {
     await reviewSalesCancellation(inquiry.id, String(request.id), decision);
   });
   return {
-    ...state, details, refresh, actionError, busy, reject, cancel,
+    ...state, ...invoiceGeneration, details, refresh, actionError, busy, reject, cancel,
     inquiries: records.filter(record => !record.archived && !record.fulfillmentCompletedAt && ["inquiry", "quotation", "po"].includes(record.stage)),
     archivedInquiries: records.filter(record => record.archived),
     completedJOs: records.filter(record => !record.archived && (Boolean(record.fulfillmentCompletedAt) || !["inquiry", "quotation", "po"].includes(record.stage))),

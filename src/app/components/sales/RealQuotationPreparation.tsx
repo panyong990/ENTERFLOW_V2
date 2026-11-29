@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { stockAvailabilityQuantityLabel } from "../../store/inventoryModel.js";
 import { RefreshCw } from "lucide-react";
-import { createSalesQuotation } from "../../api/salesOrders.js";
+import { saveSalesQuotationDraft, sendSalesQuotation } from "../../api/salesOrders.js";
 import { ApiError } from "../../api/client";
 import { useSalesStockAvailability, type SalesOrderDetail, type SalesStockAssessment } from "../useSalesOrders";
 import { CostEstimationPanel } from "../CostEstimationPanel";
@@ -15,6 +15,7 @@ import { listSalesQuotations } from "../../api/salesOrderDocuments.js";
 import type { SalesQuotation } from "../useSalesOrderDocuments";
 import { restoreQuotationInputs } from "./quotationDraft.js";
 import { uncertainWrite } from './cancellationModel.mjs';
+import { quotationWriteBlocked, quarantineQuotationWrite } from './quotationWriteSafety.mjs';
 import { getReferenceData } from "../../api/referenceData";
 
 type QuotationResult = { totalAmount: string; rawMaterialCost: string; laborCost: string; markupAmount: string; downpaymentPercent: number; downpaymentAmount: string; status: "draft" | "sent"; reference: string; revisionNumber: number };
@@ -30,7 +31,8 @@ function quotationFailureMessage(cause: unknown, detail: SalesOrderDetail): stri
     const affected = products.length ? ` for ${Array.from(new Set(products)).join(", ")}` : "";
     return `Approved BOM/material data are incomplete${affected}. Verify approved material requirements, quantities, waste, and active prices before saving.`;
   }
-  return cause instanceof Error ? cause.message : "Quotation could not be saved.";
+  const message = cause instanceof Error ? cause.message : "Quotation could not be saved.";
+  return cause instanceof ApiError && cause.requestId ? `${message} Request ID: ${cause.requestId}` : message;
 }
 
 export function RealQuotationPreparation({ orderId, detail, onClose, onSaved }: Props) {
@@ -178,13 +180,13 @@ const pcs = data.units.find(
   const [dirtyProducts, setDirtyProducts] = useState<Set<number>>(new Set());
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [uncertain, setUncertain] = useState(false);
+  const [uncertain, setUncertain] = useState(() => quotationWriteBlocked(orderId));
   const [checkingOutcome, setCheckingOutcome] = useState(false);
   const lock = useRef(false);
   const stock = useSalesStockAvailability(true, orderId);
   const inquiry = useMemo(() => ({ ...inquiryDraft(detail), quotationDoc: restored.document as QuotationDoc | undefined, productsCostConfig: detail.items.map((_, index) => costs[index] ?? null) }), [detail, costs, restored]);
   const prepare = async (status: "draft" | "sent", doc: QuotationDoc) => {
-    if (lock.current || uncertain) return;
+    if (lock.current || uncertain || quotationWriteBlocked(orderId)) return;
     if (uomLoading) {
   setError("Unit-of-measure data is still loading. Please try again.");
   return;
@@ -289,8 +291,9 @@ for (let index = 0; index < detail.items.length; index++) {
 
     lock.current = true; setSaving(true);
     try {
-      const result = await createSalesQuotation(orderId, {
-        status, baseQuotationId: restored.latest?.id ?? null, issuedOn: new Date().toISOString().slice(0, 10), validUntil: /^\d{4}-\d{2}-\d{2}$/.test(doc.validUntil) ? doc.validUntil : `${validity.getFullYear()}-${String(validity.getMonth()+1).padStart(2,"0")}-${String(validity.getDate()).padStart(2,"0")}`,
+      const persist = status === "draft" ? saveSalesQuotationDraft : sendSalesQuotation;
+      const result = await persist(orderId, {
+        baseQuotationId: restored.latest?.id ?? null, issuedOn: new Date().toISOString().slice(0, 10), validUntil: /^\d{4}-\d{2}-\d{2}$/.test(doc.validUntil) ? doc.validUntil : `${validity.getFullYear()}-${String(validity.getMonth()+1).padStart(2,"0")}-${String(validity.getDate()).padStart(2,"0")}`,
         paymentTermCode: doc.termsOfPayment === "15-Day Terms" ? "NET15" : "NET30", timeOfDelivery: doc.timeOfDelivery, placeOfDelivery: doc.placeOfDelivery,
         note: doc.note || undefined, noteHighlighted: doc.noteHighlighted, downpaymentPercent: doc.downpaymentPercent,
         vatType: config.vatType,
@@ -318,13 +321,14 @@ discountPercent: config.discountPct ?? 0,
         }))
       });
       if (!result || Array.isArray(result) || result.status !== status || !result.id) {
+        quarantineQuotationWrite(orderId);
         setUncertain(true);
         setError('The server returned an unexpected quotation result. Check saved quotation history before submitting again.');
         return;
       }
       onSaved(result.status, result as QuotationResult);
     } catch (cause) {
-      if (uncertainWrite(cause)) setUncertain(true);
+      if (uncertainWrite(cause)) { quarantineQuotationWrite(orderId); setUncertain(true); }
       setError(quotationFailureMessage(cause, detail));
     }
     finally { lock.current = false; setSaving(false); }
@@ -336,7 +340,7 @@ discountPercent: config.discountPct ?? 0,
       const latest = await listSalesQuotations(orderId) as SalesQuotation[];
       const current = restoreQuotationInputs(latest, detail.items).latest;
       setError(current?.id !== restored.latest?.id
-        ? 'A different quotation revision is recorded. Keep a copy of your edits, then close and reopen this inquiry to review the saved revision before making changes.'
+        ? 'A different quotation revision is recorded. Review its saved status and request/audit evidence before making changes. This uncertain submission remains locked; no retry has been made.'
         : 'No newer quotation revision is confirmed yet. Your edits are retained. Check again before retrying; the original request may still be completing.');
     } catch { setError('Quotation history could not be checked. Your edits are retained; do not resubmit until the outcome is confirmed.'); }
     finally { lock.current = false; setCheckingOutcome(false); }
@@ -348,7 +352,7 @@ discountPercent: config.discountPct ?? 0,
       {error && <p>{error}</p>}
     </section>}
     <fieldset disabled={saving || uncertain} className="min-w-0">
-    {restored.latest && <p className="mb-3 text-xs text-slate-600">Starting from {restored.latest.reference}, revision {restored.latest.revisionNumber}. Saving creates a new revision; prices are recalculated from current records.</p>}
+    {restored.latest && <p className="mb-3 text-xs text-slate-600">Starting from {restored.latest.revisionDisplayReference || restored.latest.reference}, revision {restored.latest.revisionNumber}. Saving creates a new revision; prices are recalculated from current records.</p>}
     <div className="flex gap-1 border-b border-slate-200 mb-5 -mt-2" role="tablist" aria-label="Quotation preparation">
       {([{id:"inquiry",label:"1 · Inquiry Details"},{id:"cost",label:"2 · Cost & Material Estimation"},{id:"quote",label:"3 · Quotation"}] as const).map(tab => <button type="button" key={tab.id} role="tab" aria-selected={activeTab===tab.id} onClick={() => setActiveTab(tab.id)} className="px-4 py-2.5 font-dm transition-colors" style={{fontSize:13,fontWeight:600,color:activeTab===tab.id?"#C8102E":"#64748B",borderBottom:activeTab===tab.id?"3px solid #C8102E":"3px solid transparent",marginBottom:-1}}>{tab.label}</button>)}
     </div>
@@ -385,7 +389,7 @@ discountPercent: config.discountPct ?? 0,
 
   setActiveTab("quote");
 }} /></div>
-    <div hidden={activeTab!=="quote"}><QuotationBuilder inquiry={inquiry} manufacturingUnitCost={Number.NaN} productsManufacturingUnitCosts={previewUnitPrices} vatType={costs[0]?.vatType ?? "Exclusive"} onSendToClient={() => {}} serverPreparation={{busy:saving,onPrepare:(status,doc) => void prepare(status,doc)}} /></div>
+    <div hidden={activeTab!=="quote"}><QuotationBuilder inquiry={inquiry} manufacturingUnitCost={Number.NaN} productsManufacturingUnitCosts={previewUnitPrices} vatType={costs[0]?.vatType ?? "Exclusive"} onSendToClient={() => {}} serverPreparation={{busy:saving,onSaveDraft:doc => void prepare("draft",doc),onSendToClient:doc => void prepare("sent",doc)}} /></div>
     </fieldset>
   </ModalShell>;
 }

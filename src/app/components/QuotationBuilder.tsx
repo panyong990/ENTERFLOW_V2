@@ -8,7 +8,7 @@ import { QuotationPreviewModal } from "./QuotationPreviewModal";
 import { useSession } from "../store/session";
 import { DELIVERY_TRANSIT_ESTIMATE_NOTICE, formatDeliveryTransitEstimate, getDeliveryTransitEstimate } from "../store/productionDeadline";
 
-export type ServerQuotationPreparation = { busy: boolean; onPrepare: (status: "draft" | "sent", doc: QuotationDoc) => void };
+export type ServerQuotationPreparation = { busy: boolean; onSaveDraft: (doc: QuotationDoc) => void; onSendToClient: (doc: QuotationDoc) => void };
 
 interface Props {
   serverPreparation?: ServerQuotationPreparation;
@@ -254,7 +254,7 @@ const handlePreview = () => {
 };
 
   const handleSend = () => {
-    if (serverPreparation) { serverPreparation.onPrepare("sent", buildDoc()); return; }
+    if (serverPreparation) { serverPreparation.onSendToClient(buildDoc()); return; }
     if (!validateBeforeSend()) return;
     const doc = { ...buildDoc(), sentAt: new Date().toISOString(), sentBy: session.name };
     onSendToClient(doc, grandTotal, defaultLeadDays);
@@ -562,11 +562,11 @@ const handlePreview = () => {
 
       {/* ── SECTION D — Actions ── */}
       <div className="mx-5 flex items-center justify-end gap-3">
-        <button onClick={handlePreview} className="flex items-center gap-2 px-5 py-2.5 rounded-md font-dm hover:bg-slate-50" style={{ fontSize: 13, fontWeight: 700, color: "#1A2B4A", border: "2px solid #1A2B4A", letterSpacing: 0.4 }}>
+        <button type="button" onClick={handlePreview} className="flex items-center gap-2 px-5 py-2.5 rounded-md font-dm hover:bg-slate-50" style={{ fontSize: 13, fontWeight: 700, color: "#1A2B4A", border: "2px solid #1A2B4A", letterSpacing: 0.4 }}>
           <Eye size={14} /> Preview Quotation
         </button>
-        {serverPreparation && <button type="button" disabled={serverPreparation.busy} onClick={() => serverPreparation.onPrepare("draft", buildDoc())} className="font-dm rounded-md border-2 border-[#1A2B4A] px-5 py-2.5 text-sm font-bold text-[#1A2B4A]">Save draft</button>}
-        <button disabled={serverPreparation?.busy} onClick={handleSend} className="flex items-center gap-2 px-5 py-2.5 rounded-md text-white font-dm hover:opacity-90" style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700, letterSpacing: 0.4 }}>
+        {serverPreparation && <button type="button" disabled={serverPreparation.busy} onClick={() => serverPreparation.onSaveDraft(buildDoc())} className="font-dm rounded-md border-2 border-[#1A2B4A] px-5 py-2.5 text-sm font-bold text-[#1A2B4A]">Save draft</button>}
+        <button type="button" disabled={serverPreparation?.busy} onClick={handleSend} className="flex items-center gap-2 px-5 py-2.5 rounded-md text-white font-dm hover:opacity-90" style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700, letterSpacing: 0.4 }}>
           <Send size={14} /> Send to Client →
         </button>
       </div>

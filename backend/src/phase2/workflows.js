@@ -1,9 +1,13 @@
+import { createQuotationDiagnostics } from '../controllers/service-failure-log.js';
+import { currentRequestId } from '../config/request-context.js';
+import { inquiryReference, inquiryReferenceSql } from './inquiry-reference.js';
+import { purchaseOrderReference } from './purchase-order-reference.js';
 import { auditRequestId } from '../services/audit-request-id.js';
 import { validatePhase2Quotation } from '../validation/phase2-quotation.validation.js';
 import { ok, read, rows, one, id, text, object, requireThat, paymentTerm, reference, decimal, format, multiply, money, rounded, transaction, insert, changed, lockInquiry, audit, notifyClient, notifyRole, cancellationEligible, revision, date, inquiryRevision, validDownpayment, failure } from './core.js';
 import { validateInquiryRejection, validateQuotationDecision, validateQuotationRevisionRequest, validatePurchaseOrderSubmission, validateCancellationRequest, validateSalesOrderListQuery } from '../validation/sales.validation.js';
 import { validateClientInquiry } from '../validation/client-inquiry.validation.js';
-import { createPhase2Reads } from './reads.js';
+import { createPhase2Reads, invoiceColumns, invoiceFrom, invoiceDisplay } from './reads.js';
 export { inquiryRevision } from './core.js';
 export async function allowPurchaseOrderSubmission(c, inquiryId) {
   const prior = await one(c, 'SELECT CAST(p.po_id AS CHAR) id FROM purchase_order p JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=? ORDER BY p.po_id DESC LIMIT 1 FOR UPDATE', [inquiryId]);
@@ -31,7 +35,7 @@ const FILTER_TYPE_NAME_BY_CODE = {
 };
 
 export async function insertInquiry(c, clientId, userId, data) {
-  const ref = reference('INQ');
+  const legacyReference = reference('INQ');
 
   const inquiryId = await insert(
     c,
@@ -47,7 +51,7 @@ export async function insertInquiry(c, clientId, userId, data) {
       status
     ) VALUES (?,?,?,?,'portal',?,?,?,'inquiry')`,
     [
-      ref,
+      legacyReference,
       clientId,
       data.contactPerson,
       paymentTerm(data.paymentTermCode),
@@ -57,6 +61,7 @@ export async function insertInquiry(c, clientId, userId, data) {
     ]
   );
 
+  const ref = inquiryReference(inquiryId);
   const items = [];
 
   for (const [index, product] of data.products.entries()) {
@@ -151,6 +156,7 @@ export async function insertInquiry(c, clientId, userId, data) {
     result: {
       id: inquiryId,
       reference: ref,
+      legacyReference,
       stageCode: 'inquiry',
       itemCount: items.length,
       submittedAt: timestamp.submittedAt
@@ -341,7 +347,8 @@ export function createClientPortalService({
     return ok({
       id: poId,
       orderId: inquiryId,
-      reference: ref,
+      reference: purchaseOrderReference(poId),
+      legacyReference: ref,
       acceptedQuotationId: q.id,
       status: 'received',
       downpaymentPercent: Number(q.downpaymentPercent),
@@ -360,7 +367,7 @@ export function createClientPortalService({
   return service;
 }
 export function createSalesOrdersService({
-  db
+  db, logger = console
 }) {
   const r = createPhase2Reads({
     db
@@ -382,12 +389,12 @@ export function createSalesOrdersService({
           page: requested,
           pageSize
         } = valid.data,
-        where = "i.status='rejected' AND (LOCATE(?,i.inquiry_no)>0 OR LOCATE(?,c.company_name)>0)",
+        where = `i.status='rejected' AND (LOCATE(?,i.inquiry_no)>0 OR LOCATE(?,${inquiryReferenceSql()})>0 OR LOCATE(?,c.company_name)>0)`,
         from = 'inquiry i JOIN client c ON c.client_id=i.client_id',
-        count = await one(c, `SELECT COUNT(*) total FROM ${from} WHERE ${where}`, [q, q]);
+        count = await one(c, `SELECT COUNT(*) total FROM ${from} WHERE ${where}`, [q, q, q]);
       const total = Number(count.total),
         page = Math.min(requested, Math.max(1, Math.ceil(total / pageSize)));
-      const items = await rows(c, `SELECT CAST(i.inquiry_id AS CHAR) id,i.inquiry_no reference,c.company_name companyName,i.rejection_reason archiveNote,DATE_FORMAT(i.updated_at,'%Y-%m-%dT%H:%i:%s.%fZ') archivedAt FROM ${from} WHERE ${where} ORDER BY i.updated_at DESC,i.inquiry_id DESC LIMIT ? OFFSET ?`, [q, q, String(pageSize), String((page - 1) * pageSize)]);
+      const items = await rows(c, `SELECT CAST(i.inquiry_id AS CHAR) id,${inquiryReferenceSql()} reference,i.inquiry_no legacyReference,c.company_name companyName,i.rejection_reason archiveNote,DATE_FORMAT(i.updated_at,'%Y-%m-%dT%H:%i:%s.%fZ') archivedAt FROM ${from} WHERE ${where} ORDER BY i.updated_at DESC,i.inquiry_id DESC LIMIT ? OFFSET ?`, [q, q, q, String(pageSize), String((page - 1) * pageSize)]);
       return ok({
         items,
         total,
@@ -500,7 +507,9 @@ export function createSalesOrdersService({
       status: body.decision
     });
   });
-  s.createQuotation = (inquiryId, body, actor) => transaction(db, actor, ['sales'], async (c, a) => {
+  s.createQuotation = (inquiryId, body, actor) => {
+    const diagnostics = createQuotationDiagnostics({ logger, requestId: currentRequestId() ?? actor?.requestId });
+    return transaction(db, actor, ['sales'], async (c, a) => {
     object(body, ['status', 'reference', 'baseQuotationId', 'issuedOn', 'validUntil', 'paymentTermCode', 'timeOfDelivery', 'placeOfDelivery', 'note', 'noteHighlighted', 'downpaymentPercent', 'vatType', 'vatRate', 'includeLabor', 'applyMarkup', 'applyVat', 'discountPercent', 'packaging', 'shipping', 'costing']);
     requireThat(['draft', 'sent'].includes(body.status));
     requireThat([20, 50].includes(Number(body.downpaymentPercent)));
@@ -509,14 +518,17 @@ export function createSalesOrdersService({
     date(body.issuedOn);
     date(body.validUntil);
     requireThat(body.validUntil >= body.issuedOn);
+    diagnostics.stage('inquiry_lock');
     const i = await lockInquiry(c, inquiryId);
     requireThat(['inquiry', 'quotation'].includes(i.status), 'INVALID_STATE');
+    diagnostics.stage('quotation_lookup');
     const current = await one(c, 'SELECT CAST(quotation_id AS CHAR) id,revision_no revisionNumber,status FROM quotation WHERE inquiry_id=? AND is_current=1 FOR UPDATE', [inquiryId]);
     requireThat((body.baseQuotationId ?? null) === (current?.id ?? null), 'QUOTATION_STALE');
     requireThat(!current || ['draft', 'sent', 'rejected'].includes(current.status), 'INVALID_STATE');
     // A sent quotation can only be revised against an approved, not-yet-fulfilled
     // client request. The request row is immutable after review, so fulfillment
     // is represented by an audit event on that exact request.
+    diagnostics.stage('quotation_revision_lookup');
     const approvedRevision = await one(c, `SELECT rr.request_id requestId,rr.quotation_id quotationId
       FROM quotation_revision_request rr
       JOIN quotation rq ON rq.quotation_id=rr.quotation_id
@@ -528,8 +540,10 @@ export function createSalesOrdersService({
             AND ae.action='quotation.revision_fulfilled'
         )
       ORDER BY rr.request_id DESC LIMIT 1 FOR UPDATE`, [inquiryId]);
-    const isRevisionDraft = Boolean(current && current.status === 'draft' && Number(current.revisionNumber) > 1);
-    if (current?.status === 'sent' || isRevisionDraft) requireThat(approvedRevision, 'REVISION_REQUEST_REQUIRED');
+    // Repeated draft saves also increment revision_no; that alone does not
+    // mean a client requested a revision of a previously sent quotation.
+    if (current?.status === 'sent') requireThat(approvedRevision, 'REVISION_REQUEST_REQUIRED');
+    diagnostics.stage('quotation_costing');
     const items = await rows(c, 'SELECT * FROM inquiry_item WHERE inquiry_id=? ORDER BY line_no', [inquiryId]);
     requireThat(items.length && Array.isArray(body.costing) && body.costing.length === items.length, 'MATERIAL_COSTING_INCOMPLETE');
     requireThat(new Set(body.costing.map(x => x.orderItemId)).size === items.length);
@@ -670,14 +684,17 @@ export function createSalesOrdersService({
     requireThat(total <= 9999999999999999999n);
     const rev = Number(current?.revisionNumber ?? 0) + 1;
     requireThat(rev <= 65535);
+    diagnostics.stage('quotation_supersede');
     if (current) await changed(c, 'UPDATE quotation SET is_current=0 WHERE quotation_id=?', [current.id]);
     const ref = body.reference ? text(body.reference, 45) + `-R${rev}` : reference('QT');
     const subtotalAmount = format(subtotal, 2),
       addonAmount = format(separateAddonTotal, 2),
       amount = format(total, 2),
       downpayment = format(rounded(total * BigInt(body.downpaymentPercent), 100n), 2);
+    diagnostics.stage('quotation_insert');
     const quote = await insert(c, `INSERT INTO quotation(quotation_no,inquiry_id,revision_no,quotation_date,valid_until,terms_of_payment,time_of_delivery,place_of_delivery,vat_type,highlight_note,downpayment_percent,downpayment_amount,subtotal,addons_total,total_amount,status,prepared_by_user_id,approved_by_user_id,sent_at,highlight_tag) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,IF(?='sent',UTC_TIMESTAMP(3),NULL),?)`, [ref, inquiryId, rev, body.issuedOn, body.validUntil, body.paymentTermCode, text(body.timeOfDelivery, 255), text(body.placeOfDelivery), body.vatType, body.note ?? null, body.downpaymentPercent, downpayment, subtotalAmount, addonAmount, amount, body.status, a.userId, body.status === 'sent' ? a.userId : null,body.status,body.noteHighlighted===true?'NOTE':null]);
     for (const addon of addonRecords) {
+      diagnostics.stage('quotation_addon_insert');
       await insert(c,
         'INSERT INTO quotation_addon(quotation_id,addon_type,raw_material_id,label,quantity,unit_price,include_in_unit_price) VALUES (?,?,?,?,?,?,?)',
         [quote, addon.kind, addon.materialId, addon.label, addon.quantity, addon.unitPrice, addon.includeInUnitPrice ? 1 : 0]
@@ -685,11 +702,16 @@ export function createSalesOrdersService({
     }
 
     for (const p of prepared) {
+      diagnostics.stage('quotation_item_insert');
       const qi = await insert(c, 'INSERT INTO quotation_item(quotation_id,inquiry_item_id,line_no,description,quantity,uom_id,unit_price) VALUES (?,?,?,?,?,?,?)', [quote, String(p.item.inquiry_item_id), p.item.line_no, p.item.filter_name, String(p.item.quantity), p.cost.uomId, format(p.quotationUnitPrice)]);
+      diagnostics.stage('quotation_estimate_insert');
       const estimate = await insert(c, `INSERT INTO cost_estimate(quotation_item_id,labor_cost_per_unit,include_labor,markup_percent,apply_markup,vat_type,vat_rate,apply_vat,material_cost_per_unit,unit_cost_with_markup,unit_cost_with_vat,is_locked,created_by_user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, [qi, format(p.labor), body.includeLabor ? 1 : 0, format(decimal(p.cost.markupPercent)), body.applyMarkup ? 1 : 0, body.vatType, format(vat), body.applyVat ? 1 : 0, format(p.raw), format(p.withMarkup), format(p.final), body.status === 'sent' ? 1 : 0, a.userId]);
+      diagnostics.stage('quotation_material_insert');
       for (const line of p.materialLines) await insert(c, 'INSERT INTO cost_estimate_material(estimate_id,material_category_id,raw_material_id,qty_per_filter,uom_id,unit_price_snapshot) VALUES (?,?,?,?,?,?)', [estimate, line.material.material_category_id, String(line.material.material_id), line.quantity, String(line.material.uom_id), line.unitPrice]);
     }
+    diagnostics.stage('quotation_inquiry_update');
     if (body.status === 'sent') await changed(c, "UPDATE inquiry SET status='quotation' WHERE inquiry_id=?", [inquiryId]);
+    diagnostics.stage('quotation_audit');
     await audit(c, a, body.status === 'sent' ? 'quotation.sent' : 'quotation.drafted', 'quotation', quote, null, {
       inquiryId,
       revisionNumber: rev,
@@ -717,10 +739,12 @@ export function createSalesOrdersService({
           revisionNumber: rev
         });
       }
+      diagnostics.stage('quotation_notification');
       await notifyClient(c, i.clientId, 'Quotation sent', ref, 'quotation');
     }
+    diagnostics.stage('quotation_readback');
     const saved = await one(c, 'SELECT CAST(quotation_id AS CHAR) id,quotation_no reference,revision_no revisionNumber,status,is_current isCurrent,sent_at sentAt,subtotal,addons_total addonsTotal,total_amount totalAmount,downpayment_percent downpaymentPercent,downpayment_amount downpaymentAmount FROM quotation WHERE quotation_id=?', [quote]);
-    requireThat(saved && saved.status === body.status && Number(saved.isCurrent) === 1 && (body.status !== 'sent' || saved.sentAt), 'SERVICE_UNAVAILABLE');
+    requireThat(saved && saved.status === body.status && Number(saved.isCurrent) === 1 && (body.status === 'sent' ? Boolean(saved.sentAt) : saved.sentAt == null), 'SERVICE_UNAVAILABLE');
     return ok({
       ...saved,
       noteHighlighted:body.noteHighlighted??false,
@@ -728,14 +752,17 @@ export function createSalesOrdersService({
       laborCost: money(prepared.reduce((n, p) => n + (body.includeLabor ? p.labor : 0n) * BigInt(p.item.quantity), 0n)),
       markupAmount: money(prepared.reduce((n, p) => n + (p.withMarkup - p.raw - (body.includeLabor ? p.labor : 0n)) * BigInt(p.item.quantity), 0n))
     });
-  });
+    }, { diagnostics });
+  };
   s.processPurchaseOrder = (inquiryId, actor, body = {}) => transaction(db, actor, ['sales'], async (c, a) => {
-    object(body, ['decision', 'reason']);
-    requireThat(['validated', 'rejected'].includes(body.decision));
+    object(body, ['purchaseOrderId', 'decision', 'reason']);
+    requireThat(id(body.purchaseOrderId) && ['validated', 'rejected'].includes(body.decision));
     const i = await lockInquiry(c, inquiryId);
     requireThat(i.status === 'po', 'INVALID_STATE');
-    const po = await one(c, 'SELECT p.*,q.status quoteStatus FROM purchase_order p JOIN quotation q ON q.quotation_id=p.quotation_id JOIN document d ON d.document_id=p.po_document_id WHERE q.inquiry_id=? AND d.storage_status=? ORDER BY p.po_id DESC LIMIT 1 FOR UPDATE', [inquiryId, 'available']);
-    requireThat(po && po.quoteStatus === 'accepted', 'PURCHASE_ORDER_NOT_FOUND');
+    const po = await one(c, 'SELECT p.*,q.status quoteStatus,d.storage_status documentStatus FROM purchase_order p JOIN quotation q ON q.quotation_id=p.quotation_id LEFT JOIN document d ON d.document_id=p.po_document_id WHERE q.inquiry_id=? ORDER BY p.po_id DESC LIMIT 1 FOR UPDATE', [inquiryId]);
+    requireThat(po, 'PURCHASE_ORDER_NOT_FOUND');
+    requireThat(String(po.po_id) === body.purchaseOrderId, 'STALE_RECORD');
+    requireThat(po.quoteStatus === 'accepted' && po.documentStatus === 'available', 'PURCHASE_ORDER_NOT_FOUND');
     const prior = await one(c, "SELECT action FROM audit_event WHERE subject_type='purchase_order' AND subject_id=? AND action IN ('purchase_order.validated','purchase_order.rejected') ORDER BY audit_event_id DESC LIMIT 1", [String(po.po_id)]);
     requireThat(!prior, 'PURCHASE_ORDER_ALREADY_DECIDED');
     const reason = body.decision === 'rejected' ? text(body.reason) : null;
@@ -743,7 +770,7 @@ export function createSalesOrdersService({
       inquiryId,
       quotationId: String(po.quotation_id)
     }, reason);
-    await notifyClient(c, i.clientId, 'Purchase order decision', body.decision, 'purchase_order');
+    await notifyClient(c, i.clientId, 'Purchase order decision', body.decision === 'rejected' ? `Purchase Order rejected. Reason: ${reason}` : body.decision, 'purchase_order');
     return ok({
       id: String(po.po_id),
       validated: body.decision === 'validated',
@@ -754,18 +781,33 @@ export function createSalesOrdersService({
     object(body, ['send']);
     requireThat(typeof body.send === 'boolean' && id(quoteId));
     const i = await lockInquiry(c, inquiryId);
-    requireThat(i.status === 'quotation', 'INVALID_STATE');
     const q = await one(c, 'SELECT * FROM quotation WHERE quotation_id=? AND inquiry_id=? FOR UPDATE', [quoteId, inquiryId]);
+    requireThat(q && Number(q.is_current) === 1, 'QUOTATION_NOT_ELIGIBLE');
+    // Reviewing never changes lifecycle state, timestamps, locks or notifications.
+    if (!body.send) return ok({ id: quoteId, status: q.status });
+    requireThat(['inquiry', 'quotation'].includes(i.status), 'INVALID_STATE');
     requireThat(q && Number(q.is_current) === 1 && (q.status === 'draft' || body.send && q.status === 'approved'), 'QUOTATION_NOT_ELIGIBLE');
-    const status = body.send ? 'sent' : 'approved';
+    const approvedRevision = await one(c, `SELECT rr.request_id requestId,rr.quotation_id quotationId
+      FROM quotation_revision_request rr JOIN quotation rq ON rq.quotation_id=rr.quotation_id
+      WHERE rq.inquiry_id=? AND rr.status='approved'
+        AND NOT EXISTS (SELECT 1 FROM audit_event ae
+          WHERE ae.subject_type='quotation_revision_request' AND ae.subject_id=rr.request_id
+            AND ae.action='quotation.revision_fulfilled')
+      ORDER BY rr.request_id DESC LIMIT 1 FOR UPDATE`, [inquiryId]);
+    const status = 'sent';
     await changed(c, "UPDATE quotation SET status=?,approved_by_user_id=?,sent_at=IF(?='sent',UTC_TIMESTAMP(3),NULL) WHERE quotation_id=?", [status, a.userId, status, quoteId]);
+    await changed(c, "UPDATE inquiry SET status='quotation' WHERE inquiry_id=?", [inquiryId]);
     await rows(c, 'UPDATE cost_estimate ce JOIN quotation_item qi ON qi.quotation_item_id=ce.quotation_item_id SET ce.is_locked=1 WHERE qi.quotation_id=?', [quoteId]);
     await audit(c, a, `quotation.${status}`, 'quotation', quoteId, {
       status: q.status
     }, {
       status
     });
-    if (body.send) await notifyClient(c, i.clientId, 'Quotation sent', q.quotation_no, 'quotation');
+    if (approvedRevision) await audit(c, a, 'quotation.revision_fulfilled', 'quotation_revision_request', approvedRevision.requestId, null, {
+      inquiryId, requestedQuotationId: String(approvedRevision.quotationId),
+      revisedQuotationId: String(quoteId), revisionNumber: Number(q.revision_no)
+    });
+    await notifyClient(c, i.clientId, 'Quotation sent', q.quotation_no, 'quotation');
     return ok({
       id: quoteId,
       status
@@ -774,21 +816,30 @@ export function createSalesOrdersService({
   s.generateInvoice = (inquiryId, actor) => transaction(db, actor, ['sales'], async (c, a) => {
     const inquiry = await lockInquiry(c, inquiryId);
     requireThat(inquiry.status === 'po', 'INVALID_STATE');
-    const po = await one(c, 'SELECT p.*,q.total_amount FROM purchase_order p JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=? ORDER BY p.po_id DESC LIMIT 1 FOR UPDATE', [inquiryId]);
+    const po = await one(c, 'SELECT p.*,q.total_amount,q.status quoteStatus,q.is_current isCurrent FROM purchase_order p JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=? ORDER BY p.po_id DESC LIMIT 1 FOR UPDATE', [inquiryId]);
     requireThat(po, 'PURCHASE_ORDER_NOT_FOUND');
-    requireThat(await one(c, "SELECT audit_event_id FROM audit_event WHERE subject_type='purchase_order' AND subject_id=? AND action='purchase_order.validated'", [String(po.po_id)]), 'PURCHASE_ORDER_NOT_VALIDATED');
+    requireThat(po.quoteStatus === 'accepted' && Number(po.isCurrent) === 1, 'QUOTATION_NOT_ELIGIBLE');
+    const decision = await one(c, "SELECT action FROM audit_event WHERE subject_type='purchase_order' AND subject_id=? AND action IN ('purchase_order.validated','purchase_order.rejected') ORDER BY audit_event_id DESC LIMIT 1", [String(po.po_id)]);
+    requireThat(decision?.action === 'purchase_order.validated', 'PURCHASE_ORDER_NOT_VALIDATED');
     paymentTerm(po.payment_terms);
+    // The inquiry lock serializes creation and replay for this business order;
+    // uq_invoice_po remains the database's final uniqueness guard.
+    const readInvoice = () => one(c, `SELECT ${invoiceColumns} FROM ${invoiceFrom} WHERE v.po_id=? LIMIT 1 FOR UPDATE`, [String(po.po_id)]);
+    const existing = await readInvoice();
+    if (existing) {
+      requireThat(['issued', 'partially_paid', 'paid'].includes(existing.status), 'INVALID_STATE');
+      return ok({ ...invoiceDisplay(existing), idempotent: true });
+    }
     const ref = reference('INV'),
       invoice = await insert(c, "INSERT INTO sales_invoice(invoice_no,po_id,invoice_date,payment_terms,total_amount,status,issued_by_user_id) VALUES (?,?,UTC_DATE(),?,?,'issued',?)", [ref, String(po.po_id), po.payment_terms, po.total_amount, a.userId]);
     await audit(c, a, 'invoice.issued', 'sales_invoice', invoice, null, {
       inquiryId,
       totalAmount: po.total_amount
     });
-    return ok({
-      id: invoice,
-      reference: ref,
-      amount: po.total_amount
-    });
+    const issued = await readInvoice();
+    requireThat(issued && issued.id === invoice && issued.status === 'issued' && issued.issuedAt, 'SERVICE_UNAVAILABLE');
+    await notifyClient(c, inquiry.clientId, 'Invoice issued', `Invoice ${ref} is available in your Client Portal.`, 'invoice');
+    return ok(invoiceDisplay(issued));
   });
   s.createJobOrders = (inquiryId, actor, body = {}) => transaction(db, actor, ['sales'], async (c, a) => {
     const i = await lockInquiry(c, inquiryId);

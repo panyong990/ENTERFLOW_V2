@@ -27,7 +27,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
   const role = roleProp ?? session.role;
   const notificationClient = role === "client" ? clientName ?? session.name : undefined;
   const navigate = onNavigate ?? session.navigate;
-  const { unreadFor, isReadFor, markRead, markAllRead, remove, removeAllRead, push: pushNotif, loading, error, available, refresh } = useNotifications();
+  const { unreadFor, isReadFor, markRead, markAllRead, remove, removeAllRead, push: pushNotif, loading, error, available, refresh, canMarkRead, marking } = useNotifications();
   const { inquiries, completedJOs, updateInquiry } = useOrders();
   const allInqs = [...inquiries, ...completedJOs];
   const items = unreadFor(role, notificationClient);
@@ -51,7 +51,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
   });
 
   const handleClick = (notification: (typeof items)[number]) => {
-    if (!realMode) markRead(notification.id, role, notificationClient);
+    if (!realMode || canMarkRead) markRead(notification.id, role, notificationClient);
     if (isOfficialReceiptNotification(notification)) {
       const receipt = findReceiptForNotification(notification, allInqs, notificationClient);
       if (receipt) setReceiptToView(receipt);
@@ -83,7 +83,9 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
         )}
       </header>
 
-      {realMode && <div role="status" className="border-b border-amber-200 bg-amber-50 px-8 py-3 font-dm text-xs text-amber-950">{available ? 'Notifications are loaded from the Sales API. Mark-read, dismissal and reply operations are unavailable.' : 'Real notifications are unavailable for this role.'}</div>}
+      {realMode && <div role="status" className="border-b border-amber-200 bg-amber-50 px-8 py-3 font-dm text-xs text-amber-950">{available ? (canMarkRead
+          ? 'Notifications are loaded from your authenticated account. Read status is saved to the server.'
+          : 'Notifications are loaded from the Sales API. Mark-read, dismissal and reply operations are unavailable.') : 'Real notifications are unavailable for this role.'}</div>}
       {realMode && available && <div className="px-8 pt-4 text-sm text-slate-600">{loading ? <p role="status">Loading notifications…</p> : error ? <p role="alert">{error}</p> : null}<button disabled={loading} onClick={refresh} className="rounded border bg-white px-3 py-2 text-xs font-semibold">{error ? 'Retry notifications' : 'Refresh notifications'}</button></div>}
 
       <div className="px-8 py-8 flex flex-col gap-5">
@@ -91,19 +93,29 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
         <div className="grid grid-cols-4 gap-4">
           <div className="bg-white rounded-xl border border-slate-200/70 p-4">
             <div className="font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Total</div>
-            <div className="font-syne mt-1" style={{ fontSize: 28, fontWeight: 800, color: "#0F172A", lineHeight: 1 }}>{realMode ? "—" : items.length}</div>
+            <div className="font-syne mt-1" style={{ fontSize: 28, fontWeight: 800, color: "#0F172A", lineHeight: 1 }}>{(realMode && (!available || loading || error)) ? "\u2014" : items.length}</div>
           </div>
           <div className="bg-white rounded-xl border-2 p-4" style={{ borderColor: "#C8102E" }}>
             <div className="font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#991B1B", letterSpacing: 0.5, textTransform: "uppercase" }}>Unread</div>
-            <div className="font-syne mt-1" style={{ fontSize: 28, fontWeight: 800, color: "#C8102E", lineHeight: 1 }}>{realMode ? "—" : items.filter(n => !isReadFor(n, role, notificationClient)).length}</div>
+            <div className="font-syne mt-1" style={{ fontSize: 28, fontWeight: 800, color: "#C8102E", lineHeight: 1 }}>{(realMode && (!available || loading || error)) ? "\u2014" : items.filter(n => !isReadFor(n, role, notificationClient)).length}</div>
           </div>
           <div className="bg-white rounded-xl border border-slate-200/70 p-4">
             <div className="font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Read</div>
-            <div className="font-syne mt-1" style={{ fontSize: 28, fontWeight: 800, color: "#16A34A", lineHeight: 1 }}>{realMode ? "—" : items.filter(n => isReadFor(n, role, notificationClient)).length}</div>
+            <div className="font-syne mt-1" style={{ fontSize: 28, fontWeight: 800, color: "#16A34A", lineHeight: 1 }}>{(realMode && (!available || loading || error)) ? "\u2014" : items.filter(n => isReadFor(n, role, notificationClient)).length}</div>
           </div>
           <div className="bg-white rounded-xl border border-slate-200/70 p-4 flex flex-col gap-2 justify-center">
             <button
-              disabled={realMode} title={realMode ? "Mark all as read is unavailable" : undefined} onClick={() => { if (realMode) unavailable("Mark all as read"); else { markAllRead(role, notificationClient); toast.success("All marked as read"); } }}
+              disabled={realMode && (!canMarkRead || marking || loading || Boolean(error))}
+              title={realMode && !canMarkRead ? "Mark all as read is unavailable" : undefined}
+              onClick={() => {
+                if (realMode) {
+                  if (canMarkRead) markAllRead(role,notificationClient);
+                  else unavailable("Mark all as read");
+                } else {
+                  markAllRead(role,notificationClient);
+                  toast.success("All marked as read");
+                }
+              }}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-md font-dm hover:bg-slate-50 border border-slate-200"
               style={{ fontSize: 11, fontWeight: 600, color: "#1A2B4A" }}
             >
@@ -189,7 +201,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
             visible.map((n) => {
               const d = notificationStyle(n.dept);
               /* Section G — detect urgent-upgrade-request notifications and surface a reply input */
-              const isUrgent = role !== "client" && n.title.includes("Urgent upgrade requested");
+              const isUrgent = !realMode && role !== "client" && n.title.includes("Urgent upgrade requested");
               const destination = notificationDestination(n, role);
               const destinationAvailable = Boolean(destination && canNavigateToNotification(role, destination));
               const read = isReadFor(n, role, notificationClient);
@@ -253,7 +265,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
                     )}
                   </button>
                   <button
-                    onClick={() => { if (realMode) unavailable("Hide notification"); else { remove(n.id, role, notificationClient); toast("Notification hidden from your history"); } }}
+                    disabled={realMode} onClick={() => { if (realMode) unavailable("Hide notification"); else { remove(n.id, role, notificationClient); toast("Notification hidden from your history"); } }}
                     className="opacity-0 group-hover:opacity-100 transition-opacity w-8 h-8 rounded-md hover:bg-red-50 flex items-center justify-center"
                     style={{ color: "#94A3B8" }}
                     title="Hide notification from your history"
@@ -268,7 +280,9 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
         </div>
 
         <div className="rounded-md px-4 py-3 font-dm" style={{ fontSize: 11, color: "#1E40AF", backgroundColor: "#EFF6FF", border: "1px solid #BFDBFE" }}>
-          ℹ️ Notifications are role-filtered. Email alerts via <strong>SendGrid</strong> — toggle channels per event in Settings.
+          {realMode
+            ? "In-app notifications are saved to your authenticated account. Email delivery is not connected here."
+            : "Demo notifications are role-filtered. Email delivery is simulated."}
         </div>
       </div>
       {receiptToView && <OfficialReceiptPreviewModal receipt={receiptToView} onClose={() => setReceiptToView(null)} />}

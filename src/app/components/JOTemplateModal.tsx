@@ -42,6 +42,9 @@ export interface JOTemplateData {
 }
 
 interface Props {
+  productSelector?: React.ReactNode;
+  sketchContent?: React.ReactNode;
+  recordedDocument?: boolean;
   data: JOTemplateData;
   onClose: () => void;
 }
@@ -75,11 +78,19 @@ function SpecRow({ label, value, bold, indent }: { label: string; value: string;
   );
 }
 
-export function JOTemplateModal({ data, onClose }: Props) {
-  const dimensionKeys = GROUP_TEMPLATES[groupForType(data.filterType ?? data.product)].dimensions;
+export function JOTemplateModal({
+  data,
+  onClose,
+  productSelector,
+  sketchContent,
+  recordedDocument = false
+}: Props) {
+  const dimensionKeys = recordedDocument
+    ? Object.keys(DIMENSION_LABELS) as DimensionKey[]
+    : GROUP_TEMPLATES[groupForType(data.filterType ?? data.product)].dimensions;
   const dimensionRows = dimensionKeys
     .map((key) => [DIMENSION_LABELS[key] ?? key, data.specs[key as keyof typeof data.specs]] as [string, string | undefined])
-    .filter(([, value]) => val(value) !== "â€”");
+    .filter(([, value]) => typeof value === "string" && value.trim() !== "");
   return (
     <div
       className="fixed inset-0 z-[200] flex items-center justify-center p-4"
@@ -118,6 +129,7 @@ export function JOTemplateModal({ data, onClose }: Props) {
 
         {/* Document */}
         <div className="p-6 overflow-auto">
+          {productSelector}
           {/* RUSH banner — above document frame */}
           {data.urgent && (
             <div
@@ -209,7 +221,7 @@ export function JOTemplateModal({ data, onClose }: Props) {
                   Final Sketch / Technical Drawing
                 </div>
 
-                {data.sketch ? (
+                {sketchContent ?? null}{!sketchContent && (data.sketch ? (
                   <div
                     style={{
                       flex: 1,
@@ -290,7 +302,7 @@ export function JOTemplateModal({ data, onClose }: Props) {
                       Drawing to be provided separately
                     </div>
                   </div>
-                )}
+                ))}
 
                 {/* Dimensions diagram hint */}
                 {(data.specs.od1 || data.specs.height) && (
@@ -384,7 +396,7 @@ export function JOTemplateModal({ data, onClose }: Props) {
                     paddingBottom: 1,
                   }}
                 >
-                  {data.preparedBy ?? "Mae Z."}
+                  {data.preparedBy ?? (recordedDocument ? "Unavailable" : "Mae Z.")}
                 </span>
               </div>
 

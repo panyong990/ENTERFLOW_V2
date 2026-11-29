@@ -97,9 +97,23 @@ export function createPhase2OperationsRouter({
   router.post('/production/job-orders/:id/stages', role(['production', 'admin']), permission('production', 'update'), origin, json({
     limit: '8kb'
   }), action(req => production.stage(req.auth, req.params.id, req.body)));
+  router.post('/production/job-orders/:id/complete', role(['production', 'admin']), permission('production', 'update'), origin, json({
+    limit: '4kb'
+  }), action(req => production.completeJobOrder(req.auth, req.params.id, req.body)));
   router.post('/production/plans', role(['production', 'admin']), permission('production', 'update'), origin, json({
     limit: '8kb'
   }), action(req => production.schedule(req.auth, req.body)));
+  router.post(
+    '/production/job-orders/:id/shortages/:reportId/resolve',
+    role(['production','admin']),
+    permission('production','update'),
+    origin,
+    json({limit:'4kb'}),
+    action(req => production.resolveShortage(
+      req.auth,req.params.id,req.params.reportId,req.body
+    ))
+  );
+
   router.post('/production/shortages', role(['production', 'admin']), permission('production', 'update'), origin, json({
     limit: '8kb'
   }), action(req => production.shortage(req.auth, req.body)));

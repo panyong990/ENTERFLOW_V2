@@ -24,7 +24,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
   const session = useSession();
   const role = roleProp ?? session.role;
   const navigate = onNavigate ?? session.navigate;
-  const { unreadFor, isReadFor, markRead, markAllRead, loading, error, available, refresh } = useNotifications();
+  const { unreadFor, isReadFor, markRead, markAllRead, loading, error, available, refresh, canMarkRead, marking } = useNotifications();
   const { inquiries, completedJOs } = useOrders();
   const notificationClient = role === "client" ? clientName ?? session.name : undefined;
   const items = unreadFor(role, notificationClient);
@@ -88,7 +88,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
 
   const handleClick = (notification: (typeof items)[number]) => {
     const isReceipt = isOfficialReceiptNotification(notification);
-    if (session.mode !== 'real') markRead(notification.id, role, notificationClient);
+    if (session.mode !== 'real' || canMarkRead) markRead(notification.id, role, notificationClient);
     if (isReceipt) {
       const receipt = findReceiptForNotification(notification, [...inquiries, ...completedJOs], notificationClient);
       if (receipt) setReceiptToView(receipt);
@@ -114,7 +114,10 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
     <div ref={ref} className="relative">
       <button
         aria-label={session.mode === 'real' && (!available || loading || error) ? 'Notifications (unavailable)' : `Notifications (${unreadCount} unread)`}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (!open && canMarkRead && !marking) refresh?.();
+          setOpen(value => !value);
+        }}
         className="relative w-10 h-10 rounded-lg border border-slate-200 bg-white flex items-center justify-center hover:bg-slate-50"
       >
         <Bell size={16} aria-hidden style={{ color: "#475569" }} />
@@ -148,7 +151,8 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
             </div>
             {unreadCount > 0 && (
               <button
-                disabled={session.mode === 'real'} title={session.mode === 'real' ? 'Mark all as read is unavailable' : undefined} onClick={() => markAllRead(role, notificationClient)}
+                disabled={session.mode === 'real' && (!canMarkRead || marking || loading || Boolean(error))}
+                title={session.mode === 'real' && !canMarkRead ? 'Mark all as read is unavailable' : undefined} onClick={() => markAllRead(role, notificationClient)}
                 className="font-dm flex items-center gap-1 hover:underline"
                 style={{ fontSize: 11, color: "#1A2B4A", fontWeight: 600 }}
               >
@@ -232,7 +236,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
           {/* Footer */}
           <div className="px-5 py-2.5 border-t border-slate-200 flex items-center justify-between" style={{ backgroundColor: "#F8FAFC" }}>
             <span className="font-dm" style={{ fontSize: 10, color: "#94A3B8" }}>
-              {role === "client" ? "Filtered for your account" : "Filtered for your role"}
+              {session.mode === "real" || role === "client" ? "Filtered for your account" : "Filtered for your role"}
             </span>
             {canNavigateToNotification(role, "notifications") && (
               <button

@@ -343,7 +343,22 @@ function jobOrderDatabase({poDecision='purchase_order.validated',existingJobs=[]
   if(sql.includes("subject_type='purchase_order'"))return [poDecision==='purchase_order.validated'?[{audit_event_id:'1'}]:[]];
   if(sql.includes('FROM sales_invoice WHERE'))return [invoiceRows.map(r=>({invoice_id:r.id,status:'issued',po_id:'401'}))];
   if(sql.includes('FROM payment_transaction WHERE')){assert.match(sql,/SUM\(amount\)/);assert.match(sql,/invoice_id=\? AND transaction_type='DOWNPAYMENT' AND approval_status='approved'/);assert.doesNotMatch(sql,/JOIN|SUM\(DISTINCT/);assert.deepEqual(p,['601']);if(ledger===undefined)return [[{amount:verifiedAmount}]];const n=ledger.filter(p=>p.invoiceId==='601'&&p.type==='DOWNPAYMENT').reduce((n,p)=>n+BigInt(p.amount.replace('.','')),0n);return [[{amount:String(n/100n)+'.'+String(n%100n).padStart(2,'0')}]];}
-  if(sql.includes('FROM production_stage ORDER BY'))return [Array.from({length:10},(_,k)=>({stage_id:String(k+1),stage_order:k+1}))];
+  if(sql.includes('FROM production_stage')) return [[
+    'Molding',
+    'Cutting of Steel Plate',
+    'Spotting of Filter Core',
+    'Assembling',
+    'Inserting of Filter Media',
+    'Trimming',
+    'Top/Bottom Cap Sealing (Heating)',
+    'Gasket / O-Ring Fitting',
+    'Quality / Product Inspection'
+  ].map((stage_name,k)=>({
+    stage_id:String(k+1),
+    stage_order:k+1,
+    stage_name,
+    is_active:1
+  }))];
   if(sql.includes('FROM job_order WHERE'))return [existingJobs];
   if(sql.includes('FROM quotation_item qi JOIN inquiry_item'))return [[{quotation_item_id:'51',inquiry_item_id:'11',inquiry_id:'91',line_no:1,quantity:10,quotationQuantity:quotedQuantity,filter_name:'Snapshot',od1_mm:null,od2_mm:null,id1_mm:null,id2_mm:null,height_mm:null,overall_height_mm:null,filter_media:null,inner_core:null,outer_core:null,o_ring:null,gasket:null,template_specifications:null,sketch_document_id:null}]];
   if(sql.includes('FROM user_account u JOIN role r'))return [[]];

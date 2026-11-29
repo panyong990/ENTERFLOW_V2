@@ -21,7 +21,7 @@ const stubs = {
   "sonner": 'export const Toaster = () => null; export const toast = { error() {}, info() {}, success() {} };',
 };
 const result = await build({
-  stdin: { contents: 'export { ProductionFloor } from "./ProductionFloor"; export { OperationsProductionFloor } from "./OperationsProductionFloor"; export * from "./ProductionRealJobOrders"; export * from "./productionJobOrderPresentation";', resolveDir: directory },
+  stdin: { contents: 'export { ProductionFloor } from "./ProductionFloor"; export { OperationsProductionFloor } from "./OperationsProductionFloor"; export * from "./ProductionRealJobOrders"; export * from "./productionJobOrderPresentation"; export { ProductionStageActivity } from "./ProductionStageActivity";', resolveDir: directory },
   bundle: true, write: false, format: "cjs", platform: "node", jsx: "automatic", packages: "external", external: ["production-test-runtime"], tsconfigRaw: { compilerOptions: {} },
   plugins: [{ name: "production-render-fixtures", setup(builder) {
     builder.onResolve({ filter: /^(react|sonner|\.\/useProductionJobOrders|\.\/NotificationBell|\.\.\/store\/(orders|session|notifications))$/ }, args => {
@@ -35,7 +35,7 @@ let stateOverrides;
 let hookIndex;
 let runtime;
 const testReact = {
-  ...React, useMemo: fn => fn(),
+  ...React, useMemo: fn => fn(), useRef: initial => ({current:initial}),
   useState(initial) {
     const index = hookIndex++;
     const value = stateOverrides.has(index) ? stateOverrides.get(index) : typeof initial === "function" ? initial() : initial;
@@ -127,13 +127,13 @@ test("JO document loading and failed retrieval do not render a different record 
 
 test("Production uses its original full stage page and disables unsupported mutations", () => {
   const html = render("ProductionFloor", [[8, "501"]]);
-  for (const text of ["Back to Production Floor", "Production Timeline", "Stored rework reason", "Production event history"]) assert.ok(html.includes(text), text);
-  for (const action of ["COMPLETE STAGE", "Edit/Revert", "Complete JO", "Pause Production", "Resume Production"]) {
+  for (const text of ["Back to Production Floor", "Production Timeline", "Stored rework reason", "User ID: 8"]) assert.ok(html.includes(text), text);
+  for (const action of ["COMPLETE STAGE", "Edit/Revert", "Pause Production", "Resume Production"]) {
     const button = [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)].map(match => match[0]).find(button => button.includes(action));
     assert.ok(button, action);
     assert.match(button, /^<button[^>]*disabled=""/, action);
   }
-  assert.equal((html.match(/✅ Done/g) ?? []).length, 1);
+  assert.equal((html.match(/data-stage-status="completed"/g) ?? []).length, 1);
   assert.match(html, /Not recorded/);
   assert.doesNotMatch(html, /Marked by Tricia|Marked by F\. Santos|Apr 26/);
 });
@@ -152,7 +152,7 @@ test("original Production buttons select distinct details, stage and document vi
 
 test("Production retains the original full detail drawer and all saved specification fields", () => {
   const html = render("ProductionFloor", [[7, "501"]]);
-  for (const text of ["Job details JO-SAVED", "Stage Timeline", "Assigned Operators", "Assigned operators are unavailable", "Uploaded Documents", "Overall height: 250", "O-ring: Stored O-ring", "Filtration rating: 5 micron", "Saved notes", "User ID: 8"]) assert.ok(html.includes(text), text);
+  for (const text of ["Job details JO-SAVED", "Stage Timeline", "Assigned Operators", "Assigned operators are unavailable", "Uploaded Documents", "Overall height: 250", "O-ring: Stored O-ring", "Filtration rating: 5 micron", "Saved notes"]) assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /J\. Reyes|F\. Santos|M\. Tan|Production handoff/);
 });
 
@@ -194,4 +194,114 @@ test("Operations overdue filtering uses the saved production date without invent
   assert.match(html, /JO-SAVED/);
   assert.match(html, /Overdue/);
   assert.doesNotMatch(html, /No matching job orders/);
+});
+
+
+test("Real JO templates preserve each product quantity, code and specifications independently", () => {
+  const first = {
+    id: "601",
+    lineNumber: 1,
+    itemName: "First synthetic filter",
+    quantity: "7",
+    itemCode: "TEST-A",
+    enterFilPN: "PN-A",
+    od1: "100",
+    media: "Media A"
+  };
+
+  const second = {
+    id: "602",
+    lineNumber: 2,
+    itemName: "Second synthetic filter",
+    quantity: "5",
+    itemCode: "TEST-B",
+    enterFilPN: "PN-B",
+    height: "300",
+    media: "Media B"
+  };
+
+  const record = {
+    ...detail,
+    quantity: 12,
+    jobDate: "2026-11-28",
+    createdBy: "8",
+    items: [first, second]
+  };
+
+  const a = components.productionDocumentData(record,first);
+  const b = components.productionDocumentData(record,second);
+
+  assert.equal(a.jo,b.jo);
+  assert.equal(a.qty,7);
+  assert.equal(b.qty,5);
+  assert.equal(a.itemCode,"TEST-A");
+  assert.equal(b.itemCode,"TEST-B");
+  assert.equal(b.enterFilPN,"PN-B");
+  assert.equal(a.specs.od1,"100");
+  assert.equal(b.specs.od1,undefined);
+  assert.equal(b.specs.height,"300");
+  assert.equal(b.specs.media,"Media B");
+  assert.equal(b.preparedBy,"User ID: 8");
+
+  const specs = components.productionSpecifications(record);
+
+  assert.ok(specs.includes("First synthetic filter - Qty: 7"));
+  assert.ok(specs.includes("Second synthetic filter - Qty: 5"));
+});
+
+test("Multi-product document exposes a line selector and never prints the aggregate quantity as a single line", () => {
+  const multi = {
+    ...detail,
+    quantity:12,
+    createdBy:"8",
+    items:[
+      {id:"601",lineNumber:1,itemName:"Filter A",quantity:7,itemCode:"TEST-A"},
+      {id:"602",lineNumber:2,itemName:"Filter B",quantity:5,itemCode:"TEST-B"}
+    ]
+  };
+
+  const html = render("ProductionJobOrderDocument",[],{},{
+    selectedId:"501",
+    detail:multi,
+    loading:false,
+    error:"",
+    retry(){},
+    onClose(){}
+  });
+
+  assert.match(html,/Select Job Order product/);
+  assert.match(html,/Filter A - Qty: 7/);
+  assert.match(html,/Filter B - Qty: 5/);
+  assert.match(html,/TEST-A/);
+  assert.doesNotMatch(html,/TEST-B/);
+  assert.match(html,/User ID: 8/);
+  assert.doesNotMatch(html,/Mae Z\.|Tricia/);
+});
+
+
+test("Stage Activity preserves every recorded event and distinguishes absent history", () => {
+  const props = { stages, realMode: true, events: detail.productionEvents, loading: false, error: "", retry() {} };
+  const html = render("ProductionStageActivity", [], {}, props);
+  assert.match(html, /Stored rework reason/);
+  assert.match(html, /Reverted/);
+  assert.match(html, /Completed/);
+  assert.equal((html.match(/User ID: 8/g) ?? []).length, 4);
+  const unavailable = render("ProductionStageActivity", [], {}, { ...props, events: undefined });
+  assert.match(unavailable, /Activity records unavailable/);
+  const empty = render("ProductionStageActivity", [], {}, { ...props, events: [] });
+  assert.match(empty, /No activity recorded yet/);
+  const loading = render("ProductionStageActivity", [], {}, { ...props, loading: true });
+  assert.doesNotMatch(loading, /Stored rework reason/);
+  const filtered = render("ProductionStageActivity", [[0, "1"], [1, "Reverted"]], {}, props);
+  assert.match(filtered, /Stored rework reason/);
+  assert.equal((filtered.match(/User ID: 8/g) ?? []).length, 1);
+});
+
+test("View Full Details defaults to the existing Overview and exposes Stage Activity", () => {
+  const overview = render("ProductionFloor", [[7, "501"]]);
+  assert.match(overview, /Specifications/);
+  assert.match(overview, /Stage Activity/);
+  const activity = render("ProductionFloor", [[7, "501"], [12, "activity"]]);
+  assert.match(activity, /Activity Records/);
+  assert.match(activity, /Stored rework reason/);
 });

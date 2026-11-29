@@ -250,7 +250,7 @@ export async function notifyClient(c, clientId, title, message, type) {
   return false;
 }
 export async function notifyRole(c, roleCode, title, message, type) {
-  requireThat(['sales', 'production', 'warehouse', 'logistics', 'accounting'].includes(roleCode));
+  requireThat(['sales', 'production', 'warehouse', 'logistics', 'accounting', 'owner', 'operations'].includes(roleCode));
   const recipients = await rows(c, "SELECT CAST(u.user_id AS CHAR) id FROM user_account u JOIN role r ON r.role_id=u.role_id WHERE LOWER(r.role_name)=? AND u.status='active' AND NOT EXISTS(SELECT 1 FROM client_user cu WHERE cu.client_user_id=u.user_id)", [roleCode]);
   for (const recipient of recipients) await notify(c, recipient.id, title, message, type);
 }

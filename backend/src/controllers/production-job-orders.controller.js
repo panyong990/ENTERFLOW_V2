@@ -9,7 +9,7 @@ const errors = {
 export function createProductionJobOrdersController({ service }) {
   return operation => async (request, response) => {
     try {
-      const result = operation === 'list' ? await service.list(request.query) : await service.detail(request.params.id);
+      const result = operation === 'dashboard' ? await service.dashboard() : operation === 'list' ? await service.list(request.query) : await service.detail(request.params.id);
       if (result?.success === true) return response.status(200).json({ success: true, data: result.data });
       const [status, message] = errors[result?.code] ?? errors.SERVICE_UNAVAILABLE;
       return response.status(status).json({ success: false, code: result?.code ?? 'SERVICE_UNAVAILABLE', message, ...(result?.code === 'VALIDATION_ERROR' ? { errors: result.errors } : {}) });

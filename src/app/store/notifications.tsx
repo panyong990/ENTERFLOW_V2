@@ -69,6 +69,8 @@ const seed: Notification[] = import.meta.env.DEV ? [
 ] : [];
 
 interface Ctx {
+  canMarkRead?: boolean;
+  marking?: boolean;
   loading?: boolean;
   error?: string;
   available?: boolean;
@@ -149,10 +151,49 @@ function addScopeValue(values: string[] | undefined, key: string): string[] {
   return [...new Set([...(Array.isArray(values) ? values : []), key])];
 }
 
-export function NotificationsProvider({ children, mode = "demo" }: { children: ReactNode; mode?: "demo" | "real" }) {
+const approvedNotificationRoles = new Set<Role>([
+  "production", "warehouse", "operations", "owner"
+]);
+
+export function NotificationsProvider({
+  children, mode = "demo"
+}: {
+  children: ReactNode;
+  mode?: "demo" | "real";
+}) {
+  const session = useSession();
+  const userId = "userId" in session ? session.userId : undefined;
+
+  const scope = mode === "real"
+    ? `${session.role}:${userId ?? "unavailable"}`
+    : "demo";
+
+  return (
+    <ScopedNotificationsProvider key={scope} mode={mode}>
+      {children}
+    </ScopedNotificationsProvider>
+  );
+}
+
+function ScopedNotificationsProvider({ children, mode = "demo" }: { children: ReactNode; mode?: "demo" | "real" }) {
   const realMode = mode === "real";
   const session = useSession();
-  const available = !realMode || session.role === 'sales';
+  const userId = "userId" in session ? session.userId : undefined;
+
+  const canMarkRead = realMode &&
+    Boolean(userId) &&
+    approvedNotificationRoles.has(session.role);
+
+  const available = !realMode ||
+    session.role === 'sales' ||
+    canMarkRead;
+
+  const [marking,setMarking] = useState(false);
+  const mutation = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => mutation.current?.abort();
+  }, []);
   const [loading, setLoading] = useState(realMode && available);
   const [error, setError] = useState('');
   const [version, setVersion] = useState(0);
@@ -166,10 +207,74 @@ export function NotificationsProvider({ children, mode = "demo" }: { children: R
     const load = async () => {
       const records: Notification[] = [];
       for (let page = 1; !controller.signal.aborted; page++) {
-        const result = await api<SalesNotificationResult>(`/api/sales/notifications?status=all&sort=created-desc&page=${page}&pageSize=100`, { signal: controller.signal });
-        records.push(...result.items.map(item => ({ id: item.id, dept: item.category as Department, title: item.title, body: item.message,
-          time: item.createdAt, inquiryId: item.orderId ?? undefined, link: item.orderId ? 'sales' : undefined,
-          recipients: ['sales'] as Role[], read: item.isRead })));
+        type NotificationPage = Omit<SalesNotificationResult,"items"> & {
+          items: {
+            id:string;
+            title:string;
+            message:string;
+            category?:string;
+            type?:string;
+            orderId?:string | null;
+            createdAt:string;
+            isRead:boolean;
+          }[];
+        };
+
+        const endpoint = session.role === 'sales'
+          ? `/api/sales/notifications?status=all&sort=created-desc&page=${page}&pageSize=100`
+          : `/api/phase2/notifications?status=all&sort=created-desc&page=${page}&pageSize=100`;
+
+        const result = await api<NotificationPage>(
+          endpoint,{signal:controller.signal}
+        );
+
+        if (controller.signal.aborted) return;
+
+        if (!Array.isArray(result.items) ||
+            result.page !== page ||
+            !Number.isSafeInteger(result.total) ||
+            result.total < 0) {
+          throw new Error("Invalid notification response.");
+        }
+
+        for (const item of result.items) {
+          if (typeof item.id !== "string" ||
+              !/^[1-9]\d{0,19}$/.test(item.id) ||
+              typeof item.title !== "string" ||
+              typeof item.message !== "string" ||
+              typeof item.createdAt !== "string" ||
+              typeof item.isRead !== "boolean" ||
+              records.some(row => row.id === item.id)) {
+            throw new Error("Notification records are incomplete. Refresh to retry.");
+          }
+
+          const category = item.category ?? item.type ?? "system";
+          const dept = Object.hasOwn(deptStyle,category)
+            ? category as Department : "system";
+
+          const link = session.role === "sales"
+            ? item.orderId ? "sales" : undefined
+            : dept === "production" &&
+                ["production","operations"].includes(session.role)
+              ? "production"
+              : session.role === "warehouse" &&
+                  item.title === "Completed JO ready for Warehouse"
+                ? "waybill"
+                : undefined;
+
+          records.push({
+            id:item.id,
+            dept,
+            title:item.title,
+            body:item.message,
+            time:item.createdAt,
+            inquiryId:session.role === "sales"
+              ? item.orderId ?? undefined : undefined,
+            link,
+            recipients:[session.role],
+            read:item.isRead
+          });
+        }
         if (records.length >= result.total) { if (!controller.signal.aborted) setList(records); return; }
         if (!result.items.length || result.page !== page) throw new Error('Notification records are incomplete. Refresh to retry.');
       }
@@ -177,13 +282,14 @@ export function NotificationsProvider({ children, mode = "demo" }: { children: R
     void load().catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Notifications are unavailable.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [realMode, available, version]);
+  }, [realMode, available, version, session.role, userId]);
 
   useEffect(() => {
     persistNotifications(mode, list);
   }, [list, mode]);
 
   const unreadFor: Ctx["unreadFor"] = (role, clientName) => {
+    if (realMode && role !== session.role) return [];
     const key = recipientKey(role, clientName);
     if (!key) return [];
     return list.filter((notification) => (
@@ -234,7 +340,63 @@ export function NotificationsProvider({ children, mode = "demo" }: { children: R
     return map[dept];
   }
 
+  async function persistRead(ids:string[]) {
+    if (!canMarkRead || mutation.current ||
+        loading || error || !ids.length) return;
+
+    const controller = new AbortController();
+    mutation.current = controller;
+    setMarking(true);
+
+    try {
+      for (const id of ids) {
+        if (controller.signal.aborted) return;
+
+        const result = await api<{
+          notificationId:string;
+          isRead:boolean;
+        }>(
+          `/api/phase2/notifications/${encodeURIComponent(id)}/read`,
+          {
+            method:"PATCH",
+            signal:controller.signal
+          }
+        );
+
+        if (controller.signal.aborted) return;
+
+        if (result?.notificationId !== id ||
+            result.isRead !== true) {
+          throw new Error("Read status could not be confirmed.");
+        }
+
+        setList(previous => previous.map(item =>
+          item.id === id ? {...item,read:true} : item
+        ));
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        toast.error("Notification read status could not be fully confirmed",{
+          description:"Review the refreshed records before retrying."
+        });
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        mutation.current = null;
+        setMarking(false);
+        setVersion(value => value + 1);
+      }
+    }
+  }
+
   const markRead: Ctx["markRead"] = (id, role, clientName) => {
+    if (realMode) {
+      if (canMarkRead && role === session.role &&
+          list.some(item => item.id === id && !item.read)) {
+        void persistRead([id]);
+      }
+      return;
+    }
     const key = recipientKey(role, clientName);
     if (!key) return;
     setList((prev) => prev.map((notification) => (
@@ -247,6 +409,12 @@ export function NotificationsProvider({ children, mode = "demo" }: { children: R
   };
 
   const markAllRead: Ctx["markAllRead"] = (role, clientName) => {
+    if (realMode) {
+      if (canMarkRead && role === session.role) {
+        void persistRead(list.filter(item => !item.read).map(item => item.id));
+      }
+      return;
+    }
     const key = recipientKey(role, clientName);
     if (!key) return;
     setList((prev) => prev.map((notification) => (
@@ -276,9 +444,11 @@ export function NotificationsProvider({ children, mode = "demo" }: { children: R
     )));
   };
 
-  const contextValue: Ctx = { notifications: list, unreadFor, push, isReadFor, markRead, markAllRead, remove, removeAllRead, loading, error, available, refresh: () => setVersion(value => value + 1) };
+  const contextValue: Ctx = { canMarkRead, marking, notifications: list, unreadFor, push, isReadFor, markRead, markAllRead, remove, removeAllRead, loading, error, available, refresh: () => setVersion(value => value + 1) };
   const providerValue = realMode
-    ? createRealReadOnlyProvider({ ...contextValue, isReadFor }, ["unreadFor", "isReadFor", "refresh"], "notifications")
+    ? createRealReadOnlyProvider({ ...contextValue, isReadFor }, canMarkRead
+        ? ["unreadFor", "isReadFor", "refresh", "markRead", "markAllRead"]
+        : ["unreadFor", "isReadFor", "refresh"], "notifications")
     : { ...contextValue, isReadFor };
 
   return (

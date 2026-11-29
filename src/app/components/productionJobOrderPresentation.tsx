@@ -1,5 +1,7 @@
 import { X } from "lucide-react";
-import type { ProductionJobOrder } from "./useProductionJobOrders";
+import { useState } from "react";
+import type { ProductionJobOrder, ProductionJobOrderItem } from "./useProductionJobOrders";
+import { ProductionProductSketches } from "./ProductionProductSketches";
 import { JOTemplateModal, type JOTemplateData } from "./JOTemplateModal";
 
 function formatDate(value: string | null | undefined) {
@@ -26,8 +28,29 @@ const detailLabels: Record<string, string> = {
   filtrationRating: "Filtration rating", others: "Other specifications", notes: "Notes",
 };
 
+function specificationLines(record: Record<string, unknown>): string[] {
+  return Object.entries(detailLabels).flatMap(([key, label]) =>
+    record[key] == null || record[key] === ""
+      ? []
+      : [`${label}: ${record[key]}`]
+  );
+}
+
 export function productionSpecifications(record: ProductionJobOrder): string[] {
-  return Object.entries(detailLabels).flatMap(([key, label]) => record[key] == null || record[key] === "" ? [] : [`${label}: ${record[key]}`]);
+  if (!Array.isArray(record.items)) {
+    return specificationLines(record);
+  }
+
+  if (record.items.length === 0) {
+    return ["No product specifications recorded."];
+  }
+
+  return record.items.flatMap(item => [
+    `${item.itemName} - Qty: ${item.quantity}`,
+    ...(item.itemCode ? [`Item code: ${item.itemCode}`] : []),
+    ...(item.enterFilPN ? [`Enter-Fil PN: ${item.enterFilPN}`] : []),
+    ...specificationLines(item)
+  ]);
 }
 
 // The detail API returns events newest first. Pause/resume events do not replace
@@ -65,22 +88,135 @@ export function ProductionDetailStatus({ loading, error, retry }: { loading: boo
   return null;
 }
 
-export function productionDocumentData(record: ProductionJobOrder): JOTemplateData {
+export function productionDocumentData(
+  record: ProductionJobOrder,
+  selectedItem?: ProductionJobOrderItem
+): JOTemplateData {
+  const item = selectedItem ?? record.items?.[0];
+
+  // Product specifications come only from the selected product.
+  // Never combine different product lines.
+  const source = item ?? record;
   const specs: JOTemplateData["specs"] = {};
+
   for (const key of Object.keys(detailLabels)) {
-    if (record[key] != null && record[key] !== "") specs[(key === "oemPartNumber" ? "oem" : key) as keyof JOTemplateData["specs"]] = String(record[key]);
+    if (source[key] != null && source[key] !== "") {
+      const specKey = (key === "oemPartNumber" ? "oem" : key) as keyof JOTemplateData["specs"];
+      specs[specKey] = String(source[key]);
+    }
   }
+
+  const preparer = record.createdBy ?? record.trace?.createdBy;
+
+  const savedQuantity = Number(item?.quantity ?? record.quantity);
+
   return {
-    jo: record.reference, client: record.clientName, product: record.filterName ?? record.filterTypeCode ?? "Unavailable",
-    filterType: record.filterTypeCode ?? undefined, qty: record.quantity, date: formatDate(record.createdAt),
-    itemCode: "Unavailable", enterFilPN: "Unavailable", preparedBy: "Unavailable",
-    poRef: record.trace?.purchaseOrderReference ?? record.purchaseOrderReference ?? "Unavailable",
-    dueDate: "Unavailable", deliveryMethod: "Unavailable", productionDueDate: formatDate(record.productionDueDate), specs,
+    jo: record.reference,
+    client: record.clientName,
+    product: item?.itemName ??
+      record.filterName ??
+      record.filterTypeCode ??
+      "Unavailable",
+    filterType: record.filterTypeCode ?? undefined,
+    qty: savedQuantity,
+    date: formatDate(record.jobDate ?? record.createdAt),
+    itemCode: source.itemCode == null
+      ? "Unavailable" : String(source.itemCode),
+    enterFilPN: source.enterFilPN == null
+      ? "Unavailable" : String(source.enterFilPN),
+    preparedBy: preparer
+      ? `User ID: ${preparer}` : "Unavailable",
+    poRef: record.trace?.purchaseOrderReference ??
+      record.purchaseOrderReference ?? "Unavailable",
+    dueDate: "Unavailable",
+    deliveryMethod: "Unavailable",
+    productionDueDate: formatDate(record.productionDueDate),
+    urgent: [true,1,"1"].includes(record.rush as any),
+    specs
   };
 }
 
+function RecordedJobOrderTemplate({
+  detail, onClose
+}: {
+  detail: ProductionJobOrder;
+  onClose: () => void;
+}) {
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+
+  const items = Array.isArray(detail.items)
+    ? detail.items : undefined;
+
+  const item = items?.find(row => row.id === selectedItemId)
+    ?? items?.[0];
+
+  if (items && !item) {
+    return (
+      <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/50 p-4">
+        <div role="dialog" aria-label="Job Order Document" className="w-full max-w-lg rounded-xl bg-white p-6">
+          <p role="alert">No product lines recorded for this Job Order.</p>
+          <button onClick={onClose} className="mt-3 rounded border px-3 py-2">Close</button>
+        </div>
+      </div>
+    );
+  }
+
+  const data = productionDocumentData(detail,item);
+
+  if (!Number.isFinite(data.qty) || data.qty <= 0) {
+    return (
+      <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/50 p-4">
+        <div role="dialog" aria-label="Job Order Document" className="w-full max-w-lg rounded-xl bg-white p-6">
+          <p role="alert">The recorded product quantity is unavailable or invalid.</p>
+          <button onClick={onClose} className="mt-3 rounded border px-3 py-2">Close</button>
+        </div>
+      </div>
+    );
+  }
+
+  return <JOTemplateModal
+    data={data}
+    onClose={onClose}
+    recordedDocument
+    productSelector={items && item ? (
+      <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 p-3 font-dm text-sm">
+        <label className="block font-semibold text-slate-700">
+          Product line ({items.length} total)
+          <select
+            aria-label="Select Job Order product"
+            value={item.id}
+            onChange={event => setSelectedItemId(event.target.value)}
+            className="mt-2 w-full rounded-md border border-slate-300 bg-white p-2"
+          >
+            {items.map((row,index) => (
+              <option key={row.id} value={row.id}>
+                {index+1}. {row.itemName} - Qty: {row.quantity}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="mt-2 text-xs text-slate-500">
+          The template and print action show the selected product line.
+        </p>
+      </div>
+    ) : undefined}
+    sketchContent={item ? (
+      <ProductionProductSketches
+        key={`${detail.id}:${item.id}`}
+        jobOrderId={detail.id}
+        itemId={item.id}
+      />
+    ) : (
+      <p className="font-dm text-sm text-slate-500">
+        Product drawing metadata is unavailable.
+      </p>
+    )}
+  />;
+}
+
+
 export function ProductionJobOrderDocument({ selectedId, detail, loading, error, retry, onClose }: { selectedId: string; detail: ProductionJobOrder | null; loading: boolean; error: string; retry: () => void; onClose: () => void }) {
-  if (!loading && !error && detail?.id === selectedId) return <JOTemplateModal data={productionDocumentData(detail)} onClose={onClose} />;
+  if (!loading && !error && detail?.id === selectedId) return <RecordedJobOrderTemplate key={selectedId} detail={detail} onClose={onClose} />;
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/50 p-4" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label="Job Order Document" className="w-full max-w-lg rounded-xl bg-white p-6" onClick={event => event.stopPropagation()}>

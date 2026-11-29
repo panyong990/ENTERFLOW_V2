@@ -1,13 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getProductionJobOrder, listProductionJobOrders, mapProductionJobOrder } from "../api/productionJobOrders.js";
 
+export interface ProductionJobOrderItem {
+  id: string;
+  lineNumber: number;
+  itemName: string;
+  quantity: string | number;
+  itemCode?: string | null;
+  enterFilPN?: string | null;
+  sketchDocumentId?: string | null;
+  [key: string]: unknown;
+}
+
 export interface ProductionJobOrder {
+  items?: ProductionJobOrderItem[];
+  jobDate?: string | null;
+  createdBy?: string | null;
   id: string; reference: string; orderId: string; clientId: string; clientName: string; inquiryReference: string;
   orderItemId: string; specificationId: string; filterTypeCode: string | null; filterName: string | null;
-  quantity: number; productionDueDate: string | null; createdAt: string | null; status: string; currentStageCursor: number;
-  currentStageLabel: string | null; paused: boolean; pauseReason: string | null; acceptedQuotationId: string | null;
+  quantity: number; productionDueDate: string | null; createdAt: string | null; status: string; currentStageCursor: number | null;
+  currentStageLabel: string | null; paused: boolean | null; pauseReason: string | null; acceptedQuotationId: string | null;
   purchaseOrderId: string | null; purchaseOrderReference: string | null; poDocumentAvailable: boolean;
-  stages?: { position: number; label: string }[];
+  stageCoverage?: string;
+  allStagesCompleted?: boolean;
+  productSummary?: string | null;
+  stages?: {
+    id: string;
+    position: number;
+    label: string;
+    status: "pending" | "in_progress" | "completed";
+    active: number;
+  }[];
   productionEvents?: { id: string; stagePosition: number | null; stageLabel: string | null; action: string; reason: string | null; performedBy: string | null; occurredAt: string | null }[];
   trace?: { acceptedQuotationReference: string | null; purchaseOrderReference: string | null; poDocumentAvailable: boolean; createdBy?: string | null; createdAt?: string | null };
   [key: string]: unknown;
@@ -24,8 +47,21 @@ export function useProductionJobOrders(filters: { q: string; status: string }, s
   const [detailVersion, setDetailVersion] = useState(0);
   const [version, setVersion] = useState(0);
   const sequence = useRef(0);
-  const refresh = useCallback(() => setVersion(value => value + 1), []);
-  const retryDetail = useCallback(() => setDetailVersion(value => value + 1), []);
+  const detailSequence = useRef(0);
+
+  const retryDetail = useCallback(() => {
+    ++detailSequence.current;
+    setDetail(null);
+    setDetailLoading(true);
+    setDetailError("");
+    setDetailVersion(value => value + 1);
+  }, []);
+
+  const refresh = useCallback(() => {
+    setLoading(true);
+    setVersion(value => value + 1);
+    retryDetail();
+  }, [retryDetail]);
   const filterKey = JSON.stringify(filters);
 
   useEffect(() => {
@@ -44,12 +80,40 @@ export function useProductionJobOrders(filters: { q: string; status: string }, s
   useEffect(() => {
     if (!enabled) { setDetail(null); setDetailLoading(false); setDetailError(""); return undefined; }
     if (!selectedId) { setDetail(null); setDetailLoading(false); setDetailError(""); return undefined; }
-    const controller = new AbortController(); setDetailLoading(true); setDetailError("");
+    const controller = new AbortController();
+    const token = ++detailSequence.current;
+    const current = () =>
+      token === detailSequence.current && !controller.signal.aborted;
+
+    setDetail(null);
+    setDetailLoading(true);
+    setDetailError("");
+
     getProductionJobOrder(selectedId, controller.signal)
-      .then(result => setDetail(mapProductionJobOrder(result as ProductionJobOrder)))
-      .catch(cause => { if (!controller.signal.aborted) setDetailError(cause instanceof Error ? cause.message : "Unable to load Job Order details."); })
-      .finally(() => { if (!controller.signal.aborted) setDetailLoading(false); });
-    return () => controller.abort();
+      .then(result => {
+        if (!current()) return;
+        const mapped = mapProductionJobOrder(result as ProductionJobOrder);
+
+        if (mapped?.id !== selectedId) {
+          throw new Error("Unexpected Job Order identity.");
+        }
+
+        setDetail(mapped);
+      })
+      .catch(cause => {
+        if (current()) {
+          setDetailError(cause instanceof Error
+            ? cause.message : "Unable to load Job Order details.");
+        }
+      })
+      .finally(() => {
+        if (current()) setDetailLoading(false);
+      });
+
+    return () => {
+      ++detailSequence.current;
+      controller.abort();
+    };
   }, [enabled, selectedId, detailVersion]);
 
   return { items, total, loading, error, detail, detailLoading, detailError, refresh, retryDetail };

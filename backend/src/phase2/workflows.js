@@ -1,3 +1,4 @@
+import { validateProductionStageCatalog } from './production-stage-policy.js';
 import { createQuotationDiagnostics } from '../controllers/service-failure-log.js';
 import { currentRequestId } from '../config/request-context.js';
 import { inquiryReference, inquiryReferenceSql } from './inquiry-reference.js';
@@ -855,8 +856,15 @@ export function createSalesOrdersService({
     requireThat(invoice, 'INVOICE_NOT_ISSUED');
     const paid = await one(c, "SELECT COALESCE(SUM(amount),0) amount FROM payment_transaction WHERE invoice_id=? AND transaction_type='DOWNPAYMENT' AND approval_status='approved'", [String(invoice.invoice_id)]);
     requireThat(decimal(paid.amount, 2) >= decimal(po.downpayment_amount, 2), 'DOWNPAYMENT_NOT_VERIFIED');
-    const stages = await rows(c, 'SELECT stage_id,stage_order FROM production_stage ORDER BY stage_order FOR SHARE');
-    requireThat(stages.length === 10 && stages.every((x, k) => x.stage_order === k + 1), 'REFERENCE_DATA_MISSING');
+    const stages = validateProductionStageCatalog(
+      await rows(c, `
+        SELECT CAST(stage_id AS CHAR) stage_id,
+          stage_name,stage_order,is_active
+        FROM production_stage
+        WHERE is_active=1
+        ORDER BY stage_order FOR SHARE
+      `)
+    );
     requireThat(!(await one(c, 'SELECT jo_id FROM job_order WHERE po_id=?', [String(po.po_id)])), 'JOB_ORDER_ALREADY_EXISTS');
     const lines = await rows(c, 'SELECT qi.quotation_item_id,qi.quantity quotationQuantity,ii.* FROM quotation_item qi JOIN inquiry_item ii ON ii.inquiry_item_id=qi.inquiry_item_id WHERE qi.quotation_id=? ORDER BY qi.line_no', [String(po.quotation_id)]);
     requireThat(lines.length, 'INVALID_STATE');

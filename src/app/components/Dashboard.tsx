@@ -1,3 +1,4 @@
+import { useProductionDashboard, RealProductionOverview } from "./RealProductionDashboardOverview";
 import { WarehouseReference } from "./WarehouseReference";
 import { useEffect as useWarehouseEffect } from "react";
 import {
@@ -870,7 +871,8 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
   const isAcc = role === "accounting";
   const { mode } = useSession();
   const realMode = mode === "real";
-  const production = useProductionJobOrders({ q: '', status: 'all' }, null, realMode && (role === 'operations' || role === 'production'));
+  const production = useProductionJobOrders({ q: '', status: 'all' }, null, realMode && role === 'operations');
+  const productionDashboard = useProductionDashboard(realMode && role === 'production');
   const summary = useSalesWorkspaceData<SalesDashboardData>(role === 'owner' ? '/api/owner/dashboard' : '/api/sales/dashboard', realMode && (role === 'sales' || role === 'owner'));
   const pending = useSalesOrders(realMode && role === 'sales', { q: '', status: 'open', stage: 'inquiry', sort: 'submitted-desc', page: 1, pageSize: 4 });
   const shipments = useRealLogisticsShipments(realMode && role === 'logistics');
@@ -1058,10 +1060,10 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
           )}
           {role === "production" && (
             <>
-              <KPICard label="Active Job Orders" value={String(activeProductionJobs.length)} delta="Currently in the production pipeline" showTrend={false} icon={Factory} accent="#C8102E" />
-              <KPICard label="In Progress" value={String(inProgressProductionJobs.length)} delta="In production or quality inspection" showTrend={false} icon={Clock3} accent="#1A2B4A" />
-              <KPICard label="Overdue Jobs" value={String(overdueProductionJobs.length)} delta="Active jobs past their required-by date" showTrend={false} icon={AlertTriangle} accent="#D97706" />
-              <KPICard label="Completed Jobs" value={String(completedProductionJobs.length)} delta="Completed this month" showTrend={false} icon={CheckCircle2} accent="#16A34A" />
+              <KPICard label="Active Job Orders" liveValue={realMode ? productionDashboard.data?.activeJobs : undefined} value={String(activeProductionJobs.length)} delta="Currently in the production pipeline" showTrend={false} icon={Factory} accent="#C8102E" />
+              <KPICard label="In Progress" liveValue={realMode ? productionDashboard.data?.inProgress : undefined} value={String(inProgressProductionJobs.length)} delta="In production or quality inspection" showTrend={false} icon={Clock3} accent="#1A2B4A" />
+              <KPICard label="Overdue Jobs" liveValue={realMode ? productionDashboard.data?.overdue : undefined} value={String(overdueProductionJobs.length)} delta="Active jobs past their required-by date" showTrend={false} icon={AlertTriangle} accent="#D97706" />
+              <KPICard label="Completed Jobs" liveValue={realMode ? productionDashboard.data?.completedThisMonth : undefined} value={String(completedProductionJobs.length)} delta="Completed this month" showTrend={false} icon={CheckCircle2} accent="#16A34A" />
             </>
           )}
           {role === "logistics" && (
@@ -1074,7 +1076,13 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
           )}
         </div>
 
-        {realMode && (role === 'operations' || role === 'production') && <div className="mb-4 text-sm text-slate-600">{production.loading ? <p role="status">Loading Production records…</p> : production.error ? <p role="alert">{production.error}</p> : null}<button onClick={production.refresh} disabled={production.loading} className="rounded border bg-white px-3 py-2 text-xs font-semibold">{production.error ? 'Retry Production records' : 'Refresh Production records'}</button></div>}
+        {realMode && role === 'production' && <div className="mb-4 text-sm text-slate-600">
+          {productionDashboard.loading ? <p role="status">Loading Production Dashboard...</p> : productionDashboard.error ? <p role="alert">{productionDashboard.error}</p> : <p>Live Production records</p>}
+          <button onClick={productionDashboard.refresh} disabled={productionDashboard.loading} className="rounded border bg-white px-3 py-2 text-xs font-semibold">
+            {productionDashboard.error ? 'Retry Production records' : 'Refresh Production records'}
+          </button>
+        </div>}
+        {realMode && role === 'operations' && <div className="mb-4 text-sm text-slate-600">{production.loading ? <p role="status">Loading Production records…</p> : production.error ? <p role="alert">{production.error}</p> : null}<button onClick={production.refresh} disabled={production.loading} className="rounded border bg-white px-3 py-2 text-xs font-semibold">{production.error ? 'Retry Production records' : 'Refresh Production records'}</button></div>}
         {role === "operations" && (
           <div className="mb-8">
             <OperationsBottlenecks
@@ -1100,7 +1108,8 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                 </button>
               }
             >
-              <div className="flex flex-col">
+              {realMode ? <RealProductionOverview data={productionDashboard.data} loading={productionDashboard.loading} error={productionDashboard.error} /> : (
+<div className="flex flex-col">
                 {overviewJobs.map((job) => {
                   const stageIndex = job.currentStage ?? (
                     job.stage === "quality_inspection" ? 8 : job.stage === "in_production" ? 1 : 0
@@ -1130,7 +1139,8 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                   </p>
                 )}
               </div>
-            </Card>
+)}
+</Card>
           </div>
         )}
 

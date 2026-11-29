@@ -6,7 +6,7 @@ const read = name => fs.readFileSync(new URL(`./${name}`, import.meta.url), "utf
 
 test("Real Production retains the original details and stage page with API event history and retry", () => {
   const source = read("ProductionFloor.tsx");
-  for (const marker of ["useProductionJobOrders", "<ProductionEventHistory detail={remote.detail}", "remote.retryDetail", "Loading Job Orders", "No matching job orders", "<StageMonitoringPage"]) assert.ok(source.includes(marker), marker);
+  for (const marker of ["useProductionJobOrders", "latestProductionStageEvent", "remote.retryDetail", "Loading Job Orders", "No matching job orders", "<StageMonitoringPage"]) assert.ok(source.includes(marker), marker);
   const presentation = read("productionJobOrderPresentation.tsx");
   assert.match(presentation, /Production event history/);
   assert.match(presentation, /detail.productionEvents.map/);
@@ -18,4 +18,16 @@ test("Production detail retry re-fetches the selected detail", () => {
   const source = read("useProductionJobOrders.ts");
   assert.match(source, /const retryDetail = useCallback/);
   assert.match(source, /\[enabled, selectedId, detailVersion\]/);
+});
+
+
+test("Production preserves MAIN history and completion presentation", () => {
+  const source=read("ProductionFloor.tsx");
+
+  assert.doesNotMatch(source, /<ProductionEventHistory\b/);
+  assert.match(source, /Activity Log/);
+  assert.match(
+    source,
+    /const showCompleteJoButton = i === STAGES\.length - 1 && allStagesCompleted && !joCompleted && !readOnly;/
+  );
 });

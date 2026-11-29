@@ -1,4 +1,14 @@
-import { useMemo, useState } from "react";
+import { ProductionStageActivity, ProductionActivityDrawer, ProductionStageCompletionDialog } from "./ProductionStageActivity";
+import { ProductionShortageControls } from "./ProductionShortageControls";
+import { ProductionProductSketches } from "./ProductionProductSketches";
+import {
+  updateProductionStage,
+  completeProductionJobOrder,
+  productionMutationReady,
+  productionStageAction
+} from "../api/productionJobOrders.js";
+
+import { useMemo, useRef, useState } from "react";
 import {
   Clock, CheckCircle2, Circle, AlertTriangle, Pause, Eye, X, Search,
   User, Package, Calendar, Wrench, ArrowLeft, ClipboardList, Pencil, Filter, ChevronDown,
@@ -8,11 +18,13 @@ import { NotificationBell } from "./NotificationBell";
 import { Toaster, toast } from "sonner";
 import { JOTemplateModal, type JOTemplateData } from "./JOTemplateModal";
 import { useProductionJobOrders, type ProductionJobOrder } from "./useProductionJobOrders";
-import { formatProductionEventTime, latestProductionStageEvent, productionSpecifications, ProductionDetailStatus, ProductionEventHistory, ProductionJobOrderDocument } from "./productionJobOrderPresentation";
+import { formatProductionEventTime, latestProductionStageEvent, productionSpecifications, ProductionDetailStatus, ProductionJobOrderDocument } from "./productionJobOrderPresentation";
 import { PRODUCTION_STAGES, poNumberForDisplay, useOrders, type Stage, type Inquiry } from "../store/orders";
 import { useSession } from "../store/session";
 
 const STAGES = [...PRODUCTION_STAGES];
+
+const productionPolishStyles = "\n/* Production-only presentation refinements. Existing ENTER-FLOW brand values. */\n.ef-production-polish { --ef-navy:#1A2B4A; --ef-red:#C8102E; }\n.ef-production-polish .ef-job-card { align-self:start; height:auto; }\n.ef-production-polish .ef-job-card [data-card-ref] { overflow-wrap:anywhere; min-width:0; }\n.ef-production-polish .ef-card-collapse { display:grid; grid-template-rows:0fr; opacity:0; visibility:hidden; pointer-events:none; margin-top:-0.75rem; transition:grid-template-rows 240ms cubic-bezier(.2,.75,.25,1),opacity 180ms ease,margin-top 240ms ease,visibility 0s linear 240ms; }\n.ef-production-polish .ef-card-collapse[data-expanded=\"true\"] { grid-template-rows:1fr; opacity:1; visibility:visible; pointer-events:auto; margin-top:0; transition:grid-template-rows 240ms cubic-bezier(.2,.75,.25,1),opacity 180ms ease,margin-top 240ms ease,visibility 0s; }\n.ef-production-polish .ef-card-collapse-inner { min-height:0; overflow:hidden; }\n.ef-production-polish .ef-card-chevron { transition:transform 240ms ease; }\n.ef-production-polish .ef-card-chevron[data-expanded=\"true\"] { transform:rotate(180deg); }\n.ef-production-polish .ef-card-collapse button:focus-visible { outline:2px solid var(--ef-red); outline-offset:-3px; }\n.ef-production-polish .ef-details-overlay { animation:ef-overlay-in 210ms ease-out both; }\n.ef-production-polish .ef-details-panel { animation:ef-drawer-in 230ms cubic-bezier(.2,.75,.25,1) both; }\n.ef-production-polish .ef-details-overlay[data-closing=\"true\"] { animation:ef-overlay-out 240ms ease-in both; }\n.ef-production-polish .ef-details-overlay[data-closing=\"true\"] .ef-details-panel { animation:ef-drawer-out 230ms cubic-bezier(.4,0,.7,1) both; pointer-events:none; }\n.ef-activity-overlay[data-state=\"open\"] { animation:ef-overlay-in 210ms ease-out both; }\n.ef-activity-overlay[data-state=\"closed\"] { animation:ef-overlay-out 230ms ease-in both; }\n.ef-activity-panel[data-state=\"open\"] { animation:ef-drawer-in 230ms cubic-bezier(.2,.75,.25,1) both; }\n.ef-activity-panel[data-state=\"closed\"] { animation:ef-drawer-out 230ms cubic-bezier(.4,0,.7,1) both; }\n@keyframes ef-overlay-in { from { opacity:0; } to { opacity:1; } }\n@keyframes ef-overlay-out { from { opacity:1; } to { opacity:0; } }\n@keyframes ef-drawer-in { from { transform:translateX(100%); } to { transform:translateX(0); } }\n@keyframes ef-drawer-out { from { transform:translateX(0); } to { transform:translateX(100%); } }\n@media(prefers-reduced-motion:reduce) {\n .ef-production-polish .ef-card-collapse,.ef-production-polish .ef-card-collapse[data-expanded=\"true\"],.ef-production-polish .ef-card-chevron { transition:none; }\n .ef-production-polish .ef-details-overlay,.ef-production-polish .ef-details-panel,.ef-production-polish .ef-details-overlay[data-closing=\"true\"],.ef-production-polish .ef-details-overlay[data-closing=\"true\"] .ef-details-panel,.ef-activity-overlay[data-state],.ef-activity-panel[data-state] { animation-duration:1ms; }\n}\n";
 
 type BadgeKind = "molding" | "spotting" | "assembling" | "quality" | "holding";
 
@@ -61,6 +73,7 @@ interface Job {
   specs: string[];
   stageHistory: (StageHistoryEntry | null)[];
   activityLog: ActivityEntry[];
+  demoEvents?: NonNullable<ProductionJobOrder["productionEvents"]>;
 }
 
 /* Map a stage index to its visual badge bucket */
@@ -134,6 +147,10 @@ function inquiryToJob(inq: Inquiry): Job {
     specs,
     stageHistory,
     activityLog: [],
+    demoEvents: persisted.map((e, i) => ({
+      id: String(i), stagePosition: e.stage, stageLabel: STAGES[e.stage] ?? null,
+      action: e.status, reason: e.reason ?? null, performedBy: e.completedBy ?? null, occurredAt: e.completedAt ?? null,
+    })).reverse(),
   };
 }
 
@@ -144,8 +161,8 @@ function DetailStat({ icon: Icon, label, value }: { icon: any; label: string; va
         <Icon size={14} />
       </div>
       <div className="min-w-0">
-        <div className="font-dm" style={{ fontSize: 10, fontWeight: 600, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>{label}</div>
-        <div className="font-syne truncate" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{value}</div>
+        <div className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>{label}</div>
+        <div className="font-syne break-words" style={{ fontSize: 15, fontWeight: 700, color: "#0F172A" }}>{value}</div>
       </div>
     </div>
   );
@@ -210,9 +227,11 @@ function getJOTemplateData(job: Job): JOTemplateData {
 }
 
 export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readOnly?: boolean }) {
-  const { mode } = useSession();
+  const { mode, role } = useSession();
   const realMode = mode === "real";
   const readOnly = requestedReadOnly || realMode;
+  const canRealWrite = realMode && !requestedReadOnly &&
+    (role === "production" || role === "admin");
   const [stageFilter, setStageFilter] = useState("all");
   const [joStatusFilter, setJoStatusFilter] = useState<"active" | "completed">("active");
   const [dateFilter, setDateFilter] = useState<"today" | "7days" | "30days" | "all">("all");
@@ -227,6 +246,11 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
   const remote = useProductionJobOrders({ q: searchQuery, status: "all" }, joFileJob?.id ?? stageMonitorId ?? detailId, realMode);
   const { push: pushNotif } = useNotifications();
   const { completedJOs, updateInquiry } = useOrders();
+  const mutationLock = useRef(false);
+  const [mutationBusy, setMutationBusy] = useState(false);
+  const [detailTab, setDetailTab] = useState<"overview" | "activity">("overview");
+  const [detailClosing, setDetailClosing] = useState(false);
+  const closeDetail = () => setDetailClosing(true);
   const hasActiveFilters = joStatusFilter !== "active" || stageFilter !== "all" || dateFilter !== "all";
 
   /* Include JO workflow records through Logistics so completed JOs remain viewable. */
@@ -238,11 +262,11 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
     const record = remote.detail?.id === item.id && !remote.detailLoading && !remote.detailError ? remote.detail : item;
     return ({
     id: record.id, jo: record.reference, po: record.purchaseOrderReference ?? "Unavailable",
-    client: record.clientName, product: record.filterName ?? record.filterTypeCode ?? "Unavailable",
+    client: record.clientName, product: record.productSummary ?? record.filterName ?? record.filterTypeCode ?? "Unavailable",
     qty: record.quantity, due: formatProductionDueDate(record.productionDueDate ?? undefined),
-    badge: badgeForStage(record.currentStageCursor, record.paused), stageIndex: record.currentStageCursor,
+    badge: badgeForStage(record.currentStageCursor ?? -1, record.paused === true), stageIndex: record.currentStageCursor ?? -1,
     joCompleted: ["ready_for_dispatch", "dispatched", "delivered", "paid", "overdue"].includes(record.status),
-    paused: record.paused, specs: [`Inquiry: ${record.inquiryReference}`, ...productionSpecifications(record)], stageHistory: [], activityLog: [], record,
+    paused: record.paused === true, specs: [`Inquiry: ${record.inquiryReference}`, ...productionSpecifications(record)], stageHistory: [], activityLog: [], record,
   }); }) : productionInquiries.map(inquiryToJob), [realMode, remote.items, remote.detail, remote.detailLoading, remote.detailError, productionInquiries]);
 
   /* Map a production stageIndex to an inquiry Stage enum */
@@ -272,6 +296,8 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
 
     return sortedJobs.filter((job) => {
       if (joStatusFilter === "completed" ? !job.joCompleted : job.joCompleted) return false;
+      if (realMode && !job.joCompleted &&
+          !["prepared","in_production"].includes(job.record?.status ?? "")) return false;
       if (!jobMatches(job, stageFilter)) return false;
       const inquiry = productionInquiries.find((item) => item.id === job.id);
       const recordedCreatedAt = realMode ? remote.items.find(record => record.id === job.id)?.createdAt : inquiry?.submittedDate;
@@ -293,7 +319,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
   }, [sortedJobs, stageFilter, joStatusFilter, dateFilter, searchQuery, productionInquiries, realMode, remote.items]);
   const pausedJob = jobs.find((j) => j.paused);
 
-  const advanceStage = (id: string) => {
+  const advanceStage = (id: string, notes?: string) => {
     if (readOnly) return;
     const inq = inqOf(id);
     if (!inq) return;
@@ -305,7 +331,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
     /* Append the just-completed stage to stageHistory */
     const newHistory = [
       ...(inq.stageHistory ?? []),
-      { stage: currentIdx, completedAt: new Date().toISOString(), completedBy: "F. Santos · Warehouse", status: "done" as const },
+      { stage: currentIdx, completedAt: new Date().toISOString(), completedBy: "F. Santos · Warehouse", status: "done" as const, ...(notes ? { reason: notes } : {}) },
     ];
 
     /* Single store write — derived UI updates automatically */
@@ -355,6 +381,100 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
   };
 
   const monitoringJob = jobs.find((j) => j.id === stageMonitorId);
+
+  const mutationReady = canRealWrite &&
+    !remote.loading && !remote.error &&
+    !remote.detailLoading && !remote.detailError &&
+    remote.detail?.id === stageMonitorId &&
+    productionMutationReady(remote.detail, role, requestedReadOnly);
+
+  const runRealAction = async (
+    jobId: string,
+    action: "advance" | "revert" | "complete_jo",
+    position: number,
+    reason?: string
+  ): Promise<boolean> => {
+    if (mutationLock.current || !mutationReady ||
+        remote.detail?.id !== jobId) return false;
+
+    const command = productionStageAction(
+      remote.detail, position, action, role, requestedReadOnly
+    );
+
+    if (!command) return false;
+    if (action === "revert" && !reason?.trim()) return false;
+
+    mutationLock.current = true;
+    setMutationBusy(true);
+
+    try {
+      if (command.action === "complete_jo") {
+        await completeProductionJobOrder(jobId);
+        setCompleteJoJob(null);
+        toast.success("Job Order completed. Handed off to Warehouse.");
+      } else {
+        const result = await updateProductionStage(
+          jobId, command.stageId, command.action, reason?.trim()
+        );
+
+        toast.success(
+          result?.handover === true ? "Job Order completed. Handed off to Warehouse." :
+          command.action === "revert" ? "Stage updated" :
+          command.action === "start" ? "Stage started" :
+          "Stage completed"
+        );
+      }
+
+      return true;
+    } catch (cause) {
+      toast.error(cause instanceof Error
+        ? cause.message : "Production update could not be confirmed.", {
+          description: "Review the refreshed Job Order before retrying."
+        });
+
+      return false;
+    } finally {
+      remote.refresh();
+      mutationLock.current = false;
+      setMutationBusy(false);
+    }
+  };
+  const runShortageAction = async (
+    request: () => Promise<unknown>
+  ): Promise<boolean> => {
+    if (mutationLock.current || !canRealWrite ||
+        remote.loading || remote.error ||
+        remote.detailLoading || remote.detailError ||
+        !remote.detail ||
+        remote.detail.id !== stageMonitorId ||
+        !["prepared","in_production"].includes(remote.detail.status) ||
+        !Array.isArray(remote.detail.shortages)) return false;
+
+    mutationLock.current = true;
+    setMutationBusy(true);
+
+    try {
+      await request();
+
+      toast.success("Shortage records updated", {
+        description: "Refreshing the saved Production hold status."
+      });
+
+      return true;
+    } catch (cause) {
+      toast.error(cause instanceof Error
+        ? cause.message : "Shortage update could not be confirmed.", {
+        description: "Review the refreshed records before retrying."
+      });
+
+      return false;
+    } finally {
+      remote.refresh();
+      mutationLock.current = false;
+      setMutationBusy(false);
+    }
+  };
+
   const toggleJobDetails = (jobId: string) => {
     setExpandedJobIds((current) => {
       const next = new Set(current);
@@ -365,7 +485,8 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
   };
 
   return (
-    <div className="production-floor flex-1 h-full overflow-auto" style={{ backgroundColor: "#F4F6F9" }}>
+    <div className="production-floor flex-1 ef-production-polish h-full overflow-auto" style={{ backgroundColor: "#F4F6F9" }}>
+      <style>{productionPolishStyles}</style>
       <Toaster position="bottom-right" richColors />
 
       <header className="bg-white border-b border-slate-200/70 px-4 py-5 sticky top-0 z-10 sm:px-6 lg:px-8">
@@ -375,7 +496,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
               Production Floor
             </h1>
             <p className="font-dm mt-1 break-words" style={{ fontSize: 13, color: "#64748B" }}>
-              {readOnly ? "Read-only production monitoring · 9 production stages" : "Kiosk mode — tap to update job stages · 9 production stages"}
+              {(realMode ? !canRealWrite : readOnly) ? "Read-only production monitoring · 9 production stages" : "Kiosk mode — tap to update job stages · 9 production stages"}
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -386,7 +507,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
       </header>
 
       {realMode && <div role="status" className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 sm:px-6 lg:px-8">
-        Job Orders are loaded from the authenticated Production API. Stage updates are unavailable.
+        Job Orders are loaded from the authenticated Production API.
         {!remote.loading && !remote.error && remote.total > remote.items.length && <span> Showing {remote.items.length} of {remote.total} matching Job Orders; filters apply to loaded records.</span>}
         <button onClick={remote.refresh} disabled={remote.loading} className="ml-3 rounded border px-3 py-1">Refresh</button>
       </div>}
@@ -546,10 +667,10 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
             const completed = job.joCompleted;
             const detailsExpanded = expandedJobIds.has(job.id);
             const allStagesCompleted = job.stageIndex >= STAGES.length;
-            const pct = Math.round((Math.min(job.stageIndex, STAGES.length) / STAGES.length) * 100);
+            const pct = Math.round((Math.max(0, Math.min(job.stageIndex, STAGES.length)) / STAGES.length) * 100);
             const stageNum = Math.min(job.stageIndex + 1, STAGES.length);
             const b = badgeStyle[job.badge];
-            const cardBadge = job.record?.status === "cancelled" ? { bg: "#F1F5F9", fg: "#64748B", label: "Cancelled" } : completed ? { bg: "#DCFCE7", fg: "#15803D", label: "Completed" } : b;
+            const cardBadge = job.stageIndex < 0 && !completed ? { bg: "#F1F5F9", fg: "#64748B", label: "Stage unavailable" } : job.record?.status === "cancelled" ? { bg: "#F1F5F9", fg: "#64748B", label: "Cancelled" } : completed ? { bg: "#DCFCE7", fg: "#15803D", label: "Completed" } : b;
 
             return (
               <article
@@ -558,7 +679,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
                 tabIndex={0}
                 aria-label={`Job order ${job.jo}. Press Enter or Space to ${detailsExpanded ? "collapse" : "expand"} details.`}
                 aria-expanded={detailsExpanded}
-                aria-controls={detailsExpanded ? `production-details-${job.id}` : undefined}
+                aria-controls={`production-details-${job.id}`}
                 onClick={(event) => {
                   if (event.target instanceof Element && event.target.closest("button, a, input, select, textarea, [role='button'], [contenteditable='true']")) return;
                   toggleJobDetails(job.id);
@@ -568,7 +689,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
                   event.preventDefault();
                   toggleJobDetails(job.id);
                 }}
-                className="cursor-pointer rounded-xl bg-white overflow-hidden flex min-w-0 flex-col transition-[box-shadow,border-color] duration-200 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                className="ef-job-card cursor-pointer rounded-xl bg-white overflow-hidden flex min-w-0 flex-col transition-[box-shadow,border-color] duration-200 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 style={{
                   boxShadow: detailsExpanded ? "0 4px 12px rgba(15,23,42,0.08)" : "0 1px 2px rgba(15,23,42,0.04)",
                   border: detailsExpanded ? "1px solid rgba(148,163,184,0.8)" : "1px solid rgba(226,232,240,0.7)",
@@ -576,12 +697,12 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
               >
                 {/* Card Header */}
                 <div className="px-4 py-3 border-b border-slate-200/70 sm:px-5" style={{ backgroundColor: "#1A2B4A", color: "white" }}>
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono-jb tracking-wide" style={{ fontSize: 18, fontWeight: 600, color: "white" }}>{job.jo}</span>
-                    <span className="font-dm px-2.5 py-1 rounded-full" style={{ fontSize: 11, fontWeight: 600, backgroundColor: cardBadge.bg, color: cardBadge.fg }}>{cardBadge.label}</span>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <span data-card-ref className="font-mono-jb tracking-wide flex-1" style={{ fontSize: 18, fontWeight: 600, color: "white" }}>{job.jo}</span>
+                    <span className="font-dm shrink-0 px-2.5 py-1 rounded-full" style={{ fontSize: 13, fontWeight: 600, backgroundColor: cardBadge.bg, color: cardBadge.fg }}>{cardBadge.label}</span>
                   </div>
                   <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <span className="font-syne min-w-0" style={{ fontSize: 13, fontWeight: 700, color: "white", letterSpacing: 0.5 }}>{job.client}</span>
+                    <span className="font-syne min-w-0" style={{ fontSize: 15, fontWeight: 700, color: "white", letterSpacing: 0.5 }}>{job.client}</span>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:justify-end">
                       {/* View JO File */}
                       <button
@@ -589,104 +710,106 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
                         title={realMode ? "Preview generated from the saved Job Order. Original document and drawing retrieval are unavailable." : undefined}
                         aria-label={`View JO file for ${job.jo}`}
                         className="font-dm flex items-center gap-1 text-white/70 hover:text-white"
-                        style={{ fontSize: 11, fontWeight: 600 }}
+                        style={{ fontSize: 13, fontWeight: 600 }}
                       >
                         📄 View JO File
                       </button>
                       {/* View Full Details */}
                       <button
-                        onClick={() => setDetailId(job.id)}
+                        onClick={() => { setDetailClosing(false); setDetailTab("overview"); setDetailId(job.id); }}
                         aria-label={`View full details for ${job.jo}`}
                         className="font-dm flex items-center gap-1 text-white/80 hover:text-white"
-                        style={{ fontSize: 11, fontWeight: 600 }}
+                        style={{ fontSize: 13, fontWeight: 600 }}
                       >
                         <Eye size={12} aria-hidden /> View Full Details
                       </button>
                     </div>
                   </div>
-                  <div className="font-dm mt-1 text-white/70" style={{ fontSize: 11, fontWeight: 500 }}>
-                    {completed ? "Completed" : allStagesCompleted ? "All production stages completed" : `Current: ${STAGES[Math.min(job.stageIndex, STAGES.length - 1)]}`}
+                  <div className="font-dm mt-1 text-white/70" style={{ fontSize: 13, fontWeight: 500 }}>
+                    {completed ? "Completed" : allStagesCompleted ? "All production stages completed" : job.stageIndex < 0 ? "Stage records unavailable" : `Current: ${STAGES[Math.min(job.stageIndex, STAGES.length - 1)]}`}
                   </div>
                 </div>
 
                 {/* Card Body */}
-                <div className="flex flex-col gap-3 px-4 py-3 sm:px-5">
+                <div className="flex flex-col gap-3 px-4 py-4 sm:px-5">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-2 font-dm" style={{ fontSize: 12, color: "#475569" }}>
+                    <div className="flex flex-wrap items-center gap-2 font-dm" style={{ fontSize: 14, color: "#475569" }}>
                       <Clock size={14} />
                       <span>Production due: {job.due}</span>
                       <span className="ml-2">Final delivery: {job.deliveryMethod ?? "—"}</span>
                     </div>
                     <div className="flex items-center gap-1">
                       {job.paused && (
-                        <span className="flex items-center gap-1 font-dm ml-1" style={{ fontSize: 11, fontWeight: 600, color: "#C8102E" }}>
+                        <span className="flex items-center gap-1 font-dm ml-1" style={{ fontSize: 13, fontWeight: 600, color: "#C8102E" }}>
                           <Pause size={12} /> PAUSED
                         </span>
                       )}
                     </div>
                   </div>
 
-                  <div className="min-w-0">
-                    <div className="font-syne" style={{ fontSize: 16, fontWeight: 700, color: "#0F172A", letterSpacing: 0.5 }}>{job.product}</div>
-                    <div className="font-dm mt-0.5" style={{ fontSize: 12, color: "#64748B" }}>Qty: {job.qty}</div>
+                  <div className="min-w-0 relative pr-8">
+                    <ChevronDown aria-hidden className="ef-card-chevron absolute right-0 top-1 text-[#1A2B4A]" data-expanded={detailsExpanded} size={20} />
+                    <div className="font-syne" style={{ fontSize: 18, fontWeight: 700, color: "#0F172A", letterSpacing: 0.5 }}>{job.product}</div>
+                    <div className="font-dm mt-0.5" style={{ fontSize: 14, color: "#64748B" }}>Qty: {job.qty}</div>
                   </div>
 
-                  {detailsExpanded && (
-                    <div
-                      id={`production-details-${job.id}`}
-                      className="flex flex-col gap-3"
-                      style={{ animation: "production-details-in 160ms ease-out" }}
-                    >
-                      <div className="rounded-lg p-2.5 flex flex-col gap-1" style={{ backgroundColor: "#F4F6F9" }}>
+                  <div id={`production-details-${job.id}`} className="ef-card-collapse" data-expanded={detailsExpanded} aria-hidden={!detailsExpanded}>
+                    <div className="ef-card-collapse-inner">
+                    <div className="flex flex-col gap-3 pb-1">
+                      <div className="rounded-lg p-3 flex flex-col gap-1" style={{ backgroundColor: "#F4F6F9" }}>
                         {job.specs.map((s, i) => (
-                          <div key={i} className="font-dm break-words" style={{ fontSize: 11, color: "#475569", lineHeight: 1.6 }}>{s}</div>
+                          <div key={i} className="font-dm break-words" style={{ fontSize: 13, color: "#475569", lineHeight: 1.6 }}>{s}</div>
                         ))}
                       </div>
 
                       <div>
                         <div className="flex items-center justify-between mb-1.5">
-                          <span className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>Stage {stageNum} of {STAGES.length}</span>
-                          <span className="font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{pct}%</span>
+                          <span className="font-dm" style={{ fontSize: 14, fontWeight: 600, color: "#475569" }}>{job.stageIndex < 0 ? "Stage unavailable" : `Stage ${stageNum} of ${STAGES.length}`}</span>
+                          <span className="font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{job.stageIndex < 0 ? "Unavailable" : `${pct}%`}</span>
                         </div>
                         <div className="h-2 rounded-full overflow-hidden" style={{ backgroundColor: "#E2E8F0" }}>
-                          <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, backgroundColor: completed ? "#16A34A" : "#C8102E" }} />
+                          <div className="h-full rounded-full transition-all" style={{ width: `${job.stageIndex < 0 ? 0 : pct}%`, backgroundColor: completed ? "#16A34A" : "#C8102E" }} />
                         </div>
-                        <div className="font-dm mt-1.5" style={{ fontSize: 11, color: completed ? "#15803D" : "#64748B" }}>
-                          {completed ? "JO Status: Completed" : allStagesCompleted ? "All production stages completed" : `Current: ${STAGES[Math.min(job.stageIndex, STAGES.length - 1)]}`}
+                        <div className="font-dm mt-1.5" style={{ fontSize: 13, color: completed ? "#15803D" : "#64748B" }}>
+                          {completed ? "JO Status: Completed" : allStagesCompleted ? "All production stages completed" : job.stageIndex < 0 ? "Stage records unavailable" : `Current: ${STAGES[Math.min(job.stageIndex, STAGES.length - 1)]}`}
                         </div>
                       </div>
 
                       <button
                         onClick={() => setStageMonitorId(job.id)}
-                        className="font-dm flex items-center justify-center gap-2 py-2 rounded-md hover:opacity-90 border"
-                        style={{ fontSize: 12, fontWeight: 700, backgroundColor: "#1A2B4A", color: "white", letterSpacing: 0.3, border: "none" }}
+                        tabIndex={detailsExpanded ? 0 : -1}
+                        className="font-dm flex items-center justify-center gap-2 py-3 rounded-lg hover:opacity-90 border"
+                        style={{ fontSize: 14, fontWeight: 700, backgroundColor: "#1A2B4A", color: "white", letterSpacing: 0.3, border: "none" }}
                       >
                         <ClipboardList size={14} /> View Stages →
                       </button>
                     </div>
-                  )}
+                    </div>
+                  </div>
                 </div>
 
                 {/* Card Footer */}
                 <div className="shrink-0 px-4 py-2 border-t border-slate-200/70 flex items-center justify-end sm:px-5" style={{ backgroundColor: "#FAFBFC" }}>
                   {completed ? (
-                    <div className="flex flex-nowrap items-center justify-end gap-2">
-                      <span className="font-dm px-3 py-1.5 rounded-full" style={{ backgroundColor: "#DCFCE7", color: "#15803D", fontSize: 11, fontWeight: 700 }}>JO COMPLETED</span>
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <span className="font-dm px-3 py-1.5 rounded-full" style={{ backgroundColor: "#DCFCE7", color: "#15803D", fontSize: 13, fontWeight: 700 }}>JO COMPLETED</span>
                     </div>
-                  ) : allStagesCompleted ? (
-                    <span className="font-dm" style={{ fontSize: 11, fontWeight: 600, color: "#15803D" }}>Stages complete · finalize in timeline</span>
+                  ) : allStagesCompleted && !job.paused ? (
+                    <span className="font-dm" style={{ fontSize: 13, fontWeight: 600, color: "#15803D" }}>Stages complete · finalize in timeline</span>
                   ) : job.paused ? (
-                    <div className="flex flex-nowrap items-center justify-end gap-2">
-                      <span className="font-dm flex items-center gap-1" style={{ fontSize: 11, fontWeight: 600, color: "#D97706" }}>
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <span className="font-dm flex items-center gap-1" style={{ fontSize: 13, fontWeight: 600, color: "#D97706" }}>
                         <Pause size={12} /> {realMode ? `On hold · ${job.record?.pauseReason ?? "Reason unavailable"}` : "On hold — material shortage"}
                       </span>
                       {(!readOnly || realMode) && (
                         <button
-                          onClick={() => resumeJob(job.id)}
-                          disabled={realMode}
-                          title={realMode ? "Resume Production is unavailable from the Production API." : undefined}
+                          onClick={() => realMode
+                            ? setStageMonitorId(job.id)
+                            : resumeJob(job.id)}
+                          disabled={realMode && !canRealWrite}
+                          title={realMode ? "Review unresolved material shortages." : undefined}
                           className="flex items-center gap-2 px-4 py-2.5 rounded-md text-white font-dm hover:opacity-90"
-                          style={{ backgroundColor: "#16A34A", fontSize: 12, fontWeight: 700, letterSpacing: 0.5 }}
+                          style={{ backgroundColor: "#16A34A", fontSize: 14, fontWeight: 700, letterSpacing: 0.5 }}
                         >
                           ✅ Resume Production
                         </button>
@@ -694,7 +817,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
                     </div>
                   ) : null}
                 </div>
-                {realMode && <div className="border-t border-slate-100 px-4 py-2 font-dm text-xs text-slate-500">Stage updates unavailable · <button disabled title="Stage updates are unavailable from the Production API." className="rounded border px-2 py-1 disabled:cursor-not-allowed disabled:opacity-60">Complete Stage</button></div>}
+
               </article>
             );
           })}
@@ -708,37 +831,51 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
         if (!j) return null;
         const completed = j.joCompleted;
         const allStagesCompleted = j.stageIndex >= STAGES.length;
-        const pct = Math.round((Math.min(j.stageIndex, STAGES.length) / STAGES.length) * 100);
+        const pct = Math.round((Math.max(0, Math.min(j.stageIndex, STAGES.length)) / STAGES.length) * 100);
         return (
-          <div className="fixed inset-0 z-50 flex items-stretch justify-end" style={{ backgroundColor: "rgba(15,23,42,0.5)" }} onClick={() => setDetailId(null)}>
-            <div className="w-full max-w-2xl bg-white h-full overflow-auto flex flex-col" style={{ boxShadow: "-20px 0 40px rgba(0,0,0,0.2)" }} onClick={(e) => e.stopPropagation()} role="dialog" aria-label={`Job details ${j.jo}`}>
+          <div className="ef-details-overlay fixed inset-0 z-50 flex items-stretch justify-end" data-closing={detailClosing} style={{ backgroundColor: "rgba(15,23,42,0.5)" }} onClick={closeDetail} onAnimationEnd={(event) => { if (event.target === event.currentTarget && event.animationName === "ef-overlay-out" && detailClosing) { setDetailId(null); setDetailClosing(false); } }}>
+            <div className="ef-details-panel w-full max-w-2xl bg-white h-full overflow-auto flex flex-col" style={{ boxShadow: "-20px 0 40px rgba(0,0,0,0.2)" }} onClick={(e) => e.stopPropagation()} role="dialog" aria-label={`Job details ${j.jo}`}>
               <div className="px-6 py-5 border-b border-slate-200" style={{ backgroundColor: "#1A2B4A", color: "white" }}>
-                <div className="flex items-start justify-between">
-                  <div>
-                    <div className="font-mono-jb" style={{ fontSize: 22, fontWeight: 600 }}>{j.jo}</div>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-mono-jb break-all" style={{ fontSize: 22, fontWeight: 600 }}>{j.jo}</div>
                     <div className="font-syne mt-1" style={{ fontSize: 16, fontWeight: 700, letterSpacing: 0.5 }}>{j.client}</div>
-                    <div className="font-dm mt-0.5 text-white/70" style={{ fontSize: 13 }}>{j.product} · Qty {j.qty}</div>
-                    <div className="font-dm mt-0.5 text-white/70" style={{ fontSize: 12 }}>Final delivery: {j.deliveryMethod ?? "—"}</div>
+                    <div className="font-dm mt-0.5 text-white/70" style={{ fontSize: 15 }}>{j.product} · Qty {j.qty}</div>
+                    <div className="font-dm mt-0.5 text-white/70" style={{ fontSize: 16 }}>Final delivery: {j.deliveryMethod ?? "—"}</div>
                   </div>
-                  <button onClick={() => setDetailId(null)} aria-label="Close" className="w-8 h-8 rounded-md hover:bg-white/10 flex items-center justify-center"><X size={18} aria-hidden /></button>
+                  <button onClick={closeDetail} aria-label="Close" className="h-10 w-10 shrink-0 rounded-lg border border-white/20 hover:bg-white/15 flex items-center justify-center focus-visible:ring-2 focus-visible:ring-white"><X size={20} aria-hidden /></button>
                 </div>
               </div>
-              <div className="p-6 flex flex-col gap-6">
+              <div className="sticky top-0 z-10 flex shrink-0 gap-6 border-b border-slate-200 bg-white px-6 font-dm" aria-label="Job detail sections">
+                {([['overview', 'Overview'], ['activity', 'Stage Activity']] as const).map(([value, label]) => (
+                  <button key={value} type="button" aria-pressed={detailTab === value} onClick={() => setDetailTab(value)}
+                    className={`border-b-2 px-1 py-4 text-base font-semibold ${detailTab === value ? 'border-[#C8102E] text-[#C8102E]' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {detailTab === "activity" && <div className="p-6">
+                <ProductionStageActivity key={j.id} stages={STAGES} realMode={realMode}
+                  events={realMode ? (remote.detail?.id === detailId ? remote.detail.productionEvents : undefined) : j.demoEvents}
+                  loading={realMode && (remote.detailLoading || (!remote.detailError && remote.detail?.id !== detailId))}
+                  error={realMode ? remote.detailError : ""} retry={remote.retryDetail} />
+              </div>}
+              <div className="p-6 flex flex-col gap-6" hidden={detailTab !== "overview"} style={detailTab !== "overview" ? { display: "none" } : undefined}>
                 {realMode && <ProductionDetailStatus loading={remote.detailLoading || (!remote.detailError && remote.detail?.id !== detailId)} error={remote.detailError} retry={remote.retryDetail} />}
-                <div className="grid grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 gap-3">
                   <DetailStat icon={Calendar} label="Production Due" value={j.due} />
                   <DetailStat icon={ClipboardList} label="PO" value={j.po} />
-                  <DetailStat icon={Wrench} label={completed ? "JO Status" : "Current Stage"} value={completed ? "Completed" : allStagesCompleted ? "Stages Complete" : STAGES[Math.min(j.stageIndex, STAGES.length - 1)]} />
-                  <DetailStat icon={Package} label="Progress" value={`${pct}%`} />
+                  <DetailStat icon={Wrench} label={completed ? "JO Status" : "Current Stage"} value={completed ? "Completed" : allStagesCompleted ? "Stages Complete" : j.stageIndex < 0 ? "Unavailable" : STAGES[Math.min(j.stageIndex, STAGES.length - 1)]} />
+                  <DetailStat icon={Package} label="Progress" value={j.stageIndex < 0 ? "Unavailable" : `${pct}%`} />
                 </div>
                 <section>
-                  <h4 className="font-syne mb-2" style={{ fontSize: 14, fontWeight: 700, color: "#0F172A" }}>Specifications</h4>
+                  <h4 className="font-syne mb-2" style={{ fontSize: 16, fontWeight: 700, color: "#0F172A" }}>Specifications</h4>
                   <div className="rounded-lg p-4 flex flex-col gap-1" style={{ backgroundColor: "#F4F6F9" }}>
-                    {j.specs.map((s, i) => <div key={i} className="font-dm" style={{ fontSize: 13, color: "#475569", lineHeight: 1.6 }}>{s}</div>)}
+                    {j.specs.map((s, i) => <div key={i} className="font-dm" style={{ fontSize: 15, color: "#475569", lineHeight: 1.6 }}>{s}</div>)}
                   </div>
                 </section>
                 <section>
-                  <h4 className="font-syne mb-3" style={{ fontSize: 14, fontWeight: 700, color: "#0F172A" }}>Stage Timeline{realMode ? " · recorded history" : ` (${Math.min(j.stageIndex, STAGES.length)} of ${STAGES.length})`}</h4>
+                  <h4 className="font-syne mb-3" style={{ fontSize: 16, fontWeight: 700, color: "#0F172A" }}>Stage Timeline{realMode ? " · recorded history" : ` (${Math.min(j.stageIndex, STAGES.length)} of ${STAGES.length})`}</h4>
                   <ol className="flex flex-col gap-2">
                     {STAGES.map((s, i) => {
                       const event = realMode ? latestProductionStageEvent(j.record ?? null, i) : undefined;
@@ -749,41 +886,44 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
                           {done ? <CheckCircle2 size={18} style={{ color: "#16A34A" }} aria-hidden />
                             : current ? <div className="w-[18px] h-[18px] rounded-full flex items-center justify-center" style={{ backgroundColor: "#2563EB" }} aria-hidden><div className="w-2 h-2 rounded-full bg-white" /></div>
                             : <Circle size={18} style={{ color: "#CBD5E1" }} aria-hidden />}
-                          <span className="font-dm flex-1" style={{ fontSize: 13, fontWeight: current ? 700 : 500, color: done ? "#475569" : current ? "#0F172A" : "#94A3B8" }}>
+                          <span className="font-dm flex-1" style={{ fontSize: 15, fontWeight: current ? 700 : 500, color: done ? "#475569" : current ? "#0F172A" : "#94A3B8" }}>
                             {i + 1}. {s}
                           </span>
-                          {current && <span className="font-dm" style={{ fontSize: 11, fontWeight: 600, color: "#2563EB" }}>CURRENT</span>}
-                          {realMode && !current && <span className="font-dm text-xs text-slate-500">{event?.action ?? "Not recorded"}</span>}
+                          {current && <span className="font-dm" style={{ fontSize: 15, fontWeight: 600, color: "#2563EB" }}>CURRENT</span>}
+                          {realMode && !current && <span className="font-dm text-sm text-slate-600">{event?.action ?? "Not recorded"}</span>}
                         </li>
                       );
                     })}
                   </ol>
                 </section>
                 <section className="rounded-lg p-4" style={{ backgroundColor: "#FFFBEB", border: "1px solid #FDE68A" }}>
-                  <h4 className="font-syne mb-2 flex items-center gap-2" style={{ fontSize: 13, fontWeight: 700, color: "#92400E" }}>
+                  <h4 className="font-syne mb-2 flex items-center gap-2" style={{ fontSize: 15, fontWeight: 700, color: "#92400E" }}>
                     <User size={14} aria-hidden /> Assigned Operators
                   </h4>
-                  <div className="font-dm" style={{ fontSize: 13, color: "#92400E" }}>{realMode ? 'Assigned operators are unavailable from the Production API.' : 'J. Reyes (Manager) · F. Santos · M. Tan'}</div>
+                  <div className="font-dm" style={{ fontSize: 15, color: "#92400E" }}>{realMode ? 'Assigned operators are unavailable from the Production API.' : 'J. Reyes (Manager) · F. Santos · M. Tan'}</div>
                 </section>
-                {realMode && remote.detail?.id === detailId && !remote.detailLoading && !remote.detailError && <ProductionEventHistory detail={remote.detail} />}
-                {realMode && <section><h4 className="font-syne mb-2 text-sm font-bold text-slate-900">Uploaded Documents</h4><p className="font-dm text-sm text-slate-500">Original document and drawing retrieval are unavailable.</p><button onClick={() => setJoFileJob(j)} className="mt-2 rounded border px-3 py-2 font-dm text-sm">View JO File</button></section>}
+                {realMode && <section><h4 className="font-syne mb-2 text-sm font-bold text-slate-900">Uploaded Documents</h4>{remote.detail?.id === detailId && !remote.detailLoading && !remote.detailError ? (
+  <ProductionProductSketches key={j.id} jobOrderId={j.id} />
+) : (
+  <p className="font-dm text-sm text-slate-500">Load Job Order details to view product sketches.</p>
+)}<button onClick={() => setJoFileJob(j)} className="mt-2 rounded border px-3 py-2 font-dm text-sm">View JO File</button></section>}
 
                 {/* Uploaded Documents */}
                 {(j.sketch) && (
                   <section>
-                    <h4 className="font-syne mb-3" style={{ fontSize: 14, fontWeight: 700, color: "#0F172A" }}>Uploaded Documents</h4>
+                    <h4 className="font-syne mb-3" style={{ fontSize: 16, fontWeight: 700, color: "#0F172A" }}>Uploaded Documents</h4>
                     <div className="flex flex-col gap-2">
                       {j.sketch && (
                         <div className="flex items-center gap-3 rounded-lg px-4 py-3" style={{ backgroundColor: "#EFF6FF", border: "1px solid #BFDBFE" }}>
                           <ClipboardList size={15} style={{ color: "#1A2B4A" }} />
                           <div className="flex-1 min-w-0">
-                            <div className="font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", textTransform: "uppercase", letterSpacing: 0.3 }}>Final Sketch / Drawing</div>
-                            <div className="font-mono-jb truncate" style={{ fontSize: 12, fontWeight: 600, color: "#1A2B4A" }}>{j.sketch}</div>
+                            <div className="font-dm" style={{ fontSize: 15, fontWeight: 700, color: "#64748B", textTransform: "uppercase", letterSpacing: 0.3 }}>Final Sketch / Drawing</div>
+                            <div className="font-mono-jb truncate" style={{ fontSize: 16, fontWeight: 600, color: "#1A2B4A" }}>{j.sketch}</div>
                           </div>
                           <button
                             onClick={() => toast.info(`Opening: ${j.sketch}`, { description: "In production, this opens the drawing file" })}
                             className="font-dm flex items-center gap-1 px-2.5 py-1 rounded-md border border-blue-200 hover:bg-blue-100"
-                            style={{ fontSize: 11, fontWeight: 600, color: "#1A2B4A" }}
+                            style={{ fontSize: 15, fontWeight: 600, color: "#1A2B4A" }}
                           >
                             <Eye size={11} /> View
                           </button>
@@ -801,17 +941,45 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
       {/* Stage Monitoring Page */}
       {monitoringJob && (
         <StageMonitoringPage
+          key={monitoringJob.id}
           job={monitoringJob}
-          readOnly={readOnly}
+          readOnly={realMode ? !canRealWrite : readOnly}
           realMode={realMode}
+          mutationReady={mutationReady}
+          mutationBusy={mutationBusy}
+          shortageControls={canRealWrite &&
+            remote.detail?.id === stageMonitorId &&
+            !remote.detailError && remote.detail ? (activityButton) => (
+              <ProductionShortageControls
+                key={remote.detail.id}
+                record={remote.detail}
+                busy={mutationBusy || remote.detailLoading || remote.loading || Boolean(remote.error)}
+                onMutation={runShortageAction}
+                leadingAction={activityButton}
+              />
+          ) : undefined}
+          onRealRevert={(position, reason) =>
+            runRealAction(monitoringJob.id, "revert", position, reason)}
           detailLoading={realMode && (remote.detailLoading || (!remote.detailError && remote.detail?.id !== stageMonitorId))}
           detailError={realMode ? remote.detailError : ""}
           retryDetail={remote.retryDetail}
           onClose={() => setStageMonitorId(null)}
-          onAdvance={() => { if (!readOnly) advanceStage(monitoringJob.id); }}
-          onRequestComplete={() => { if (!readOnly) setCompleteJoJob(monitoringJob); }}
+          onAdvance={async (position, notes) => {
+            if (position !== monitoringJob.stageIndex) return false;
+            if (realMode) return runRealAction(monitoringJob.id, "advance", position, notes);
+            if (!readOnly) { advanceStage(monitoringJob.id, notes); return true; }
+            return false;
+          }}
+          onRequestComplete={() => {
+            if (realMode) {
+              if (mutationReady && !mutationBusy &&
+                  productionStageAction(remote.detail, 9, "complete_jo", role, requestedReadOnly)) {
+                setCompleteJoJob(monitoringJob);
+              }
+            } else if (!readOnly) setCompleteJoJob(monitoringJob);
+          }}
           onUpdate={(updatedJob) => {
-            if (readOnly) return;
+            if (readOnly || realMode) return;
             /* Map UI Job patches back into Inquiry shape */
             updateInquiry(updatedJob.id, {
               currentStage: updatedJob.stageIndex,
@@ -835,8 +1003,8 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
       )}
       {realMode && joFileJob && <ProductionJobOrderDocument selectedId={joFileJob.id} detail={remote.detail} loading={remote.detailLoading} error={remote.detailError} retry={remote.retryDetail} onClose={() => setJoFileJob(null)} />}
 
-      {!readOnly && completeJoJob && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,0.6)" }} onClick={() => setCompleteJoJob(null)}>
+      {(!readOnly || canRealWrite) && completeJoJob && (
+        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,0.6)" }} onClick={() => { if (!mutationBusy) setCompleteJoJob(null); }}>
           <div className="bg-white rounded-xl w-full max-w-md flex flex-col" style={{ boxShadow: "0 24px 48px rgba(0,0,0,0.3)" }} onClick={(e) => e.stopPropagation()}>
             <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-2" style={{ backgroundColor: "#FEF3C7" }}>
               <CheckCircle2 size={18} style={{ color: "#B45309" }} />
@@ -851,7 +1019,12 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
                 <span className="font-mono-jb" style={{ fontSize: 13, fontWeight: 700, color: "#1A2B4A" }}>{completeJoJob.jo}</span>
               </div>
               <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => completeJO(completeJoJob)} className="font-dm px-4 py-2 rounded-md text-white hover:opacity-90 flex items-center gap-2" style={{ backgroundColor: "#16A34A", fontSize: 13, fontWeight: 700 }}>
+                <button type="button" disabled={realMode && (!mutationReady || mutationBusy || remote.detail?.allStagesCompleted !== true)}
+                  onClick={() => {
+                    if (realMode) {
+                      void runRealAction(completeJoJob.id, "complete_jo", 9);
+                    } else completeJO(completeJoJob);
+                  }} className="font-dm px-4 py-2 rounded-md text-white hover:opacity-90 flex items-center gap-2" style={{ backgroundColor: "#16A34A", fontSize: 13, fontWeight: 700 }}>
                   <CheckCircle2 size={14} /> Complete
                 </button>
               </div>
@@ -884,20 +1057,26 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
 
 /* ─── Stage Monitoring Page ─── */
 function StageMonitoringPage({
-  job, readOnly, realMode, detailLoading, detailError, retryDetail, onClose, onUpdate, onAdvance, onRequestComplete,
+  job, readOnly, realMode, mutationReady, mutationBusy, shortageControls, onRealRevert, detailLoading, detailError, retryDetail, onClose, onUpdate, onAdvance, onRequestComplete,
 }: {
   job: Job;
   readOnly: boolean;
   realMode: boolean;
+  mutationReady: boolean;
+  mutationBusy: boolean;
+  shortageControls?: (activityButton: React.ReactNode) => React.ReactNode;
+  onRealRevert: (position: number, reason: string) => Promise<boolean>;
   detailLoading: boolean;
   detailError: string;
   retryDetail: () => void;
   onClose: () => void;
   onUpdate: (job: Job) => void;
-  onAdvance: () => void;
+  onAdvance: (position: number, notes?: string) => Promise<boolean>;
   onRequestComplete: () => void;
 }) {
   const [revertStageIdx, setRevertStageIdx] = useState<number | null>(null);
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [completionStageIdx, setCompletionStageIdx] = useState<number | null>(null);
 
   const allStagesCompleted = job.stageIndex >= STAGES.length;
   const joCompleted = job.joCompleted;
@@ -905,144 +1084,164 @@ function StageMonitoringPage({
   const markDone = () => {
     if (job.paused) { toast.error("Job is paused — resolve material shortage first"); return; }
     if (allStagesCompleted) { toast.info("All 9 production stages are already completed"); return; }
-    onAdvance();
+    setCompletionStageIdx(job.stageIndex);
   };
 
   return (
-    <div className="fixed inset-0 z-[100]" style={{ backgroundColor: "#F4F6F9" }}>
+    <div className="fixed inset-0 z-[100] flex flex-col bg-[#F4F6F9]">
       {/* Header */}
-      <div className="bg-white border-b border-slate-200 px-8 py-4 flex items-center justify-between sticky top-0 z-10" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
-        <div className="flex items-center gap-4">
-          <button
-            onClick={onClose}
-            className="flex items-center gap-2 font-dm hover:underline"
-            style={{ fontSize: 13, fontWeight: 600, color: "#1A2B4A" }}
-          >
+      <div className="shrink-0 border-b border-slate-200 bg-white px-4 py-3 sm:px-8">
+        <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3">
+          <button onClick={onClose} className="flex items-center gap-2 rounded-md px-1 py-2 font-dm text-sm font-semibold text-[#1A2B4A] hover:underline">
             <ArrowLeft size={16} /> Back to Production Floor
           </button>
-          <span style={{ color: "#CBD5E1" }}>|</span>
-          <div>
-            <span className="font-mono-jb" style={{ fontSize: 16, fontWeight: 700, color: "#0F172A" }}>{job.jo}</span>
-            <span className="font-dm ml-2" style={{ fontSize: 14, color: "#64748B" }}>· {job.client}</span>
-            {joCompleted && (
-              <span className="font-dm ml-3 rounded-full px-2.5 py-1" style={{ fontSize: 10, fontWeight: 800, backgroundColor: "#DCFCE7", color: "#15803D" }}>
-                COMPLETED
-              </span>
-            )}
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="font-dm" style={{ fontSize: 13, color: "#64748B" }}>{job.product} · Qty {job.qty} · Production due {job.due}</span>
-          {job.paused && (
-            <span className="font-dm flex items-center gap-1 px-2.5 py-1 rounded-full" style={{ fontSize: 11, fontWeight: 700, backgroundColor: "#FEE2E2", color: "#991B1B" }}>
-              <Pause size={11} /> PAUSED
-            </span>
-          )}
+          <span className="font-syne text-sm font-bold tracking-wide text-[#1A2B4A]"><span aria-hidden className="mr-1 text-[#C8102E]">▲</span> ENTER-FLOW</span>
         </div>
       </div>
-
       {/* Content */}
-      <div className="px-4 py-6 overflow-auto sm:px-8 sm:py-8" style={{ height: "calc(100vh - 65px)" }}>
-        <div className="max-w-2xl mx-auto">
-          <h2 className="font-syne mb-2" style={{ fontSize: 20, fontWeight: 700, color: "#0F172A" }}>Production Timeline</h2>
-          <p className="font-dm mb-5" style={{ fontSize: 13, color: "#64748B" }}>
-            {readOnly ? "Read-only production stage history" : "Full stage history · Click ✏ Edit/Revert to update any completed stage"}
-          </p>
-          {realMode && <><ProductionDetailStatus loading={detailLoading} error={detailError} retry={retryDetail} /><p className="mb-4 font-dm text-xs text-slate-500">Stage updates, Edit/Revert, pause/resume, and Complete JO are unavailable from the Production API.</p></>}
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8 sm:py-8">
+        <div className="mx-auto max-w-[1200px]">
+          <div className="mb-5">
+            <h2 className="font-syne text-[28px] leading-tight font-bold text-[#1A2B4A] sm:text-[32px]">Production Timeline</h2>
+            <p className="mt-1 font-dm text-sm leading-relaxed text-slate-600">{readOnly ? "Read-only production stage history" : "Full stage history · Click Edit/Revert to update any completed stage"}</p>
+          </div>
+          <section className="mb-8 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="font-dm text-sm font-semibold uppercase tracking-wide text-slate-500">Job Order Reference</div>
+                <div className="mt-1 break-all font-mono-jb text-base font-bold text-[#1A2B4A] sm:text-xl">{job.jo}</div>
+                <div className="mt-1 font-dm text-base text-slate-600">{job.client}</div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 font-dm text-sm font-semibold">
+                <span className="rounded-full bg-slate-100 px-3 py-1.5 text-[#1A2B4A]">{joCompleted ? "Completed" : job.record?.status === "cancelled" ? "Cancelled" : job.stageIndex < 0 ? "Stage unavailable" : allStagesCompleted ? "Stages complete" : job.record?.status === "prepared" ? "Prepared" : "In Production"}</span>
+                {job.paused && <span className="flex items-center gap-1 rounded-full bg-red-100 px-3 py-1.5 text-red-800"><Pause size={12} /> PAUSED</span>}
+              </div>
+            </div>
+            <div className="my-6 grid grid-cols-2 gap-5 border-y border-slate-100 py-4 sm:grid-cols-4">
+              {[["Product", job.product], ["Quantity", String(job.qty)], ["Production due", job.due], ["Current stage", joCompleted ? "Completed" : allStagesCompleted ? "Stages complete" : job.stageIndex < 0 ? "Unavailable" : STAGES[job.stageIndex]]].map(([label, value]) => (
+                <div key={label} className="min-w-0"><div className="font-dm text-sm font-semibold uppercase tracking-wide text-slate-500">{label}</div><div className="mt-1 break-words font-dm text-base font-semibold text-[#1A2B4A]">{value}</div></div>
+              ))}
+            </div>
+            <div className="mb-2 flex flex-wrap justify-between gap-2 font-dm text-sm font-semibold text-slate-700"><span>Production progress</span><span>{job.stageIndex < 0 ? "Unavailable" : `${Math.min(job.stageIndex, STAGES.length)} of ${STAGES.length} completed · ${Math.round(Math.min(job.stageIndex, STAGES.length) / STAGES.length * 100)}%`}</span></div>
+            <div className="h-2.5 overflow-hidden rounded-full bg-slate-200"><div className="h-full rounded-full transition-all" style={{ backgroundColor: joCompleted ? "#16A34A" : "#C8102E", width: `${Math.max(0, Math.min(job.stageIndex, STAGES.length)) / STAGES.length * 100}%` }} /></div>
+            {(() => {
+              const activityButton = <button type="button" onClick={() => setActivityOpen(true)} className="flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 font-dm text-sm font-semibold text-[#1A2B4A] hover:bg-slate-50"><Clock size={15} /> View Activity</button>;
+              return realMode && shortageControls ? shortageControls(activityButton) : (
+                <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+                  {activityButton}
+                  {realMode && <><button disabled className="rounded border px-3 py-2 font-dm text-sm opacity-50">Pause Production</button><button disabled className="rounded border px-3 py-2 font-dm text-sm opacity-50">Resume Production</button></>}
+                </div>
+              );
+            })()}
+          </section>
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+            <div><h3 className="font-syne text-xl font-bold text-[#1A2B4A] sm:text-2xl">Manufacturing Stages</h3><p className="font-dm text-sm leading-relaxed text-slate-600">Sequential production workflow</p></div>
+            <span className="font-dm text-sm font-semibold text-slate-500">{STAGES.length} stages</span>
+          </div>
+          {realMode && <><ProductionDetailStatus loading={detailLoading} error={detailError} retry={retryDetail} /><p className="mb-4 font-dm text-sm leading-relaxed text-slate-600">{mutationReady ? "Stage changes are saved to the Production database." : "Stage updates require verified, available Job Order records."}</p></>}
 
-          <div className="flex flex-col gap-2.5">
+          <div className="relative flex flex-col gap-4 pl-11 sm:pl-14">
+            <div aria-hidden className="absolute bottom-8 left-[17px] top-8 w-0.5 bg-slate-200 sm:left-[21px]" />
             {STAGES.map((stageName, i) => {
               const event = realMode ? latestProductionStageEvent(job.record ?? null, i) : undefined;
-              const isDone = realMode ? event?.action === "done" : i < job.stageIndex;
+              const stageRow = job.record?.stages?.find(stage => stage.position === i);
+              const isDone = realMode
+                ? stageRow?.status != null
+                  ? stageRow.status === "completed"
+                  : event?.action === "done"
+                : i < job.stageIndex;
               const isCurrent = !isDone && i === job.stageIndex && !allStagesCompleted && !joCompleted && job.record?.status !== "cancelled";
               const isPending = !isDone && !isCurrent;
               const history = job.stageHistory[i];
-              const showCompleteJoButton = i === STAGES.length - 1 && (realMode || (allStagesCompleted && !joCompleted && !readOnly));
+              const showCompleteJoButton = i === STAGES.length - 1 && allStagesCompleted && !joCompleted && !readOnly;
 
-              let statusLabel = isPending ? "Pending" : isCurrent ? "Current" : isDone ? "Done" : "Pending";
-              let statusBg = isPending ? "#F1F5F9" : isCurrent ? "#DBEAFE" : isDone ? "#DCFCE7" : "#F1F5F9";
-              let statusFg = isPending ? "#64748B" : isCurrent ? "#1D4ED8" : isDone ? "#15803D" : "#64748B";
-              let statusIcon = isPending ? "⬜" : isCurrent ? "🔵" : isDone ? "✅" : "⬜";
-              if (realMode && isPending) statusLabel = "Not recorded";
+              let statusLabel = isPending ? "Pending" : isCurrent ? "Current" : isDone ? "Completed" : "Pending";
+              let statusBg = isPending ? "#F1F5F9" : isCurrent ? "#E6ECF5" : isDone ? "#DCFCE7" : "#F1F5F9";
+              let statusFg = isPending ? "#64748B" : isCurrent ? "#1A2B4A" : isDone ? "#15803D" : "#64748B";
+              if (realMode && isPending && !stageRow?.status) statusLabel = "Not recorded";
+              if (realMode && isCurrent) {
+                statusLabel = stageRow?.status === "pending"
+                  ? "Current" : stageRow?.status === "in_progress"
+                    ? "In progress" : "Current";
+              }
 
               if ((realMode ? event?.action : history?.status) === "reverted") {
                 statusLabel = "Reverted";
                 statusBg = "#FEF3C7";
                 statusFg = "#B45309";
-                statusIcon = "⚠️";
               }
 
               const stageCard = (
                 <div
                   key={stageName}
-                  className="rounded-xl border overflow-hidden"
+                  className="relative rounded-xl border"
                   style={{
-                    backgroundColor: isCurrent ? "#EFF6FF" : isDone ? "#F0FDF4" : "#F8FAFC",
-                    borderColor: isCurrent ? "#2563EB" : isDone ? "#BBF7D0" : "#E2E8F0",
-                    boxShadow: isCurrent ? "0 0 0 2px #DBEAFE" : "0 1px 2px rgba(15,23,42,0.04)",
+                    backgroundColor: isCurrent ? "#F1F4F8" : "#FFFFFF",
+                    borderColor: isCurrent ? "#1A2B4A" : "#E2E8F0",
+                    boxShadow: isCurrent ? "inset 4px 0 #C8102E" : "0 1px 2px rgba(15,23,42,0.04)",
                   }}
                 >
-                  <div className="px-4 py-3 sm:px-5 flex items-center gap-3 sm:gap-4">
+                  <div className="flex min-h-[88px] flex-wrap items-center gap-3 px-4 py-4 sm:flex-nowrap sm:gap-5 sm:px-6">
                     {/* Stage Number */}
                     <div
-                      className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 font-syne"
+                      className="absolute -left-11 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border-4 border-[#F4F6F9] font-syne sm:-left-14 sm:h-11 sm:w-11"
                       style={{
-                        backgroundColor: isDone ? "#16A34A" : isCurrent ? "#2563EB" : "#E2E8F0",
-                        color: isDone || isCurrent ? "white" : "#94A3B8",
-                        fontSize: 13, fontWeight: 700,
+                        backgroundColor: statusLabel === "Reverted" ? "#FEF3C7" : isDone ? "#DCFCE7" : isCurrent ? "#1A2B4A" : "#E2E8F0",
+                        color: statusLabel === "Reverted" ? "#B45309" : isDone ? "#15803D" : isCurrent ? "white" : "#64748B",
+                        fontSize: 15, fontWeight: 700,
                       }}
                     >
-                      {isDone ? "✓" : i + 1}
+                      {isDone ? <CheckCircle2 size={17} /> : i + 1}
                     </div>
 
                     {/* Stage Info */}
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-dm" style={{ fontSize: 14, fontWeight: isCurrent ? 700 : 500, color: isPending ? "#94A3B8" : "#0F172A" }}>
+                    <div className="min-w-0 flex-1 basis-[180px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-dm" style={{ fontSize: 17, fontWeight: 600, color: isPending ? "#475569" : "#0F172A" }}>
                           {i + 1}. {stageName}
                         </span>
                         <span
-                          className="font-dm px-2 py-0.5 rounded-full"
-                          style={{ fontSize: 10, fontWeight: 700, backgroundColor: statusBg, color: statusFg }}
+                          data-stage-status={isDone ? "completed" : isCurrent ? "current" : "pending"}
+                          className="font-dm rounded-full px-2.5 py-1"
+                          style={{ fontSize: 14, fontWeight: 700, backgroundColor: statusBg, color: statusFg }}
                         >
-                          {statusIcon} {statusLabel}
+                          {statusLabel}
                         </span>
                       </div>
                       {history && (
-                        <div className="font-dm mt-0.5" style={{ fontSize: 12, color: "#64748B" }}>
+                        <div className="font-dm mt-0.5" style={{ fontSize: 14, color: "#64748B" }}>
                           {history.date} · Marked by {history.markedBy}
                           {history.reason && <span style={{ color: "#B45309" }}> · Reason: {history.reason}</span>}
                         </div>
                       )}
-                      {event && <div className="mt-1 font-dm text-xs text-slate-500">{formatProductionEventTime(event.occurredAt)} · {event.performedBy == null ? "Operator unavailable" : `User ID: ${event.performedBy}`}{event.reason ? ` · Reason: ${event.reason}` : ""}</div>}
+                      {event && <div className="mt-2 break-words font-dm text-sm leading-relaxed text-slate-500">{formatProductionEventTime(event.occurredAt)} · {event.performedBy == null ? "Operator unavailable" : `User ID: ${event.performedBy}`}{event.reason ? ` · ${event.action === "done" ? "Notes" : "Reason"}: ${event.reason}` : ""}</div>}
                       {isCurrent && (!readOnly || realMode) && (
-                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                          <span className="font-dm" style={{ fontSize: 12, color: "#2563EB", fontWeight: 600 }}>
-                            ← Currently in progress
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                          <span className="font-dm" style={{ fontSize: 14, color: "#1A2B4A", fontWeight: 600 }}>
+                            {realMode && stageRow?.status === "pending" ? "Current stage" : "Currently in progress"}
                           </span>
                           <button
                             onClick={markDone}
-                            disabled={job.paused || readOnly}
-                            title={realMode ? "Complete Stage is unavailable from the Production API." : undefined}
-                            className="flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 font-dm text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-                            style={{ backgroundColor: "#C8102E", fontSize: 12, fontWeight: 700 }}
+                            disabled={job.paused || readOnly || (realMode && (!mutationReady || mutationBusy))}
+                            title={realMode && !mutationReady ? "Verified Job Order details required." : undefined}
+                            className="flex shrink-0 items-center gap-1.5 rounded-lg px-4 py-2.5 font-dm text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                            style={{ backgroundColor: "#1A2B4A", fontSize: 14, fontWeight: 700 }}
                           >
-                            <CheckCircle2 size={14} /> COMPLETE STAGE
+                            <CheckCircle2 size={17} /> COMPLETE STAGE
                           </button>
                         </div>
                       )}
                     </div>
 
                     {/* Edit/Revert Button (only on done stages) */}
-                    {(realMode || (isDone && !readOnly)) && (
+                    {isDone && (realMode || !readOnly) && (
                       <button
                         onClick={() => setRevertStageIdx(i)}
-                        disabled={readOnly}
-                        title={realMode ? "Edit/Revert is unavailable from the Production API." : undefined}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 hover:bg-slate-50 font-dm shrink-0"
-                        style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}
+                        disabled={readOnly || (realMode && (!mutationReady || mutationBusy))}
+                        className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 font-dm hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                        style={{ fontSize: 14, fontWeight: 600, color: "#1A2B4A" }}
                       >
-                        <Pencil size={12} /> Edit/Revert
+                        <Pencil size={15} /> Edit/Revert
                       </button>
                     )}
                   </div>
@@ -1052,13 +1251,12 @@ function StageMonitoringPage({
               return showCompleteJoButton ? (
                 <div key={stageName} className="relative">
                   {stageCard}
-                  <div className="mt-3 flex justify-end lg:absolute lg:left-full lg:top-1/2 lg:ml-3 lg:mt-0 lg:w-max lg:-translate-y-1/2">
+                  <div className="mt-4 flex justify-end border-t border-slate-200 pt-4">
                     <button
                       onClick={onRequestComplete}
-                      disabled={readOnly}
-                      title={realMode ? "Complete JO is unavailable from the Production API." : undefined}
+                      disabled={readOnly || (realMode && (!mutationReady || mutationBusy || !allStagesCompleted || joCompleted))}
                       className="flex shrink-0 items-center justify-center gap-2 rounded-md px-4 py-2.5 font-dm text-white hover:opacity-90"
-                      style={{ backgroundColor: "#16A34A", fontSize: 12, fontWeight: 700 }}
+                      style={{ backgroundColor: "#16A34A", fontSize: 14, fontWeight: 700 }}
                     >
                       <CheckCircle2 size={14} /> Complete JO
                     </button>
@@ -1067,9 +1265,6 @@ function StageMonitoringPage({
               ) : stageCard;
             })}
           </div>
-          {realMode && <div className="my-5 flex gap-3 font-dm text-sm"><button disabled className="rounded border px-3 py-2" title="Pause is unavailable from the Production API.">Pause Production</button><button disabled className="rounded border px-3 py-2" title="Resume is unavailable from the Production API.">Resume Production</button></div>}
-          {realMode && job.record && !detailLoading && !detailError && <ProductionEventHistory detail={job.record} />}
-
           {/* Activity Log */}
           {job.activityLog.length > 0 && (
             <div className="mt-8">
@@ -1085,7 +1280,7 @@ function StageMonitoringPage({
                       </div>
                       <span className="font-dm" style={{ fontSize: 11, color: "#94A3B8", whiteSpace: "nowrap", marginLeft: 8 }}>{entry.timestamp}</span>
                     </div>
-                    <div className="font-dm mt-0.5" style={{ fontSize: 12, color: "#64748B" }}>
+                    <div className="font-dm mt-0.5" style={{ fontSize: 14, color: "#64748B" }}>
                       Reason: {entry.reason}
                     </div>
                   </div>
@@ -1096,12 +1291,30 @@ function StageMonitoringPage({
         </div>
       </div>
 
+      {<ProductionActivityDrawer open={activityOpen} reference={job.jo} client={job.client} stages={STAGES} realMode={realMode}
+        events={realMode ? job.record?.productionEvents : job.demoEvents} loading={realMode && detailLoading}
+        error={realMode ? detailError : ""} retry={retryDetail} onClose={() => setActivityOpen(false)} />}
+      {completionStageIdx !== null && <ProductionStageCompletionDialog
+        stageName={STAGES[completionStageIdx]} nextStage={STAGES[completionStageIdx + 1]}
+        busy={mutationBusy} eligible={!readOnly && !job.paused && !allStagesCompleted && !joCompleted && job.stageIndex === completionStageIdx && (!realMode || mutationReady)}
+        onClose={() => setCompletionStageIdx(null)}
+        onConfirm={async (notes) => {
+          if (await onAdvance(completionStageIdx, notes)) setCompletionStageIdx(null);
+        }} />}
       {/* Revert/Edit Stage Modal */}
       {!readOnly && revertStageIdx !== null && (
         <RevertStageModal
           stageName={STAGES[revertStageIdx]}
-          onClose={() => setRevertStageIdx(null)}
-          onSave={(reason) => {
+          realMode={realMode}
+          busy={mutationBusy}
+          onClose={() => { if (!mutationBusy) setRevertStageIdx(null); }}
+          onSave={async (reason) => {
+            if (realMode) {
+              if (await onRealRevert(revertStageIdx, reason)) {
+                setRevertStageIdx(null);
+              }
+              return;
+            }
             const newHistory = [...job.stageHistory];
             newHistory[revertStageIdx] = {
               markedBy: "Tricia (Management)",
@@ -1134,9 +1347,11 @@ function StageMonitoringPage({
 
 /* ─── Revert/Edit Stage Modal ─── */
 function RevertStageModal({
-  stageName, onClose, onSave,
+  stageName, onClose, onSave, realMode, busy,
 }: {
   stageName: string;
+  realMode: boolean;
+  busy: boolean;
   onClose: () => void;
   onSave: (reason: string) => void;
 }) {
@@ -1149,43 +1364,43 @@ function RevertStageModal({
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,0.65)" }} onClick={onClose}>
-      <div className="bg-white rounded-xl w-full max-w-lg overflow-hidden" style={{ boxShadow: "0 24px 48px rgba(0,0,0,0.3)" }} onClick={(e) => e.stopPropagation()}>
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white" style={{ boxShadow: "0 24px 48px rgba(0,0,0,0.3)" }} onClick={(e) => e.stopPropagation()}>
         <div className="px-6 py-5 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="font-syne" style={{ fontSize: 18, fontWeight: 700, color: "#0F172A" }}>
+          <h3 className="font-syne" style={{ fontSize: 21, fontWeight: 700, color: "#0F172A" }}>
             Update Stage — {stageName}
           </h3>
-          <button onClick={onClose} aria-label="Close" className="w-8 h-8 rounded-md hover:bg-slate-100 flex items-center justify-center"><X size={16} /></button>
+          <button onClick={onClose} aria-label="Close" className="w-10 h-10 shrink-0 rounded-lg hover:bg-slate-100 flex items-center justify-center"><X size={16} /></button>
         </div>
 
         <div className="p-5 flex flex-col gap-3.5 sm:p-6">
           {/* Warning Banner */}
           <div className="rounded-lg px-4 py-3 flex items-start gap-3" style={{ backgroundColor: "#FFFBEB", border: "1px solid #FDE68A" }}>
             <AlertTriangle size={16} style={{ color: "#D97706", marginTop: 2, shrink: 0 }} />
-            <span className="font-dm" style={{ fontSize: 13, color: "#92400E" }}>
-              Reverting this stage will update the production timeline and notify management.
+            <span className="font-dm" style={{ fontSize: 15, color: "#92400E" }}>
+              {realMode ? "This stage and subsequent recorded progress will be reset. Previous activity history will be retained." : "Reverting this stage will update the production timeline and notify management."}
             </span>
           </div>
 
-          <div className="inline-flex self-start items-center rounded-lg px-3 py-2 font-dm" style={{ fontSize: 12, fontWeight: 700, backgroundColor: "#DBEAFE", color: "#1D4ED8", border: "2px solid #93C5FD" }}>
+          <div className="inline-flex self-start items-center rounded-lg px-3 py-2 font-dm" style={{ fontSize: 14, fontWeight: 700, backgroundColor: "#DBEAFE", color: "#1D4ED8", border: "2px solid #93C5FD" }}>
             🔵 Set as Current
           </div>
 
           {/* Reason */}
           <div className="w-full">
-            <div className="font-dm mb-1" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>Reason (required)</div>
+            <div className="font-dm mb-1" style={{ fontSize: 14, fontWeight: 600, color: "#475569" }}>Reason (required)</div>
             <textarea
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder='e.g. "Failed quality check", "Human error — needs redo", "Client requested spec change"'
               rows={3}
-              className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400 resize-none"
-              style={{ fontSize: 13 }}
+              className="w-full resize-y rounded-lg border border-slate-200 px-3 py-3 font-dm outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-100"
+              style={{ fontSize: 15 }}
             />
           </div>
         </div>
 
         <div className="px-5 py-3.5 border-t border-slate-200 flex items-center justify-end gap-3 sm:px-6">
-          <button onClick={save} disabled={!reason.trim()} className="font-dm px-4 py-2 rounded-md text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40" style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700 }}>Save Stage Update</button>
+          <button onClick={save} disabled={busy || !reason.trim()} className="font-dm px-4 py-3 rounded-lg text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40" style={{ backgroundColor: "#C8102E", fontSize: 15, fontWeight: 700 }}>Save Stage Update</button>
         </div>
       </div>
     </div>

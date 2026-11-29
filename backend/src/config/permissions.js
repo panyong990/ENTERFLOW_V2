@@ -1,4 +1,4 @@
-﻿
+
 const PERMISSIONS = Object.freeze({
   admin: {
     clientApplications: ['read', 'approve', 'reject'],
@@ -28,6 +28,7 @@ const PERMISSIONS = Object.freeze({
   },
 
   owner: {
+    notifications: ['read', 'update'],
     clients: ['read'],
     inquiries: ['read'],
     quotations: ['read'],
@@ -53,12 +54,14 @@ const PERMISSIONS = Object.freeze({
   },
 
   production: {
+    notifications: ['read', 'update'],
     orders: ['read'],
     production: ['read', 'update'],
     inventory: ['read']
   },
 
   warehouse: {
+    notifications: ['read', 'update'],
     production: ['read'],
     inventory: ['read', 'update'],
     stockRequests: ['read', 'update'],
@@ -81,6 +84,7 @@ const PERMISSIONS = Object.freeze({
   },
 
   operations: {
+    notifications: ['read', 'update'],
     clients: ['read'],
     orders: ['read'],
     production: ['read'],

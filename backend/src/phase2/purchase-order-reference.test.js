@@ -117,8 +117,25 @@ test('inquiry list metadata and production trace format the PO ID independently'
   const h = fixture({ handler(sql) {
     if (sql.startsWith('SELECT COUNT')) return [{ total: 1 }];
     if (sql.includes('FROM inquiry i JOIN client')) return [{ id: '15', reference: 'INQ-legacy', purchaseOrderId: '16', legacyPurchaseOrderReference: legacy }];
-    if (sql.includes('FROM job_order WHERE')) return [{ id: '100', purchaseOrderId: '16', paymentTermCode: 'NET15' }];
-    if (sql.startsWith('SELECT CAST(p.po_id')) return [{ id: '16', reference: legacy, acceptedQuotationId: '59', documentStatus: 'available' }];
+    if (sql.includes('FROM job_order j JOIN purchase_order p')) {
+      assert.match(sql,/p\.po_id=j\.po_id/);
+      assert.match(sql,/q\.quotation_id=p\.quotation_id/);
+      assert.match(sql,/WHERE j\.jo_id=\?/);
+      assert.ok(sql.includes(purchaseOrderReferenceSql()));
+
+      return [{
+        id: '100',
+        purchaseOrderId: '16',
+        purchaseOrderReference: purchaseOrderReference('16'),
+        legacyPurchaseOrderReference: legacy,
+        acceptedQuotationId: '59',
+        paymentTermCode: 'NET15',
+        poDocumentStatus: 'available',
+        itemCount: 0,
+        pendingShortageCount: 0,
+        unresolvedShortageCount: 0
+      }];
+    }
     return [];
   }});
   const row = result(await createPhase2Reads(h).list({})).items[0];
@@ -127,7 +144,13 @@ test('inquiry list metadata and production trace format the PO ID independently'
   const job = result(await createProductionJobOrdersService(h).detail('100'));
   assert.equal(job.purchaseOrder.reference, 'PO-016'); assert.equal(job.purchaseOrder.legacyReference, legacy);
   assert.equal(job.trace.purchaseOrderId, '16'); assert.equal(job.trace.purchaseOrderReference, 'PO-016');
-  assert.equal(h.calls.find(c => c.sql.startsWith('SELECT CAST(p.po_id')).params[0], '16');
+  const detailQuery = h.calls.find(c =>
+    c.sql.includes('FROM job_order j JOIN purchase_order p')
+  );
+  assert.ok(detailQuery);
+  assert.deepEqual(detailQuery.params, ['100']);
+  assert.equal(job.trace.legacyPurchaseOrderReference, legacy);
+  assert.equal(job.purchaseOrder.id, '16');
 });
 
 test('an old UUID PO document is still retrieved using its original numeric IDs and ownership', async () => {

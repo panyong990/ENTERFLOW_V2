@@ -243,10 +243,10 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
   const [stageMonitorId, setStageMonitorId] = useState<string | null>(null);
   const [completeJoJob, setCompleteJoJob] = useState<Job | null>(null);
   const [joFileJob, setJoFileJob] = useState<Job | null>(null);
-  const remote = useProductionJobOrders({ q: searchQuery, status: "all" }, joFileJob?.id ?? stageMonitorId ?? detailId, realMode);
+  const mutationLock = useRef(false);
+  const remote = useProductionJobOrders({ q: searchQuery, status: "all" }, joFileJob?.id ?? stageMonitorId ?? detailId, realMode, mutationLock);
   const { push: pushNotif } = useNotifications();
   const { completedJOs, updateInquiry } = useOrders();
-  const mutationLock = useRef(false);
   const [mutationBusy, setMutationBusy] = useState(false);
   const [detailTab, setDetailTab] = useState<"overview" | "activity">("overview");
   const [detailClosing, setDetailClosing] = useState(false);
@@ -506,11 +506,12 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
 
       </header>
 
-      {realMode && <div role="status" className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 sm:px-6 lg:px-8">
-        Job Orders are loaded from the authenticated Production API.
-        {!remote.loading && !remote.error && remote.total > remote.items.length && <span> Showing {remote.items.length} of {remote.total} matching Job Orders; filters apply to loaded records.</span>}
-        <button onClick={remote.refresh} disabled={remote.loading} className="ml-3 rounded border px-3 py-1">Refresh</button>
-      </div>}
+      {realMode && !remote.loading && !remote.error &&
+        remote.total > remote.items.length && (
+          <p role="status" className="px-6 pt-3 text-sm text-slate-600">
+            Showing {remote.items.length} of {remote.total} matching Job Orders.
+          </p>
+      )}
 
       <div className={`px-4 py-5 ${readOnly ? "pb-8" : "pb-28"} sm:px-6 lg:px-8 lg:py-8`}>
         <div className="relative mb-5 flex w-full max-w-[450px] flex-col items-stretch gap-2 sm:flex-row sm:items-center">

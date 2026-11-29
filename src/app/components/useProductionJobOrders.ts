@@ -1,3 +1,4 @@
+import { startProductionAutoRefresh } from "./productionAutoRefresh.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getProductionJobOrder, listProductionJobOrders, mapProductionJobOrder } from "../api/productionJobOrders.js";
 
@@ -36,7 +37,12 @@ export interface ProductionJobOrder {
   [key: string]: unknown;
 }
 
-export function useProductionJobOrders(filters: { q: string; status: string }, selectedId: string | null, enabled = true) {
+export function useProductionJobOrders(
+  filters: { q: string; status: string },
+  selectedId: string | null,
+  enabled = true,
+  autoRefresh?: { current: boolean }
+) {
   const [items, setItems] = useState<ProductionJobOrder[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -58,63 +64,158 @@ export function useProductionJobOrders(filters: { q: string; status: string }, s
   }, []);
 
   const refresh = useCallback(() => {
+    ++sequence.current;
     setLoading(true);
     setVersion(value => value + 1);
     retryDetail();
   }, [retryDetail]);
+
   const filterKey = JSON.stringify(filters);
 
   useEffect(() => {
-    if (!enabled) { setItems([]); setTotal(0); setLoading(false); setError(""); return undefined; }
-    const controller = new AbortController(); const token = ++sequence.current;
-    setLoading(true); setError("");
-    listProductionJobOrders({ ...filters, page: 1, pageSize: 100 }, controller.signal)
-      .then(result => { if (token === sequence.current) { const data = result as { items?: ProductionJobOrder[]; total?: number }; setItems((data.items ?? []).map(mapProductionJobOrder)); setTotal(Number(data.total ?? 0)); } })
-      .catch(cause => { if (token === sequence.current && !controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Unable to load Production Job Orders."); })
-      .finally(() => { if (token === sequence.current && !controller.signal.aborted) setLoading(false); });
-    return () => { ++sequence.current; controller.abort(); };
-  // filterKey intentionally tracks both query fields.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (!enabled) {
+      setItems([]);
+      setTotal(0);
+      setLoading(false);
+      setError("");
+      return;
+    }
+
+    const controller = new AbortController();
+    const token = ++sequence.current;
+    let pending = false;
+
+    async function load(background = false) {
+      if (pending || controller.signal.aborted ||
+          (background && autoRefresh?.current)) return;
+
+      pending = true;
+      const current = () =>
+        token === sequence.current &&
+        !controller.signal.aborted &&
+        !(background && autoRefresh?.current);
+
+      if (!background) {
+        setLoading(true);
+        setError("");
+      }
+
+      try {
+        const result = await listProductionJobOrders(
+          { ...filters, page: 1, pageSize: 100 },
+          controller.signal
+        );
+
+        if (current()) {
+          const data = result as {
+            items?: ProductionJobOrder[];
+            total?: number;
+          };
+
+          setItems((data.items ?? []).map(mapProductionJobOrder));
+          setTotal(Number(data.total ?? 0));
+          setError("");
+        }
+      } catch (cause) {
+        if (current()) {
+          setError(cause instanceof Error
+            ? cause.message
+            : "Unable to load Production Job Orders.");
+        }
+      } finally {
+        pending = false;
+        if (!background && current()) setLoading(false);
+      }
+    }
+
+    void load();
+    const stop = autoRefresh
+      ? startProductionAutoRefresh(() => void load(true))
+      : undefined;
+
+    return () => {
+      ++sequence.current;
+      controller.abort();
+      stop?.();
+    };
+    // filterKey tracks both query fields; autoRefresh is a stable ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, filterKey, version]);
 
   useEffect(() => {
-    if (!enabled) { setDetail(null); setDetailLoading(false); setDetailError(""); return undefined; }
-    if (!selectedId) { setDetail(null); setDetailLoading(false); setDetailError(""); return undefined; }
+    if (!enabled || !selectedId) {
+      setDetail(null);
+      setDetailLoading(false);
+      setDetailError("");
+      return;
+    }
+
     const controller = new AbortController();
     const token = ++detailSequence.current;
-    const current = () =>
-      token === detailSequence.current && !controller.signal.aborted;
+    let pending = false;
 
-    setDetail(null);
-    setDetailLoading(true);
-    setDetailError("");
+    async function load(background = false) {
+      if (pending || controller.signal.aborted ||
+          (background && autoRefresh?.current)) return;
 
-    getProductionJobOrder(selectedId, controller.signal)
-      .then(result => {
+      pending = true;
+      const current = () =>
+        token === detailSequence.current &&
+        !controller.signal.aborted &&
+        !(background && autoRefresh?.current);
+
+      if (!background) {
+        setDetail(null);
+        setDetailLoading(true);
+        setDetailError("");
+      }
+
+      try {
+        const result = await getProductionJobOrder(
+          selectedId!, controller.signal
+        );
+
         if (!current()) return;
-        const mapped = mapProductionJobOrder(result as ProductionJobOrder);
+
+        const mapped = mapProductionJobOrder(
+          result as ProductionJobOrder
+        );
 
         if (mapped?.id !== selectedId) {
           throw new Error("Unexpected Job Order identity.");
         }
 
         setDetail(mapped);
-      })
-      .catch(cause => {
+        setDetailError("");
+      } catch (cause) {
         if (current()) {
           setDetailError(cause instanceof Error
-            ? cause.message : "Unable to load Job Order details.");
+            ? cause.message
+            : "Unable to load Job Order details.");
         }
-      })
-      .finally(() => {
-        if (current()) setDetailLoading(false);
-      });
+      } finally {
+        pending = false;
+        if (!background && current()) setDetailLoading(false);
+      }
+    }
+
+    void load();
+    const stop = autoRefresh
+      ? startProductionAutoRefresh(() => void load(true))
+      : undefined;
 
     return () => {
       ++detailSequence.current;
       controller.abort();
+      stop?.();
     };
+    // autoRefresh is a stable ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, selectedId, detailVersion]);
 
-  return { items, total, loading, error, detail, detailLoading, detailError, refresh, retryDetail };
+  return {
+    items, total, loading, error,
+    detail, detailLoading, detailError,
+    refresh, retryDetail
+  };
 }

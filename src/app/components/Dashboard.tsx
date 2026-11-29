@@ -998,7 +998,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
       </header>
 
       <div className={role === "production" ? "px-4 sm:px-8 py-5 sm:py-8" : "px-8 py-8"} style={role === "production" ? undefined : { paddingLeft: 32, paddingRight: 32 }}>
-        {realMode && <div role="status" className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Supported records are loaded from the role's authenticated APIs. Dashboard metrics without an approved aggregate remain unavailable.</div>}
+        {realMode && role !== "production" && <div role="status" className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Supported records are loaded from the role's authenticated APIs. Dashboard metrics without an approved aggregate remain unavailable.</div>}
         {realMode && (role === 'sales' || role === 'owner') && <div className="mb-4 text-sm text-slate-600">{summary.loading ? <p role="status">Loading dashboard…</p> : summary.error ? <p role="alert">{summary.error}</p> : null}<button onClick={summary.refresh} disabled={summary.loading} className="rounded border bg-white px-3 py-2 text-xs font-semibold">{summary.error ? 'Retry dashboard' : 'Refresh dashboard'}</button></div>}
         {import.meta.env.DEV && isAcc && !realMode && (
           <div
@@ -1076,12 +1076,25 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
           )}
         </div>
 
-        {realMode && role === 'production' && <div className="mb-4 text-sm text-slate-600">
-          {productionDashboard.loading ? <p role="status">Loading Production Dashboard...</p> : productionDashboard.error ? <p role="alert">{productionDashboard.error}</p> : <p>Live Production records</p>}
-          <button onClick={productionDashboard.refresh} disabled={productionDashboard.loading} className="rounded border bg-white px-3 py-2 text-xs font-semibold">
-            {productionDashboard.error ? 'Retry Production records' : 'Refresh Production records'}
-          </button>
-        </div>}
+
+        {realMode && role === 'production' && productionDashboard.loading && (
+          <p role="status" className="mb-4 font-dm text-sm text-slate-500">
+            Loading Production Dashboard...
+          </p>
+        )}
+        {realMode && role === 'production' && productionDashboard.error && (
+          <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+            {productionDashboard.error}
+            <button
+              type="button"
+              onClick={productionDashboard.refresh}
+              disabled={productionDashboard.loading}
+              className="ml-3 rounded border border-red-200 bg-white px-3 py-1 font-semibold"
+            >
+              Retry
+            </button>
+          </div>
+        )}
         {realMode && role === 'operations' && <div className="mb-4 text-sm text-slate-600">{production.loading ? <p role="status">Loading Production records…</p> : production.error ? <p role="alert">{production.error}</p> : null}<button onClick={production.refresh} disabled={production.loading} className="rounded border bg-white px-3 py-2 text-xs font-semibold">{production.error ? 'Retry Production records' : 'Refresh Production records'}</button></div>}
         {role === "operations" && (
           <div className="mb-8">

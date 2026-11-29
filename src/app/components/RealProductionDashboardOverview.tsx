@@ -1,3 +1,4 @@
+import { startProductionAutoRefresh } from "./productionAutoRefresh.js";
 import { useCallback, useEffect, useState } from "react";
 import { getProductionDashboard } from "../api/productionJobOrders.js";
 
@@ -28,7 +29,6 @@ export function useProductionDashboard(enabled: boolean) {
   const [version, setVersion] = useState(0);
 
   const refresh = useCallback(() => {
-    setData(null);
     setLoading(true);
     setError("");
     setVersion(value => value + 1);
@@ -43,19 +43,29 @@ export function useProductionDashboard(enabled: boolean) {
     }
 
     const controller = new AbortController();
+    let pending = false;
 
-    setData(null);
-    setLoading(true);
-    setError("");
+    async function load(background = false) {
+      if (pending || controller.signal.aborted) return;
 
-    getProductionDashboard(controller.signal)
-      .then(result => {
+      pending = true;
+
+      if (!background) {
+        setLoading(true);
+        setError("");
+      }
+
+      try {
+        const result = await getProductionDashboard(controller.signal);
+
         if (controller.signal.aborted) return;
 
         const value = result as ProductionDashboardData;
         const counts = [
-          value?.activeJobs, value?.inProgress,
-          value?.overdue, value?.completedThisMonth
+          value?.activeJobs,
+          value?.inProgress,
+          value?.overdue,
+          value?.completedThisMonth
         ];
 
         if (!counts.every(count =>
@@ -65,18 +75,28 @@ export function useProductionDashboard(enabled: boolean) {
         }
 
         setData(value);
-      })
-      .catch(() => {
+        setError("");
+      } catch {
         if (!controller.signal.aborted) {
           setData(null);
           setError("Production Dashboard data is unavailable.");
         }
-      })
-      .finally(() => {
+      } finally {
+        pending = false;
         if (!controller.signal.aborted) setLoading(false);
-      });
+      }
+    }
 
-    return () => controller.abort();
+    void load();
+
+    const stop = startProductionAutoRefresh(
+      () => void load(true)
+    );
+
+    return () => {
+      stop();
+      controller.abort();
+    };
   }, [enabled, version]);
 
   return { data, loading, error, refresh };

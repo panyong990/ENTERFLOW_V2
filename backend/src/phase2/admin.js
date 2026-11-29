@@ -32,14 +32,22 @@ function project(row) {
 async function employee(c, target) {
   return project(await one(c, `SELECT ${profileColumns} FROM user_account u JOIN role r ON r.role_id=u.role_id WHERE u.user_id=? AND r.role_name<>'Client' AND NOT EXISTS(SELECT 1 FROM client_user cu WHERE cu.client_user_id=u.user_id)`, [target]));
 }
-async function client(c, target) {
-  const row = await one(c, `SELECT CAST(cl.client_id AS CHAR) id,cl.company_name companyName,cl.contact_person contactPerson,COALESCE(u.email,cl.email) email,u.username,COALESCE(u.phone,cl.phone) phone,CAST(u.user_id AS CHAR) accountId,(u.status='active') active,(cl.status='active') companyActive,cl.client_since joinedOn,cl.created_at createdAt FROM client cl LEFT JOIN client_user cu ON cu.client_id=cl.client_id LEFT JOIN user_account u ON u.user_id=cu.client_user_id WHERE cl.client_id=?`, [target]);
+const clientColumns = `CAST(cl.client_id AS CHAR) id,cl.company_name companyName,cl.contact_person contactPerson,COALESCE(u.email,cl.email) email,u.username,COALESCE(u.phone,cl.phone) phone,CAST(u.user_id AS CHAR) accountId,(u.status='active') active,(cl.status='active') companyActive,cl.client_since joinedOn,cl.created_at createdAt`;
+const clientFrom = `client cl LEFT JOIN client_user cu ON cu.client_id=cl.client_id LEFT JOIN user_account u ON u.user_id=cu.client_user_id`;
+
+function projectClient(row) {
   return row ? {
     ...row,
     active: row.active === null ? null : Boolean(Number(row.active)),
     companyActive: Boolean(Number(row.companyActive)),
     revision: revision(row)
   } : null;
+}
+
+async function client(c, target) {
+  return projectClient(await one(c,
+    `SELECT ${clientColumns} FROM ${clientFrom} WHERE cl.client_id=?`,
+    [target]));
 }
 async function identityAvailable(c, email, username, userId = null, clientId = null) {
   const values = [email, username, email, username];
@@ -135,10 +143,15 @@ export function createAdminService({
             pageSize,
             offset
           } = paging(request.query);
-          const all = await rows(c, 'SELECT CAST(client_id AS CHAR) id,company_name companyName,status FROM client ORDER BY client_id LIMIT ? OFFSET ?', [String(pageSize), String(offset)]);
+          const all = await rows(c,
+            `SELECT ${clientColumns},cl.status status FROM ${clientFrom} ORDER BY cl.client_id LIMIT ? OFFSET ?`,
+            [String(pageSize), String(offset)]);
           const total = await one(c, 'SELECT COUNT(*) n FROM client');
           return ok({
-            items: all,
+            items: all.map(({ status, ...row }) => ({
+              ...projectClient(row),
+              status
+            })),
             total: Number(total.n),
             page,
             pageSize

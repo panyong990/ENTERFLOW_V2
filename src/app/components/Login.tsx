@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Eye, EyeOff } from "lucide-react";
 import { getAccounts, getClientApplications, hashPassword, saveClientApplications, verifyPassword } from "../store/accounts";
 
 export type Role =
@@ -114,10 +114,15 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
   const [page, setPage] = useState<"staff" | "client">("client");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [isRegistering, setIsRegistering] = useState(false);
   const [registration, setRegistration] = useState({ companyName: "", contactPerson: "", phone: "", username: "" });
   const [successNotice, setSuccessNotice] = useState("");
+
+  useEffect(() => {
+    setShowPassword(false);
+  }, [isRegistering, page, mode]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -349,8 +354,21 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
             </div>
             <div className="flex flex-col gap-1.5">
               <label className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>{isRegistering ? "Set password" : "Password"}</label>
-              <input type="password" autoComplete={isRegistering?"new-password":"current-password"} required minLength={isRegistering ? 8 : undefined} maxLength={1024} value={password} onChange={(e) => setPassword(e.target.value)}
-                className="font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              <div className="relative w-full">
+                <input type={!isRegistering && showPassword ? "text" : "password"} autoComplete={isRegistering?"new-password":"current-password"} required minLength={isRegistering ? 8 : undefined} maxLength={1024} value={password} onChange={(e) => setPassword(e.target.value)}
+                className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13, paddingRight: isRegistering ? undefined : 40 }} />
+                {!isRegistering && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(value => !value)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    title={showPassword ? "Hide password" : "Show password"}
+                    className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-md text-slate-400 hover:text-[#1A2B4A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+                  >
+                    {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                  </button>
+                )}
+              </div>
             </div>
 
             {error && (

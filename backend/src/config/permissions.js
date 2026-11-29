@@ -94,6 +94,7 @@ const PERMISSIONS = Object.freeze({
   },
 
   client: {
+    signedDeliveryReceipts: ['create'],
     dashboard: ['read'],
     clients: ['read'],
     inquiries: ['read', 'create'],

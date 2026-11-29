@@ -5,6 +5,7 @@ import { createRealReadOnlyProvider } from "./realMode.js";
 import { api } from "../api/client";
 import { useSession } from "./session";
 import type { SalesNotificationResult } from "../components/sales/useSalesWorkspaceData";
+import { notificationDepartment, notificationTime, notificationLink, watchNotificationRefresh } from "../notificationModel.mjs";
 
 export type Department = "sales" | "production" | "warehouse" | "logistics" | "payments" | "system";
 
@@ -13,6 +14,7 @@ export interface Notification {
   dept: Department;
   title: string;
   body: string;
+  searchText?: string;
   time: string;        /* "2 min ago" or ISO */
   link?: string;       /* module id to navigate to */
   recipients: Role[];  /* which roles see this */
@@ -203,7 +205,7 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
   useEffect(() => {
     if (!realMode || !available) return;
     const controller = new AbortController();
-    setLoading(true); setError(''); setList([]);
+    setLoading(version === 0); setError('');
     const load = async () => {
       const records: Notification[] = [];
       for (let page = 1; !controller.signal.aborted; page++) {
@@ -217,6 +219,7 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
             orderId?:string | null;
             createdAt:string;
             isRead:boolean;
+            searchText?:string;
           }[];
         };
 
@@ -249,25 +252,25 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
           }
 
           const category = item.category ?? item.type ?? "system";
-          const dept = Object.hasOwn(deptStyle,category)
-            ? category as Department : "system";
+          const dept = notificationDepartment(category) as Department;
 
           const link = session.role === "sales"
-            ? item.orderId ? "sales" : undefined
+            ? "sales"
             : dept === "production" &&
                 ["production","operations"].includes(session.role)
               ? "production"
               : session.role === "warehouse" &&
                   item.title === "Completed JO ready for Warehouse"
                 ? "waybill"
-                : undefined;
+                : notificationLink(dept,session.role);
 
           records.push({
             id:item.id,
             dept,
             title:item.title,
             body:item.message,
-            time:item.createdAt,
+            time:notificationTime(item.createdAt),
+            searchText:item.searchText,
             inquiryId:session.role === "sales"
               ? item.orderId ?? undefined : undefined,
             link,
@@ -283,6 +286,13 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [realMode, available, version, session.role, userId]);
+
+  useEffect(() => {
+    if (!realMode || !available) return;
+    return watchNotificationRefresh(() => {
+      if (!mutation.current) setVersion(value => value + 1);
+    });
+  }, [realMode, available]);
 
   useEffect(() => {
     persistNotifications(mode, list);

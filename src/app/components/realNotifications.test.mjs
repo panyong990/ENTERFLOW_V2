@@ -67,7 +67,7 @@ test("Mark-read uses server-confirmed results and preserves the Real mutation gu
 test("Notification Bell refreshes and permits only approved Real read actions", () => {
   const source = read("NotificationBell.tsx");
 
-  assert.match(source,/if \(!open && canMarkRead && !marking\) refresh/);
+  assert.match(source,/if \(!open && available && !marking\) refresh/);
   assert.match(source,/session\.mode !== 'real' \|\| canMarkRead/);
   assert.match(source,/!canMarkRead \|\| marking \|\| loading/);
 });

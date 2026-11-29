@@ -118,12 +118,25 @@ export function project(bundle: OrderBundle, profile: ClientProfile, surface: Su
   } as ClientView;
   });
   if (surface === 'invoices') return invoices;
-  if (surface === 'shipments') return bundle.shipments.map(shipment => ({ ...base, id: shipment.id, sourceShipment: shipment,
+  if (surface === 'shipments') return bundle.shipments.map(shipment => {
+    const job = bundle.jobOrders.find(j => j.id === shipment.jobOrderId);
+    const matches = job?.purchaseOrderId
+      ? invoices.filter(row => row.sourceInvoice?.purchaseOrderId === job.purchaseOrderId)
+      : [];
+    const linkedInvoice = matches.length === 1 ? matches[0] : undefined;
+
+    return ({ ...base,
+    ...(linkedInvoice ?? {}),
+    id: shipment.id,
+    sourceShipment: shipment,
+    paymentCycleStartedAt: linkedInvoice?.paymentCycleStartedAt,
+    invoiceDueDate: linkedInvoice?.invoiceDueDate,
     joNumber: bundle.jobOrders.find(j => j.id === shipment.jobOrderId)?.reference,
     stage: shipment.status === 'Delivered' || shipment.status === 'Picked up' ? 'delivered' : shipment.status === 'In transit' ? 'dispatched' : 'ready_for_dispatch',
     deliveryMethod: shipment.deliveryMethodLabel, trackingRef: shipment.trackingReference ?? undefined, dispatchedAt: shipment.dispatchedAt ?? undefined,
     deliveredDate: shipment.deliveredAt ?? undefined,
-  } as ClientView));
+  } as ClientView);
+  });
   if (surface === 'jobs' || surface === 'status') {
     const jobs = bundle.jobOrders.map(job => ({ ...base, id: job.id, sourceJob: job, joNumber: job.reference, productionDueDate: job.productionDueDate,
       stage: job.completed ? 'ready_for_dispatch' : ({ Scheduled: 'jo', 'In production': 'in_production', 'Quality inspection': 'quality_inspection', 'Ready for dispatch': 'ready_for_dispatch' }[job.status ?? ''] ?? 'unavailable'),

@@ -31,12 +31,87 @@ export const quotationLineSpecifications = `NULLIF(CONCAT_WS(' · ',
   CONCAT('ID2 ',ii.id2_mm,' mm'), CONCAT('Height ',ii.height_mm,' mm'),
   CONCAT('Media: ',NULLIF(TRIM(ii.filter_media),'')), CONCAT('Rating: ',NULLIF(TRIM(ii.filtration_rating),''))),'') subDescription`;
 // Issuance automatically releases the invoice. Sending remains a distinct, unused legacy field.
-export const invoiceColumns = `CAST(v.invoice_id AS CHAR) id,CAST(i.inquiry_id AS CHAR) orderId,CAST(p.po_id AS CHAR) purchaseOrderId,CAST(q.quotation_id AS CHAR) quotationId,q.quotation_no quotationReference,${purchaseOrderReferenceSql()} purchaseOrderReference,p.po_no legacyPurchaseOrderReference,CONCAT('INV-',LPAD(CAST(v.invoice_id AS CHAR),GREATEST(3,CHAR_LENGTH(CAST(v.invoice_id AS CHAR))),'0')) reference,v.invoice_no legacyInvoiceReference,v.invoice_date issuedOn,(SELECT DATE_FORMAT(e.occurred_at,'%Y-%m-%dT%H:%i:%s.%fZ') FROM audit_event e WHERE e.subject_type='sales_invoice' AND e.subject_id=v.invoice_id AND e.action='invoice.issued' ORDER BY e.audit_event_id ASC LIMIT 1) issuedAt,NULL sentAt,v.due_date dueOn,v.total_amount amount,v.payment_terms paymentTermCode,v.status,q.downpayment_amount requiredDownpayment,
+export const invoiceColumns = `CAST(v.invoice_id AS CHAR) id,CAST(i.inquiry_id AS CHAR) orderId,CAST(p.po_id AS CHAR) purchaseOrderId,CAST(q.quotation_id AS CHAR) quotationId,q.quotation_no quotationReference,${purchaseOrderReferenceSql()} purchaseOrderReference,p.po_no legacyPurchaseOrderReference,CONCAT('INV-',LPAD(CAST(v.invoice_id AS CHAR),GREATEST(3,CHAR_LENGTH(CAST(v.invoice_id AS CHAR))),'0')) reference,v.invoice_no legacyInvoiceReference,v.invoice_date issuedOn,(SELECT DATE_FORMAT(e.occurred_at,'%Y-%m-%dT%H:%i:%s.%fZ') FROM audit_event e WHERE e.subject_type='sales_invoice' AND e.subject_id=v.invoice_id AND e.action='invoice.issued' ORDER BY e.audit_event_id ASC LIMIT 1) issuedAt,NULL sentAt,v.due_date dueOn,v.delivered_date paymentCycleStartedAt,v.total_amount amount,v.payment_terms paymentTermCode,v.status,q.downpayment_amount requiredDownpayment,
   COALESCE((SELECT SUM(t.amount) FROM payment_transaction t WHERE t.invoice_id=v.invoice_id AND t.transaction_type='DOWNPAYMENT' AND t.approval_status='approved'),0) verifiedDownpaymentAmount,
   COALESCE((SELECT SUM(t.amount) FROM payment_transaction t WHERE t.invoice_id=v.invoice_id AND t.approval_status='approved'),0) verifiedAmount,
   v.total_amount-COALESCE((SELECT SUM(t.amount) FROM payment_transaction t WHERE t.invoice_id=v.invoice_id AND t.approval_status='approved'),0) outstandingAmount`;
 export const deliveryFrom = 'delivery d JOIN job_order j ON j.jo_id=d.jo_id JOIN purchase_order p ON p.po_id=j.po_id JOIN quotation q ON q.quotation_id=p.quotation_id JOIN inquiry i ON i.inquiry_id=q.inquiry_id JOIN client c ON c.client_id=i.client_id JOIN delivery_method dm ON dm.delivery_method_id=d.delivery_method_id';
-export const deliveryColumns = `CAST(d.delivery_id AS CHAR) id,CAST(d.jo_id AS CHAR) jobOrderId,CAST(i.inquiry_id AS CHAR) orderId,${inquiryReferenceSql()} orderReference,i.inquiry_no legacyOrderReference,c.company_name companyName,${jobOrderReferenceSql()} jobOrderReference,dm.method_name deliveryMethodLabel,CAST(dm.delivery_method_id AS CHAR) deliveryMethodId,d.status,d.tracking_link trackingLink,d.dispatch_date dispatchedAt,d.delivered_date deliveredAt,d.estimated_delivery_date estimatedDeliveryDate,d.driver_name driverName,d.driver_contact driverPhone,d.vehicle_plate vehiclePlate,d.received_by receivedBy`;
+export const deliveryColumns = `CAST(d.delivery_id AS CHAR) id,CAST(d.jo_id AS CHAR) jobOrderId,CAST(i.inquiry_id AS CHAR) orderId,${inquiryReferenceSql()} orderReference,i.inquiry_no legacyOrderReference,c.company_name companyName,${jobOrderReferenceSql()} jobOrderReference,dm.method_name deliveryMethodLabel,CAST(dm.delivery_method_id AS CHAR) deliveryMethodId,d.status,d.tracking_link trackingLink,d.dispatch_date dispatchedAt,d.delivered_date deliveredAt,d.estimated_delivery_date estimatedDeliveryDate,d.driver_name driverName,d.driver_contact driverPhone,d.vehicle_plate vehiclePlate,d.received_by receivedBy,
+    (SELECT dr.dr_no
+      FROM delivery_receipt dr
+      JOIN document doc ON doc.document_id=dr.document_id
+      WHERE dr.delivery_id=d.delivery_id
+        AND doc.storage_status='available'
+        AND EXISTS(
+          SELECT 1 FROM audit_event ae
+          WHERE ae.subject_type='delivery'
+            AND ae.subject_id=d.delivery_id
+            AND ae.action='delivery.sent_to_client'
+        )
+      LIMIT 1) clientReceiptReference,
+    (SELECT CAST(dr.document_id AS CHAR)
+      FROM delivery_receipt dr
+      JOIN document doc ON doc.document_id=dr.document_id
+      WHERE dr.delivery_id=d.delivery_id
+        AND doc.storage_status='available'
+        AND EXISTS(
+          SELECT 1 FROM audit_event ae
+          WHERE ae.subject_type='delivery'
+            AND ae.subject_id=d.delivery_id
+            AND ae.action='delivery.sent_to_client'
+        )
+      LIMIT 1) clientReceiptDocumentId,
+    (SELECT MIN(ae.occurred_at)
+      FROM audit_event ae
+      WHERE ae.subject_type='delivery'
+        AND ae.subject_id=d.delivery_id
+        AND ae.action='delivery.sent_to_client'
+    ) clientReceiptSentAt,
+    (SELECT CAST(sr.document_id AS CHAR)
+      FROM signed_delivery_receipt sr
+      JOIN delivery_receipt dr
+        ON dr.delivery_receipt_id=sr.delivery_receipt_id
+      JOIN document doc ON doc.document_id=sr.document_id
+      WHERE dr.delivery_id=d.delivery_id
+        AND doc.storage_status='available'
+        AND EXISTS(
+          SELECT 1 FROM audit_event ae
+          WHERE ae.subject_type='delivery'
+            AND ae.subject_id=d.delivery_id
+            AND ae.action='delivery.sent_to_client'
+        )
+      ORDER BY sr.signed_dr_id DESC LIMIT 1
+    ) clientSignedReceiptDocumentId,
+    (SELECT sr.received_at
+      FROM signed_delivery_receipt sr
+      JOIN delivery_receipt dr
+        ON dr.delivery_receipt_id=sr.delivery_receipt_id
+      JOIN document doc ON doc.document_id=sr.document_id
+      WHERE dr.delivery_id=d.delivery_id
+        AND doc.storage_status='available'
+        AND EXISTS(
+          SELECT 1 FROM audit_event ae
+          WHERE ae.subject_type='delivery'
+            AND ae.subject_id=d.delivery_id
+            AND ae.action='delivery.sent_to_client'
+        )
+      ORDER BY sr.signed_dr_id DESC LIMIT 1
+    ) clientSignedReceiptReceivedAt,
+    (SELECT doc.file_name
+      FROM signed_delivery_receipt sr
+      JOIN delivery_receipt dr
+        ON dr.delivery_receipt_id=sr.delivery_receipt_id
+      JOIN document doc ON doc.document_id=sr.document_id
+      WHERE dr.delivery_id=d.delivery_id
+        AND doc.storage_status='available'
+        AND EXISTS(
+          SELECT 1 FROM audit_event ae
+          WHERE ae.subject_type='delivery'
+            AND ae.subject_id=d.delivery_id
+            AND ae.action='delivery.sent_to_client'
+        )
+      ORDER BY sr.signed_dr_id DESC LIMIT 1
+    ) clientSignedReceiptFilename`;
 const pick = (row, keys) => Object.fromEntries(keys.filter(k => Object.hasOwn(row, k)).map(k => [k, row[k]]));
 const publicInquiry = (row, client) => {
 const value = pick(row, [
@@ -324,13 +399,67 @@ for (const addon of q.addons) {
     }, 'jobOrders'),
     delivery: inquiryId => read(db, async c => {
       await owned(c, inquiryId);
-      let shipments = await rows(c, `SELECT ${deliveryColumns} FROM ${deliveryFrom} WHERE i.inquiry_id=? ORDER BY d.delivery_id`, [inquiryId]);
-      if (clientId) shipments = shipments.map(clientShipment);
+      let shipments = await rows(c,
+        `SELECT ${deliveryColumns},
+          (SELECT GROUP_CONCAT(ji.item_name ORDER BY ji.line_no SEPARATOR ', ')
+            FROM delivery_item di
+            JOIN job_order_item ji ON ji.jo_item_id=di.jo_item_id
+              AND ji.jo_id=d.jo_id
+            WHERE di.delivery_id=d.delivery_id) itemNames,
+          (SELECT CAST(SUM(di.quantity) AS CHAR)
+            FROM delivery_item di
+            JOIN job_order_item ji ON ji.jo_item_id=di.jo_item_id
+              AND ji.jo_id=d.jo_id
+            WHERE di.delivery_id=d.delivery_id) totalQuantity,
+          (SELECT MIN(sent.occurred_at)
+            FROM audit_event sent
+            WHERE sent.subject_type='delivery'
+            AND sent.subject_id=d.delivery_id
+            AND sent.action='delivery.sent_to_client')
+            deliveryReceiptSentToClientAt
+          FROM ${deliveryFrom}
+          WHERE i.inquiry_id=?
+          ORDER BY d.delivery_id`,
+        [inquiryId]
+      );
+      if (clientId) shipments = shipments.map(shipment => ({
+        ...clientShipment(shipment),
+        itemNames: shipment.itemNames ?? null,
+        totalQuantity: shipment.totalQuantity ?? null,
+        clientReceiptReference: shipment.clientReceiptReference ?? null,
+        clientReceiptDocumentId: shipment.clientReceiptDocumentId ?? null,
+        clientReceiptSentAt: shipment.clientReceiptSentAt ?? null,
+        clientSignedReceiptDocumentId: shipment.clientSignedReceiptDocumentId ?? null,
+        clientSignedReceiptReceivedAt: shipment.clientSignedReceiptReceivedAt ?? null,
+        clientSignedReceiptFilename: shipment.clientSignedReceiptFilename ?? null,
+        trackingLink: shipment.deliveryReceiptSentToClientAt
+          ? shipment.trackingLink ?? null
+          : null,
+        deliveryReceiptSentToClientAt:
+          shipment.deliveryReceiptSentToClientAt ?? null
+      }));
       const waybills = [],
         deliveryReceipts = [];
       for (const shipment of shipments) {
         waybills.push(...(await rows(c, 'SELECT CAST(waybill_id AS CHAR) id,CAST(delivery_id AS CHAR) shipmentId,waybill_no reference,printed_at printedAt FROM waybill WHERE delivery_id=?', [shipment.id])));
-        const receipts = await rows(c, 'SELECT CAST(delivery_receipt_id AS CHAR) id,CAST(delivery_id AS CHAR) shipmentId,dr_no reference,generated_at generatedAt,CAST(document_id AS CHAR) documentId FROM delivery_receipt WHERE delivery_id=?', [shipment.id]);
+        const receipts = await rows(c,
+          `SELECT CAST(dr.delivery_receipt_id AS CHAR) id,
+            CAST(dr.delivery_id AS CHAR) shipmentId,
+            dr.dr_no reference,
+            dr.generated_at generatedAt,
+            CAST(dr.document_id AS CHAR) documentId,
+            (SELECT MIN(sent.occurred_at)
+              FROM audit_event sent
+              WHERE sent.subject_type='delivery'
+              AND sent.subject_id=dr.delivery_id
+              AND sent.action='delivery.sent_to_client')
+              sentToClientAt
+            FROM delivery_receipt dr
+            WHERE dr.delivery_id=?
+            ${clientId ? " AND EXISTS(SELECT 1 FROM audit_event sent WHERE sent.subject_type='delivery' AND sent.subject_id=dr.delivery_id AND sent.action='delivery.sent_to_client')" : ""}
+          `,
+          [shipment.id]
+        );
         for (const receipt of receipts) receipt.signedReceipts = await rows(c, "SELECT CAST(sr.signed_dr_id AS CHAR) id,CAST(sr.document_id AS CHAR) fileId,d.uploaded_at uploadedAt,sr.submitted_at submittedAt,sr.received_at receivedAt,d.file_name originalFilename,d.mime_type mimeType,d.size_bytes sizeBytes FROM signed_delivery_receipt sr JOIN document d ON d.document_id=sr.document_id AND d.storage_status='available' WHERE sr.delivery_receipt_id=? ORDER BY sr.signed_dr_id", [receipt.id]);
         deliveryReceipts.push(...receipts);
       }
@@ -345,7 +474,74 @@ for (const addon of q.addons) {
       await owned(c, inquiryId);
       const records = await rows(c, `SELECT ${invoiceColumns} FROM ${invoiceFrom} WHERE i.inquiry_id=?${clientId ? " AND v.status IN ('issued','partially_paid','paid')" : ''} ORDER BY v.invoice_id`, [inquiryId]);
       const invoices = await presentInvoiceQuotationReferences(c, records);
-      return ok(invoices.map(r => invoiceDisplay(clientId ? pick(r, ['id', 'orderId', 'purchaseOrderId', 'quotationId', 'quotationReference', 'quotationDisplayReference', 'purchaseOrderReference', 'legacyPurchaseOrderReference', 'reference', 'issuedOn', 'issuedAt', 'dueOn', 'amount', 'paymentTermCode', 'status', 'requiredDownpayment', 'verifiedDownpaymentAmount', 'verifiedAmount', 'outstandingAmount']) : r)));
+      if (clientId) {
+for (const record of invoices) {
+      const receipt = await one(c, `
+        SELECT
+          COUNT(*) paymentCount,
+          COUNT(t.official_receipt_document_id) linkedCount,
+          COUNT(DISTINCT t.official_receipt_document_id) documentCount,
+          CAST(MIN(t.official_receipt_document_id) AS CHAR) documentId
+        FROM payment_transaction t
+        WHERE t.invoice_id=?
+          AND t.approval_status='approved'
+      `, [record.id]);
+
+      record.officialReceiptDocumentId = null;
+      record.officialReceiptReference = null;
+      record.officialReceiptIssuedAt = null;
+      record.officialReceiptStatus = 'not_issued';
+
+      if (Number(receipt?.linkedCount ?? 0) === 0) {
+        continue;
+      }
+
+      if (
+        Number(receipt.documentCount) !== 1 ||
+        Number(receipt.linkedCount) !== Number(receipt.paymentCount)
+      ) {
+        record.officialReceiptStatus = 'conflict';
+        continue;
+      }
+
+      const document = await one(c, `
+        SELECT
+          CAST(document_id AS CHAR) documentId,
+          file_name filename,
+          uploaded_at issuedAt
+        FROM document
+        WHERE document_id=?
+          AND storage_status='available'
+          AND mime_type='application/pdf'
+      `, [receipt.documentId]);
+
+      if (
+        !document ||
+        !/^OR-[0-9]{4}-[0-9]+[.]pdf$/.test(document.filename) ||
+        !document.filename.endsWith(
+          '-' + String(record.id).padStart(4, '0') + '.pdf'
+        )
+      ) {
+        record.officialReceiptStatus = 'unavailable';
+        continue;
+      }
+
+      record.officialReceiptDocumentId = document.documentId;
+      record.officialReceiptReference = document.filename.slice(0,-4);
+      record.officialReceiptIssuedAt = document.issuedAt;
+      record.officialReceiptStatus = 'issued';
+    }
+      }
+      return ok(invoices.map(r => {
+        const result = invoiceDisplay(clientId ? pick(r, ['id', 'orderId', 'purchaseOrderId', 'quotationId', 'quotationReference', 'quotationDisplayReference', 'purchaseOrderReference', 'legacyPurchaseOrderReference', 'reference', 'issuedOn', 'issuedAt', 'dueOn', 'paymentCycleStartedAt', 'amount', 'paymentTermCode', 'status', 'requiredDownpayment', 'verifiedDownpaymentAmount', 'verifiedAmount', 'outstandingAmount']) : r);
+        return clientId ? {
+          ...result,
+          officialReceiptDocumentId: r.officialReceiptDocumentId,
+          officialReceiptReference: r.officialReceiptReference,
+          officialReceiptIssuedAt: r.officialReceiptIssuedAt,
+          officialReceiptStatus: r.officialReceiptStatus
+        } : result;
+      }));
     }, 'invoices'),
     payments: inquiryId => read(db, async c => {
       await owned(c, inquiryId);

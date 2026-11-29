@@ -1,3 +1,8 @@
+import { purchaseOrderReferenceSql as drPurchaseOrderReferenceSql } from './purchase-order-reference.js';
+import { generateDeliveryReceiptPdf } from './delivery-receipt-pdf.js';
+import { generateOfficialReceiptPdf } from './official-receipt-pdf.js';
+import { inquiryFor } from './core.js';
+import { deliveryFrom, deliveryColumns } from './reads.js';
 import { quotationDeliveryMethod } from './delivery-method.js';
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -486,13 +491,499 @@ export function createDocumentWorkflowsService({
       operationKey
     }),
 
+
+
+    issueOfficialReceipt: ({ actor, invoiceId, confirmed }) => withObjects(
+      actor,
+      ['accounting'],
+      async (c, a, staged) => {
+        requireThat(id(invoiceId));
+        requireThat(confirmed === true);
+
+        const inquiryId = await inquiryFor(
+          c, 'sales_invoice', 'invoice_id', invoiceId
+        );
+
+        const inquiry = await lockInquiry(c, inquiryId);
+
+        requireThat(
+          !['cancelled', 'rejected'].includes(inquiry.status),
+          'INVALID_STATE'
+        );
+
+        const invoice = await one(c,
+          'SELECT CAST(invoice_id AS CHAR) id, CAST(total_amount AS CHAR) amount, status FROM sales_invoice WHERE invoice_id=? FOR UPDATE',
+          [invoiceId]
+        );
+
+        requireThat(invoice, 'NOT_FOUND');
+        requireThat(invoice.status === 'paid', 'INVALID_STATE');
+
+        const proofs = await rows(c,
+          'SELECT CAST(receipt_id AS CHAR) id, review_status status FROM proof_of_payment WHERE invoice_id=? FOR UPDATE',
+          [invoiceId]
+        );
+
+        requireThat(
+          !proofs.some(proof => proof.status === 'pending'),
+          'INVALID_STATE'
+        );
+
+        const payments = await rows(c,
+          "SELECT CAST(t.payment_id AS CHAR) id, CAST(t.amount AS CHAR) amount, t.approval_status approvalStatus, t.transaction_type type, DATE_FORMAT(t.date_paid,'%Y-%m-%d') datePaid, m.method_name method, CAST(t.official_receipt_document_id AS CHAR) receiptDocumentId FROM payment_transaction t JOIN payment_method m ON m.payment_method_id=t.payment_method_id WHERE t.invoice_id=? AND t.approval_status='approved' ORDER BY t.payment_id FOR UPDATE",
+          [invoiceId]
+        );
+
+        requireThat(payments.length > 0, 'INVALID_STATE');
+
+        const total = payments.reduce(
+          (sum, payment) => sum + decimal(payment.amount, 2),
+          0n
+        );
+
+        requireThat(
+          total > 0n &&
+          total === decimal(invoice.amount, 2),
+          'INVALID_STATE'
+        );
+
+        const linkedIds = [...new Set(
+          payments.map(payment => payment.receiptDocumentId)
+            .filter(value => value !== null)
+        )];
+
+        if (linkedIds.length > 0) {
+          requireThat(
+            linkedIds.length === 1 &&
+            payments.every(payment =>
+              payment.receiptDocumentId === linkedIds[0]
+            ),
+            'CONFLICT'
+          );
+
+          const existing = await one(c,
+            "SELECT CAST(document_id AS CHAR) documentId,file_name filename,uploaded_at issuedAt FROM document WHERE document_id=? AND storage_status='available' AND mime_type='application/pdf'",
+            [linkedIds[0]]
+          );
+
+          requireThat(existing, 'INVALID_STATE');
+
+          requireThat(
+            /^OR-[0-9]{4}-[0-9]+[.]pdf$/.test(existing.filename) &&
+            existing.filename.endsWith(
+              '-' + invoiceId.padStart(4, '0') + '.pdf'
+            ),
+            'CONFLICT'
+          );
+
+          return ok({
+            invoiceId,
+            documentId: existing.documentId,
+            reference: existing.filename.slice(0, -4),
+            issuedAt: existing.issuedAt,
+            alreadyIssued: true
+          });
+        }
+
+        const clientRecord = await one(c,
+          'SELECT company_name companyName FROM client WHERE client_id=?',
+          [inquiry.clientId]
+        );
+
+        requireThat(
+          clientRecord && clientRecord.companyName,
+          'INVALID_STATE'
+        );
+
+        const issueDate = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Manila',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit'
+        }).format(new Date());
+
+        const orNumber = 'OR-' + issueDate.slice(0, 4) +
+          '-' + invoiceId.padStart(4, '0');
+
+        const invoiceNo = 'INV-' + invoiceId.padStart(3, '0');
+
+        const issuer = await one(c,
+          'SELECT full_name name FROM user_account WHERE user_id=?',
+          [a.userId]
+        );
+
+        requireThat(
+          issuer && typeof issuer.name === 'string' &&
+          issuer.name.trim().length > 0,
+          'INVALID_STATE'
+        );
+
+        const buffer = await generateOfficialReceiptPdf({
+          orNumber,
+          invoiceNo,
+          clientName: clientRecord.companyName,
+          issuedBy: issuer.name.trim(),
+          issueDate,
+          invoiceTotal: invoice.amount,
+          payments: payments.map(payment => ({
+            ...payment,
+            type: payment.type === 'BALANCE'
+              ? 'Balance Payment'
+              : payment.type === 'DOWNPAYMENT'
+                ? 'Downpayment'
+                : payment.type
+          }))
+        });
+
+        const documentId = await store(
+          c,
+          a,
+          {
+            buffer,
+            filename: orNumber + '.pdf',
+            mimeType: 'application/pdf',
+            size: buffer.length
+          },
+          'officialReceipt',
+          'official-receipts',
+          invoiceId,
+          staged
+        );
+
+        for (const payment of payments) {
+          await changed(c,
+            "UPDATE payment_transaction SET official_receipt_document_id=? WHERE payment_id=? AND invoice_id=? AND approval_status='approved' AND official_receipt_document_id IS NULL",
+            [documentId, payment.id, invoiceId]
+          );
+        }
+
+        await audit(
+          c,
+          a,
+          'payment.official_receipt_issued',
+          'sales_invoice',
+          invoiceId,
+          null,
+          {
+            documentId,
+            reference: orNumber,
+            invoiceReference: invoiceNo,
+            amount: format(total, 2),
+            paymentIds: payments.map(payment => payment.id),
+            issuedByUserId: a.userId,
+            issueDate
+          }
+        );
+
+        return ok({
+          invoiceId,
+          documentId,
+          reference: orNumber,
+          issueDate,
+          alreadyIssued: false
+        });
+      }
+    ),
+
+    generateAccountingReceipt: ({ actor, deliveryId }) => withObjects(
+      actor,
+      ['accounting'],
+      async (c, a, staged) => {
+        requireThat(id(deliveryId));
+
+        const parent = await one(c,
+          'SELECT CAST(q.inquiry_id AS CHAR) id FROM delivery d JOIN job_order j ON j.jo_id=d.jo_id JOIN purchase_order p ON p.po_id=j.po_id JOIN quotation q ON q.quotation_id=p.quotation_id WHERE d.delivery_id=?',
+          [deliveryId]
+        );
+
+        requireThat(parent, 'NOT_FOUND');
+        await lockInquiry(c, parent.id);
+
+        const delivery = await one(c,
+          `SELECT ${deliveryColumns},
+            ${drPurchaseOrderReferenceSql()} purchaseOrderReference,
+            NULLIF(TRIM(q.place_of_delivery),'') clientAddress
+          FROM ${deliveryFrom}
+          WHERE d.delivery_id=? FOR UPDATE`,
+          [deliveryId]
+        );
+
+        requireThat(delivery, 'NOT_FOUND');
+
+        const existing = await one(c,
+          'SELECT CAST(delivery_receipt_id AS CHAR) id,dr_no reference,CAST(document_id AS CHAR) documentId FROM delivery_receipt WHERE delivery_id=? FOR UPDATE',
+          [deliveryId]
+        );
+
+        if (existing) {
+          return ok({...existing, alreadyGenerated:true});
+        }
+
+        requireThat(delivery.status === 'pending', 'INVALID_STATE');
+
+        const waybill = await one(c,
+          'SELECT waybill_no reference FROM waybill WHERE delivery_id=? AND printed_at IS NOT NULL ORDER BY waybill_id DESC LIMIT 1 FOR UPDATE',
+          [deliveryId]
+        );
+
+        requireThat(waybill, 'INVALID_STATE');
+
+        const items = await rows(c,
+          `SELECT ji.item_name name,
+            ji.enterfil_pn partNumber,
+            CAST(di.quantity AS CHAR) quantity,
+            CAST(CASE WHEN di.quantity=qi.quantity
+              THEN qi.line_total
+              ELSE ROUND(di.quantity*qi.unit_price,2)
+            END AS CHAR) lineAmount
+          FROM delivery_item di
+          JOIN job_order_item ji ON ji.jo_item_id=di.jo_item_id
+          JOIN delivery d ON d.delivery_id=di.delivery_id
+            AND d.jo_id=ji.jo_id
+          LEFT JOIN quotation_item qi
+            ON qi.quotation_item_id=ji.quotation_item_id
+          WHERE di.delivery_id=?
+          ORDER BY ji.line_no,di.delivery_item_id`,
+          [deliveryId]
+        );
+
+        requireThat(items.length > 0, 'INVALID_STATE');
+
+        const generatedDate = new Intl.DateTimeFormat('en-CA', {
+          timeZone:'Asia/Manila',
+          year:'numeric',
+          month:'2-digit',
+          day:'2-digit'
+        }).format(new Date());
+
+        const year = generatedDate.slice(0,4);
+        const drReference = 'DR-' + year + '-' +
+          String(deliveryId).padStart(4,'0');
+
+        const buffer = await generateDeliveryReceiptPdf({
+          reference:drReference,
+          generatedDate,
+          clientName:delivery.companyName,
+          clientAddress:delivery.clientAddress,
+          purchaseOrderReference:delivery.purchaseOrderReference,
+          jobOrderReference:delivery.jobOrderReference,
+          waybillReference:waybill.reference,
+          deliveryMethod:delivery.deliveryMethodLabel,
+          deliveryDate:delivery.deliveredAt,
+          items
+        });
+
+        const documentId = await store(
+          c,
+          a,
+          {
+            buffer,
+            filename:drReference+'.pdf',
+            mimeType:'application/pdf',
+            size:buffer.length
+          },
+          'deliveryReceipt',
+          'delivery-documents',
+          deliveryId,
+          staged
+        );
+
+        await audit(
+          c,a,'delivery.document_uploaded','document',
+          documentId,null,{deliveryId}
+        );
+
+        const receiptId = await insert(c,
+          'INSERT INTO delivery_receipt(delivery_id,dr_no,generated_by_user_id,document_id) VALUES (?,?,?,?)',
+          [deliveryId,drReference,a.userId,documentId]
+        );
+
+        await audit(
+          c,a,'delivery_receipt.created','delivery_receipt',
+          receiptId,null,{
+            deliveryId,
+            documentId,
+            reference:drReference
+          }
+        );
+
+        return ok({
+          id:receiptId,
+          reference:drReference,
+          documentId,
+          alreadyGenerated:false
+        });
+      }
+    ),
+
+    correctAccountingReceipt: ({ actor, deliveryId, body }) => withObjects(
+      actor,
+      ['accounting'],
+      async (c, a, staged) => {
+        requireThat(id(deliveryId));
+        object(body,['confirmed','expectedDocumentId','reason']);
+        requireThat(body.confirmed === true);
+        requireThat(id(body.expectedDocumentId));
+        requireThat(typeof body.reason === 'string' &&
+          body.reason.trim().length >= 10 &&
+          body.reason.trim().length <= 500);
+
+        const parent = await one(c,
+          'SELECT CAST(q.inquiry_id AS CHAR) id FROM delivery d JOIN job_order j ON j.jo_id=d.jo_id JOIN purchase_order p ON p.po_id=j.po_id JOIN quotation q ON q.quotation_id=p.quotation_id WHERE d.delivery_id=?',
+          [deliveryId]
+        );
+
+        requireThat(parent, 'NOT_FOUND');
+        await lockInquiry(c, parent.id);
+
+        const delivery = await one(c,
+          `SELECT ${deliveryColumns},
+            ${drPurchaseOrderReferenceSql()} purchaseOrderReference,
+            NULLIF(TRIM(q.place_of_delivery),'') clientAddress
+          FROM ${deliveryFrom}
+          WHERE d.delivery_id=? FOR UPDATE`,
+          [deliveryId]
+        );
+
+        requireThat(delivery, 'NOT_FOUND');
+
+        const existing = await one(c,
+          'SELECT CAST(delivery_receipt_id AS CHAR) id,dr_no reference,CAST(document_id AS CHAR) documentId,generated_at generatedAt FROM delivery_receipt WHERE delivery_id=? FOR UPDATE',
+          [deliveryId]
+        );
+
+        requireThat(existing,'NOT_FOUND');
+
+        requireThat(
+          existing.documentId === body.expectedDocumentId,
+          'CONFLICT'
+        );
+
+        const handedOff = await one(c,
+          "SELECT audit_event_id FROM audit_event WHERE subject_type='delivery' AND subject_id=? AND action='delivery.handed_off' LIMIT 1",
+          [deliveryId]
+        );
+
+        requireThat(!handedOff,'INVALID_STATE');
+
+        const signed = await one(c,
+          'SELECT signed_dr_id FROM signed_delivery_receipt WHERE delivery_receipt_id=? LIMIT 1 FOR UPDATE',
+          [existing.id]
+        );
+
+        requireThat(!signed,'INVALID_STATE');
+
+        requireThat(delivery.status === 'pending', 'INVALID_STATE');
+
+        const waybill = await one(c,
+          'SELECT waybill_no reference FROM waybill WHERE delivery_id=? AND printed_at IS NOT NULL ORDER BY waybill_id DESC LIMIT 1 FOR UPDATE',
+          [deliveryId]
+        );
+
+        requireThat(waybill, 'INVALID_STATE');
+
+        const items = await rows(c,
+          `SELECT ji.item_name name,
+            ji.enterfil_pn partNumber,
+            CAST(di.quantity AS CHAR) quantity,
+            CAST(CASE WHEN di.quantity=qi.quantity
+              THEN qi.line_total
+              ELSE ROUND(di.quantity*qi.unit_price,2)
+            END AS CHAR) lineAmount
+          FROM delivery_item di
+          JOIN job_order_item ji ON ji.jo_item_id=di.jo_item_id
+          JOIN delivery d ON d.delivery_id=di.delivery_id
+            AND d.jo_id=ji.jo_id
+          LEFT JOIN quotation_item qi
+            ON qi.quotation_item_id=ji.quotation_item_id
+          WHERE di.delivery_id=?
+          ORDER BY ji.line_no,di.delivery_item_id`,
+          [deliveryId]
+        );
+
+        requireThat(items.length > 0, 'INVALID_STATE');
+
+        const generatedDate = new Intl.DateTimeFormat('en-CA', {
+          timeZone:'Asia/Manila',
+          year:'numeric',
+          month:'2-digit',
+          day:'2-digit'
+        }).format(new Date(existing.generatedAt));
+
+        const drReference = existing.reference;
+
+        const buffer = await generateDeliveryReceiptPdf({
+          reference:drReference,
+          generatedDate,
+          clientName:delivery.companyName,
+          clientAddress:delivery.clientAddress,
+          purchaseOrderReference:delivery.purchaseOrderReference,
+          jobOrderReference:delivery.jobOrderReference,
+          waybillReference:waybill.reference,
+          deliveryMethod:delivery.deliveryMethodLabel,
+          deliveryDate:delivery.deliveredAt,
+          items
+        });
+
+        const documentId = await store(
+          c,
+          a,
+          {
+            buffer,
+            filename:drReference+'.pdf',
+            mimeType:'application/pdf',
+            size:buffer.length
+          },
+          'deliveryReceipt',
+          'delivery-documents',
+          deliveryId,
+          staged
+        );
+
+        await audit(
+          c,a,'delivery.document_uploaded','document',
+          documentId,null,{deliveryId}
+        );
+
+
+        await changed(c,
+          'UPDATE delivery_receipt SET document_id=? WHERE delivery_receipt_id=? AND document_id=?',
+          [documentId,existing.id,existing.documentId]
+        );
+
+        await audit(
+          c,a,'delivery_receipt.document_corrected',
+          'delivery_receipt',existing.id,
+          {
+            deliveryId,
+            documentId:existing.documentId,
+            reference:drReference
+          },
+          {
+            deliveryId,
+            documentId,
+            reference:drReference,
+            reason:body.reason.trim()
+          }
+        );
+
+        return ok({
+          id:existing.id,
+          reference:drReference,
+          documentId,
+          previousDocumentId:existing.documentId,
+          corrected:true
+        });
+      }
+    ),
+
     uploadDeliveryDocument: ({
       actor,
       deliveryId,
       file
     }) => withObjects(
       actor,
-      ['accounting', 'logistics'],
+      ['accounting', 'logistics', 'client'],
       async (c, a, staged) => {
         requireThat(id(deliveryId));
 
@@ -504,7 +995,49 @@ export function createDocumentWorkflowsService({
 
         requireThat(parent, 'NOT_FOUND');
 
-        await lockInquiry(c, parent.id);
+        await lockInquiry(
+          c,
+          parent.id,
+          a.roleCode === 'client' ? a.clientId : undefined
+        );
+
+        if (['client', 'logistics'].includes(a.roleCode)) {
+          const eligible = await one(c,
+            `SELECT r.delivery_receipt_id
+              FROM delivery_receipt r
+              JOIN delivery d ON d.delivery_id=r.delivery_id
+              JOIN document official
+                ON official.document_id=r.document_id
+                AND official.storage_status='available'
+              WHERE d.delivery_id=?
+                AND d.status IN ('in_transit','delivered','picked_up')
+                AND EXISTS(
+                  SELECT 1 FROM waybill w
+                  WHERE w.delivery_id=d.delivery_id
+                    AND w.printed_at IS NOT NULL
+                )
+                AND EXISTS(
+                  SELECT 1 FROM audit_event e
+                  WHERE e.subject_type='delivery'
+                    AND e.subject_id=d.delivery_id
+                    AND e.action='delivery.handed_off'
+                )
+                AND EXISTS(
+                  SELECT 1 FROM audit_event e
+                  WHERE e.subject_type='delivery'
+                    AND e.subject_id=d.delivery_id
+                    AND e.action='delivery.sent_to_client'
+                )
+                AND NOT EXISTS(
+                  SELECT 1 FROM signed_delivery_receipt s
+                  WHERE s.delivery_receipt_id=r.delivery_receipt_id
+                )
+              FOR UPDATE`,
+            [deliveryId]
+          );
+
+          requireThat(eligible, 'INVALID_STATE');
+        }
 
         if (a.roleCode === 'logistics') {
           requireThat(
@@ -637,6 +1170,107 @@ export function createDocumentWorkflowsService({
     });
   });
 
+
+  service.retrieveOfficialReceipt = ({
+    invoiceId,
+    fileId,
+    actor
+  }) => read(db, async c => {
+    requireThat(id(invoiceId) && id(fileId));
+
+    const a = await authorize(
+      c,
+      actor,
+      ['client', 'accounting']
+    );
+
+    const inquiryId = await inquiryFor(
+      c, 'sales_invoice', 'invoice_id', invoiceId
+    );
+
+    const inquiry = await one(
+      c,
+      'SELECT CAST(client_id AS CHAR) clientId FROM inquiry WHERE inquiry_id=?',
+      [inquiryId]
+    );
+
+    requireThat(inquiry, 'NOT_FOUND');
+
+    if (a.accountType === 'client') {
+      requireThat(
+        String(inquiry.clientId) === String(a.clientId),
+        'NOT_FOUND'
+      );
+    }
+
+    const invoice = await one(c,
+      'SELECT status FROM sales_invoice WHERE invoice_id=?',
+      [invoiceId]
+    );
+
+    requireThat(invoice?.status === 'paid', 'NOT_FOUND');
+
+    const links = await one(c, `
+      SELECT
+        COUNT(*) paymentCount,
+        COUNT(official_receipt_document_id) linkedCount,
+        COUNT(DISTINCT official_receipt_document_id) documentCount,
+        CAST(MIN(official_receipt_document_id) AS CHAR) documentId
+      FROM payment_transaction
+      WHERE invoice_id=?
+        AND approval_status='approved'
+    `, [invoiceId]);
+
+    requireThat(
+      Number(links?.paymentCount ?? 0) > 0 &&
+      Number(links.documentCount) === 1 &&
+      Number(links.linkedCount) === Number(links.paymentCount) &&
+      String(links.documentId) === String(fileId),
+      'NOT_FOUND'
+    );
+
+    const record = await one(c, `
+      SELECT
+        file_name originalFilename,
+        mime_type mimeType,
+        storage_bucket bucketName,
+        storage_key objectKey,
+        object_generation generation
+      FROM document
+      WHERE document_id=?
+        AND storage_status='available'
+        AND mime_type='application/pdf'
+    `, [fileId]);
+
+    requireThat(record, 'NOT_FOUND');
+
+    requireThat(
+      /^OR-[0-9]{4}-[0-9]+[.]pdf$/.test(record.originalFilename) &&
+      record.originalFilename.endsWith(
+        '-' + String(invoiceId).padStart(4, '0') + '.pdf'
+      ),
+      'NOT_FOUND'
+    );
+
+    const saved = await objects.get({
+      bucketName: record.bucketName,
+      objectKey: record.objectKey,
+      generation: record.generation
+    });
+
+    requireThat(
+      Buffer.isBuffer(saved?.buffer) &&
+      saved.buffer.subarray(0,5).toString() === '%PDF-',
+      'SERVICE_UNAVAILABLE'
+    );
+
+    return ok({
+      originalFilename: record.originalFilename,
+      mimeType: record.mimeType,
+      buffer: saved.buffer
+    });
+  });
+
   service.retrieveDeliveryDocument = ({
     deliveryId,
     fileId,
@@ -652,7 +1286,7 @@ export function createDocumentWorkflowsService({
 
     const record = await one(
       c,
-      `SELECT d.file_name originalFilename,d.mime_type mimeType,d.storage_bucket bucketName,d.storage_key objectKey,d.object_generation generation FROM document d JOIN delivery_receipt dr ON 1=1 LEFT JOIN signed_delivery_receipt sr ON sr.delivery_receipt_id=dr.delivery_receipt_id JOIN delivery dx ON dx.delivery_id=dr.delivery_id JOIN job_order j ON j.jo_id=dx.jo_id JOIN purchase_order p ON p.po_id=j.po_id JOIN quotation q ON q.quotation_id=p.quotation_id JOIN inquiry i ON i.inquiry_id=q.inquiry_id WHERE d.document_id=? AND dx.delivery_id=? AND (dr.document_id=d.document_id OR sr.document_id=d.document_id) AND d.storage_status='available'${a.accountType === 'client' ? ' AND i.client_id=?' : ''}${a.roleCode === 'logistics' ? " AND EXISTS(SELECT 1 FROM audit_event ae WHERE ae.subject_type='delivery' AND ae.subject_id=dx.delivery_id AND ae.action='delivery.handed_off')" : ''}`,
+      `SELECT d.file_name originalFilename,d.mime_type mimeType,d.storage_bucket bucketName,d.storage_key objectKey,d.object_generation generation FROM document d JOIN delivery_receipt dr ON 1=1 LEFT JOIN signed_delivery_receipt sr ON sr.delivery_receipt_id=dr.delivery_receipt_id JOIN delivery dx ON dx.delivery_id=dr.delivery_id JOIN job_order j ON j.jo_id=dx.jo_id JOIN purchase_order p ON p.po_id=j.po_id JOIN quotation q ON q.quotation_id=p.quotation_id JOIN inquiry i ON i.inquiry_id=q.inquiry_id WHERE d.document_id=? AND dx.delivery_id=? AND (dr.document_id=d.document_id OR sr.document_id=d.document_id) AND d.storage_status='available'${a.accountType === 'client' ? " AND i.client_id=? AND EXISTS(SELECT 1 FROM audit_event sent WHERE sent.subject_type='delivery' AND sent.subject_id=dx.delivery_id AND sent.action='delivery.sent_to_client')" : ''}${a.roleCode === 'logistics' ? " AND EXISTS(SELECT 1 FROM audit_event ae WHERE ae.subject_type='delivery' AND ae.subject_id=dx.delivery_id AND ae.action='delivery.handed_off')" : ''}`,
       [
         fileId,
         deliveryId,

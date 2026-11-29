@@ -228,67 +228,260 @@ assert.equal(result.success, true);
   });
 }
 
-function processingHarness({ materialFound = true, requestStatus = 'pending' } = {}) {
-  const calls=[];
-  const connection={async beginTransaction(){calls.push('BEGIN');},async commit(){calls.push('COMMIT');},async rollback(){calls.push('ROLLBACK');},release(){},async execute(sql,params){
-    calls.push({sql,params});assert.equal((sql.match(/\?/g)??[]).length,params.length);
-    if(sql.includes('FROM user_account'))return [[{userId:'9',roleCode:'warehouse',status:'active',clientId:null,mustChangePassword:0}]];
-    if(sql.includes('FROM inquiry WHERE'))return [[{id:'91',clientId:'7',status:'quotation'}]];
-    if(sql.includes('SELECT CAST(inquiry_id AS CHAR) id FROM stock_request'))return [[{id:'91'}]];
-    if(sql.includes('FROM stock_request WHERE'))return [[{stock_request_id:'501',inquiry_id:'91',status:requestStatus}]];
-    if(sql.includes('FROM stock_request_item'))return [[{stock_request_item_id:'601',raw_material_id:'61',qty_requested:'5.0000'}]];
-    if(sql.includes('FROM raw_material WHERE'))return [materialFound?[{material_id:'61',uom_id:'1',qty_in_stock:null,quantity_status:'unknown'}]:[]];
-    if(sql.startsWith('INSERT INTO stock_responses'))return [{insertId:'701',affectedRows:1}];
-    if(sql.startsWith('INSERT')||sql.startsWith('UPDATE'))return [{affectedRows:1,insertId:'1'}];
-    throw new Error('Unexpected test SQL');
-  }};
-  return {calls,service:createStockRequestsService({db:{getConnection:async()=>connection}})};
+
+function processingHarness({
+  requestStatus = 'pending',
+  materialFound = true,
+  quantityOnHand = '2.0000',
+  quantityStatus = 'verified',
+  materialActive = 1,
+  materialUom = '1',
+  failAudit = false
+} = {}) {
+  const calls = [];
+
+  const connection = {
+    async beginTransaction() { calls.push('BEGIN'); },
+    async commit() { calls.push('COMMIT'); },
+    async rollback() { calls.push('ROLLBACK'); },
+    release() {},
+
+    async execute(sql, params = []) {
+      calls.push({ sql, params });
+      assert.equal((sql.match(/\?/g) || []).length, params.length);
+
+      if (sql.includes('FROM user_account')) {
+        return [[{
+          userId: '9',
+          roleCode: 'warehouse',
+          status: 'active',
+          clientId: null,
+          mustChangePassword: 0
+        }]];
+      }
+
+      if (sql.includes('FROM inquiry WHERE')) {
+        return [[{ id: '91', clientId: '7', status: 'quotation' }]];
+      }
+
+      if (sql.includes('SELECT CAST(inquiry_id AS CHAR) id FROM stock_request')) {
+        return [[{ id: '91' }]];
+      }
+
+      if (sql.includes('FROM stock_request WHERE')) {
+        return [[{
+          stock_request_id: '501',
+          inquiry_id: '91',
+          status: requestStatus
+        }]];
+      }
+
+      if (sql.includes('FROM stock_request_item')) {
+        return [[{
+          stock_request_item_id: '601',
+          raw_material_id: '61',
+          qty_requested: '5.0000',
+          qty_available: null,
+          uom_id: '1'
+        }]];
+      }
+
+      if (sql.includes('FROM raw_material WHERE')) {
+        return [materialFound ? [{
+          material_id: '61',
+          uom_id: materialUom,
+          qty_in_stock: quantityOnHand,
+          quantity_status: quantityStatus,
+          is_active: materialActive
+        }] : []];
+      }
+
+      if (/^(UPDATE raw_material|INSERT INTO stock_movement)/i.test(sql)) {
+        throw new Error('Stock Request must never modify inventory');
+      }
+
+      if (sql.startsWith('INSERT INTO audit_event') && failAudit) {
+        throw new Error('Simulated audit failure');
+      }
+
+      if (sql.startsWith('INSERT') || sql.startsWith('UPDATE')) {
+        return [{ affectedRows: 1, insertId: '1' }];
+      }
+
+      throw new Error('Unexpected test SQL: ' + sql);
+    }
+  };
+
+  return {
+    calls,
+    service: createStockRequestsService({
+      db: { getConnection: async () => connection }
+    })
+  };
 }
-const warehouse={accountType:'employee',roleCode:'warehouse',userId:'9'};
-const zeroResponse={status:'updated',reason:'Explicit offline stock count',lines:[{lineId:'601',currentQuantity:0,shortageQuantity:5}],inventoryUpdates:[{materialId:'61',quantityOnHand:0}]};
-test('Warehouse can record a verified zero, with explicit material update and audit values',async()=>{
-  const h=processingHarness();const result=await h.service.process(warehouse,'501',zeroResponse);
-  assert.equal(result.success,true);assert.ok(h.calls.includes('COMMIT'));
-  assert.deepEqual(h.calls.find(call=>call.sql?.startsWith('UPDATE raw_material')).params,['0.0000','61']);
-  const audit=h.calls.find(call=>call.sql?.startsWith('INSERT INTO audit_event'));
-  assert.deepEqual(JSON.parse(audit.params[5]).inventoryUpdates,zeroResponse.inventoryUpdates);
+
+const warehouse = {
+  accountType: 'employee',
+  roleCode: 'warehouse',
+  userId: '9'
+};
+
+const responseCommand = {
+  status: 'responded',
+  lines: []
+};
+
+function assertNoInventoryWrites(h) {
+  assert.equal(h.calls.some(call =>
+    /^(UPDATE raw_material|INSERT INTO stock_movement)/i.test(call.sql ?? '')
+  ), false);
+}
+
+test('Insufficient verified inventory keeps the request open', async () => {
+  const h = processingHarness();
+  const result = await h.service.process(warehouse, '501', responseCommand);
+
+  assert.equal(result.success, true, result.code);
+  assert.equal(result.data.status, 'update_requested');
+  assert.equal(result.data.observations[0].currentQuantity, '2.0000');
+  assert.equal(result.data.observations[0].shortageQuantity, '3.0000');
+  assert.ok(h.calls.includes('COMMIT'));
+  assertNoInventoryWrites(h);
 });
-test('reviewing records a response without changing material stock',async()=>{
-  const h=processingHarness();assert.equal((await h.service.process(warehouse,'501',{status:'responded',lines:zeroResponse.lines})).success,true);
-  assert.equal(h.calls.some(call=>call.sql?.startsWith('UPDATE raw_material')),false);
+
+test('Sufficient verified inventory completes the request', async () => {
+  const h = processingHarness({ quantityOnHand: '8.0000' });
+  const result = await h.service.process(warehouse, '501', responseCommand);
+
+  assert.equal(result.success, true, result.code);
+  assert.equal(result.data.status, 'updated');
+  assert.equal(result.data.observations[0].shortageQuantity, '0.0000');
+  assertNoInventoryWrites(h);
 });
-test('Warehouse can revise a response without changing material stock', async () => {
-  const h = processingHarness({ requestStatus: 'responded' });
+
+test('Verified zero remains zero rather than unknown', async () => {
+  const h = processingHarness({ quantityOnHand: '0.0000' });
+  const result = await h.service.process(warehouse, '501', responseCommand);
+
+  assert.equal(result.success, true, result.code);
+  assert.equal(result.data.status, 'update_requested');
+  assert.equal(result.data.observations[0].currentQuantity, '0.0000');
+  assert.equal(result.data.observations[0].shortageQuantity, '5.0000');
+  assertNoInventoryWrites(h);
+});
+
+test('Unknown inventory cannot be reported as sufficient', async () => {
+  const h = processingHarness({
+    quantityOnHand: null,
+    quantityStatus: 'unknown'
+  });
+
+  const result = await h.service.process(warehouse, '501', responseCommand);
+
+  assert.equal(result.success, true, result.code);
+  assert.equal(result.data.status, 'update_requested');
+  assert.equal(result.data.observations[0].currentQuantity, null);
+  assert.equal(result.data.observations[0].shortageQuantity, null);
+  assertNoInventoryWrites(h);
+});
+
+test('Warehouse can respond again to unresolved requests', async () => {
+  for (const requestStatus of ['responded', 'update_requested']) {
+    const h = processingHarness({
+      requestStatus,
+      quantityOnHand: '10.0000'
+    });
+
+    const result = await h.service.process(warehouse, '501', responseCommand);
+
+    assert.equal(result.success, true, result.code);
+    assert.equal(result.data.status, 'updated');
+    assertNoInventoryWrites(h);
+  }
+});
+
+test('Completed requests cannot be resubmitted', async () => {
+  const h = processingHarness({ requestStatus: 'updated' });
+  const result = await h.service.process(warehouse, '501', responseCommand);
+
+  assert.equal(result.code, 'INVALID_STATE');
+  assert.ok(h.calls.includes('ROLLBACK'));
+  assertNoInventoryWrites(h);
+});
+
+test('Submitted quantities and status cannot override actual inventory', async () => {
+  const h = processingHarness();
 
   const result = await h.service.process(warehouse, '501', {
-    status: 'responded',
-    lines: zeroResponse.lines
+    status: 'updated',
+    reason: 'Legacy manual observation',
+    lines: [{
+      lineId: '601',
+      currentQuantity: 100,
+      shortageQuantity: 0
+    }],
+    inventoryUpdates: [{
+      materialId: '61',
+      quantityOnHand: 100
+    }]
   });
 
   assert.equal(result.success, true, result.code);
-  assert.ok(h.calls.includes('COMMIT'));
-  assert.equal(
-    h.calls.some(call => call.sql?.startsWith('UPDATE raw_material')),
-    false
-  );
-});
-test('unknown, duplicate, unrelated or inconsistent manual stock updates fail before writes',async()=>{
-  for(const body of [
-    {...zeroResponse,lines:[{lineId:'601',currentQuantity:'',shortageQuantity:5}]},
-    {...zeroResponse,lines:[{lineId:'601',currentQuantity:0,shortageQuantity:0}]},
-    {...zeroResponse,lines:[...zeroResponse.lines,...zeroResponse.lines]},
-    {...zeroResponse,inventoryUpdates:[{materialId:'62',quantityOnHand:0}]},
-    {...zeroResponse,inventoryUpdates:[{materialId:'61',quantityOnHand:5}]},
-    {...zeroResponse,inventoryUpdates:[{materialId:'61',quantityOnHand:null}]}
-  ]) {const h=processingHarness();assert.equal((await h.service.process(warehouse,'501',body)).code,'VALIDATION_ERROR');assert.equal(h.calls.some(call=>/^(INSERT|UPDATE)/.test(call.sql??'')),false);}
-  const h=processingHarness();assert.equal((await h.service.process({...warehouse,roleCode:'sales'},'501',zeroResponse)).code,'FORBIDDEN');assert.equal(h.calls.length,0);
+  assert.equal(result.data.status, 'update_requested');
+  assert.equal(result.data.observations[0].currentQuantity, '2.0000');
+  assertNoInventoryWrites(h);
 });
 
-test('Warehouse manual updates require the referenced active material to remain present', async () => {
-  const h = processingHarness({ materialFound: false });
-  assert.equal((await h.service.process(warehouse, '501', zeroResponse)).code, 'MATERIAL_NOT_FOUND');
-  assert.equal(h.calls.some(call => call.sql?.startsWith('INSERT') || call.sql?.startsWith('UPDATE')), false);
+test('Warehouse response rejects missing or inactive materials', async () => {
+  for (const options of [
+    { materialFound: false },
+    { materialActive: 0 }
+  ]) {
+    const h = processingHarness(options);
+    const result = await h.service.process(warehouse, '501', responseCommand);
+
+    assert.equal(result.code, 'MATERIAL_NOT_FOUND');
+    assert.ok(h.calls.includes('ROLLBACK'));
+    assert.equal(h.calls.some(call =>
+      /^(INSERT|UPDATE)/.test(call.sql ?? '')
+    ), false);
+  }
+});
+
+test('Warehouse response rejects mismatched material units', async () => {
+  const h = processingHarness({ materialUom: '2' });
+  const result = await h.service.process(warehouse, '501', responseCommand);
+
+  assert.equal(result.code, 'INVALID_STATE');
   assert.ok(h.calls.includes('ROLLBACK'));
+  assertNoInventoryWrites(h);
+});
+
+test('Sales cannot process Warehouse responses', async () => {
+  const h = processingHarness();
+  const result = await h.service.process(
+    { ...warehouse, roleCode: 'sales' },
+    '501',
+    responseCommand
+  );
+
+  assert.equal(result.code, 'FORBIDDEN');
+  assert.equal(h.calls.length, 0);
+});
+
+test('Audit failure prevents committing a Warehouse response', async () => {
+  const h = processingHarness({ failAudit: true });
+
+  try {
+    const result = await h.service.process(warehouse, '501', responseCommand);
+    assert.notEqual(result.success, true);
+  } catch (error) {
+    assert.match(error.message, /audit failure/i);
+  }
+
+  assert.ok(h.calls.includes('ROLLBACK'));
+  assert.equal(h.calls.includes('COMMIT'), false);
+  assertNoInventoryWrites(h);
 });
 
 test('Sales and Warehouse see the same latest response without rewriting request snapshots',async()=>{

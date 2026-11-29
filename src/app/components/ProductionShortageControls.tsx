@@ -17,6 +17,7 @@ interface Shortage {
   status: string;
   description: string;
   resolvedAt: string | null;
+  supplied?: boolean | number | string;
 }
 
 const validId = (value: unknown): value is string =>
@@ -143,7 +144,8 @@ export function ProductionShortageControls({
     const target = unresolved.find(row =>
       row.id === resolvingId &&
       row.status === "pending" &&
-      row.resolvedAt == null
+      row.resolvedAt == null &&
+      (row.supplied === true || row.supplied === 1 || row.supplied === "1")
     );
 
     if (!target || busy || !available ||
@@ -288,7 +290,17 @@ export function ProductionShortageControls({
             Status: {row.status}
           </p>
 
-          {row.status === "pending" && row.resolvedAt == null &&
+          {row.status === "pending" && row.resolvedAt == null && (
+    <p className="mt-2 text-xs font-semibold"
+      style={{color: row.supplied === true || row.supplied === 1 || row.supplied === "1" ? "#1D4ED8" : "#B45309"}}>
+      {row.supplied === true || row.supplied === 1 || row.supplied === "1"
+        ? "Materials supplied by Warehouse - awaiting receipt confirmation"
+        : "Awaiting material supply from Warehouse"}
+    </p>
+  )}
+
+  {row.status === "pending" && row.resolvedAt == null &&
+    (row.supplied === true || row.supplied === 1 || row.supplied === "1") &&
             available && (
               <button
                 type="button"
@@ -300,7 +312,7 @@ export function ProductionShortageControls({
                 }}
                 className="mt-2 rounded-md border border-green-300 px-3 py-2 font-semibold text-green-700"
               >
-                Mark Shortage Resolved & Resume
+                Confirm Material Receipt
               </button>
           )}
 
@@ -331,7 +343,7 @@ export function ProductionShortageControls({
               </label>
 
               <p className="text-xs text-green-800">
-                Production resumes only when every shortage is resolved.
+                Production resumes only when every shortage is resolved. Inventory was already deducted during Warehouse supply.
                 No inventory quantity will be changed.
               </p>
 

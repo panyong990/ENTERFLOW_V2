@@ -7,6 +7,7 @@ export type ApiRequestLine = {
   materialName: string;
   unit?: string | null;
   requiredQuantity: string | number;
+  liveStockQuantity?: string | number | null;
   stockAtRequest: string | number | null;
   shortageAtRequest: string | number | null;
   latestResponse?: {

@@ -7,7 +7,8 @@ import { useSession } from "../store/session";
 import { NotificationBell } from "./NotificationBell";
 import { OfficialReceiptPreviewModal } from "./OfficialReceiptPreviewModal";
 import { accountingInvoicePreview, accountingMoney, useRealAccounting } from "./RealAccounting";
-import { getAccountingInvoice } from "../api/accounting";
+import { getAccountingInvoice, issueAccountingOfficialReceipt } from "../api/accounting";
+import ClientReceiptViewer, { type ClientReceiptPreview } from "./ClientReceiptViewer";
 import { SalesIssuedInvoice } from "./sales/SalesIssuedInvoice";
 import { ModalShell } from "./sales/QuotationModalShell";
 import { moneyAtLeast } from "./sales/pipelineModel.mjs";
@@ -372,8 +373,31 @@ function AccountingLedger() {
     if (dateTo && d > dateTo) return false;
     return true;
   };
-  const activeInvoices = rows.filter((r) => (r.status === "pending" || r.status === "unavailable") && matchesSearch(r) && inDateRange(r));
-  const historyInvoices = rows.filter((r) => r.status === "paid" && matchesSearch(r) && inDateRange(r));
+
+const hasNoPendingPaymentProof = (value: unknown): boolean =>
+  value === false || value === 0 || value === "0";
+
+  const isSettledInvoice = (r: Invoice) => {
+    if (!r.backend) return r.status === "paid";
+
+    const invoice = r.backend.invoice;
+    const balance = String(invoice.outstandingAmount ?? "");
+
+    return invoice.status === "paid"
+      && /^0+(?:\.0+)?$/.test(balance)
+      && hasNoPendingPaymentProof(invoice.hasPendingProof)
+      && !r.paymentRecords.some(
+        payment => payment.verificationStatus === "pending"
+      );
+  };
+
+  const activeInvoices = rows.filter(
+    r => !isSettledInvoice(r) && matchesSearch(r) && inDateRange(r)
+  );
+
+  const historyInvoices = rows.filter(
+    r => isSettledInvoice(r) && matchesSearch(r) && inDateRange(r)
+  );
   const visible = view === "active" ? activeInvoices : historyInvoices;
   const isActivePaymentCycle = (r: Invoice) => Boolean(r.signedDeliveryReceiptReceivedAt && r.paymentCycleStartedAt);
   const isActiveBalancePaymentCycle = (r: Invoice) =>
@@ -387,7 +411,7 @@ function AccountingLedger() {
   const activePaymentCycleRows = visible.filter((r) =>
     r.backend ? r.paymentRecords.some(payment => payment.paymentType === "BALANCE_PAYMENT" || payment.paymentType === "FULL_PAYMENT") : isActiveBalancePaymentCycle(r)
   );
-  const fullyPaidHistoryRows = activePaymentCycleRows.filter((r) =>
+  const fullyPaidHistoryRows = realMode ? historyInvoices : activePaymentCycleRows.filter((r) =>
     r.paymentState.state === "FULLY_PAID"
     && r.paymentState.remainingInvoiceBalance === 0
     && !r.paymentRecords.some((payment) => payment.verificationStatus === "pending")
@@ -403,6 +427,7 @@ function AccountingLedger() {
   const activePaymentCycleRowsForFilter = (filter: typeof activeCycleFilter, sourceRows = activePaymentCycleRows) => sourceRows.filter((r) => {
     if (filter === "ALL") return true;
     if (r.backend) {
+      if (filter === "PAID/COMPLETED") return isSettledInvoice(r);
       if (filter === "AWAITING VERIFICATION") return r.paymentRecords.some(payment => payment.verificationStatus === "pending");
       if (filter === "REJECTED") return r.paymentRecords.some(payment => payment.verificationStatus === "rejected");
       return false;
@@ -428,7 +453,7 @@ function AccountingLedger() {
     {
       key: "active-cycle",
       label: view === "history" ? "FULLY PAID / CLEARED" : "ACTIVE PAYMENT CYCLE",
-      description: realMode ? "Balance and full-payment records. Delivery-cycle and settlement state are unavailable."
+      description: realMode ? (view === "history" ? "Invoices with fully verified payments and zero outstanding balance." : "Balance and full-payment records awaiting settlement.")
         : view === "history"
         ? "Invoices with fully verified payments and zero outstanding balance."
         : "Orders with a received signed Delivery Receipt and an active balance-payment cycle.",
@@ -776,9 +801,60 @@ function AccountingLedger() {
     }
   };
 
+  const [liveReceiptPreview, setLiveReceiptPreview] =
+    useState<ClientReceiptPreview | null>(null);
+  const [liveIssuedReceipts, setLiveIssuedReceipts] =
+    useState<Record<string, { documentId: string; reference: string }>>({});
+  const issuingReceiptRef = useRef(false);
+  const [issuingReceipt, setIssuingReceipt] = useState(false);
+
+  const openLiveReceipt = async (invoice: Invoice) => {
+    try {
+      const invoiceId = invoice.backend?.invoice.id;
+      if (!invoiceId) throw new Error("Invoice unavailable.");
+
+      const current = await getAccountingInvoice(invoiceId);
+
+      if (
+        current.officialReceiptStatus !== "issued" ||
+        !current.officialReceiptDocumentId ||
+        !current.officialReceiptReference
+      ) {
+        throw new Error("Stored Official Receipt is unavailable.");
+      }
+
+      setLiveReceiptPreview({
+        url: "/api/phase2/documents/invoices/" +
+          encodeURIComponent(invoiceId) +
+          "/official-receipt/" +
+          encodeURIComponent(current.officialReceiptDocumentId),
+        filename: current.officialReceiptReference + ".pdf",
+        title: current.officialReceiptReference + " Official Receipt"
+      });
+    } catch (error) {
+      toast.error(error instanceof Error
+        ? error.message
+        : "Official Receipt could not be loaded.");
+    }
+  };
+
   const beginOfficialReceipt = (invoice: Invoice) => {
     if (realMode) {
-      unavailableFinancialOperation("Official Receipt issuance");
+      if (issuingReceiptRef.current) return;
+
+      const current = rows.find(row => row.id === invoice.id);
+
+      if (
+        !current?.backend ||
+        !isSettledInvoice(current) ||
+        current.backend.invoice.officialReceiptStatus !== "not_issued" ||
+        liveIssuedReceipts[current.id]
+      ) {
+        toast.error("Official Receipt issuance is unavailable for this invoice.");
+        return;
+      }
+
+      setReceiptToIssue(current);
       return;
     }
     const current = rows.find((row) => row.id === invoice.id);
@@ -796,9 +872,76 @@ function AccountingLedger() {
     setReceiptToIssue(current);
   };
 
-  const issueReceipt = (invoice: Invoice, orNumber: string) => {
+  const issueReceipt = async (invoice: Invoice, orNumber: string) => {
     if (realMode) {
-      unavailableFinancialOperation("Official Receipt issuance");
+      if (issuingReceiptRef.current) return;
+
+      const invoiceId = invoice.backend?.invoice.id;
+      if (!invoiceId) return;
+
+      issuingReceiptRef.current = true;
+      setIssuingReceipt(true);
+
+      try {
+        const current = await getAccountingInvoice(invoiceId);
+
+        if (
+          current.officialReceiptStatus === "issued" &&
+          current.officialReceiptDocumentId &&
+          current.officialReceiptReference
+        ) {
+          setLiveIssuedReceipts(previous => ({
+            ...previous,
+            [invoice.id]: {
+              documentId: current.officialReceiptDocumentId!,
+              reference: current.officialReceiptReference!
+            }
+          }));
+
+          setReceiptToIssue(null);
+          toast.info("Official Receipt already issued.");
+          return;
+        }
+
+        if (
+          current.status !== "paid" ||
+          !/^0+(?:[.]0+)?$/.test(String(current.outstandingAmount ?? "")) ||
+          !hasNoPendingPaymentProof(current.hasPendingProof) ||
+          current.officialReceiptStatus !== "not_issued"
+        ) {
+          throw new Error("Invoice is no longer eligible for receipt issuance.");
+        }
+
+        const receipt = await issueAccountingOfficialReceipt(invoiceId);
+
+        if (!receipt.documentId || !receipt.reference) {
+          throw new Error("Receipt issuance could not be confirmed.");
+        }
+
+        setLiveIssuedReceipts(previous => ({
+          ...previous,
+          [invoice.id]: {
+            documentId: receipt.documentId,
+            reference: receipt.reference
+          }
+        }));
+
+        setReceiptToIssue(null);
+
+        toast.success("Official Receipt issued", {
+          description: receipt.reference
+        });
+      } catch (error) {
+        toast.error(error instanceof Error
+          ? error.message
+          : "Receipt issuance could not be confirmed.", {
+            description: "The invoice will be checked again before another issuance attempt."
+          });
+      } finally {
+        issuingReceiptRef.current = false;
+        setIssuingReceipt(false);
+      }
+
       return;
     }
     const succeeded = issueOfficialReceipt(invoice.id, orNumber, issuingStaff);
@@ -846,7 +989,7 @@ function AccountingLedger() {
           {view === "active" && (
             <>
               <button
-                disabled={realMode} title={realMode ? "Paid and closed history requires an approved clearing contract." : undefined} onClick={() => setView("history")}
+                onClick={() => { setActiveCycleFilter("ALL"); setOpenId(null); setView("history"); }}
                 className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white font-dm hover:bg-slate-50"
                 style={{ fontSize: 12, fontWeight: 600, color: "#0F172A" }}
               >
@@ -1072,7 +1215,7 @@ function AccountingLedger() {
                           {(section.key === "downpayment"
                             ? ["ALL", "AWAITING VERIFICATION", "VERIFIED", "REJECTED", "PAID/COMPLETED"]
                             : ["ALL", "PENDING", "PARTIAL", "PAID/COMPLETED", "OVERDUE", "AWAITING VERIFICATION", "REJECTED"]
-                          ).map((filter) => <option key={filter} value={filter} disabled={realMode && (section.key === "downpayment" ? filter === "PAID/COMPLETED" : ["PENDING", "PARTIAL", "PAID/COMPLETED", "OVERDUE"].includes(filter))}>{filter === "ALL" ? "All" : filter}</option>)}
+                          ).map((filter) => <option key={filter} value={filter} disabled={realMode && (section.key === "downpayment" ? filter === "PAID/COMPLETED" : ["PENDING", "PARTIAL", "OVERDUE"].includes(filter))}>{filter === "ALL" ? "All" : filter}</option>)}
                         </select>
                       </div>
                       <div className="font-dm mt-1" style={{ fontSize: 11, color: "#64748B" }}>{section.description}</div>
@@ -1106,20 +1249,47 @@ function AccountingLedger() {
                       </td>
                       <td className="px-3 py-3 align-middle">
                         <div className="flex min-w-0 items-center justify-between gap-2">
-                          <StatusPill status={section.key === "downpayment" ? downpaymentDisplayStatus(r) : granularStatus(r, r.paymentState.totalVerifiedPayments, now)} />
-                          {view === "history" && hasFullyPaidBalancePayment(r) && (
-                            <button
-                              type="button"
-                              aria-label={`View payment history for ${r.inv}`}
-                              onClick={(event) => { event.stopPropagation(); setOpenId(r.id); }}
-                              className="shrink-0 whitespace-nowrap rounded-md px-1 py-1 font-dm text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-50 hover:text-blue-800 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-200"
-                            >
-                              View Payment History →
-                            </button>
-                          )}
+                          {(view !== "history" && (<StatusPill status={section.key === "downpayment" ? downpaymentDisplayStatus(r) : granularStatus(r, r.paymentState.totalVerifiedPayments, now)} />))}
+
                         </div>
 
-                        {view === "history" && !realMode && (
+
+                        {view === "history" && realMode && r.backend && (
+                          <div className="flex flex-col items-start gap-1">
+                            {(liveIssuedReceipts[r.id] || r.backend.invoice.officialReceiptStatus === "issued") ? (
+                              <button
+                                type="button"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void openLiveReceipt(r);
+                                }}
+                                className="font-dm rounded-md px-0 py-0.5 text-blue-700 disabled:opacity-60"
+                                style={{ fontSize: 11, fontWeight: 700 }}
+                              >
+                                View Official Receipt
+                              </button>
+                            ) : r.backend.invoice.officialReceiptStatus === "not_issued" && isSettledInvoice(r) ? (
+                              <button
+                                type="button"
+                                disabled={issuingReceipt}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  beginOfficialReceipt(r);
+                                }}
+                                className="font-dm inline-flex items-center justify-center rounded-md px-3 py-2 text-white shadow-sm disabled:opacity-60"
+                                style={{ backgroundColor: "#C8102E", fontSize: 11, fontWeight: 700, lineHeight: 1.2, whiteSpace: "nowrap" }}
+                              >
+                                Issue Official Receipt
+                              </button>
+                            ) : (
+                              <span className="font-dm text-xs text-slate-500">
+                                Receipt status unavailable
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+{view === "history" && !realMode && (
                           <div className="flex flex-col items-start gap-1">
                             {r.officialReceipt ? (
                               <button
@@ -1187,7 +1357,7 @@ function AccountingLedger() {
                             : "NOT ACTIVE — SIGNED DR NOT RECEIVED";
                       return (
                         <tr style={{ backgroundColor: "#FAFBFC" }}>
-                          <td colSpan={8} className="px-6 py-5">
+                          <td colSpan={8} className={view === "history" ? "px-6 py-7" : "px-6 py-5"}>
                             {/* Header: client ledger info */}
                             <div className="flex flex-wrap items-start justify-between gap-4 mb-4 pb-4 border-b border-slate-200">
                               <div>
@@ -1228,7 +1398,7 @@ function AccountingLedger() {
   </div>
 )}
 {(!realMode || section.key !== "downpayment") && (
-<div className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
+(view !== "history" && (<div className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
                               <div className="font-syne mb-3" style={{ fontSize: 13, fontWeight: 800, color: "#0F172A" }}>DELIVERY &amp; PAYMENT CYCLE</div>
                               <div className="mb-3 flex flex-wrap items-center gap-2">
                                 <span className="rounded-full px-3 py-1.5 font-dm" style={{
@@ -1296,11 +1466,11 @@ function AccountingLedger() {
                                   {realMode ? "Signed Delivery Receipt and payment-cycle data are unavailable." : "Payment cycle starts only when this order’s signed Delivery Receipt is received."}
                                 </div>
                               )}
-                            </div>
+                            </div>))
 )}
 
                             {clientPayments.length > 0 && (
-                              <div className="rounded-lg p-4 mb-4" style={{ backgroundColor: "#EFF6FF", border: "1.5px solid #BFDBFE" }}>
+                              <div className={view === "history" ? "rounded-lg p-5 mt-6 mb-6" : "rounded-lg p-4 mb-4"} style={{ backgroundColor: "#EFF6FF", border: "1.5px solid #BFDBFE" }}>
                                 <div className="font-dm mb-3" style={{ fontSize: 11, fontWeight: 800, color: "#1E40AF", letterSpacing: 0.5, textTransform: "uppercase" }}>Client Payment Submissions</div>
                                 {clientPayments.map((p) => {
                                   const backendPayment = r.backend?.payments.find(payment => payment.id === p.id);
@@ -1748,6 +1918,13 @@ function AccountingLedger() {
 
       {receiptToView && <OfficialReceiptPreviewModal receipt={receiptToView} onClose={() => setReceiptToView(null)} />}
 
+      {liveReceiptPreview && (
+        <ClientReceiptViewer
+          document={liveReceiptPreview}
+          onClose={() => setLiveReceiptPreview(null)}
+        />
+      )}
+
       {showOverdueModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,0.6)" }} onClick={() => setShowOverdueModal(false)}>
           <div className="bg-white rounded-xl w-full max-w-[800px] h-[85vh] max-h-[85vh] flex flex-col" style={{ boxShadow: "0 24px 48px rgba(15,23,42,0.28)" }} onClick={e => e.stopPropagation()}>
@@ -1880,9 +2057,11 @@ function AccountingLedger() {
       {receiptToIssue && (
         <OfficialReceiptModal
           invoice={receiptToIssue}
-          suggestedNumber={generateOfficialReceiptNumber()}
+          suggestedNumber={realMode ? "Assigned upon issuance" : generateOfficialReceiptNumber()}
+          liveMode={realMode}
+          busy={issuingReceipt}
           issuingStaff={issuingStaff}
-          onCancel={() => setReceiptToIssue(null)}
+          onCancel={() => { if (!issuingReceiptRef.current) setReceiptToIssue(null); }}
           onIssue={(orNumber) => issueReceipt(receiptToIssue, orNumber)}
         />
       )}
@@ -1955,31 +2134,36 @@ function EditReceiptModal({ receipt, onClose, onSave }: {
   );
 }
 
-function OfficialReceiptModal({ invoice, suggestedNumber, issuingStaff, onCancel, onIssue }: {
+function OfficialReceiptModal({ invoice, suggestedNumber, issuingStaff, onCancel, onIssue, liveMode = false, busy = false }: {
   invoice: Invoice;
   suggestedNumber: string;
   issuingStaff: string;
   onCancel: () => void;
-  onIssue: (orNumber: string) => void;
+  onIssue: (orNumber: string) => void | Promise<void>;
+  liveMode?: boolean;
+  busy?: boolean;
 }) {
   const [orNumber, setOrNumber] = useState(suggestedNumber);
   const [submitting, setSubmitting] = useState(false);
-  const issue = () => {
+  const issue = async () => {
     if (!orNumber.trim()) { toast.error("OR number is required"); return; }
-    if (submitting) return;
+    if (submitting || busy) return;
     setSubmitting(true);
-    onIssue(orNumber);
-    setSubmitting(false);
+    try {
+      await onIssue(orNumber);
+    } finally {
+      setSubmitting(false);
+    }
   };
   return (
     <div className="fixed inset-0 z-[140] flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,0.6)" }} onClick={onCancel}>
       <div className="bg-white rounded-xl w-full max-w-2xl flex flex-col" style={{ boxShadow: "0 24px 48px rgba(0,0,0,0.3)", maxHeight: "90vh" }} onClick={(event) => event.stopPropagation()}>
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-          <div><h3 className="font-syne" style={{ fontSize: 16, fontWeight: 700, color: "#0F172A" }}>Issue Official Receipt</h3><div className="font-dm mt-1" style={{ fontSize: 11, color: "#64748B" }}>Prototype-generated receipt · not BIR-compliant</div></div>
+          <div><h3 className="font-syne" style={{ fontSize: 16, fontWeight: 700, color: "#0F172A" }}>Issue Official Receipt</h3><div className="font-dm mt-1" style={{ fontSize: 11, color: "#64748B" }}>{liveMode ? "System-generated receipt - not BIR-compliant" : "Prototype-generated receipt - not BIR-compliant"}</div></div>
           <button onClick={onCancel} className="w-8 h-8 rounded-md hover:bg-slate-100 flex items-center justify-center"><X size={16} /></button>
         </div>
         <div className="p-6 overflow-auto grid grid-cols-2 gap-4 font-dm" style={{ fontSize: 12, color: "#475569" }}>
-          <label className="flex flex-col gap-1"><span className="font-semibold">OR Number</span><input value={orNumber} onChange={(event) => setOrNumber(event.target.value)} className="px-3 py-2 rounded-md border border-slate-200 outline-none focus:border-slate-400 bg-white" /></label>
+          <label className="flex flex-col gap-1"><span className="font-semibold">OR Number</span><input readOnly={liveMode} value={orNumber} onChange={(event) => setOrNumber(event.target.value)} className="px-3 py-2 rounded-md border border-slate-200 outline-none focus:border-slate-400 bg-white" /></label>
           <div><div className="font-semibold">Issue Date</div><div className="mt-2 px-3 py-2 rounded-md bg-slate-50">{new Date().toLocaleDateString("en-US")}</div></div>
           <div><div className="font-semibold">Client / Company</div><div className="mt-2 px-3 py-2 rounded-md bg-slate-50">{invoice.client}</div></div>
           <div><div className="font-semibold">Related Invoice</div><div className="mt-2 px-3 py-2 rounded-md bg-slate-50">{invoice.inv}</div></div>
@@ -1989,7 +2173,7 @@ function OfficialReceiptModal({ invoice, suggestedNumber, issuingStaff, onCancel
           <div><div className="font-semibold">Outstanding Balance</div><div className="mt-2 px-3 py-2 rounded-md bg-green-50 text-green-800">₱{invoice.paymentState.remainingInvoiceBalance.toLocaleString("en-PH", { minimumFractionDigits: 2 })}</div></div>
           <div className="col-span-2 rounded-md border border-slate-200 p-3"><div className="font-semibold mb-2">Verified Payments</div>{invoice.paymentRecords.filter((payment) => payment.verificationStatus === "verified").map((payment) => <div key={payment.id} className="flex justify-between py-1"><span>{payment.paymentDate} · {payment.paymentType}</span><strong>₱{(payment.verifiedAmount ?? payment.submittedAmount).toLocaleString("en-PH", { minimumFractionDigits: 2 })}</strong></div>)}</div>
         </div>
-        <div className="px-6 py-4 border-t border-slate-200 flex justify-end gap-2"><button onClick={onCancel} className="font-dm px-4 py-2 rounded-md hover:bg-slate-100" style={{ fontSize: 13, fontWeight: 600, color: "#475569" }}>Cancel</button><button onClick={issue} disabled={submitting} className="font-dm px-4 py-2 rounded-md text-white hover:opacity-90 disabled:opacity-50" style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700 }}>Issue Official Receipt</button></div>
+        <div className="px-6 py-4 border-t border-slate-200 flex justify-end gap-2"><button onClick={onCancel} className="font-dm px-4 py-2 rounded-md hover:bg-slate-100" style={{ fontSize: 13, fontWeight: 600, color: "#475569" }}>Cancel</button><button onClick={issue} disabled={submitting || busy} className="font-dm px-4 py-2 rounded-md text-white hover:opacity-90 disabled:opacity-50" style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700 }}>Issue Official Receipt</button></div>
       </div>
     </div>
   );

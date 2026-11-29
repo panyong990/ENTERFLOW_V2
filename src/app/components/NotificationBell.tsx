@@ -115,7 +115,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
       <button
         aria-label={session.mode === 'real' && (!available || loading || error) ? 'Notifications (unavailable)' : `Notifications (${unreadCount} unread)`}
         onClick={() => {
-          if (!open && canMarkRead && !marking) refresh?.();
+          if (!open && available && !marking) refresh?.();
           setOpen(value => !value);
         }}
         className="relative w-10 h-10 rounded-lg border border-slate-200 bg-white flex items-center justify-center hover:bg-slate-50"

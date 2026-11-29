@@ -11,6 +11,7 @@ const MIME_EXTENSIONS = Object.freeze({
 });
 
 export const DOCUMENT_LIMITS = Object.freeze({
+  officialReceipt: 10 * 1024 * 1024,
   po: 10 * 1024 * 1024,
   paymentProof: 10 * 1024 * 1024,
   sketch: 10 * 1024 * 1024
@@ -23,6 +24,16 @@ export function extensionForMime(mimeType) {
 
 export function validateDocumentBuffer({ buffer, filename, mimeType, kind }) {
   const limit = DOCUMENT_LIMITS[kind];
+  if (kind === 'officialReceipt' &&
+      (mimeType !== 'application/pdf' ||
+       typeof filename !== 'string' ||
+       !/^OR-[0-9]{4}-[0-9]+[.]pdf$/.test(filename))) {
+    return {
+      success: false,
+      code: 'INVALID_DOCUMENT',
+      message: 'A valid Official Receipt PDF is required.'
+    };
+  }
   const extension = typeof filename === 'string' ? filename.toLowerCase().split('.').pop() : '';
   const expected = extensionForMime(mimeType);
   if (kind === 'sketch' && (typeof filename !== 'string' || filename.length > 255 || !filename.trim() || /[\x00-\x1f\x7f/\\]/.test(filename) || filename.startsWith('.'))) {

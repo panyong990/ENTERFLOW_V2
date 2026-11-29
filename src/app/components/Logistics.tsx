@@ -1,3 +1,4 @@
+import { SecureDocumentPreview } from "./SecureDocumentPreview";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -44,6 +45,32 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "./ui/alert-dialog";
+
+function toEnrichedLogisticsRecord(
+  shipment: Parameters<typeof toLogisticsRecord>[0]
+): LogisticsRecord {
+  const record = toLogisticsRecord(shipment);
+  const rawAmount = shipment.invoiceAmount;
+  const amount = rawAmount == null || rawAmount === ''
+    ? undefined : Number(rawAmount);
+
+  return {
+    ...record,
+    deliveryReceiptSentAt:
+      shipment.deliveryReceiptSentToClientAt ?? undefined,
+    poNumber: shipment.purchaseOrderReference ?? undefined,
+    invoiceNo: shipment.salesInvoiceReference ?? undefined,
+    invoiceAmount: amount !== undefined && Number.isFinite(amount)
+      ? amount : undefined,
+    waybillNumber: shipment.waybillReference ?? undefined,
+    waybillPrintedAt: shipment.waybillPrintedAt ?? undefined,
+    deliveryReceiptNumber: shipment.deliveryReceiptReference ?? undefined,
+    deliveryReceiptGeneratedAt:
+      shipment.deliveryReceiptGeneratedAt ?? undefined,
+    deliveryReceiptSentToLogisticsAt:
+      shipment.deliveryReceiptSentToLogisticsAt ?? undefined,
+  };
+}
 
 type LogisticsView = "active" | "history";
 type DateFilter = "today" | "7days" | "30days" | "all";
@@ -145,6 +172,9 @@ function orderReference(inquiry: LogisticsRecord): string {
 }
 
 function poReference(inquiry: LogisticsRecord): string {
+  if (inquiry.shipment) {
+    return inquiry.shipment.purchaseOrderReference ?? "\u2014";
+  }
   return (
     inquiry.poNumber ??
     inquiry.poFileName?.replace(/\.\w+$/, "") ??
@@ -157,8 +187,31 @@ function productName(product: Inquiry["products"][number]): string {
 }
 
 function quantity(inquiry: LogisticsRecord): number | undefined {
-  if (!isDemoLogisticsRecord(inquiry)) return undefined;
+  if (!isDemoLogisticsRecord(inquiry)) {
+    const raw = inquiry.shipment.totalQuantity;
+    if (raw == null || raw === '') return undefined;
+    const value = Number(raw);
+    return Number.isSafeInteger(value) && value >= 0
+      ? value : undefined;
+  }
   return inquiry.products.reduce((sum, product) => sum + product.qty, 0);
+}
+
+function logisticsInvoiceAmount(inquiry: LogisticsRecord): number | undefined {
+  if (!inquiry.shipment) {
+    return inquiry.invoiceAmount ?? inquiry.quotedTotal;
+  }
+  const raw = inquiry.shipment.invoiceAmount;
+  if (raw == null || raw === '') return undefined;
+  const amount = Number(raw);
+  return Number.isFinite(amount) && amount >= 0
+    ? amount : undefined;
+}
+
+function logisticsInvoiceReference(inquiry: LogisticsRecord): string | undefined {
+  return inquiry.shipment
+    ? inquiry.shipment.salesInvoiceReference ?? undefined
+    : inquiry.invoiceNo;
 }
 
 function currency(amount?: number): string | undefined {
@@ -486,18 +539,25 @@ function DeliveryDetailModal({
   const delivered = isDelivered(inquiry);
   const status = stageStatus(inquiry);
 
-  const itemNames =
-    inquiry.products.map(productName).join(", ") || (readOnly ? "Unavailable" : "—");
+  const itemNames = inquiry.shipment
+      ? inquiry.shipment.itemNames ?? "\u2014"
+      : inquiry.products.map(productName).join(", ") || "\u2014";
 
   const waybillRef =
     inquiry.waybillNumber ??
     inquiry.waybillIdentifier ??
     inquiry.trackingRef;
 
-  const paymentCycleActive =
-    signedDRReceived &&
-    Boolean(inquiry.paymentCycleStartedAt) &&
-    inquiry.paymentCycleStartedAt === inquiry.signedDeliveryReceiptReceivedAt;
+  const paymentCycleActive = inquiry.shipment
+    ? Boolean(
+        inquiry.shipment.signedReceiptDocumentId &&
+        inquiry.shipment.signedReceiptReceivedAt &&
+        inquiry.shipment.paymentCycleStartedAt &&
+        inquiry.shipment.invoiceDueDate
+      )
+    : signedDRReceived &&
+      Boolean(inquiry.paymentCycleStartedAt) &&
+      inquiry.paymentCycleStartedAt === inquiry.signedDeliveryReceiptReceivedAt;
 
   const stageSignedDR = async (file: File) => {
     if (readOnly || uploadingSignedDR) return;
@@ -577,7 +637,14 @@ function DeliveryDetailModal({
             </span>
 
             {(readOnly || (!delivered && inquiry.deliveryMethod === "Company Vehicle")) && (
-              <button
+              <>
+      {inquiry.shipment ? (
+        <LiveDeliveryStatusAction
+          shipment={inquiry.shipment}
+          className={"hidden items-center gap-2 rounded-md bg-[#1A2B4A] px-3 py-2 font-dm text-xs font-bold text-white hover:bg-[#263d62] disabled:cursor-not-allowed disabled:opacity-50 sm:inline-flex"}
+        />
+      ) : (
+        <button
                 disabled={readOnly}
                 title={readOnly ? unavailableReason : undefined}
                 onClick={() => onMarkDelivered(inquiry.id)}
@@ -586,6 +653,8 @@ function DeliveryDetailModal({
                 <Truck size={14} />
                 MARK DELIVERED
               </button>
+      )}
+    </>
             )}
 
             <button
@@ -599,7 +668,7 @@ function DeliveryDetailModal({
         </header>
 
         <div className="mx-auto grid max-w-7xl gap-5 px-5 py-6 sm:px-8 lg:grid-cols-2">
-          {readOnly && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 font-dm text-xs text-amber-950 lg:col-span-2">Delivery updates, tracking changes, sending to clients, and signed receipt uploads are unavailable because no approved Logistics mutation API is connected. Receipt files, items, quantities, PO and invoice data are unavailable in the shipment API.</p>}
+          {readOnly && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 font-dm text-xs text-amber-950 lg:col-span-2">Delivery details are connected. Delivery actions and document viewing are not yet enabled.</p>}
           <section className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-sm lg:col-span-2">
             <div className="mb-5 flex items-center gap-2">
               <Truck size={17} className="text-[#1A2B4A]" />
@@ -631,7 +700,7 @@ function DeliveryDetailModal({
               <ReceiptField label="Item(s)" value={itemNames} />
               <ReceiptField
                 label="Quantity"
-                value={readOnly ? "Unavailable" : `${quantity(inquiry)} pcs`}
+                value={quantity(inquiry) === undefined ? "\u2014" : `${quantity(inquiry)} pcs`}
               />
               <ReceiptField
                 label="Waybill / Reference"
@@ -646,47 +715,32 @@ function DeliveryDetailModal({
                 value={status.label}
               />
 
-              {(readOnly || inquiry.invoiceNo) && (
+              {logisticsInvoiceReference(inquiry) && (
                 <ReceiptField
                   label="SI / Invoice No."
-                  value={inquiry.invoiceNo ?? "Unavailable"}
+                  value={logisticsInvoiceReference(inquiry) ?? "\u2014"}
                 />
               )}
 
-              {(readOnly || inquiry.invoiceAmount !== undefined) && (
+              {logisticsInvoiceAmount(inquiry) !== undefined && (
                 <ReceiptField
                   label="Invoice Amount"
-                  value={currency(inquiry.invoiceAmount) ?? (readOnly ? "Unavailable" : "—")}
+                  value={currency(logisticsInvoiceAmount(inquiry)) ?? "\u2014"}
                 />
               )}
             </div>
 
-            {inquiry.shipment && (
-              <div className="mt-5 grid gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-4">
-                <ReceiptField label="Order Reference" value={inquiry.shipment.orderReference} />
-                <ReceiptField label="Tracking Reference" value={inquiry.shipment.trackingReference ?? "Unavailable"} />
-                <ReceiptField label="Recipient" value={inquiry.shipment.recipientName ?? "Unavailable"} />
-                <ReceiptField label="Recipient Phone" value={inquiry.shipment.recipientPhone ?? "Unavailable"} />
-                <ReceiptField label="Recipient Email" value={inquiry.shipment.recipientEmail ?? "Unavailable"} />
-                <ReceiptField label="Delivery Address" value={inquiry.shipment.deliveryAddress ?? "Unavailable"} />
-                <ReceiptField label="Driver" value={inquiry.shipment.driverName ?? "Unavailable"} />
-                <ReceiptField label="Driver Phone" value={inquiry.shipment.driverPhone ?? "Unavailable"} />
-                <ReceiptField label="Vehicle" value={inquiry.shipment.vehiclePlate ?? "Unavailable"} />
-                <ReceiptField label="Pickup Person" value={inquiry.shipment.pickupPerson ?? "Unavailable"} />
-                <ReceiptField label="Pickup Phone" value={inquiry.shipment.pickupPhone ?? "Unavailable"} />
-                <ReceiptField label="Pickup Email" value={inquiry.shipment.pickupEmail ?? "Unavailable"} />
-                <ReceiptField label="Pickup Vehicle" value={inquiry.shipment.pickupVehiclePlate ?? "Unavailable"} />
-                <ReceiptField label="Estimated Delivery" value={formatDate(inquiry.shipment.estimatedDeliveryDate ?? undefined)} />
-                <ReceiptField label="Expected Pickup" value={formatDate(inquiry.shipment.expectedPickupDate ?? undefined)} />
-                <ReceiptField label="Dispatched" value={formatDate(inquiry.dispatchedAt, true)} />
-                <ReceiptField label="Delivered" value={formatDate(inquiry.deliveredDate, true)} />
-                <ReceiptField label="Waybill Printed" value={formatDate(inquiry.waybillPrintedAt, true)} />
-                <ReceiptField label="DR Sent to Logistics" value={formatDate(inquiry.deliveryReceiptSentToLogisticsAt, true)} />
-              </div>
-            )}
+
 
             {(readOnly || (!delivered && inquiry.deliveryMethod === "Company Vehicle")) && (
-                <button
+                <>
+      {inquiry.shipment ? (
+        <LiveDeliveryStatusAction
+          shipment={inquiry.shipment}
+          className={"mt-5 inline-flex items-center gap-2 rounded-md bg-[#1A2B4A] px-3 py-2.5 font-dm text-xs font-bold text-white hover:bg-[#263d62] disabled:cursor-not-allowed disabled:opacity-50 sm:hidden"}
+        />
+      ) : (
+        <button
                   disabled={readOnly}
                   title={readOnly ? unavailableReason : undefined}
                   onClick={() => onMarkDelivered(inquiry.id)}
@@ -695,6 +749,8 @@ function DeliveryDetailModal({
                   <Truck size={14} />
                   MARK DELIVERED
                 </button>
+      )}
+    </>
               )}
           </section>
 
@@ -728,12 +784,14 @@ function DeliveryDetailModal({
 
                 <div className="mt-4 flex flex-wrap gap-2">
                   <button
-                    disabled={readOnly}
-                    title={readOnly ? "Receipt file unavailable in the shipment API." : undefined}
+                    disabled={readOnly && !inquiry.shipment?.receiptDocumentId}
+                    title={readOnly && !inquiry.shipment?.receiptDocumentId
+          ? "Official receipt unavailable."
+          : undefined}
                     onClick={() => {
-                      setPrintReceiptOnOpen(false);
-                      setReceiptPreviewOpen(true);
-                    }}
+        setPrintReceiptOnOpen(false);
+        setReceiptPreviewOpen(true);
+      }}
                     className="inline-flex items-center gap-2 rounded-md border border-blue-200 bg-white px-3 py-2 font-dm text-xs font-bold text-[#1A2B4A] hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <FileText size={13} />
@@ -741,12 +799,21 @@ function DeliveryDetailModal({
                   </button>
 
                   <button
-                    disabled={readOnly}
-                    title={readOnly ? "Receipt file unavailable in the shipment API." : undefined}
+                    disabled={readOnly && !inquiry.shipment?.receiptDocumentId}
+                    title={readOnly && !inquiry.shipment?.receiptDocumentId
+          ? "Official receipt unavailable."
+          : undefined}
                     onClick={() => {
+        if (inquiry.shipment) {
+          void openOfficialLogisticsReceipt(inquiry.shipment);
+          return;
+        }
+
+        (() => {
                       setPrintReceiptOnOpen(true);
                       setReceiptPreviewOpen(true);
-                    }}
+                    })();
+      }}
                     className="inline-flex items-center gap-2 rounded-md bg-[#1A2B4A] px-3 py-2 font-dm text-xs font-bold text-white hover:bg-[#263d62] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Printer size={13} />
@@ -780,7 +847,13 @@ function DeliveryDetailModal({
               Tracking Link
             </label>
 
-            <input
+            {inquiry.shipment ? (
+              <LiveLogisticsTracking
+                key={inquiry.shipment.id}
+                shipment={inquiry.shipment}
+              />
+            ) : (
+              <input
               type="url"
               disabled={readOnly}
               value={inquiry.deliveryTrackingLink ?? ""}
@@ -794,9 +867,10 @@ function DeliveryDetailModal({
               aria-label="Tracking link"
               className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-mono-jb text-sm text-[#1A2B4A] outline-none focus:border-[#1A2B4A] focus:ring-2 focus:ring-[#1A2B4A]/10"
             />
+            )}
 
             <div className="font-dm mt-3 text-[11px] text-slate-500">
-              {readOnly ? unavailableReason : "Tracking updates are saved to this delivery."}
+              {readOnly ? "Save the tracking link without changing delivery status." : "Tracking updates are saved to this delivery."}
             </div>
           </section>
 
@@ -826,7 +900,7 @@ function DeliveryDetailModal({
                 <div className="font-dm mt-1 text-xs text-slate-600">
                   This delivery has already been sent to the client.
                 </div>
-                {readOnly && <button type="button" disabled title={unavailableReason} className="mt-3 rounded-md border border-green-300 px-3 py-2 font-dm text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50">SEND DR &amp; TRACKING TO CLIENT</button>}
+
               </div>
             ) : readOnly || inquiry.deliveryReceiptNumber ? (
               <>
@@ -836,7 +910,13 @@ function DeliveryDetailModal({
                   {orderReference(inquiry)} to the client.
                 </div>
 
-                <button
+                {inquiry.shipment ? (
+      <LiveSendReceiptToClient
+        key={inquiry.shipment.id}
+        shipment={inquiry.shipment}
+      />
+    ) : (
+      <button
                   disabled={readOnly}
                   title={readOnly ? unavailableReason : undefined}
                   onClick={() => onSendToClient(inquiry.id)}
@@ -845,6 +925,7 @@ function DeliveryDetailModal({
                   <Send size={14} />
                   SEND DR &amp; TRACKING TO CLIENT
                 </button>
+    )}
               </>
             ) : (
               <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 font-dm text-xs text-slate-600">
@@ -854,7 +935,14 @@ function DeliveryDetailModal({
             )}
           </section>
 
-          <section className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-sm">
+          <>
+    {inquiry.shipment ? (
+      <LiveSignedReceiptPreparation
+        key={inquiry.shipment.id}
+        shipment={inquiry.shipment}
+      />
+    ) : (
+      <section className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-sm">
             <div className="mb-4 flex items-center gap-2">
               <FileCheck2 size={16} className="text-[#1A2B4A]" />
               <h2 className="font-syne text-sm font-bold text-slate-900">
@@ -1029,6 +1117,8 @@ function DeliveryDetailModal({
               </div>
             )}
           </section>
+    )}
+  </>
 
           <section className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-sm lg:col-span-2">
             <div className="mb-4 flex items-center gap-2">
@@ -1084,12 +1174,19 @@ function DeliveryDetailModal({
         </div>
       </div>
 
-      {receiptPreviewOpen && isDemoLogisticsRecord(inquiry) && (
-        <DeliveryReceiptPreview
-          inquiry={inquiry}
-          onClose={() => setReceiptPreviewOpen(false)}
-          printOnOpen={printReceiptOnOpen}
-        />
+      {receiptPreviewOpen && (
+        inquiry.shipment ? (
+          <LiveLogisticsReceiptPreview
+    inquiry={inquiry}
+    onClose={() => setReceiptPreviewOpen(false)}
+  />
+        ) : isDemoLogisticsRecord(inquiry) ? (
+          <DeliveryReceiptPreview
+            inquiry={inquiry}
+            onClose={() => setReceiptPreviewOpen(false)}
+            printOnOpen={printReceiptOnOpen}
+          />
+        ) : null
       )}
 
       {signedReceiptOpen && (
@@ -1508,7 +1605,7 @@ function LogisticsPage() {
 
   const deliveryInquiries = useMemo<LogisticsRecord[]>(
     () =>
-      (realMode ? remote.rows.map(toLogisticsRecord) : inquiriesByStage([...deliveryStages])
+      (realMode ? remote.rows.map(toEnrichedLogisticsRecord) : inquiriesByStage([...deliveryStages])
         .filter(hasReachedLogistics)
       )
         .sort(
@@ -1609,7 +1706,7 @@ function LogisticsPage() {
     statusFilter,
   ]);
 
-  const selectedInquiry = realMode ? (remote.detail ? toLogisticsRecord(remote.detail) : undefined) : deliveryInquiries.find(
+  const selectedInquiry = realMode ? (remote.detail ? toEnrichedLogisticsRecord(remote.detail) : undefined) : deliveryInquiries.find(
     (inquiry) => inquiry.id === openId,
   );
 
@@ -2595,7 +2692,9 @@ export function OperationsLogistics() {
                         {inquiry.clientName}
                       </td>
                       <td className="font-dm max-w-[240px] px-4 py-3 text-xs text-slate-600">
-                        {inquiry.products.map(productName).join(", ") || "—"}
+                        {inquiry.shipment
+        ? inquiry.shipment.itemNames ?? "—"
+        : inquiry.products.map(productName).join(", ") || "—"}
                       </td>
                       <td className="font-dm px-4 py-3 text-xs text-slate-600">
                         {quantity(inquiry)} pcs
@@ -2640,5 +2739,1180 @@ export function OperationsLogistics() {
         />
       )}
     </main>
+  );
+}
+
+
+async function openOfficialLogisticsReceipt(shipment: {
+  id: string;
+  receiptDocumentId?: string | null;
+}) {
+  if (!shipment.receiptDocumentId) {
+    window.alert("Official Delivery Receipt is unavailable.");
+    return;
+  }
+
+  const tab = window.open("about:blank", "_blank");
+
+  if (!tab) {
+    window.alert("Allow pop-ups to open the Delivery Receipt.");
+    return;
+  }
+
+  tab.opener = null;
+  tab.document.title = "Delivery Receipt";
+  tab.document.body.textContent = "Loading official Delivery Receipt...";
+
+  try {
+    const deliveryId = encodeURIComponent(String(shipment.id));
+    const documentId = encodeURIComponent(
+      String(shipment.receiptDocumentId)
+    );
+
+    const response = await fetch(
+      "/api/phase2/documents/deliveries/" +
+        deliveryId + "/files/" + documentId,
+      {
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(15000)
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error("Document retrieval HTTP " + response.status);
+    }
+
+    const blob = await response.blob();
+
+    if (
+      blob.type.split(";")[0] !== "application/pdf" ||
+      await blob.slice(0,5).text() !== "%PDF-"
+    ) {
+      throw new Error("Invalid PDF document.");
+    }
+
+    if (tab.closed) return;
+
+    const url = URL.createObjectURL(blob);
+
+    tab.location.replace(url);
+
+    const cleanup = window.setInterval(() => {
+      if (tab.closed) {
+        URL.revokeObjectURL(url);
+        window.clearInterval(cleanup);
+      }
+    }, 1000);
+
+  } catch (error) {
+    if (!tab.closed) tab.close();
+
+    console.error("Logistics receipt retrieval failed:", error);
+
+    window.alert(
+      "Unable to open Delivery Receipt. " +
+      (error instanceof Error ? error.message : "Unknown error")
+    );
+  }
+}
+
+
+function LiveLogisticsTracking({ shipment }: {
+  shipment: {
+    id: string;
+    status: string;
+    trackingLink?: string | null;
+  };
+}) {
+  const [saved, setSaved] = useState(shipment.trackingLink ?? "");
+  const [draft, setDraft] = useState(shipment.trackingLink ?? "");
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const [uncertain, setUncertain] = useState(false);
+
+  const editable = ["pending", "in_transit"].includes(shipment.status);
+  const dirty = draft.trim() !== saved;
+
+  async function saveTracking() {
+    if (saving || !editable || !dirty || uncertain) return;
+
+    const value = draft.trim();
+
+    if (value.length > 500) {
+      setMessage("Tracking link is too long.");
+      return;
+    }
+
+    if (value) {
+      try {
+        const url = new URL(value);
+
+        if (
+          !["https:", "http:"].includes(url.protocol) ||
+          url.username ||
+          url.password
+        ) {
+          throw new Error("Invalid URL");
+        }
+      } catch {
+        setMessage("Enter a valid HTTP or HTTPS tracking link.");
+        return;
+      }
+    }
+
+    setSaving(true);
+    setMessage("");
+
+    try {
+      const deliveryId = encodeURIComponent(String(shipment.id));
+
+      const response = await fetch("/api/phase2/logistics/deliveries/" + deliveryId + "", {
+        method: "PATCH",
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ trackingLink: value }),
+        signal: AbortSignal.timeout(15000)
+      });
+
+      if (!response.ok) {
+        if (response.status >= 500) setUncertain(true);
+
+        throw new Error("Tracking update HTTP " + response.status);
+      }
+
+      const result = await response.json();
+
+      if (
+        result.success !== true ||
+        String(result.data?.id) !== String(shipment.id) ||
+        (result.data?.trackingLink ?? "") !== value
+      ) {
+        setUncertain(true);
+        throw new Error("Tracking update could not be confirmed.");
+      }
+
+      setSaved(value);
+      setDraft(value);
+      setMessage("Tracking link saved.");
+
+    } catch (error) {
+      if (
+        error instanceof TypeError ||
+        (error instanceof DOMException)
+      ) {
+        setUncertain(true);
+      }
+
+      setMessage(
+        (error instanceof Error ? error.message : "Tracking update failed.") +
+        " Refresh to verify the saved value before retrying."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <input
+        type="url"
+        aria-label="Tracking link"
+        placeholder="https://..."
+        maxLength={500}
+        disabled={!editable || saving || uncertain}
+        value={draft}
+        onChange={event => {
+          setDraft(event.target.value);
+          setMessage("");
+        }}
+        className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-mono-jb text-sm text-[#1A2B4A] outline-none focus:border-[#1A2B4A]"
+      />
+
+      <button
+        type="button"
+        disabled={!editable || saving || !dirty || uncertain}
+        onClick={() => void saveTracking()}
+        className="rounded-md bg-[#1A2B4A] px-4 py-2 font-dm text-xs font-bold text-white hover:bg-[#263d62] disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {saving ? "SAVING..." : "SAVE TRACKING LINK"}
+      </button>
+
+      {message && (
+        <p role="status" className="font-dm text-xs text-slate-600">
+          {message}
+        </p>
+      )}
+
+      {uncertain && (
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="font-dm text-xs font-bold underline"
+        >
+          REFRESH DELIVERY
+        </button>
+      )}
+    </div>
+  );
+}
+
+
+function LiveSendReceiptToClient({ shipment }: {
+  shipment: {
+    id: string;
+    status: string;
+    receiptDocumentId?: string | null;
+    deliveryReceiptSentToClientAt?: string | null;
+  };
+}) {
+  const [sending, setSending] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [sentAt, setSentAt] = useState(
+    shipment.deliveryReceiptSentToClientAt ?? ""
+  );
+  const [message, setMessage] = useState("");
+  const [uncertain, setUncertain] = useState(false);
+
+  async function sendReceipt() {
+    if (
+      sending ||
+      sentAt ||
+      uncertain ||
+      !shipment.receiptDocumentId ||
+      shipment.status === "cancelled"
+    ) return;
+
+    setSending(true);
+    setMessage("");
+
+    try {
+      const response = await fetch(
+        "/api/phase2/logistics/deliveries/" +
+          encodeURIComponent(String(shipment.id)) +
+          "/send-to-client",
+        {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          redirect: "error",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ confirmed: true }),
+          signal: AbortSignal.timeout(15000)
+        }
+      );
+
+      if (!response.ok) {
+        if (response.status >= 500) setUncertain(true);
+        throw new Error("Sending failed: HTTP " + response.status);
+      }
+
+      const result = await response.json();
+
+      if (
+        result.success !== true ||
+        result.data?.sent !== true ||
+        String(result.data?.id) !== String(shipment.id) ||
+        !result.data?.sentAt
+      ) {
+        setUncertain(true);
+        throw new Error("Sending outcome could not be confirmed.");
+      }
+
+      setSentAt(result.data.sentAt);
+      setConfirming(false);
+
+    } catch (error) {
+      if (
+        error instanceof TypeError ||
+        error instanceof DOMException
+      ) {
+        setUncertain(true);
+      }
+
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Unable to send Delivery Receipt."
+      );
+
+    } finally {
+      setSending(false);
+    }
+  }
+
+  if (sentAt) {
+    return (
+      <div className="rounded-lg border border-green-200 bg-green-50 p-4">
+        <div className="font-dm text-sm font-extrabold text-green-800">
+          DR &amp; TRACKING SENT
+        </div>
+        <p className="mt-2 font-dm text-xs text-green-900">
+          Sent {formatDate(sentAt, true)}
+        </p>
+        <p className="mt-1 font-dm text-xs text-slate-600">
+          This delivery has already been sent to the client.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      {!confirming ? (
+        <button
+          type="button"
+          disabled={
+            !shipment.receiptDocumentId ||
+            shipment.status === "cancelled" ||
+            sending ||
+            uncertain
+          }
+          onClick={() => setConfirming(true)}
+          className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-green-700 px-4 py-3 font-dm text-xs font-extrabold text-white hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Send size={14} />
+          SEND DR &amp; TRACKING TO CLIENT
+        </button>
+      ) : (
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+          <p className="font-dm text-sm font-bold text-slate-800">
+            Confirm sending to client?
+          </p>
+          <p className="mt-2 font-dm text-xs text-slate-600">
+            The official Delivery Receipt and saved tracking
+            information will be associated with this handover.
+          </p>
+          <div className="mt-4 flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={sending}
+              onClick={() => setConfirming(false)}
+              className="rounded-md border border-slate-300 px-3 py-2 font-dm text-xs font-bold"
+            >
+              CANCEL
+            </button>
+            <button
+              type="button"
+              disabled={sending || uncertain}
+              onClick={() => void sendReceipt()}
+              className="rounded-md bg-green-700 px-3 py-2 font-dm text-xs font-bold text-white disabled:opacity-50"
+            >
+              {sending ? "SENDING..." : "CONFIRM SEND"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {message && (
+        <p role="alert" className="font-dm text-xs text-red-700">
+          {message}
+        </p>
+      )}
+
+      {uncertain && (
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="font-dm text-xs font-bold underline"
+        >
+          REFRESH TO VERIFY SENDING STATUS
+        </button>
+      )}
+    </div>
+  );
+}
+
+
+function LiveDeliveryStatusAction({
+  shipment,
+  className
+}: {
+  shipment: {
+    id: string;
+    status: string;
+    deliveryReceiptSentToClientAt?: string | null;
+  };
+  className: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [message, setMessage] = useState("");
+  const [uncertain, setUncertain] = useState(false);
+
+  const pending = shipment.status === "pending";
+  const inTransit = shipment.status === "in_transit";
+  const sent = Boolean(shipment.deliveryReceiptSentToClientAt);
+
+  if (!pending && !inTransit) return null;
+
+  async function dispatch() {
+    if (!pending || !sent || busy || uncertain) return;
+
+    setBusy(true);
+    setMessage("");
+
+    try {
+      const response = await fetch(
+        "/api/phase2/logistics/deliveries/" +
+          encodeURIComponent(String(shipment.id)),
+        {
+          method: "PATCH",
+          credentials: "same-origin",
+          cache: "no-store",
+          redirect: "error",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ status: "in_transit" }),
+          signal: AbortSignal.timeout(15000)
+        }
+      );
+
+      if (!response.ok) {
+        if (response.status >= 500) setUncertain(true);
+        throw new Error("Dispatch failed: HTTP " + response.status);
+      }
+
+      const result = await response.json();
+
+      if (
+        result.success !== true ||
+        String(result.data?.id) !== String(shipment.id) ||
+        result.data?.status !== "in_transit"
+      ) {
+        setUncertain(true);
+        throw new Error("Dispatch outcome could not be confirmed.");
+      }
+
+      window.location.reload();
+
+    } catch (error) {
+      if (
+        error instanceof TypeError ||
+        error instanceof DOMException
+      ) {
+        setUncertain(true);
+      }
+
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Unable to update delivery status."
+      );
+
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className={className}
+        disabled={!pending || !sent || busy || uncertain}
+        title={
+          !sent
+            ? "Send the Delivery Receipt to the client first."
+            : inTransit
+              ? "Awaiting signed receipt and payment-cycle integration."
+              : undefined
+        }
+        onClick={() => setConfirming(true)}
+      >
+        <Truck size={14} />
+        {pending ? "MARK IN TRANSIT" : "MARK DELIVERED"}
+      </button>
+
+      {confirming && pending && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm dispatch"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-4"
+        >
+          <div className="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl">
+            <h3 className="font-syne text-base font-bold text-slate-900">
+              Confirm Dispatch
+            </h3>
+
+            <p className="mt-3 font-dm text-sm text-slate-600">
+              Confirm that this shipment has actually been dispatched.
+              Its status will change to In Transit.
+            </p>
+
+            {message && (
+              <p role="alert" className="mt-3 text-xs text-red-700">
+                {message}
+              </p>
+            )}
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirming(false)}
+                className="rounded-md border px-3 py-2 text-xs font-bold"
+              >
+                CANCEL
+              </button>
+
+              <button
+                type="button"
+                disabled={busy || uncertain}
+                onClick={() => void dispatch()}
+                className="rounded-md bg-[#1A2B4A] px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {busy ? "UPDATING..." : "CONFIRM"}
+              </button>
+            </div>
+
+            {uncertain && (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="mt-3 text-xs font-bold underline"
+              >
+                REFRESH TO VERIFY STATUS
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+
+function LiveSignedReceiptPreparation({ shipment }: {
+  shipment: {
+    id: string;
+    status: string;
+    receiptDocumentId?: string | null;
+    signedReceiptDocumentId?: string | null;
+    signedReceiptReceivedAt?: string | null;
+    paymentCycleStartedAt?: string | null;
+    invoiceDueDate?: string | null;
+    deliveryReceiptReference?: string | null;
+  };
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [uploadedId, setUploadedId] = useState("");
+  const [uncertain, setUncertain] = useState(false);
+  const [submittedAt, setSubmittedAt] = useState("");
+  const [message, setMessage] = useState("");
+
+  const delivered = ["in_transit", "delivered", "picked_up"].includes(
+    shipment.status
+  );
+
+  const eligible =
+    delivered &&
+    Boolean(shipment.receiptDocumentId) &&
+    !shipment.signedReceiptDocumentId;
+
+  async function prepareFile(candidate: File) {
+    if (!eligible || checking || submitting || uploadedId || uncertain) return;
+
+    setChecking(true);
+    setMessage("");
+
+    try {
+      const allowed = [
+        "application/pdf",
+        "image/jpeg",
+        "image/png"
+      ];
+
+      if (!allowed.includes(candidate.type)) {
+        throw new Error("Select a PDF, JPG, or PNG file.");
+      }
+
+      if (
+        candidate.size === 0 ||
+        candidate.size > 10 * 1024 * 1024
+      ) {
+        throw new Error("File must be between 1 byte and 10 MB.");
+      }
+
+      const bytes = new Uint8Array(
+        await candidate.slice(0, 8).arrayBuffer()
+      );
+
+      const pdf =
+        bytes[0] === 37 &&
+        bytes[1] === 80 &&
+        bytes[2] === 68 &&
+        bytes[3] === 70 &&
+        bytes[4] === 45;
+
+      const jpeg =
+        bytes[0] === 255 &&
+        bytes[1] === 216 &&
+        bytes[2] === 255;
+
+      const png = [
+        137, 80, 78, 71, 13, 10, 26, 10
+      ].every((byte, index) => bytes[index] === byte);
+
+      if (
+        (candidate.type === "application/pdf" && !pdf) ||
+        (candidate.type === "image/jpeg" && !jpeg) ||
+        (candidate.type === "image/png" && !png)
+      ) {
+        throw new Error("File content does not match its format.");
+      }
+
+      const dataUrl = await readFileAsDataUrl(candidate);
+
+      setFile(candidate);
+      setPreview(dataUrl);
+      setMessage("File prepared. Not yet submitted.");
+
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Unable to prepare the file."
+      );
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function submitSignedReceipt() {
+    if (
+      !eligible ||
+      !file ||
+      submitting ||
+      uncertain ||
+      submittedAt
+    ) return;
+
+    setSubmitting(true);
+    setMessage("");
+
+    let documentId = uploadedId;
+    let phase = documentId ? "submission" : "upload";
+
+    try {
+      const deliveryId = encodeURIComponent(String(shipment.id));
+
+      if (!documentId) {
+        const form = new FormData();
+        form.append("file", file, file.name);
+
+        const response = await fetch(
+          "/api/phase2/documents/deliveries/" + deliveryId,
+          {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            redirect: "error",
+            body: form,
+            signal: AbortSignal.timeout(60000)
+          }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok || result.success !== true) {
+          if (
+            response.status >= 500 ||
+            result.code === "WRITE_OUTCOME_UNKNOWN"
+          ) {
+            setUncertain(true);
+          }
+
+          throw new Error(
+            result.message || "Upload failed: HTTP " + response.status
+          );
+        }
+
+        documentId = String(result.data?.id ?? "");
+
+        if (!/^[1-9][0-9]*$/.test(documentId)) {
+          setUncertain(true);
+          throw new Error("Uploaded document identity could not be confirmed.");
+        }
+
+        setUploadedId(documentId);
+      }
+
+      phase = "submission";
+
+      const response = await fetch(
+        "/api/phase2/logistics/deliveries/" +
+          deliveryId + "/signed-receipt",
+        {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          redirect: "error",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ documentId }),
+          signal: AbortSignal.timeout(15000)
+        }
+      );
+
+      const result = await response.json();
+
+      if (!response.ok || result.success !== true) {
+        throw new Error(
+          result.message ||
+          "Signed receipt submission failed: HTTP " + response.status
+        );
+      }
+
+      if (
+        String(result.data?.documentId) !== documentId ||
+        !result.data?.receivedAt
+      ) {
+        throw new Error("Submission outcome could not be confirmed.");
+      }
+
+      setSubmittedAt(result.data.receivedAt);
+      setConfirming(false);
+      setMessage("Signed Delivery Receipt submitted successfully.");
+      window.location.reload();
+
+    } catch (error) {
+      if (
+        phase === "upload" &&
+        (
+          error instanceof TypeError ||
+          error instanceof SyntaxError ||
+          error instanceof DOMException
+        )
+      ) {
+        setUncertain(true);
+      }
+
+      const reason =
+        error instanceof Error
+          ? error.message
+          : "Unable to submit signed receipt.";
+
+      setMessage(
+        reason +
+        (documentId
+          ? " Retry submission using the existing uploaded document."
+          : "")
+      );
+
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <section className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-sm">
+      <div className="mb-4 flex items-center gap-2">
+        <FileCheck2 size={16} className="text-[#1A2B4A]" />
+        <h2 className="font-syne text-sm font-bold text-slate-900">
+          SIGNED DELIVERY RECEIPT
+        </h2>
+      </div>
+
+      {(shipment.signedReceiptDocumentId || submittedAt) ? (
+        <div className="rounded-lg border border-green-200 bg-green-50 p-4">
+          <div className="font-dm text-sm font-extrabold text-green-800">
+            SIGNED DR RECEIVED
+          </div>
+          <p className="mt-2 font-dm text-xs text-slate-600">
+            Received {formatDate(
+              submittedAt || shipment.signedReceiptReceivedAt || undefined,
+              true
+            )}
+          </p>
+        </div>
+      ) : !eligible ? (
+        <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 font-dm text-xs text-slate-600">
+          {!shipment.receiptDocumentId
+            ? "Awaiting the official Delivery Receipt."
+            : "Awaiting dispatch. Submit the signed Delivery Receipt to confirm delivery."}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <p className="font-dm text-xs text-slate-600">
+            Select the signed copy of{" "}
+            {shipment.deliveryReceiptReference ??
+              "the official Delivery Receipt"}.
+          </p>
+
+          {file && (
+            <div className="rounded-lg border border-blue-100 bg-blue-50/60 p-4">
+              <div className="font-dm text-xs font-bold text-blue-800">
+                PENDING SUBMISSION
+              </div>
+
+              <p className="mt-2 break-all font-dm text-sm font-bold text-slate-700">
+                {file.name}
+              </p>
+
+              <p className="mt-1 font-dm text-xs text-slate-500">
+                {(file.size / 1024).toFixed(1)} KB
+              </p>
+
+              {preview && (
+                file.type.startsWith("image/") ? (
+                  <img
+                    src={preview}
+                    alt="Pending signed Delivery Receipt"
+                    className="mt-3 max-h-80 w-full rounded border bg-white object-contain"
+                  />
+                ) : (
+                  <iframe
+                    src={preview}
+                    title="Pending signed Delivery Receipt"
+                    sandbox=""
+                    className="mt-3 h-80 w-full rounded border bg-white"
+                  />
+                )
+              )}
+
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={checking || submitting || Boolean(uploadedId) || uncertain}
+                  onClick={() => {
+                    setFile(null);
+                    setPreview("");
+                    setMessage("");
+                  }}
+                  className="rounded-md border border-slate-300 bg-white px-3 py-2 font-dm text-xs font-bold"
+                >
+                  REMOVE FILE
+                </button>
+
+                <button
+                  type="button"
+                  disabled={checking || submitting || uncertain}
+                  onClick={() => setConfirming(true)}
+                  title="Submit the selected signed Delivery Receipt."
+                  className="rounded-md bg-[#1A2B4A] px-4 py-2 font-dm text-xs font-extrabold text-white opacity-50"
+                >
+                  {submitting
+                    ? "SUBMITTING..."
+                    : uploadedId
+                      ? "RETRY SUBMISSION"
+                      : "SUBMIT SIGNED DR"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-center hover:bg-slate-100">
+            <input
+              type="file"
+              accept=".pdf,.jpg,.jpeg,.png"
+              disabled={checking || submitting || Boolean(uploadedId) || uncertain}
+              className="hidden"
+              onChange={event => {
+                const candidate = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+
+                if (candidate) void prepareFile(candidate);
+              }}
+            />
+
+            <FileCheck2 size={21} className="text-slate-500" />
+
+            <span className="font-dm text-xs font-bold text-slate-700">
+              {checking
+                ? "PREPARING FILE..."
+                : file
+                  ? "REPLACE FILE"
+                  : "UPLOAD SIGNED DELIVERY RECEIPT"}
+            </span>
+
+            <span className="font-dm text-[10px] text-slate-500">
+              PDF, JPG, or PNG
+            </span>
+          </label>
+
+          {confirming && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Confirm signed receipt submission"
+              className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-4"
+            >
+              <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
+                <h3 className="font-syne text-base font-bold text-slate-900">
+                  Submit Signed Delivery Receipt
+                </h3>
+
+                <p className="mt-3 font-dm text-sm text-slate-600">
+                  Confirm that the selected document is the signed
+                  receipt for this delivery.
+                </p>
+
+                <p className="mt-3 break-all rounded-md bg-slate-50 p-3 font-dm text-xs font-bold">
+                  {file?.name}
+                </p>
+
+                {message && (
+                  <p role="alert" className="mt-3 text-xs text-red-700">
+                    {message}
+                  </p>
+                )}
+
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => setConfirming(false)}
+                    className="rounded-md border px-3 py-2 text-xs font-bold"
+                  >
+                    CANCEL
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={submitting || uncertain}
+                    onClick={() => void submitSignedReceipt()}
+                    className="rounded-md bg-[#1A2B4A] px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+                  >
+                    {submitting ? "SUBMITTING..." : "CONFIRM SUBMISSION"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {uncertain && (
+            <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              Upload outcome is uncertain. Do not upload another copy
+              until the existing upload has been verified.
+            </p>
+          )}
+
+          {message && (
+            <p role="status" className="font-dm text-xs text-slate-600">
+              {message}
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+
+function LiveLogisticsReceiptPreview({ inquiry, onClose }: { inquiry: LogisticsRecord; onClose: () => void }) {
+  const shipment = inquiry.shipment;
+  if (!shipment || !inquiry.deliveryReceiptNumber) return null;
+
+  const items = shipment.waybillItems ?? [];
+
+  const amounts = items.map(item => {
+    const value = (item as { lineAmount?: string | null }).lineAmount;
+    return value == null || String(value).trim() === ""
+      ? NaN
+      : Number(value);
+  });
+
+  const receiptAmount =
+    amounts.length > 0 && amounts.every(Number.isFinite)
+      ? amounts.reduce((sum, value) => sum + value, 0)
+      : undefined;
+
+  return (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4 sm:p-6" role="dialog" aria-modal="true" aria-label="Delivery Receipt preview" onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <style>{`
+        @page { size: portrait; margin: 14mm; }
+        @media print {
+          body * { visibility: hidden !important; }
+          #live-logistics-delivery-receipt, #live-logistics-delivery-receipt * { visibility: visible !important; }
+          #live-logistics-delivery-receipt { position: fixed; inset: 0; width: 100%; padding: 24px; background: white; color: #0f172a; }
+          .live-logistics-dr-actions { display: none !important; }
+          .live-logistics-dr-scroll { overflow: visible !important; background: white !important; padding: 0 !important; }
+          #live-logistics-delivery-receipt { box-shadow: none !important; border: none !important; }
+        }
+      `}</style>
+      <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+          <div className="live-logistics-dr-actions flex shrink-0 items-center justify-between border-b border-slate-200 px-5 py-3">
+            <div>
+              <h2 className="font-syne text-base font-bold text-[#1A2B4A]">Delivery Receipt Preview</h2>
+              <p className="font-dm text-xs text-slate-500">{inquiry.deliveryReceiptNumber}</p>
+            </div>
+            <button type="button" onClick={onClose} aria-label="Close preview" className="rounded-md px-3 py-1 text-xl text-slate-500 hover:bg-slate-100">
+              {"\u00D7"}
+            </button>
+          </div>
+          <div className="live-logistics-dr-scroll min-h-0 flex-1 overflow-y-auto bg-slate-100 p-3 sm:p-5">
+        <article id="live-logistics-delivery-receipt" className="border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+          <header className="mb-5 flex items-start justify-between gap-4 border-b-2 border-[#1A2B4A] pb-4">
+            <div>
+              <div className="font-syne text-2xl font-extrabold tracking-tight text-[#1A2B4A]">ENTER-FLOW</div>
+              <div className="font-dm mt-5 flex items-center gap-2 text-base font-extrabold tracking-wide text-slate-900">
+                DELIVERY RECEIPT
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="font-dm text-[10px] font-bold uppercase tracking-wider text-slate-500">DR Number</div>
+              <div className="font-mono-jb mt-1 text-xl font-bold text-[#1A2B4A]">{inquiry.deliveryReceiptNumber}</div>
+              <div className="font-dm mt-2 text-xs text-slate-600">Date: {formatDate(inquiry.deliveryReceiptGeneratedAt)}</div>
+            </div>
+          </header>
+
+          <div className="grid grid-cols-2 gap-x-6 gap-y-3">
+            <ReceiptField label="JO Number" value={orderReference(inquiry)} />
+            <ReceiptField label="PO Number" value={poReference(inquiry)} />
+            <ReceiptField label="Customer" value={inquiry.clientName} />
+            <ReceiptField label="Delivery Method" value={inquiry.deliveryMethod ?? "—"} />
+            <ReceiptField label="Delivery Date" value={formatDate(undefined)} />
+            <ReceiptField label="Waybill / Reference" value={inquiry.waybillNumber ?? inquiry.waybillIdentifier ?? inquiry.trackingRef ?? "—"} />
+            <div className="col-span-2">
+              <ReceiptField label="Delivery Address" value={shipment.placeOfDelivery || "Not recorded"} />
+            </div>
+          </div>
+
+          <div className="mt-8 overflow-hidden border-y border-slate-300">
+            <div className="border-b border-slate-200 bg-slate-50 px-3 py-2 font-dm text-[10px] font-bold uppercase tracking-wider text-slate-600">
+              Items
+            </div>
+            <div className="grid grid-cols-[1fr_90px_120px] gap-3 border-b border-slate-200 px-3 py-2 font-dm text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              <span>Description</span><span className="text-right">Quantity</span><span className="text-right">Amount</span>
+            </div>
+            {items.map((product, index) => (
+              <div key={index} className="grid grid-cols-[1fr_90px_120px] gap-3 px-3 py-3 font-dm text-sm text-slate-800">
+                <span>{product.name}</span>
+                <span className="text-right">{product.quantity}</span>
+                <span className="text-right">{currency(amounts[index]) ?? "-"}</span>
+              </div>
+            ))}
+            <div className="flex justify-between border-t border-slate-200 bg-slate-50 px-3 py-3 font-dm text-sm font-bold text-slate-900">
+              <span>Total Quantity: {items.reduce((sum, item) => sum + Number(item.quantity), 0)}</span>
+              <span>Total: {currency(receiptAmount) ?? "-"}</span>
+            </div>
+          </div>
+
+          <div className="mt-14 grid grid-cols-2 gap-12 font-dm text-xs text-slate-700">
+            <div className="border-t border-slate-500 pt-2">Received By / Signature</div>
+            <div className="border-t border-slate-500 pt-2">Date Received</div>
+          </div>
+        </article>
+          </div>
+        <div className="live-logistics-dr-actions flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-white px-4 py-3">
+          <button onClick={onClose} className="rounded-md border border-slate-300 px-4 py-2 font-dm text-sm font-semibold text-slate-700 hover:bg-slate-50">
+            Close
+          </button>
+
+          {shipment.receiptDocumentId && (
+            <button
+              type="button"
+              onClick={async () => {
+        const row = shipment;
+
+        if (!row?.id) return;
+
+        try {
+          const deliveryId = encodeURIComponent(String(row.id));
+
+          const detailResponse = await fetch(
+            "/api/logistics/shipments/" + deliveryId,
+            {
+              credentials: "same-origin",
+              cache: "no-store",
+              redirect: "error",
+              signal: AbortSignal.timeout(15000)
+            }
+          );
+
+          if (!detailResponse.ok) {
+            throw new Error("Receipt details HTTP " + detailResponse.status);
+          }
+
+          const result = await detailResponse.json();
+          const detail = result.data ?? result;
+
+          if (String(detail?.id) !== String(row.id)) {
+            throw new Error("Unexpected delivery identity.");
+          }
+
+          const receipt = detail.deliveryReceipts?.find(
+            (item: { reference: string; documentId?: string }) =>
+              item.reference === inquiry.deliveryReceiptNumber
+          );
+
+          if (!receipt?.documentId) {
+            throw new Error("Active receipt document unavailable.");
+          }
+
+          const documentId = encodeURIComponent(
+            String(receipt.documentId)
+          );
+
+          const response = await fetch(
+            "/api/phase2/documents/deliveries/" +
+              deliveryId + "/files/" + documentId,
+            {
+              credentials: "same-origin",
+              cache: "no-store",
+              redirect: "error",
+              signal: AbortSignal.timeout(15000)
+            }
+          );
+
+          if (!response.ok) {
+            throw new Error("Document retrieval HTTP " + response.status);
+          }
+
+          const blob = await response.blob();
+
+          if (
+            blob.type.split(";")[0] !== "application/pdf" ||
+            await blob.slice(0,5).text() !== "%PDF-"
+          ) {
+            throw new Error("Invalid PDF document.");
+          }
+
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+
+          link.href = url;
+          link.download = inquiry.deliveryReceiptNumber + ".pdf";
+
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+
+          setTimeout(() => URL.revokeObjectURL(url),10000);
+
+        } catch (error) {
+          console.error("DR download failed:",error);
+          window.alert(
+            "Unable to download Delivery Receipt. " +
+            (error instanceof Error ? error.message : "Unknown error")
+          );
+        }
+      }}
+              className="rounded-md border border-slate-300 bg-white px-4 py-2 font-dm text-xs font-bold text-[#1A2B4A] hover:bg-slate-50"
+            >
+              DOWNLOAD PDF
+            </button>
+          )}
+          <button onClick={() => window.print()} className="inline-flex items-center gap-2 rounded-md bg-[#1A2B4A] px-4 py-2 font-dm text-sm font-bold text-white hover:opacity-90">
+            <Printer size={15} /> PRINT RECEIPT
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

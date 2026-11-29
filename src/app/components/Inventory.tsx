@@ -12,7 +12,7 @@ import { StockRequestsModal } from "./StockRequestsModal";
 import { useSession } from "../store/session";
 import { useOrders } from "../store/orders";
 import { RealWarehouseStockRequests } from "./RealWarehouseStockRequests";
-import { RealWarehouseShipments } from "./RealWarehouseShipments";
+import { RealWarehouseShortages } from "./RealWarehouseShortages";
 import { createInventoryMaterial as createInventoryMaterialRequest, updateInventoryMaterial as updateInventoryMaterialRequest } from "../api/inventory";
 import { materialObservationFields } from "../store/inventoryModel.js";
 
@@ -60,7 +60,7 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
   const filterRef = useRef<HTMLDivElement>(null);
 
   const [showStockRequests, setShowStockRequests] = useState(false);
-  const [showShipments, setShowShipments] = useState(false);
+  const [showMaterialShortages, setShowMaterialShortages] = useState(false);
   const warehouseStockRequestCount = stockRequests.filter((request) => request.status === "pending" || request.status === "update_requested").length;
   const inventorySummary = useMemo(() => {
     const statuses = [
@@ -268,7 +268,8 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
         </div>
         <div className="flex items-center gap-3">
           {((realMode && role === "warehouse") || (!realMode && !readOnly)) && (
-            <button
+            <>
+<button
               onClick={() => setShowStockRequests(true)}
               className="flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-dm"
               style={{ fontSize: 12, fontWeight: 700, color: "#1A2B4A" }}
@@ -276,6 +277,15 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
               {realMode && role === "warehouse" ? "INCOMING STOCK REQUESTS" : "STOCK REQUESTS"}
               {!realMode && <span className="px-1.5 py-0.5 rounded-full text-white" style={{ backgroundColor: "#1A2B4A", fontSize: 10, fontWeight: 800 }}>{warehouseStockRequestCount}</span>}
             </button>
+
+{realMode && role === "warehouse" && (
+<button type="button"
+  onClick={() => setShowMaterialShortages(true)}
+  className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-[#1A2B4A] hover:bg-slate-50">
+  MATERIAL SHORTAGES
+</button>
+)}
+</>
           )}
           {(canMaintainRealMaterials || (!realMode && !readOnly)) && tab === "raw" && (
             <button
@@ -286,7 +296,6 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
               <Plus size={15} strokeWidth={2.5} /> Add Raw Material
             </button>
           )}
-          {realMode && role === "warehouse" && <button type="button" onClick={() => setShowShipments(true)} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 font-dm text-xs font-bold text-[#1A2B4A] hover:bg-slate-50">SHIPMENTS</button>}
           <NotificationBell />
         </div>
       </header>
@@ -544,7 +553,7 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
           : <HistoryDrawer m={historyFor} onClose={() => setHistoryFor(null)} />
       )}
       {showStockRequests && (realMode ? <RealWarehouseStockRequests onClose={() => setShowStockRequests(false)} /> : <StockRequestsModal mode="warehouse" onClose={() => setShowStockRequests(false)} />)}
-      {showShipments && <RealWarehouseShipments onClose={() => setShowShipments(false)} />}
+{realMode && role === "warehouse" && showMaterialShortages && <RealWarehouseShortages onClose={() => setShowMaterialShortages(false)} />}
       {readOnly && selectedItem && (
         <InventoryDetailsDrawer
           realMode={realMode}

@@ -54,11 +54,12 @@ test("Real Client Portal keeps populated sections while making unsupported write
   assert.doesNotMatch(portal, /Order creation and reorder submission are unavailable/);
 });
 
-test("Real Client Portal keeps unavailable notification mutations disabled and preserves Demo routing", async () => {
+test("Real Client Portal restores mark-all read, keeps unsupported deletion disabled and preserves Demo routing", async () => {
   const notifications = await readFile(new URL("./client/NotificationsCenter.tsx", import.meta.url), "utf8");
   const demo = await readFile(new URL("./ClientPortal.tsx", import.meta.url), "utf8");
   const demoProvider = await readFile(new URL("./client/demoData.tsx", import.meta.url), "utf8");
-  assert.match(notifications, /title="Mark all as read is unavailable in Real Mode"/);
+  assert.match(notifications, /onClick=\{\(\)=>markAllRead\(role,notificationClient\)\}/);
+  assert.match(notifications, /disabled=\{Boolean\(loading\|\|error\|\|marking\)\}/);
   assert.match(notifications, /title="Clearing notifications is unavailable in Real Mode"/);
   assert.match(notifications, /disabled[\s\S]*Hide notification from your history/);
   assert.match(demo, /from "\.\/client\/workspace"/);

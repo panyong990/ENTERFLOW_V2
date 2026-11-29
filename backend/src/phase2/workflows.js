@@ -532,6 +532,11 @@ export function createSalesOrdersService({
     const delivery = body.deliveryMethodId ? await configuredDeliveryMethod(c, body.deliveryMethodId) : null;
     requireThat(body.status !== 'sent' || delivery, 'DELIVERY_METHOD_REQUIRED');
     if (body.shipping) requireThat(delivery && body.shipping.label === delivery.deliveryMethodLabel, 'DELIVERY_METHOD_REQUIRED');
+
+    if (body.status === 'sent') {
+      requireThat(Boolean(body.shipping), 'VALIDATION_ERROR');
+      requireThat(decimal(body.shipping.amount, 2) > 0n, 'VALIDATION_ERROR');
+    }
     diagnostics.stage('quotation_lookup');
     const current = await one(c, 'SELECT CAST(quotation_id AS CHAR) id,revision_no revisionNumber,status FROM quotation WHERE inquiry_id=? AND is_current=1 FOR UPDATE', [inquiryId]);
     requireThat((body.baseQuotationId ?? null) === (current?.id ?? null), 'QUOTATION_STALE');
@@ -648,7 +653,7 @@ export function createSalesOrdersService({
     if (body.shipping) {
       const shippingAmount = decimal(body.shipping.amount, 2);
 
-      addonRecords.push({
+      if (shippingAmount > 0n) addonRecords.push({
         kind: 'shipping',
         materialId: null,
         label: delivery.deliveryMethodLabel,
@@ -812,7 +817,20 @@ export function createSalesOrdersService({
           WHERE ae.subject_type='quotation_revision_request' AND ae.subject_id=rr.request_id
             AND ae.action='quotation.revision_fulfilled')
       ORDER BY rr.request_id DESC LIMIT 1 FOR UPDATE`, [inquiryId]);
-    await quotationDeliveryMethod(c, quoteId);
+    const delivery = await quotationDeliveryMethod(c, quoteId);
+
+    const shipping = await rows(c,
+      "SELECT label, line_total AS amount FROM quotation_addon WHERE quotation_id=? AND addon_type='shipping' FOR UPDATE",
+      [quoteId]
+    );
+
+    requireThat(
+      shipping.length === 1 &&
+      shipping[0].label === delivery.deliveryMethodLabel &&
+      decimal(String(shipping[0].amount), 2) > 0n,
+      'VALIDATION_ERROR'
+    );
+
     const status = 'sent';
     await changed(c, "UPDATE quotation SET status=?,approved_by_user_id=?,sent_at=IF(?='sent',UTC_TIMESTAMP(3),NULL) WHERE quotation_id=?", [status, a.userId, status, quoteId]);
     await changed(c, "UPDATE inquiry SET status='quotation' WHERE inquiry_id=?", [inquiryId]);

@@ -5,7 +5,7 @@ import { useMaterials } from "../store/materials";
 import { mapStockRequestRecord, type ApiRequest } from "./stockRequestPresentation";
 
 export function RealWarehouseStockRequests({ onClose }: { onClose: () => void }) {
-  const { rawMaterials, refreshInventory } = useMaterials();
+  const { rawMaterials } = useMaterials();
   const [rows, setRows] = useState<ApiRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -29,41 +29,26 @@ export function RealWarehouseStockRequests({ onClose }: { onClose: () => void })
   const materialUnits = useMemo(() => new Map(
     rawMaterials.flatMap((material) => material.databaseId ? [[material.databaseId, material.unit] as const] : [])
   ), [rawMaterials]);
-  const requests = useMemo(() => rows.map((row) => mapStockRequestRecord(row, materialUnits)), [rows, materialUnits]);
+  const requests = useMemo(() => rows.map((row) => ({
+    ...mapStockRequestRecord(row, materialUnits),
+    liveStock: Object.fromEntries(row.lines.map(line => [
+      line.materialId,
+      line.liveStockQuantity == null ? null : Number(line.liveStockQuantity)
+    ]))
+  })), [rows, materialUnits]);
 
-  const respond = useCallback(async (
-    request: StockRequestPresentation,
-    quantities: Record<string, string>,
-    updateInventory: boolean,
-    reason?: string,
-  ) => {
-    const lines = request.requestedMaterials.map((material) => {
-      const lineId = request.lineIds?.[material.materialId];
-      if (!lineId) throw new Error("A Stock Request line could not be matched. Refresh and retry.");
-      const currentQuantity = Number(quantities[material.materialId]);
-      return {
-        lineId,
-        currentQuantity,
-        shortageQuantity: Number(Math.max(0, material.requiredQuantity - currentQuantity).toFixed(4)),
-      };
-    });
+  const respond = useCallback(async (request: StockRequestPresentation) => {
     setSaving(true);
     try {
       await processStockRequest(request.requestId, {
-        status: updateInventory ? "updated" : "responded",
-        lines,
-        ...(updateInventory ? {
-          reason,
-          inventoryUpdates: request.requestedMaterials.map((material) => ({
-            materialId: material.materialId,
-            quantityOnHand: Number(quantities[material.materialId]),
-          })),
-        } : {}),
+        status: "responded",
+        lines: []
       });
-      if (updateInventory) refreshInventory();
       await load();
-    } finally { setSaving(false); }
-  }, [load, refreshInventory]);
+    } finally {
+      setSaving(false);
+    }
+  }, [load]);
 
   return (
     <StockRequestsModal

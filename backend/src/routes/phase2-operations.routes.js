@@ -1,3 +1,4 @@
+import { createShipmentReadService } from '../phase2/logistics.js';
 import { Router, json } from 'express';
 import { pool } from '../config/database.js';
 import { hasPermission } from '../config/permissions.js';
@@ -12,6 +13,7 @@ import { createProductionJobOrdersService } from '../services/production-job-ord
 import { createAccountingService } from '../services/accounting.service.js';
 import { createDocumentWorkflowsService } from '../services/document-workflows.service.js';
 import { createDeliveryOperations } from '../phase2/logistics.js';
+import { createWarehouseShortageService } from '../phase2/warehouse-shortages.js';
 import { createSalesNotificationsService } from '../services/sales-notifications.service.js';
 import { createSalesDashboardService } from '../services/sales-dashboard.service.js';
 import { ok, read, rows,object,failure } from '../phase2/core.js';
@@ -68,6 +70,9 @@ export function createPhase2OperationsRouter({
       return respondPhase2(res,failure(error));
     }
   };
+  const warehouseShortages = createWarehouseShortageService({db});
+  router.get('/warehouse/shortages', role(['warehouse']), permission('inventory','read'), action(req => warehouseShortages.list(req.auth)));
+  router.post('/warehouse/job-orders/:id/shortages/:reportId/supply', role(['warehouse']), permission('inventory','update'), origin, json({limit:'4kb'}), action(req => warehouseShortages.supply(req.auth,req.params.id,req.params.reportId,req.body)));
   router.get('/notifications',permission('notifications','read'), action(req => notifications.list(req.auth.userId, req.query)));
   router.patch('/notifications/:id/read',permission('notifications','update'), origin, action(req => notifications.markRead(req.auth.userId, req.params.id)));
   router.get('/reference-data',(req,res,next)=>['orders','inventory','production','deliveries'].some(resource=>permissionChecker(req.auth.roleCode,resource,'read'))?next():res.status(403).json({success:false,code:'FORBIDDEN',message:'Reference access is not permitted.'}), action(() => read(db, async c => ok({
@@ -124,15 +129,119 @@ export function createPhase2OperationsRouter({
     limit: '4kb'
   }), (req, res, next) => req.body?.printed === true ? permission('waybills', 'update')(req, res, next) : next(),
   action(req => delivery.waybill(req.auth, req.params.id, req.body)));
+
+  const accountingDRReads = createShipmentReadService({
+    db,
+    roleCode: 'accounting',
+    printedWaybillOnly: true
+  });
+
+  router.get(
+    '/accounting/delivery-receipts',
+    role(['accounting']),
+    permission('deliveryReceipts', 'read'),
+    action(req => accountingDRReads.listShipments(
+      req.auth, req.query
+    ))
+  );
+
+  router.get(
+    '/accounting/delivery-receipts/:id',
+    role(['accounting']),
+    permission('deliveryReceipts', 'read'),
+    action(req => accountingDRReads.getShipment(
+      req.auth, req.params.id
+    ))
+  );
+
+
+  router.post(
+    '/accounting/deliveries/:id/generate-receipt',
+    role(['accounting']),
+    permission('deliveryReceipts', 'create'),
+    origin,
+    json({limit:'4kb'}),
+    action(req => documents.generateAccountingReceipt({
+      actor:req.auth,
+      deliveryId:req.params.id
+    }))
+  );
+
+
+  router.post(
+    '/accounting/deliveries/:id/correct-receipt',
+    role(['accounting']),
+    permission('deliveryReceipts', 'update'),
+    origin,
+    json({limit:'4kb'}),
+    action(req => documents.correctAccountingReceipt({
+      actor:req.auth,
+      deliveryId:req.params.id,
+      body:req.body
+    }))
+  );
+
+  router.post(
+    '/accounting/deliveries/:id/handoff-receipt',
+    role(['accounting']),
+    permission('deliveryReceipts', 'create'),
+    origin,
+    json({limit:'4kb'}),
+    action(req => delivery.handoffReceipt(
+      req.auth, req.params.id, req.body
+    ))
+  );
+
   router.post('/accounting/deliveries/:id/receipt', role(['accounting']), permission('deliveryReceipts', 'create'), origin, json({
     limit: '8kb'
   }), action(req => delivery.receipt(req.auth, req.params.id, req.body)));
   router.patch('/logistics/deliveries/:id', role(['logistics']), permission('deliveries', 'update'), origin, json({
     limit: '8kb'
   }), action(req => delivery.update(req.auth, req.params.id, req.body)));
+  router.post(
+    '/logistics/deliveries/:id/send-to-client',
+    role(['logistics']),
+    permission('deliveries', 'update'),
+    origin,
+    json({ limit: '4kb' }),
+    action(req => delivery.sendToClient(
+      req.auth, req.params.id, req.body
+    ))
+  );
   router.post('/logistics/deliveries/:id/signed-receipt', role(['logistics']), permission('deliveries', 'update'), origin, json({
     limit: '8kb'
   }), action(req => delivery.signedReceipt(req.auth, req.params.id, req.body)));
+
+  router.post(
+    '/client/deliveries/:id/signed-receipt',
+    role(['client']),
+    permission('signedDeliveryReceipts', 'create'),
+    origin,
+    json({ limit: '8kb' }),
+    action(req => delivery.signedReceipt(
+      req.auth,
+      req.params.id,
+      req.body
+    ))
+  );
+
+  router.post(
+    '/accounting/invoices/:id/official-receipt',
+    role(['accounting']),
+    permission('payments', 'verify'),
+    origin,
+    json({limit:'4kb'}),
+    action(req => {
+      object(req.body,['confirmed']);
+
+      return documents.issueOfficialReceipt({
+        actor:req.auth,
+        invoiceId:req.params.id,
+        confirmed:req.body?.confirmed
+      });
+    })
+  );
+
   router.post('/accounting/proofs/:id/review', role(['accounting']), permission('payments', 'verify'), origin, json({
     limit: '8kb'
   }), action(req => {object(req.body,['decision','reason']);return accounting.reviewProof({
@@ -142,7 +251,7 @@ export function createPhase2OperationsRouter({
     reason: req.body?.reason,
     operationKey: req.get('Idempotency-Key')
   });}));
-  router.post('/documents/deliveries/:id', role(['accounting', 'logistics']), (req, res, next) => permissionChecker(req.auth.roleCode, req.auth.roleCode === 'accounting' ? 'deliveryReceipts' : 'deliveries', req.auth.roleCode === 'accounting' ? 'create' : 'update') ? next() : res.status(403).json({
+  router.post('/documents/deliveries/:id', role(['accounting', 'logistics', 'client']), (req, res, next) => permissionChecker(req.auth.roleCode, req.auth.roleCode === 'client' ? 'signedDeliveryReceipts' : req.auth.roleCode === 'accounting' ? 'deliveryReceipts' : 'deliveries', req.auth.roleCode === 'logistics' ? 'update' : 'create') ? next() : res.status(403).json({
     success: false,
     message: 'Document access is not permitted.'
   }), createOriginMiddleware({
@@ -153,6 +262,58 @@ export function createPhase2OperationsRouter({
     deliveryId: req.params.id,
     file: req.documentUpload.file
   })));
+
+  router.get(
+    '/documents/invoices/:id/official-receipt/:fileId',
+    role(['client', 'accounting']),
+    (req, res, next) =>
+      permissionChecker(
+        req.auth.roleCode,
+        req.auth.roleCode === 'client' ? 'orders' : 'payments',
+        'read'
+      )
+        ? next()
+        : res.status(403).json({
+            success: false,
+            message: 'Document access is not permitted.'
+          }),
+    async (req, res) => {
+      try {
+        const result = await documents.retrieveOfficialReceipt({
+          actor: req.auth,
+          invoiceId: req.params.id,
+          fileId: req.params.fileId
+        });
+
+        if (!result.success) {
+          return respondPhase2(res, result);
+        }
+
+        res.set('Content-Type', 'application/pdf');
+        res.set('Cache-Control', 'private, no-store');
+        res.set('X-Content-Type-Options', 'nosniff');
+        res.set(
+          'Content-Security-Policy',
+          "sandbox; default-src 'none'"
+        );
+
+        res.set(
+          'Content-Disposition',
+          'inline; filename="' +
+          result.data.originalFilename.replace(
+            /[^A-Za-z0-9._-]/g, '_'
+          ) + '"'
+        );
+
+        return res.send(result.data.buffer);
+      } catch {
+        return respondPhase2(res, {
+          code: 'SERVICE_UNAVAILABLE'
+        });
+      }
+    }
+  );
+
   router.get('/documents/deliveries/:id/files/:fileId', role(['client', 'accounting', 'logistics']), (req, res, next) => permissionChecker(req.auth.roleCode, req.auth.roleCode === 'client' ? 'orders' : req.auth.roleCode === 'accounting' ? 'deliveryReceipts' : 'deliveries', 'read') ? next() : res.status(403).json({
     success: false,
     message: 'Document access is not permitted.'

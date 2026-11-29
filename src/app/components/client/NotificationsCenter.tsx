@@ -26,7 +26,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
   const role = roleProp ?? session.role;
   const notificationClient = role === "client" ? clientName ?? session.name : undefined;
   const navigate = onNavigate ?? ((id: string, _orderId?: string) => session.navigate?.(id));
-  const { unreadFor, isReadFor, markRead, markAllRead, remove, removeAllRead, push: pushNotif } = useNotifications();
+  const { unreadFor, isReadFor, markRead, markAllRead, remove, removeAllRead, push: pushNotif,loading,error,refresh,marking } = useNotifications();
   const { inquiries, completedJOs, updateInquiry } = useOrders();
   const allInqs = [...inquiries, ...completedJOs];
   const items = unreadFor(role, notificationClient);
@@ -39,7 +39,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
 
   const visible = items.filter((n) => {
     const q = query.toLowerCase();
-    const searchOk = !q || n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q);
+    const searchOk = !q || n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q) || n.searchText?.toLowerCase().includes(q);
     const deptOk = filterDept === "all" || n.dept === filterDept;
     const read = isReadFor(n, role, notificationClient);
     const readOk = readFilter === "all" || (readFilter === "unread" ? !read : read);
@@ -84,22 +84,22 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
         <div className="grid grid-cols-4 gap-4">
           <div className="bg-white rounded-xl border border-slate-200/70 p-4">
             <div className="font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Total</div>
-            <div className="font-syne mt-1" style={{ fontSize: 28, fontWeight: 800, color: "#0F172A", lineHeight: 1 }}>{items.length}</div>
+            <div className="font-syne mt-1" style={{ fontSize: 28, fontWeight: 800, color: "#0F172A", lineHeight: 1 }}>{loading||error?'—':items.length}</div>
           </div>
           <div className="bg-white rounded-xl border-2 p-4" style={{ borderColor: "#C8102E" }}>
             <div className="font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#991B1B", letterSpacing: 0.5, textTransform: "uppercase" }}>Unread</div>
-            <div className="font-syne mt-1" style={{ fontSize: 28, fontWeight: 800, color: "#C8102E", lineHeight: 1 }}>{items.filter(n => !isReadFor(n, role, notificationClient)).length}</div>
+            <div className="font-syne mt-1" style={{ fontSize: 28, fontWeight: 800, color: "#C8102E", lineHeight: 1 }}>{loading||error?'—':items.filter(n => !isReadFor(n, role, notificationClient)).length}</div>
           </div>
           <div className="bg-white rounded-xl border border-slate-200/70 p-4">
             <div className="font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Read</div>
-            <div className="font-syne mt-1" style={{ fontSize: 28, fontWeight: 800, color: "#16A34A", lineHeight: 1 }}>{items.filter(n => isReadFor(n, role, notificationClient)).length}</div>
+            <div className="font-syne mt-1" style={{ fontSize: 28, fontWeight: 800, color: "#16A34A", lineHeight: 1 }}>{loading||error?'—':items.filter(n => isReadFor(n, role, notificationClient)).length}</div>
           </div>
           <div className="bg-white rounded-xl border border-slate-200/70 p-4 flex flex-col gap-2 justify-center">
             <button
-              disabled
+              disabled={Boolean(loading||error||marking)} onClick={()=>markAllRead(role,notificationClient)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-md font-dm border border-slate-200 disabled:cursor-not-allowed disabled:opacity-50"
               style={{ fontSize: 11, fontWeight: 600, color: "#1A2B4A" }}
-              title="Mark all as read is unavailable in Real Mode"
+              title="Mark all notifications as read"
             >
               <CheckCheck size={12} /> Mark all read
             </button>
@@ -175,7 +175,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
 
         {/* List */}
         <div className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
-          {visible.length === 0 ? (
+          {error ? <div role="alert" className="px-6 py-12 text-center font-dm text-sm text-slate-500">Notifications could not be loaded. <button onClick={refresh} className="underline">Retry</button></div> : loading ? <div role="status" className="px-6 py-12 text-center font-dm text-sm text-slate-500">Loading notifications…</div> : visible.length === 0 ? (
             <div className="px-6 py-12 text-center font-dm" style={{ fontSize: 13, color: "#94A3B8" }}>
               <Bell size={32} style={{ color: "#CBD5E1", margin: "0 auto 8px" }} />
               No notifications match your filters.

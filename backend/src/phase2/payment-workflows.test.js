@@ -69,6 +69,8 @@ for (const [amount, paid, type, status] of [['5.00', '0.00', 'DOWNPAYMENT', 'par
   assert.equal(insert.params.at(-1), 'proof:99');
   assert.equal(h.wrote('sales_invoice')[0].params[0], status);
   assert.equal(h.wrote('audit_event').length, 2);
+  assert.equal(h.wrote('notification')[0].params[1],'Payment verified');
+  assert.equal(h.wrote('notification')[0].params[2],'INV-069: Payment verified.');
   assert(h.calls.findIndex(c => c.sql.includes('FROM inquiry WHERE')) < h.calls.findIndex(c => c.sql.startsWith('SELECT * FROM proof_of_payment')));
 });
 test('Reject proof records reviewer/note but never creates money or modifies invoice', async () => {
@@ -80,6 +82,8 @@ test('Reject proof records reviewer/note but never creates money or modifies inv
     reason: 'Unreadable proof'
   }));
   assert.equal(h.wrote('payment_transaction').length, 0);
+  assert.equal(h.wrote('notification')[0].params[1],'Payment rejected');
+  assert.equal(h.wrote('notification')[0].params[2],'INV-069: Payment rejected. Reason: Unreadable proof');
   assert.equal(h.wrote('sales_invoice').length, 0);
   assert.deepEqual(h.wrote('proof_of_payment')[0].params, ['rejected', '9', 'Unreadable proof', '99']);
 });

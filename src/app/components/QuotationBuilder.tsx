@@ -228,7 +228,7 @@ export function QuotationBuilder({ inquiry, productBoms, manufacturingUnitCost, 
       ? { materialId: selectedPackaging.databaseId ?? selectedPackaging.id, materialName: selectedPackaging.name, qty: packagingQty, unitPrice: packagingUnitPrice, includeInUnit: packagingInUnit }
       : undefined,
     deliveryMethod: shippingMethod || undefined,
-    shipping: shippingOpen
+    shipping: shippingOpen && shippingAmount > 0
       ? {
         label: selectedShippingMethod || "Shipping",
         amount: shippingAmount,
@@ -273,6 +273,10 @@ const handlePreview = () => {
     }
     if (shippingOpen && (!Number.isFinite(shippingAmount) || shippingAmount < 0)) {
       toast.error("Enter a valid non-negative shipping amount");
+      return false;
+    }
+    if (!shippingOpen || !Number.isFinite(shippingAmount) || shippingAmount <= 0) {
+      toast.error("Enter the required shipping amount greater than zero");
       return false;
     }
     if (!shippingMethod) {
@@ -380,9 +384,9 @@ const handlePreview = () => {
             label="📦 Add packaging cost"
             color="#1A2B4A"
           >
-            <div className="grid grid-cols-3 gap-3 items-end">
+            <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_110px_auto] gap-3 items-end">
               <Field label="Box Type">
-                <select value={packagingId} onChange={(e) => setPackagingId(e.target.value)} className="font-dm w-full px-2 py-1.5 rounded border border-slate-200 bg-white outline-none focus:border-slate-400" style={{ fontSize: 12 }}>
+                <select value={packagingId} onChange={(e) => setPackagingId(e.target.value)} title={selectedPackaging?.name} className="font-dm block w-full min-w-0 max-w-full pl-3 pr-10 py-1.5 rounded border border-slate-200 bg-white outline-none focus:border-slate-400 truncate" style={{ fontSize: 12 }}>
                   {packagingOptions.map((m) => <option key={m.databaseId ?? m.id} value={m.databaseId ?? m.id}>{m.name} (₱{serverPreparation ? m.referenceUnitPrice : m.unitPrice}/{m.unit})</option>)}
                 </select>
               </Field>
@@ -397,12 +401,19 @@ const handlePreview = () => {
             <IncludeToggle on={packagingInUnit} onChange={setPackagingInUnit} />
           </AddonRow>
 
-          <div className="mb-3">
-              <Field label="Delivery Method (required)" full>
+          {/* Shipping */}
+          <AddonRow
+            open={shippingOpen}
+            onToggle={() => setShippingOpen((v) => !v)}
+            label="🚚 Add shipping / freight cost"
+            color="#7C3AED"
+          >
+            <div className="grid grid-cols-[minmax(0,1fr)_110px] gap-3 items-end">
+              <Field label="Delivery Method (required)">
                 <select
                   value={shippingMethod}
                   onChange={(e) => setShippingMethod(e.target.value as ShippingMethod)}
-                  className="font-dm w-full px-2 py-1.5 rounded border border-slate-200 bg-white outline-none focus:border-slate-400"
+                  className="font-dm block w-full min-w-0 max-w-full pl-3 pr-10 py-1.5 truncate rounded border border-slate-200 bg-white outline-none focus:border-slate-400"
                   style={{ fontSize: 12 }}
                 >
                   <option value="" disabled>
@@ -414,20 +425,9 @@ const handlePreview = () => {
                     <option key={method.id} value={method.id}>{method.id} — {method.description}</option>
                   ))}
                 </select>
-
-              </Field>
-          </div>
-
-          {/* Shipping */}
-          <AddonRow
-            open={shippingOpen}
-            onToggle={() => setShippingOpen(v => !v)}
-            label="🚚 Add shipping / freight cost"
-            color="#7C3AED"
-          >
-            <div className="grid grid-cols-3 gap-3 items-end">
-              <Field label="Amount (₱)">
-                <input type="number" step="0.01" value={shippingAmount} onChange={(e) => setShippingAmount(Number(e.target.value))} className="font-mono-jb w-full px-2 py-1.5 rounded border border-slate-200 bg-white outline-none focus:border-slate-400" style={{ fontSize: 12 }} />
+                </Field>
+              <Field label="Amount (₱) (required)">
+                <input type="number" min="0" step="0.01" value={shippingAmount} onChange={(e) => setShippingAmount(Number(e.target.value))} className="font-mono-jb w-full px-2 py-1.5 rounded border border-slate-200 bg-white outline-none focus:border-slate-400" style={{ fontSize: 12 }} />
               </Field>
             </div>
             <IncludeToggle on={shippingInUnit} onChange={setShippingInUnit} />

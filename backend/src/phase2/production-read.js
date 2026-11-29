@@ -212,6 +212,10 @@ export function createProductionReadMethods(db) {
           CAST(r.raw_material_id AS CHAR) materialId,
           m.material_name materialName,u.abbreviation unit,r.qty_needed quantityNeeded,
           r.description,r.status,r.reported_at reportedAt,
+          EXISTS(SELECT 1 FROM stock_movement sm
+            WHERE sm.operation_key=CONCAT('shortage-supply:',r.report_id)
+            AND sm.jo_id=r.jo_id
+            AND sm.raw_material_id=r.raw_material_id) supplied,
           r.resolved_at resolvedAt
         FROM material_shortage_report r
         JOIN raw_material m ON m.material_id=r.raw_material_id

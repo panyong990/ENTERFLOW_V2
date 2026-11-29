@@ -24,7 +24,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
   const session = useSession();
   const role = roleProp ?? session.role;
   const navigate = onNavigate ?? ((id: string, _orderId?: string) => session.navigate?.(id));
-  const { unreadFor, isReadFor, markRead, markAllRead } = useNotifications();
+  const { unreadFor, isReadFor, markRead, markAllRead, loading, error, refresh, marking } = useNotifications();
   const { inquiries, completedJOs } = useOrders();
   const notificationClient = role === "client" ? clientName ?? session.name : undefined;
   const items = unreadFor(role, notificationClient);
@@ -113,12 +113,12 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
   return (
     <div ref={ref} className="relative">
       <button
-        aria-label={`Notifications (${unreadCount} unread)`}
-        onClick={() => setOpen((v) => !v)}
+        aria-label={loading||error?'Notifications (unavailable)':`Notifications (${unreadCount} unread)`}
+        onClick={() => { if(!open&&!marking)refresh?.();setOpen((v) => !v); }}
         className="relative w-10 h-10 rounded-lg border border-slate-200 bg-white flex items-center justify-center hover:bg-slate-50"
       >
         <Bell size={16} aria-hidden style={{ color: "#475569" }} />
-        {unreadCount > 0 && (
+        {unreadCount > 0 && !loading && !error && (
           <span
             className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center text-white font-syne"
             style={{ backgroundColor: "#C8102E", fontSize: 10, fontWeight: 800 }}
@@ -148,6 +148,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
             </div>
             {unreadCount > 0 && (
               <button
+                disabled={Boolean(loading||error||marking)}
                 onClick={() => markAllRead(role, notificationClient)}
                 className="font-dm flex items-center gap-1 hover:underline"
                 style={{ fontSize: 11, color: "#1A2B4A", fontWeight: 600 }}
@@ -195,7 +196,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
 
           {/* List */}
           <div className="min-h-0 flex-1 overflow-auto">
-            {items.length === 0 ? (
+            {error ? <div role="alert" className="px-5 py-8 text-center font-dm text-xs text-slate-500">Notifications could not be loaded. <button onClick={refresh} className="underline">Retry</button></div> : loading ? <div role="status" className="px-5 py-8 text-center font-dm text-xs text-slate-500">Loading notifications…</div> : items.length === 0 ? (
               <div className="px-5 py-8 text-center font-dm" style={{ fontSize: 12, color: "#94A3B8" }}>
                 No notifications for your role yet.
               </div>

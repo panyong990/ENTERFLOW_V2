@@ -382,7 +382,7 @@ requireThat(!existingRequest, 'DUPLICATE_REQUEST');
         LEFT JOIN client c ON c.client_id = i.client_id
         LEFT JOIN user_account requester ON requester.user_id = sr.requested_by_user_id
         ORDER BY sr.request_date DESC`);
-      for (const r of requests) r.lines = await rows(c, `SELECT CAST(s.stock_request_item_id AS CHAR) id,CAST(s.raw_material_id AS CHAR) materialId,m.material_name materialName,s.qty_requested requiredQuantity,s.stock_at_request stockAtRequest,s.shortage_at_request shortageAtRequest,s.quantity_status_at_request quantityStatus,s.qty_available currentQuantity,s.available_quantity_status availableQuantityStatus,s.observed_at respondedAt FROM stock_request_item s JOIN raw_material m ON m.material_id=s.raw_material_id WHERE s.stock_request_id=? ORDER BY s.stock_request_item_id`, [r.id]);
+      for (const r of requests) r.lines = await rows(c, `SELECT CAST(s.stock_request_item_id AS CHAR) id,CAST(s.raw_material_id AS CHAR) materialId,m.material_name materialName,s.qty_requested requiredQuantity,s.stock_at_request stockAtRequest,s.shortage_at_request shortageAtRequest,s.quantity_status_at_request quantityStatus,s.qty_available currentQuantity,s.available_quantity_status availableQuantityStatus,s.observed_at respondedAt,CASE WHEN m.quantity_status='verified' AND m.is_active=1 AND m.uom_id=s.uom_id THEN m.qty_in_stock ELSE NULL END liveStockQuantity,m.quantity_status liveQuantityStatus FROM stock_request_item s JOIN raw_material m ON m.material_id=s.raw_material_id WHERE s.stock_request_id=? ORDER BY s.stock_request_item_id`, [r.id]);
       for (const r of requests) for (const line of r.lines) line.latestResponse = line.respondedAt ? {
         currentQuantity: line.currentQuantity,
         shortageQuantity: line.currentQuantity === null ? null : format(decimal(line.requiredQuantity) > decimal(line.currentQuantity) ? decimal(line.requiredQuantity) - decimal(line.currentQuantity) : 0n),
@@ -392,67 +392,115 @@ requireThat(!existingRequest, 'DUPLICATE_REQUEST');
     }),
     process: (actor, requestId, body) => transaction(db, actor, ['warehouse'], async (c, a) => {
       requireThat(id(requestId));
+
       object(body, ['status', 'lines', 'inventoryUpdates', 'reason']);
-      requireThat(['responded', 'updated'].includes(body.status));
-      const parent = await one(c, 'SELECT CAST(inquiry_id AS CHAR) id FROM stock_request WHERE stock_request_id=?', [requestId]);
+
+      // Compatibility with the existing client during UI integration.
+      // Submitted quantities and statuses are never authoritative.
+
+      const parent = await one(c,
+        'SELECT CAST(inquiry_id AS CHAR) id FROM stock_request WHERE stock_request_id=?',
+        [requestId]
+      );
+
       requireThat(parent, 'NOT_FOUND');
       await lockInquiry(c, parent.id);
-      const request = await one(c, 'SELECT * FROM stock_request WHERE stock_request_id=? FOR UPDATE', [requestId]);
+
+      const request = await one(c,
+        'SELECT * FROM stock_request WHERE stock_request_id=? FOR UPDATE',
+        [requestId]
+      );
+
+      requireThat(request, 'NOT_FOUND');
       requireThat(
-  request.status === 'pending' ||
-  (request.status === 'responded' && ['responded', 'updated'].includes(body.status)),
-  'INVALID_STATE'
-);
-      const lines = await rows(c, 'SELECT * FROM stock_request_item WHERE stock_request_id=? ORDER BY raw_material_id FOR UPDATE', [requestId]);
-      requireThat(Array.isArray(body.lines) && body.lines.length === lines.length && new Set(body.lines.map(l => l.lineId)).size === lines.length);
-      if (body.status === 'updated') requireThat(Array.isArray(body.inventoryUpdates) && body.inventoryUpdates.length === lines.length && new Set(body.inventoryUpdates.map(l => l.materialId)).size === lines.length);
-      const prepared = [];
+        ['pending', 'responded', 'update_requested'].includes(request.status),
+        'INVALID_STATE'
+      );
+
+      const lines = await rows(c,
+        'SELECT * FROM stock_request_item WHERE stock_request_id=? ORDER BY raw_material_id FOR UPDATE',
+        [requestId]
+      );
+
+      requireThat(lines.length > 0);
+
+      const observations = [];
+      let allSufficient = true;
+
       for (const line of lines) {
-        const response = body.lines.find(r => r.lineId === String(line.stock_request_item_id));
-        requireThat(response);
-        object(response, ['lineId', 'currentQuantity', 'shortageQuantity']);
-        const available = decimal(response.currentQuantity),
-          required = decimal(line.qty_requested);
-        requireThat(decimal(response.shortageQuantity) === (required > available ? required - available : 0n));
-        let old = null;
-        if (body.status === 'updated') {
-          const observation = body.inventoryUpdates.find(m => m.materialId === String(line.raw_material_id));
-          requireThat(observation && decimal(observation.quantityOnHand) === available);
-          text(body.reason);
-          old = await one(c, 'SELECT * FROM raw_material WHERE material_id=? AND is_active=1 FOR UPDATE', [String(line.raw_material_id)]);
-          requireThat(old, 'MATERIAL_NOT_FOUND');
+        const material = await one(c,
+          'SELECT material_id,qty_in_stock,quantity_status,uom_id,is_active FROM raw_material WHERE material_id=? FOR UPDATE',
+          [String(line.raw_material_id)]
+        );
+
+        requireThat(material, 'MATERIAL_NOT_FOUND');
+        requireThat(Number(material.is_active) === 1, 'MATERIAL_NOT_FOUND');
+        requireThat(String(material.uom_id) === String(line.uom_id), 'INVALID_STATE');
+
+        const verified =
+          material.quantity_status === 'verified' &&
+          material.qty_in_stock !== null;
+
+        const required = decimal(line.qty_requested);
+        const available = verified ? decimal(material.qty_in_stock) : null;
+
+        const shortage = available === null
+          ? null
+          : required > available ? required - available : 0n;
+
+        if (!verified || shortage > 0n) {
+          allSufficient = false;
         }
-        prepared.push({
-          line,
-          available,
-          old
+
+        observations.push({
+          lineId: String(line.stock_request_item_id),
+          materialId: String(line.raw_material_id),
+          currentQuantity: available === null ? null : format(available),
+          shortageQuantity: shortage === null ? null : format(shortage),
+          quantityStatus: verified
+            ? 'verified'
+            : material.quantity_status === 'provisional_sample'
+              ? 'provisional_sample'
+              : 'unknown'
         });
       }
-      for (const {
-        line,
-        available,
-        old
-      } of prepared) {
-        await changed(c, "UPDATE stock_request_item SET qty_available=?,available_quantity_status='verified',observed_at=UTC_TIMESTAMP(3),observed_by_user_id=? WHERE stock_request_item_id=?", [format(available), a.userId, String(line.stock_request_item_id)]);
-        if (old) await recordObservation(c, a, String(line.raw_material_id), old, format(available), text(body.reason), String(old.uom_id), `stock-request:${requestId}:${line.stock_request_item_id}`);
+
+      const nextStatus = allSufficient ? 'updated' : 'update_requested';
+
+      for (const observation of observations) {
+        await changed(c,
+          'UPDATE stock_request_item SET qty_available=?,available_quantity_status=?,observed_at=UTC_TIMESTAMP(3),observed_by_user_id=? WHERE stock_request_item_id=?',
+          [
+            observation.currentQuantity,
+            observation.quantityStatus,
+            a.userId,
+            observation.lineId
+          ]
+        );
       }
-      await changed(c, 'UPDATE stock_request SET status=?,handled_by_user_id=? WHERE stock_request_id=?', [body.status, a.userId, requestId]);
+
+      await changed(c,
+        'UPDATE stock_request SET status=?,handled_by_user_id=? WHERE stock_request_id=?',
+        [nextStatus, a.userId, requestId]
+      );
+
       await audit(c, a, 'stock_request.processed', 'stock_request', requestId, {
         status: request.status,
-        observations: lines.map(l => ({
-          id: String(l.stock_request_item_id),
-          quantity: l.qty_available
+        observations: lines.map(line => ({
+          id: String(line.stock_request_item_id),
+          quantity: line.qty_available
         }))
       }, {
-        status: body.status,
-        observations: body.lines,
-        ...(body.inventoryUpdates ? {
-          inventoryUpdates: body.inventoryUpdates
-        } : {})
+        status: nextStatus,
+        observations,
+        source: 'verified_inventory',
+        inventoryModified: false
       });
+
       return ok({
         id: requestId,
-        status: body.status
+        status: nextStatus,
+        observations
       });
     })
   };

@@ -35,6 +35,8 @@ export function toLogisticsRecord(shipment: LogisticsShipment): LogisticsRecord 
     deliveryReceiptSentToLogisticsAt: shipment.deliveryReceiptSentToLogisticsAt ?? undefined,
     deliveryReceiptSentAt: receipt?.sentToClientAt ?? undefined,
     fulfillmentCompletedAt: shipment.fulfillmentCompletedAt ?? undefined,
+    paymentCycleStartedAt: shipment.paymentCycleStartedAt ?? undefined,
+    invoiceDueDate: shipment.invoiceDueDate ?? undefined,
   };
 }
 

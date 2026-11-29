@@ -1,6 +1,17 @@
 import { api, queryString } from './client';
 
 export interface LogisticsShipment {
+  paymentCycleStartedAt?: string | null;
+  invoiceDueDate?: string | null;
+  purchaseOrderReference?: string | null;
+  salesInvoiceReference?: string | null;
+  invoiceAmount?: string | number | null;
+  itemNames?: string | null;
+  totalQuantity?: string | number | null;
+  receiptDocumentId?: string | null;
+  signedReceiptDocumentId?: string | null;
+  signedReceiptReceivedAt?: string | null;
+  waybillItems?: { name: string; quantity: string }[];
   id: string;
   jobOrderId: string;
   orderId: string;

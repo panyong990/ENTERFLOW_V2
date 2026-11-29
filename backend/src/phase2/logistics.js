@@ -1,3 +1,4 @@
+import { purchaseOrderReferenceSql as drPurchaseOrderReferenceSql } from './purchase-order-reference.js';
 import { ok, read, rows, one, id, text, object, requireThat, paging, transaction, lockInquiry, inquiryFor, insert, changed, audit, notifyClient, notifyRole, reference, date } from './core.js';
 import { deliveryFrom, deliveryColumns } from './reads.js';
 import { ensureWaybill, recordWaybillPrint, makeShortWaybillReference } from './waybillGeneration.js';
@@ -5,8 +6,99 @@ const handoff = "EXISTS(SELECT 1 FROM audit_event ae WHERE ae.subject_type='deli
 export function createShipmentReadService({
   db,
   roleCode,
-  handoffOnly = false
+  handoffOnly = false,
+  printedWaybillOnly = false
 }) {
+
+
+  const logisticsColumns = roleCode === 'logistics' ? `,
+    ${drPurchaseOrderReferenceSql()} purchaseOrderReference,
+    NULLIF(TRIM(q.place_of_delivery),'') deliveryAddress,
+    (SELECT CASE WHEN COUNT(*)=1 THEN
+      MAX(CONCAT('INV-',LPAD(CAST(si.invoice_id AS CHAR),
+      GREATEST(3,CHAR_LENGTH(CAST(si.invoice_id AS CHAR))),'0')))
+      ELSE NULL END
+      FROM sales_invoice si WHERE si.po_id=p.po_id) salesInvoiceReference,
+    (SELECT CASE WHEN COUNT(*)=1 THEN MAX(si.total_amount)
+      ELSE NULL END FROM sales_invoice si
+      WHERE si.po_id=p.po_id) invoiceAmount,
+    (SELECT GROUP_CONCAT(ji.item_name ORDER BY ji.line_no
+      SEPARATOR ', ')
+      FROM delivery_item di
+      JOIN job_order_item ji ON ji.jo_item_id=di.jo_item_id
+      AND ji.jo_id=d.jo_id
+      WHERE di.delivery_id=d.delivery_id) itemNames,
+    (SELECT CAST(SUM(di.quantity) AS CHAR)
+      FROM delivery_item di
+      WHERE di.delivery_id=d.delivery_id) totalQuantity,
+    (SELECT w.waybill_no FROM waybill w
+      WHERE w.delivery_id=d.delivery_id
+      AND w.printed_at IS NOT NULL
+      ORDER BY w.printed_at DESC,w.waybill_id DESC
+      LIMIT 1) waybillReference,
+    (SELECT MAX(w.printed_at) FROM waybill w
+      WHERE w.delivery_id=d.delivery_id) waybillPrintedAt,
+    (SELECT r.dr_no FROM delivery_receipt r
+      WHERE r.delivery_id=d.delivery_id LIMIT 1)
+      deliveryReceiptReference,
+    (SELECT r.generated_at FROM delivery_receipt r
+      WHERE r.delivery_id=d.delivery_id LIMIT 1)
+      deliveryReceiptGeneratedAt
+  ` : '';
+
+  const accountingColumns = ['accounting','logistics'].includes(roleCode) ? `,
+    (SELECT MIN(ae.occurred_at) FROM audit_event ae
+      WHERE ae.subject_type='delivery'
+      AND ae.subject_id=d.delivery_id
+      AND ae.action='delivery.handed_off') deliveryReceiptSentToLogisticsAt,
+    (SELECT MIN(sent.occurred_at)
+      FROM audit_event sent
+      WHERE sent.subject_type='delivery'
+      AND sent.subject_id=d.delivery_id
+      AND sent.action='delivery.sent_to_client')
+      deliveryReceiptSentToClientAt,
+    (SELECT CAST(r.document_id AS CHAR)
+      FROM delivery_receipt r
+      WHERE r.delivery_id=d.delivery_id
+      LIMIT 1) receiptDocumentId,
+    (SELECT CAST(sr.document_id AS CHAR)
+      FROM signed_delivery_receipt sr
+      JOIN delivery_receipt r
+        ON r.delivery_receipt_id=sr.delivery_receipt_id
+      JOIN document sd
+        ON sd.document_id=sr.document_id
+        AND sd.storage_status='available'
+      WHERE r.delivery_id=d.delivery_id
+      ORDER BY sr.received_at DESC,sr.document_id DESC
+      LIMIT 1) signedReceiptDocumentId,
+    (SELECT MAX(sr.received_at)
+      FROM signed_delivery_receipt sr
+      JOIN delivery_receipt r
+        ON r.delivery_receipt_id=sr.delivery_receipt_id
+      JOIN document sd
+        ON sd.document_id=sr.document_id
+        AND sd.storage_status='available'
+      WHERE r.delivery_id=d.delivery_id) signedReceiptReceivedAt,
+    (SELECT CASE
+      WHEN COUNT(*)=1 THEN MAX(v.delivered_date)
+      ELSE NULL END
+      FROM sales_invoice v
+      WHERE v.po_id=j.po_id
+        AND v.payment_terms IN ('NET15','NET30')
+        AND v.delivered_date IS NOT NULL
+        AND v.due_date IS NOT NULL
+    ) paymentCycleStartedAt,
+    (SELECT CASE
+      WHEN COUNT(*)=1 THEN MAX(v.due_date)
+      ELSE NULL END
+      FROM sales_invoice v
+      WHERE v.po_id=j.po_id
+        AND v.payment_terms IN ('NET15','NET30')
+        AND v.delivered_date IS NOT NULL
+        AND v.due_date IS NOT NULL
+    ) invoiceDueDate
+  ` : '';
+
   const authorized = actor => requireThat(actor?.accountType === 'employee' && actor.roleCode === roleCode && id(actor.userId), 'FORBIDDEN');
   return {
     listShipments: (actor, query = {}) => read(db, async c => {
@@ -17,6 +109,8 @@ export function createShipmentReadService({
         params = [],
         where = ['1=1'];
       if (handoffOnly) where.push(handoff);
+      if (printedWaybillOnly) where.push("d.status<>'cancelled'");
+      if (printedWaybillOnly) where.push("EXISTS(SELECT 1 FROM waybill aw WHERE aw.delivery_id=d.delivery_id AND aw.printed_at IS NOT NULL)");
       if (query.pendingWaybillsOnly === true) {
         requireThat(roleCode === 'warehouse', 'FORBIDDEN');
         where.push(`NOT EXISTS (
@@ -39,25 +133,28 @@ export function createShipmentReadService({
         where.push('d.status=?');
         params.push(query.status);
       }
-      return ok(await rows(c, `SELECT ${deliveryColumns} FROM ${deliveryFrom} WHERE ${where.join(' AND ')} ORDER BY d.created_at DESC,d.delivery_id DESC LIMIT ?`, [...params, String(pageSize)]));
+      return ok(await rows(c, `SELECT ${deliveryColumns}${accountingColumns}${logisticsColumns} FROM ${deliveryFrom} WHERE ${where.join(' AND ')} ORDER BY d.created_at DESC,d.delivery_id DESC LIMIT ?`, [...params, String(pageSize)]));
     }),
     getShipment: (actor, target) => read(db, async c => {
       authorized(actor);
       requireThat(id(target));
-      const printColumns = roleCode === 'warehouse' ? `,p.po_no purchaseOrderReference,i.contact_person contactPerson,
+      const printColumns = ['warehouse', 'accounting'].includes(roleCode) ? `,${roleCode === 'accounting' ? drPurchaseOrderReferenceSql() : 'p.po_no'} purchaseOrderReference,
+    ${roleCode === 'accounting' ? "NULLIF(TRIM(q.place_of_delivery),'') placeOfDelivery,j.payment_terms paymentTermCode," : ''}i.contact_person contactPerson,
         (SELECT CASE WHEN COUNT(*)=1 THEN MAX(si.invoice_no) ELSE NULL END FROM sales_invoice si WHERE si.po_id=p.po_id) salesInvoiceReference,
         (SELECT CAST(COUNT(*) AS CHAR) FROM sales_invoice si WHERE si.po_id=p.po_id) salesInvoiceCount,
         CONCAT_WS(', ',NULLIF(c.address_line1,''),NULLIF(c.address_line2,''),NULLIF(c.city_province,''),NULLIF(c.zip_code,'')) clientAddress` : '';
-      const d = await one(c, `SELECT ${deliveryColumns}${printColumns} FROM ${deliveryFrom} WHERE d.delivery_id=?${handoffOnly ? ' AND ' + handoff : ''}`, [target]);
+      const d = await one(c, `SELECT ${deliveryColumns}${printColumns}${accountingColumns}${logisticsColumns} FROM ${deliveryFrom} WHERE d.delivery_id=?${handoffOnly ? ' AND ' + handoff : ''}${printedWaybillOnly ? ' AND EXISTS(SELECT 1 FROM waybill aw WHERE aw.delivery_id=d.delivery_id AND aw.printed_at IS NOT NULL)' : ''}`, [target]);
       requireThat(d, 'NOT_FOUND');
       const waybills = await rows(c, `SELECT CAST(waybill_id AS CHAR) id,CAST(delivery_id AS CHAR) shipmentId,waybill_no reference,${roleCode === 'warehouse' ? 'qr_identifier qrIdentifier,' : ''}printed_at printedAt FROM waybill WHERE delivery_id=?`, [target]);
       const deliveryReceipts = await rows(c, 'SELECT CAST(delivery_receipt_id AS CHAR) id,dr_no reference,CAST(document_id AS CHAR) documentId,generated_at generatedAt FROM delivery_receipt WHERE delivery_id=?', [target]);
       return ok({
         ...d,
         waybills,
-        ...(roleCode === 'warehouse' ? { waybillItems: await rows(c, `SELECT ji.item_name name,CAST(di.quantity AS CHAR) quantity
+        ...(['warehouse','accounting','logistics'].includes(roleCode) ? { waybillItems: await rows(c, `SELECT ji.item_name name,CAST(di.quantity AS CHAR) quantity
+          ${roleCode === 'accounting' ? ',CAST(qi.unit_price AS CHAR) unitPrice,CAST(CASE WHEN di.quantity=qi.quantity THEN qi.line_total ELSE ROUND(di.quantity*qi.unit_price,2) END AS CHAR) lineAmount' : ''}
           FROM delivery_item di JOIN delivery d ON d.delivery_id=di.delivery_id
           JOIN job_order_item ji ON ji.jo_item_id=di.jo_item_id AND ji.jo_id=d.jo_id
+          ${roleCode === 'accounting' ? 'LEFT JOIN quotation_item qi ON qi.quotation_item_id=ji.quotation_item_id' : ''}
           WHERE di.delivery_id=? ORDER BY ji.line_no,di.delivery_item_id`, [target]) } : {}),
         deliveryReceipts
       });
@@ -100,6 +197,105 @@ export function createDeliveryOperations({
         status: 'pending'
       });
     }),
+    sendToClient: (actor, target, body) =>
+      transaction(db, actor, ['logistics'], async (c, a) => {
+        requireThat(id(target));
+        object(body, ['confirmed']);
+        requireThat(body.confirmed === true);
+
+        const inquiryId = await inquiryFor(
+          c, 'delivery', 'delivery_id', target
+        );
+
+        const i = await lockInquiry(c, inquiryId);
+
+        const d = await one(c,
+          `SELECT d.* FROM delivery d
+            WHERE d.delivery_id=?
+            AND ${handoff} FOR UPDATE`,
+          [target]
+        );
+
+        requireThat(d, 'NOT_FOUND');
+        requireThat(d.status !== 'cancelled', 'INVALID_STATE');
+
+        const receipt = await one(c,
+          `SELECT CAST(r.delivery_receipt_id AS CHAR) id,
+            r.dr_no reference,
+            CAST(r.document_id AS CHAR) documentId
+            FROM delivery_receipt r
+            JOIN document doc
+              ON doc.document_id=r.document_id
+              AND doc.storage_status='available'
+            WHERE r.delivery_id=? FOR UPDATE`,
+          [target]
+        );
+
+        requireThat(receipt, 'INVALID_STATE');
+
+        const previous = await one(c,
+          `SELECT occurred_at sentAt
+            FROM audit_event
+            WHERE subject_type='delivery'
+            AND subject_id=?
+            AND action='delivery.sent_to_client'
+            ORDER BY occurred_at LIMIT 1`,
+          [target]
+        );
+
+        if (previous) {
+          return ok({
+            id: target,
+            reference: receipt.reference,
+            sent: true,
+            alreadySent: true,
+            sentAt: previous.sentAt
+          });
+        }
+
+        await audit(
+          c, a,
+          'delivery.sent_to_client',
+          'delivery',
+          target,
+          null,
+          {
+            receiptId: receipt.id,
+            documentId: receipt.documentId,
+            clientId: i.clientId,
+            trackingLink: d.tracking_link ?? null
+          }
+        );
+
+        await notifyClient(
+          c,
+          i.clientId,
+          'Delivery receipt available',
+          receipt.reference,
+          'delivery'
+        );
+
+        const sent = await one(c,
+          `SELECT occurred_at sentAt
+            FROM audit_event
+            WHERE subject_type='delivery'
+            AND subject_id=?
+            AND action='delivery.sent_to_client'
+            ORDER BY occurred_at LIMIT 1`,
+          [target]
+        );
+
+        requireThat(sent, 'INVALID_STATE');
+
+        return ok({
+          id: target,
+          reference: receipt.reference,
+          sent: true,
+          alreadySent: false,
+          sentAt: sent.sentAt
+        });
+      }),
+
     update: (actor, target, body) => transaction(db, actor, ['logistics'], async (c, a) => {
       requireThat(id(target));
       object(body, ['status', 'receivedBy', 'trackingLink']);
@@ -107,6 +303,69 @@ export function createDeliveryOperations({
         i = await lockInquiry(c, inquiryId);
       const d = await one(c, `SELECT d.* FROM delivery d WHERE d.delivery_id=? AND ${handoff} FOR UPDATE`, [target]);
       requireThat(d, 'NOT_FOUND');
+      if (body.status === undefined) {
+        requireThat(
+          Object.keys(body).length === 1 &&
+          typeof body.trackingLink === 'string'
+        );
+
+        requireThat(
+          ['pending', 'in_transit'].includes(d.status),
+          'INVALID_STATE'
+        );
+
+        const trackingLink = body.trackingLink.trim();
+
+        requireThat(trackingLink.length <= 500);
+
+        if (trackingLink) {
+          let url;
+
+          try {
+            url = new URL(trackingLink);
+          } catch {
+            requireThat(false);
+          }
+
+          requireThat(
+            ['https:', 'http:'].includes(url.protocol) &&
+            !url.username &&
+            !url.password
+          );
+        }
+
+        const next = trackingLink || null;
+
+        if ((d.tracking_link ?? null) === next) {
+          return ok({
+            id: target,
+            status: d.status,
+            trackingLink: next
+          });
+        }
+
+        await changed(
+          c,
+          'UPDATE delivery SET tracking_link=? WHERE delivery_id=?',
+          [next, target]
+        );
+
+        await audit(
+          c, a,
+          'delivery.tracking_updated',
+          'delivery',
+          target,
+          { trackingLink: d.tracking_link ?? null },
+          { trackingLink: next }
+        );
+
+        return ok({
+          id: target,
+          status: d.status,
+          trackingLink: next
+        });
+      }
+
       const transitions = {
         pending: ['in_transit', 'cancelled'],
         in_transit: ['delivered', 'picked_up']
@@ -119,13 +378,13 @@ export function createDeliveryOperations({
       }
       await changed(c, "UPDATE delivery SET status=?,dispatch_date=IF(?='in_transit',UTC_DATE(),dispatch_date),delivered_date=IF(? IN ('delivered','picked_up'),UTC_DATE(),delivered_date),dispatched_by_user_id=IF(?='in_transit',?,dispatched_by_user_id),received_by=COALESCE(?,received_by),tracking_link=COALESCE(?,tracking_link) WHERE delivery_id=?", [body.status, body.status, body.status, body.status, a.userId, body.receivedBy ?? null, body.trackingLink ?? null, target]);
       if (['delivered', 'picked_up'].includes(body.status)) {
-        // Start terms only after every ordered unit is delivered, avoiding the
-        // first partial shipment prematurely starting the full-invoice clock.
+        // Record physical delivery completion independently.
+        // Invoice payment terms begin only after signed receipt submission.
         const remaining = await one(c, `SELECT COUNT(*) n FROM job_order_item ji WHERE ji.jo_id=? AND ji.quantity>COALESCE((SELECT SUM(di.quantity) FROM delivery_item di JOIN delivery dx ON dx.delivery_id=di.delivery_id WHERE di.jo_item_id=ji.jo_item_id AND dx.status IN ('delivered','picked_up')),0)`, [String(d.jo_id)]);
         if (!Number(remaining.n)) {
           await changed(c, "UPDATE job_order SET status='delivered' WHERE jo_id=?", [String(d.jo_id)]);
           await changed(c, "UPDATE inquiry SET status='delivered' WHERE inquiry_id=?", [inquiryId]);
-          await rows(c, "UPDATE sales_invoice v JOIN job_order j ON j.po_id=v.po_id SET v.delivered_date=UTC_DATE(),v.due_date=DATE_ADD(UTC_DATE(),INTERVAL IF(v.payment_terms='NET15',15,30) DAY) WHERE j.jo_id=? AND v.payment_terms IN ('NET15','NET30')", [String(d.jo_id)]);
+
         }
       }
       await audit(c, a, 'delivery.status_changed', 'delivery', target, {
@@ -184,21 +443,229 @@ export function createDeliveryOperations({
         id: receipt
       });
     }),
-    signedReceipt: (actor, target, body) => transaction(db, actor, ['logistics'], async (c, a) => {
+
+    handoffReceipt: (actor, target, body) =>
+      transaction(db, actor, ['accounting'], async (c, a) => {
+        requireThat(id(target));
+        object(body, ['confirmed']);
+        requireThat(body.confirmed === true);
+
+        const inquiryId = await inquiryFor(
+          c, 'delivery', 'delivery_id', target
+        );
+
+        await lockInquiry(c, inquiryId);
+
+        const delivery = await one(c,
+          'SELECT status FROM delivery WHERE delivery_id=? FOR UPDATE',
+          [target]
+        );
+
+        requireThat(delivery, 'NOT_FOUND');
+
+        const receipt = await one(c,
+          `SELECT CAST(r.delivery_receipt_id AS CHAR) id,
+                  r.dr_no reference,
+                  CAST(r.document_id AS CHAR) documentId
+           FROM delivery_receipt r
+           JOIN document doc ON doc.document_id=r.document_id
+           WHERE r.delivery_id=?
+             AND doc.storage_status='available'
+           FOR UPDATE`,
+          [target]
+        );
+
+        requireThat(receipt, 'INVALID_STATE');
+
+        const printed = await one(c,
+          'SELECT waybill_id FROM waybill WHERE delivery_id=? AND printed_at IS NOT NULL LIMIT 1 FOR UPDATE',
+          [target]
+        );
+
+        requireThat(printed, 'INVALID_STATE');
+
+        const priorHandoff = await one(c,
+          "SELECT audit_event_id FROM audit_event WHERE subject_type='delivery' AND subject_id=? AND action='delivery.handed_off' LIMIT 1",
+          [target]
+        );
+
+        if (priorHandoff) {
+          return ok({
+            ...receipt,
+            handedOff:true,
+            alreadyHandedOff:true
+          });
+        }
+
+        requireThat(
+          delivery.status === 'pending',
+          'INVALID_STATE'
+        );
+
+        await audit(
+          c,a,'delivery.handed_off','delivery',target,null,
+          {receiptId:receipt.id}
+        );
+
+        await notifyRole(
+          c,'logistics','Delivery handed off',target,'delivery'
+        );
+
+        return ok({
+          ...receipt,
+          handedOff:true,
+          alreadyHandedOff:false
+        });
+      }),
+
+    signedReceipt: (actor, target, body) => transaction(db, actor, ['logistics', 'client'], async (c, a) => {
       requireThat(id(target));
       object(body, ['documentId']);
       requireThat(id(body.documentId));
       const inquiryId = await inquiryFor(c, 'delivery', 'delivery_id', target);
-      await lockInquiry(c, inquiryId);
-      const receipt = await one(c, "SELECT r.delivery_receipt_id FROM delivery_receipt r JOIN delivery d ON d.delivery_id=r.delivery_id WHERE r.delivery_id=? AND d.status IN ('delivered','picked_up') AND " + handoff + " FOR UPDATE", [target]);
+      await lockInquiry(c, inquiryId, a.roleCode === 'client' ? a.clientId : undefined);
+      const receipt = await one(c, "SELECT r.delivery_receipt_id,CAST(r.document_id AS CHAR) officialDocumentId,CAST(d.jo_id AS CHAR) jobOrderId,d.status deliveryStatus FROM delivery_receipt r JOIN delivery d ON d.delivery_id=r.delivery_id WHERE r.delivery_id=? AND d.status IN ('in_transit','delivered','picked_up') AND " + handoff + " FOR UPDATE", [target]);
       requireThat(receipt, 'INVALID_STATE');
+
+      {
+        requireThat(
+          await one(c,
+            "SELECT audit_event_id FROM audit_event WHERE subject_type='delivery' AND subject_id=? AND action='delivery.sent_to_client' LIMIT 1",
+            [target]
+          ),
+          'NOT_FOUND'
+        );
+      }
       requireThat(await one(c, "SELECT document_id FROM document WHERE document_id=? AND uploaded_by_user_id=? AND storage_status='available' AND EXISTS(SELECT 1 FROM audit_event e WHERE e.subject_type='document' AND e.subject_id=document.document_id AND e.action='delivery.document_uploaded' AND JSON_UNQUOTE(JSON_EXTRACT(e.after_value,'$.deliveryId'))=?)", [body.documentId, a.userId, target]), 'NOT_FOUND');
+      requireThat(
+        String(receipt.officialDocumentId) !== String(body.documentId),
+        'INVALID_STATE'
+      );
+
+      const existing = await one(c,
+        `SELECT CAST(signed_dr_id AS CHAR) id,
+          CAST(document_id AS CHAR) documentId,
+          received_at receivedAt
+          FROM signed_delivery_receipt
+          WHERE delivery_receipt_id=?
+          ORDER BY signed_dr_id LIMIT 1 FOR UPDATE`,
+        [String(receipt.delivery_receipt_id)]
+      );
+
+      if (existing) {
+        requireThat(
+          existing.documentId === String(body.documentId),
+          'CONFLICT'
+        );
+
+        return ok({
+          id: existing.id,
+          documentId: existing.documentId,
+          receivedAt: existing.receivedAt,
+          alreadySubmitted: true
+        });
+      }
+
+      if (receipt.deliveryStatus === 'in_transit') {
+        await changed(c,
+          "UPDATE delivery SET status='delivered',delivered_date=COALESCE(delivered_date,UTC_DATE()) WHERE delivery_id=? AND status='in_transit'",
+          [target]
+        );
+
+        await audit(
+          c,a,'delivery.status_changed','delivery',target,
+          {status:'in_transit'},
+          {
+            status:'delivered',
+            confirmationSource:'signed_delivery_receipt'
+          }
+        );
+      }
+
       const signed = await insert(c, 'INSERT INTO signed_delivery_receipt(delivery_receipt_id,document_id,submitted_by_user_id,received_at) VALUES (?,?,?,UTC_TIMESTAMP(3))', [String(receipt.delivery_receipt_id), body.documentId, a.userId]);
       await audit(c, a, 'delivery_receipt.signed', 'signed_delivery_receipt', signed, null, {
         deliveryId: target
       });
+      const submitted = await one(c,
+        `SELECT received_at receivedAt
+          FROM signed_delivery_receipt
+          WHERE signed_dr_id=?`,
+        [signed]
+      );
+
+      requireThat(submitted, 'INVALID_STATE');
+
+      // Count ordered quantities covered by completed deliveries
+      // with an available, officially submitted signed receipt.
+
+      const remaining = await one(c,
+        `SELECT COUNT(*) n
+          FROM job_order_item ji
+          WHERE ji.jo_id=?
+            AND ji.quantity>COALESCE((
+              SELECT SUM(di.quantity)
+              FROM delivery_item di
+              JOIN delivery dx
+                ON dx.delivery_id=di.delivery_id
+              WHERE di.jo_item_id=ji.jo_item_id
+                AND dx.jo_id=ji.jo_id
+                AND dx.status IN ('delivered','picked_up')
+                AND EXISTS(
+                  SELECT 1
+                  FROM delivery_receipt dr
+                  JOIN signed_delivery_receipt sr
+                    ON sr.delivery_receipt_id=dr.delivery_receipt_id
+                  JOIN document sd
+                    ON sd.document_id=sr.document_id
+                    AND sd.storage_status='available'
+                  WHERE dr.delivery_id=dx.delivery_id
+                )
+            ),0)`,
+        [receipt.jobOrderId]
+      );
+
+      const ordered = await one(c,
+        "SELECT COUNT(*) n FROM job_order_item WHERE jo_id=?",
+        [receipt.jobOrderId]
+      );
+
+      const fulfillmentCompleted =
+        Number(ordered.n) > 0 &&
+        Number(remaining.n) === 0;
+
+      if (fulfillmentCompleted) {
+        await rows(c,
+          "UPDATE job_order SET status='delivered' WHERE jo_id=? AND status='ready_for_dispatch'",
+          [String(receipt.jobOrderId)]
+        );
+        await rows(c,
+          "UPDATE inquiry SET status='delivered' WHERE inquiry_id=? AND status<>'delivered'",
+          [inquiryId]
+        );
+        await rows(c,
+          `UPDATE sales_invoice v
+            JOIN job_order j ON j.po_id=v.po_id
+            JOIN signed_delivery_receipt sr
+              ON sr.signed_dr_id=?
+            SET v.delivered_date=DATE(sr.received_at),
+                v.due_date=DATE_ADD(
+                  DATE(sr.received_at),
+                  INTERVAL IF(v.payment_terms='NET15',15,30) DAY
+                )
+            WHERE j.jo_id=?
+              AND v.payment_terms IN ('NET15','NET30')
+              AND v.delivered_date IS NULL
+              AND v.due_date IS NULL`,
+          [signed, receipt.jobOrderId]
+        );
+      }
+
       return ok({
-        id: signed
+        fulfillmentCompleted,
+        id: signed,
+        documentId: String(body.documentId),
+        receivedAt: submitted.receivedAt,
+        alreadySubmitted: false
       });
     })
   };

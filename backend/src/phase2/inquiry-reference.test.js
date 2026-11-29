@@ -81,6 +81,6 @@ test('notification search supports short and legacy references inside the existi
   result(await createSalesNotificationsService(h).list('9',{q:'INQ-019'}));
   for(const call of h.calls.filter(call=>call.params)){
     assert.match(call.sql,/WHERE user_id=\?/);assert.match(call.sql,/EXISTS\(SELECT 1 FROM inquiry ni/);
-    assert.equal(call.params[0],'9');assert.equal(call.params.filter(p=>p==='%INQ-019%').length,5);
+    assert.equal(call.params[0],'9');assert.equal(call.params.filter(p=>p==='%INQ-019%').length, 8);
   }
 });

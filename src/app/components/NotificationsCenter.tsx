@@ -43,7 +43,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
 
   const visible = items.filter((n) => {
     const q = query.toLowerCase();
-    const searchOk = !q || n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q);
+    const searchOk = !q || n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q) || n.searchText?.toLowerCase().includes(q);
     const deptOk = filterDept === "all" || n.dept === filterDept;
     const read = isReadFor(n, role, notificationClient);
     const readOk = readFilter === "all" || (readFilter === "unread" ? !read : read);

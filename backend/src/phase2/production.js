@@ -97,6 +97,13 @@ export function createProductionJobOrdersService({
           'INVALID_STATE'
         );
 
+        const supplied = await one(c,`
+          SELECT operation_key FROM stock_movement
+          WHERE operation_key=? AND jo_id=? AND raw_material_id=?
+          FOR UPDATE
+        `,['shortage-supply:'+reportId,target,report.materialId]);
+        requireThat(supplied,'INVALID_STATE');
+
         await changed(c,`
           UPDATE material_shortage_report
           SET status='resolved',resolved_at=UTC_TIMESTAMP(3)

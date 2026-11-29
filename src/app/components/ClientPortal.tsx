@@ -1,3 +1,4 @@
+import ClientReceiptViewer, { type ClientReceiptPreview } from "./ClientReceiptViewer";
 import { SecureDocumentPreview } from "./SecureDocumentPreview";
 import { formatWorkflowDate, formatWorkflowTimestamp } from "../workflowTimestamps.mjs";
 import { isConciseQuotationReference, matchesQuotationReference } from "../quotationReferences.mjs";
@@ -860,6 +861,8 @@ function JobOrdersTab({ clientName, onContinueReorder }: {
 /* ─────────── TransactionsTab — client-scoped delivered and invoiced orders ─────────── */
 function TransactionsTab({ clientName }: { clientName: string }) {
   const { byClient } = useOrders("invoices");
+  const [liveReceiptPreview, setLiveReceiptPreview] =
+    useState<ClientReceiptPreview | null>(null);
   const [receiptToView, setReceiptToView] = useState<NonNullable<Inquiry["officialReceipt"]> | null>(null);
   const clientInquiries = byClient(clientName).filter((inquiry) => !inquiry.archived);
   const allOrders = Array.from(new Map(
@@ -894,6 +897,15 @@ function TransactionsTab({ clientName }: { clientName: string }) {
             )}
             {allOrders.map((inq) => {
               const inquiryPaymentState = paymentState(inq);
+              const liveInvoice = "source" in inq
+                ? (inq as ClientView).sourceInvoice
+                : undefined;
+
+              const liveReceiptAvailable =
+                liveInvoice?.status === "paid" &&
+                liveInvoice.officialReceiptStatus === "issued" &&
+                Boolean(liveInvoice.officialReceiptDocumentId) &&
+                Boolean(liveInvoice.officialReceiptReference);
               const fullyPaid = inq.stage === "paid" || inquiryPaymentState.state === "FULLY_PAID";
               const eligibleForReceipt = inquiryPaymentState.state === "FULLY_PAID"
                 && inquiryPaymentState.remainingInvoiceBalance === 0
@@ -923,7 +935,31 @@ function TransactionsTab({ clientName }: { clientName: string }) {
                   </span>
                 </td>
                 <td className="px-4 py-3 font-dm" style={{ fontSize: 11, color: issuedReceipt ? "#15803D" : fullyPaid ? "#B45309" : "#94A3B8", fontWeight: 700 }}>
-                  {issuedReceipt ? (
+                  {liveInvoice ? (
+                    liveReceiptAvailable ? (
+                      <button
+                        type="button"
+                        className="text-left text-blue-700 underline"
+                        onClick={() => setLiveReceiptPreview({
+                          url: "/api/phase2/documents/invoices/" +
+                            encodeURIComponent(liveInvoice.id) +
+                            "/official-receipt/" +
+                            encodeURIComponent(liveInvoice.officialReceiptDocumentId!),
+                          filename: liveInvoice.officialReceiptReference + ".pdf",
+                          title: liveInvoice.officialReceiptReference + " Official Receipt"
+                        })}
+                      >
+                        View Official Receipt {"\u00b7"} {liveInvoice.officialReceiptReference}
+                      </button>
+                    ) : liveInvoice.officialReceiptStatus === "conflict" ||
+                        liveInvoice.officialReceiptStatus === "unavailable" ||
+                        liveInvoice.officialReceiptStatus === "issued" ||
+                        !liveInvoice.officialReceiptStatus
+                      ? "Receipt Unavailable"
+                      : eligibleForReceipt && liveInvoice.status === "paid"
+                        ? "OR Pending"
+                        : "Not Issued"
+                  ) : issuedReceipt ? (
                     <button onClick={() => setReceiptToView(issuedReceipt)} className="text-left text-blue-700 underline">View Official Receipt · {issuedReceipt.orNumber}</button>
                   ) : eligibleForReceipt ? "OR Pending" : "Not Issued"}
                 </td>
@@ -934,6 +970,12 @@ function TransactionsTab({ clientName }: { clientName: string }) {
         </table>
       </div>
 
+      {liveReceiptPreview && (
+        <ClientReceiptViewer
+          document={liveReceiptPreview}
+          onClose={() => setLiveReceiptPreview(null)}
+        />
+      )}
       {receiptToView && <OfficialReceiptPreviewModal receipt={receiptToView} onClose={() => setReceiptToView(null)} />}
 
     </div>
@@ -2910,6 +2952,9 @@ function TimelineCard({ po, product, qty, client, badge, steps, action }: {
 type DeliveryMethod = NonNullable<Inquiry["deliveryMethod"]>;
 
 interface LogisticsRow {
+  shipmentId?: string;
+  receiptDocumentId?: string;
+  signedReceiptDocumentId?: string;
   id: string;
   clientName: string;
   po: string; joNumber?: string; item: string; qty: number | "Unavailable"; method?: DeliveryMethod; sourceStatus?: string;
@@ -3056,10 +3101,20 @@ function LogisticsTab({ clientName }: { clientName: string }) {
   const { byClient, savePendingSignedDeliveryReceipt, submitPendingSignedDeliveryReceipt, discardPendingSignedDeliveryReceipt } = useOrders("shipments");
   const [filter, setFilter] = useState<ClientDeliveryStatus | "All">("All");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [documentPreview, setDocumentPreview] =
+    useState<ClientReceiptPreview | null>(null);
+
   const [viewReceiptId, setViewReceiptId] = useState<string | null>(null);
   const [uploadingSignedDRId, setUploadingSignedDRId] = useState<string | null>(null);
   const [submitSignedDRId, setSubmitSignedDRId] = useState<string | null>(null);
   const signedDRSubmitInProgress = useRef(false);
+
+  const [livePendingDR, setLivePendingDR] = useState<
+    Record<string, { file: File; dataUrl: string }>
+  >({});
+
+  const uploadedDRIds = useRef<Record<string, string>>({});
+  const uncertainDRUploads = useRef<Record<string, boolean>>({});
   const [now, setNow] = useState(() => new Date());
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -3083,14 +3138,328 @@ function LogisticsTab({ clientName }: { clientName: string }) {
   );
   const rows: LogisticsRow[] = myInquiries.map(inquiry => {
     const row = inquiryToLogisticsRow(inquiry);
+
+    if (realMode && livePendingDR[inquiry.id]) {
+      row.pendingSignedDRFileName =
+        livePendingDR[inquiry.id].file.name;
+      row.pendingSignedDRDataUrl =
+        livePendingDR[inquiry.id].dataUrl;
+    }
     if (!realMode) return row;
     const shipment = (inquiry as ClientView).sourceShipment;
-    return { ...row, item: "Shipment product association unavailable", qty: "Unavailable", sourceStatus: shipment?.status ?? "Unavailable", trackingNumber: shipment?.trackingReference ?? undefined, dateISO: shipment?.estimatedDeliveryDate ?? shipment?.expectedPickupDate ?? undefined, deliveryDate: shipment?.deliveredAt ?? undefined };
+    const shared = Boolean(
+      shipment?.clientReceiptDocumentId &&
+      shipment?.clientReceiptSentAt &&
+      shipment?.clientReceiptReference
+    );
+
+    const signed = shared && Boolean(
+      shipment?.clientSignedReceiptDocumentId &&
+      shipment?.clientSignedReceiptReceivedAt
+    );
+
+    const physicalStatus = shipment?.statusCode ?? shipment?.status;
+
+    const status: ClientDeliveryStatus =
+      physicalStatus === "delivered" || physicalStatus === "picked_up"
+        ? "DELIVERED"
+        : physicalStatus === "in_transit"
+          ? "IN TRANSIT"
+          : "PENDING DELIVERY";
+
+    const colors = {
+      "PENDING DELIVERY": { bg: "#E2E8F0", fg: "#475569" },
+      "IN TRANSIT": { bg: "#DBEAFE", fg: "#1D4ED8" },
+      DELIVERED: { bg: "#DCFCE7", fg: "#15803D" }
+    }[status];
+
+    return {
+      ...row,
+      shipmentId: shipment?.id,
+      paymentCycleStartedAt:
+        signed && inquiry.sourceInvoice?.paymentCycleStartedAt &&
+        inquiry.sourceInvoice?.dueOn
+          ? inquiry.sourceInvoice.paymentCycleStartedAt
+          : undefined,
+      paymentDueDate:
+        signed && inquiry.sourceInvoice?.paymentCycleStartedAt &&
+        inquiry.sourceInvoice?.dueOn
+          ? inquiry.sourceInvoice.dueOn
+          : undefined,
+      item: shipment?.itemNames?.trim() || "Shipment product association unavailable",
+      qty: shipment?.totalQuantity != null &&
+        /^\d+$/.test(String(shipment.totalQuantity)) &&
+        Number.isSafeInteger(Number(shipment.totalQuantity)) &&
+        Number(shipment.totalQuantity) > 0
+          ? Number(shipment.totalQuantity)
+          : "Unavailable",
+      status,
+      statusBg: colors.bg,
+      statusFg: colors.fg,
+      sourceStatus: shipment ? status : "Unavailable",
+      clientHandoffSent: shared,
+      receiptDocumentId: shared
+        ? shipment?.clientReceiptDocumentId ?? undefined
+        : undefined,
+      deliveryReceiptNumber: shared
+        ? shipment?.clientReceiptReference ?? undefined
+        : undefined,
+      deliveryReceiptSentAt: shared
+        ? shipment?.clientReceiptSentAt ?? undefined
+        : undefined,
+      signedReceiptDocumentId: signed
+        ? shipment?.clientSignedReceiptDocumentId ?? undefined
+        : undefined,
+      signedDRFileName: signed
+        ? shipment?.clientSignedReceiptFilename ?? undefined
+        : undefined,
+      signedDRNumber: signed
+        ? shipment?.clientReceiptReference ?? undefined
+        : undefined,
+      signedDRReceivedAt: signed
+        ? shipment?.clientSignedReceiptReceivedAt ?? undefined
+        : undefined,
+      trackingNumber: shared
+        ? shipment?.trackingReference ?? undefined
+        : undefined,
+      trackingLink: shared
+        ? shipment?.trackingLink ?? undefined
+        : undefined,
+      dateISO: shipment?.deliveredAt
+        ?? shipment?.estimatedDeliveryDate
+        ?? shipment?.expectedPickupDate
+        ?? undefined,
+      deliveryDate: shipment?.deliveredAt ?? undefined
+    };
   });
   const receiptRow = rows.find((row) => row.id === viewReceiptId);
-  const submitInquiry = myInquiries.find((inquiry) => inquiry.id === submitSignedDRId);
+  const selectedInquiry = myInquiries.find(
+    (inquiry) => inquiry.id === submitSignedDRId
+  );
+
+  const selectedRow = rows.find(
+    (row) => row.id === submitSignedDRId
+  );
+
+  const pendingDR = submitSignedDRId
+    ? livePendingDR[submitSignedDRId]
+    : undefined;
+
+  const submitInquiry = realMode && selectedInquiry && pendingDR
+    ? {
+        ...selectedInquiry,
+        deliveryReceiptNumber: selectedRow?.deliveryReceiptNumber,
+        pendingSignedDeliveryReceiptFileName: pendingDR.file.name,
+        pendingSignedDeliveryReceiptDataUrl: pendingDR.dataUrl
+      }
+    : selectedInquiry;
+  async function openStoredReceipt(
+    row: LogisticsRow,
+    signed = false,
+    download = false
+  ) {
+    const documentId = signed
+      ? row.signedReceiptDocumentId
+      : row.receiptDocumentId;
+
+    if (
+      !row.clientHandoffSent ||
+      !row.shipmentId ||
+      !documentId
+    ) {
+      toast.error("The official receipt is not available.");
+      return;
+    }
+
+    // View and download remain separate actions.
+
+    let objectUrl: string | undefined;
+
+    try {
+      const response = await fetch(
+        "/api/phase2/documents/deliveries/" +
+          encodeURIComponent(row.shipmentId) +
+          "/files/" +
+          encodeURIComponent(documentId),
+        {
+          credentials: "same-origin",
+          cache: "no-store",
+          redirect: "error",
+          signal: AbortSignal.timeout(15000)
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(
+          "Receipt could not be retrieved: HTTP " + response.status
+        );
+      }
+
+      const blob = await response.blob();
+
+      const allowedTypes = signed
+        ? ["application/pdf", "image/jpeg", "image/png"]
+        : ["application/pdf"];
+
+      if (!allowedTypes.includes(blob.type) || !blob.size) {
+        throw new Error("Invalid receipt document format.");
+      }
+
+      const bytes = new Uint8Array(
+        await blob.slice(0, 8).arrayBuffer()
+      );
+
+      const valid =
+        blob.type === "application/pdf"
+          ? String.fromCharCode(...bytes.slice(0, 5)) === "%PDF-"
+          : blob.type === "image/jpeg"
+            ? bytes[0] === 255 &&
+              bytes[1] === 216 &&
+              bytes[2] === 255
+            : [137,80,78,71,13,10,26,10].every(
+                (value, index) => bytes[index] === value
+              );
+
+      if (!valid) {
+        throw new Error("Receipt content does not match its format.");
+      }
+
+      objectUrl = URL.createObjectURL(blob);
+
+      if (download) {
+        const extension =
+          blob.type === "application/pdf"
+            ? ".pdf"
+            : blob.type === "image/jpeg"
+              ? ".jpg"
+              : ".png";
+
+        const filename = (
+          signed
+            ? row.signedDRFileName ||
+              "Signed-" + row.deliveryReceiptNumber + extension
+            : row.deliveryReceiptNumber + extension
+        ).replace(/[^a-zA-Z0-9._-]/g, "_");
+
+        const link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+
+        const url = objectUrl;
+        window.setTimeout(
+          () => URL.revokeObjectURL(url),
+          60000
+        );
+
+      } else {
+          const previewUrl = objectUrl;
+          setDocumentPreview(previous => {
+            if (previous?.url.startsWith("blob:")) {
+              URL.revokeObjectURL(previous.url);
+            }
+
+            return {
+              url: previewUrl,
+              filename: signed
+                ? row.signedDRFileName || "Signed Delivery Receipt"
+                : row.deliveryReceiptNumber + ".pdf",
+              title: signed
+                ? "Signed Delivery Receipt"
+                : "Delivery Receipt"
+            };
+          });
+        }
+
+    } catch (error) {
+      // No external preview window to close.
+
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Unable to open receipt."
+      );
+    }
+  }
+
   const stageSignedDR = async (id: string, file: File, drNumber: string) => {
-    if (realMode) { unavailable(); return; }
+    if (realMode) {
+      if (signedDRSubmitInProgress.current) return;
+
+      const row = rows.find(r => r.id === id);
+
+      if (
+        !row?.shipmentId ||
+        !row.receiptDocumentId ||
+        !(["IN TRANSIT", "DELIVERED"].includes(row.status)) ||
+        !row.clientHandoffSent ||
+        row.signedReceiptDocumentId
+      ) {
+        toast.error("This delivery is not eligible for signed receipt submission.");
+        return;
+      }
+
+      if (uploadedDRIds.current[id] || uncertainDRUploads.current[id]) {
+        toast.error("An upload already exists or requires verification.");
+        return;
+      }
+
+      if (
+        !["application/pdf", "image/jpeg", "image/png"].includes(file.type) ||
+        file.size === 0 ||
+        file.size > 10 * 1024 * 1024
+      ) {
+        toast.error("Select a PDF, JPEG or PNG file up to 10 MB.");
+        return;
+      }
+
+      signedDRSubmitInProgress.current = true;
+      setUploadingSignedDRId(id);
+
+      try {
+        const bytes = new Uint8Array(
+          await file.slice(0, 8).arrayBuffer()
+        );
+
+        const valid =
+          file.type === "application/pdf"
+            ? String.fromCharCode(...bytes.slice(0, 5)) === "%PDF-"
+            : file.type === "image/jpeg"
+              ? bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
+              : [137,80,78,71,13,10,26,10].every(
+                  (value, index) => bytes[index] === value
+                );
+
+        if (!valid) {
+          throw new Error("The file content does not match its format.");
+        }
+
+        const dataUrl = await readFileAsDataUrl(file);
+
+        setLivePendingDR(previous => ({
+          ...previous,
+          [id]: { file, dataUrl }
+        }));
+
+        toast.success("Signed receipt ready for submission.");
+
+      } catch (error) {
+        toast.error(
+          error instanceof Error ? error.message : "Could not prepare file."
+        );
+      } finally {
+        signedDRSubmitInProgress.current = false;
+        setUploadingSignedDRId(null);
+      }
+
+      return;
+    }
     if (signedDRSubmitInProgress.current) return;
     signedDRSubmitInProgress.current = true;
     setUploadingSignedDRId(id);
@@ -3108,7 +3477,143 @@ function LogisticsTab({ clientName }: { clientName: string }) {
     }
   };
   const confirmSignedDRSubmission = async () => {
-    if (realMode) { unavailable(); return; }
+    if (realMode) {
+      if (!submitInquiry || signedDRSubmitInProgress.current) return;
+
+      const id = submitInquiry.id;
+      const row = rows.find(r => r.id === id);
+      const pending = livePendingDR[id];
+
+      if (
+        !row?.shipmentId ||
+        !row.receiptDocumentId ||
+        !(["IN TRANSIT", "DELIVERED"].includes(row.status)) ||
+        !row.clientHandoffSent ||
+        row.signedReceiptDocumentId ||
+        !pending
+      ) {
+        toast.error("This receipt is no longer eligible for submission.");
+        return;
+      }
+
+      if (uncertainDRUploads.current[id]) {
+        toast.error("Previous upload outcome requires verification.");
+        return;
+      }
+
+      signedDRSubmitInProgress.current = true;
+      setUploadingSignedDRId(id);
+
+      let documentId = uploadedDRIds.current[id];
+      let uploading = !documentId;
+
+      try {
+        const deliveryId = encodeURIComponent(row.shipmentId);
+
+        if (!documentId) {
+          const form = new FormData();
+          form.append("file", pending.file, pending.file.name);
+
+          const response = await fetch(
+            "/api/phase2/documents/deliveries/" + deliveryId,
+            {
+              method: "POST",
+              credentials: "same-origin",
+              cache: "no-store",
+              redirect: "error",
+              body: form,
+              signal: AbortSignal.timeout(60000)
+            }
+          );
+
+          const result = await response.json();
+
+          if (!response.ok || result.success !== true) {
+            if (
+              response.status >= 500 ||
+              result.code === "WRITE_OUTCOME_UNKNOWN"
+            ) {
+              uncertainDRUploads.current[id] = true;
+            }
+
+            throw new Error(
+              result.message || "Upload failed: HTTP " + response.status
+            );
+          }
+
+          documentId = String(result.data?.id ?? "");
+
+          if (!/^[1-9][0-9]*$/.test(documentId)) {
+            uncertainDRUploads.current[id] = true;
+            throw new Error("Uploaded document identity is uncertain.");
+          }
+
+          uploadedDRIds.current[id] = documentId;
+        }
+
+        uploading = false;
+
+        const response = await fetch(
+          "/api/phase2/client/deliveries/" +
+            deliveryId + "/signed-receipt",
+          {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            redirect: "error",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ documentId }),
+            signal: AbortSignal.timeout(15000)
+          }
+        );
+
+        const result = await response.json();
+
+        if (
+          !response.ok ||
+          result.success !== true ||
+          String(result.data?.documentId) !== documentId ||
+          !result.data?.receivedAt
+        ) {
+          throw new Error(
+            result.message || "Submission could not be confirmed."
+          );
+        }
+
+        setSubmitSignedDRId(null);
+        toast.success("Signed Delivery Receipt submitted.");
+        window.location.reload();
+
+      } catch (error) {
+        if (
+          uploading &&
+          (
+            error instanceof TypeError ||
+            error instanceof SyntaxError ||
+            error instanceof DOMException
+          )
+        ) {
+          uncertainDRUploads.current[id] = true;
+        }
+
+        toast.error(
+          error instanceof Error ? error.message : "Submission failed.",
+          {
+            description: documentId
+              ? "Retry using the existing uploaded document."
+              : uncertainDRUploads.current[id]
+                ? "Verify the previous upload before trying again."
+                : "Please try again."
+          }
+        );
+
+      } finally {
+        signedDRSubmitInProgress.current = false;
+        setUploadingSignedDRId(null);
+      }
+
+      return;
+    }
     if (!submitInquiry || signedDRSubmitInProgress.current) return;
     signedDRSubmitInProgress.current = true;
     setUploadingSignedDRId(submitInquiry.id);
@@ -3126,7 +3631,11 @@ function LogisticsTab({ clientName }: { clientName: string }) {
     }
   };
   const cancelSignedDRSubmission = () => {
-    if (realMode) { setSubmitSignedDRId(null); return; }
+    if (realMode) {
+      if (signedDRSubmitInProgress.current) return;
+      setSubmitSignedDRId(null);
+      return;
+    }
     if (signedDRSubmitInProgress.current) return;
     const inquiryId = submitInquiry?.id;
     setSubmitSignedDRId(null);
@@ -3270,7 +3779,9 @@ function LogisticsTab({ clientName }: { clientName: string }) {
                           <h2 className="mt-1 font-syne text-base font-extrabold tracking-tight text-slate-900">{r.status}</h2>
                           <p className="mt-1 font-dm text-xs leading-5 text-slate-600">
                             {r.status === "DELIVERED"
-                              ? "Your order has been delivered and the signed receipt is on file."
+                              ? hasSignedDR
+                                ? "Your order has been delivered and the signed receipt is on file."
+                                : "Your order has been delivered. Awaiting the signed receipt."
                               : r.status === "IN TRANSIT"
                                 ? "Your delivery is in transit. Any shared tracking details are shown below."
                                 : "Delivery has not started yet. Tracking will appear here once shared."}
@@ -3330,8 +3841,15 @@ function LogisticsTab({ clientName }: { clientName: string }) {
                           </div>
                         </div>
                       </div>
-                      <button type="button" disabled={realMode} onClick={() => setViewReceiptId(r.id)} className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-slate-300 px-3 py-2 font-dm text-[11px] font-extrabold tracking-wide text-[#1A2B4A] transition-colors hover:bg-slate-50">
-                        <FileCheck size={13} /> VIEW / DOWNLOAD RECEIPT
+                      <button type="button" disabled={realMode && !r.receiptDocumentId}
+                        onClick={() => {
+                          if (realMode) {
+                            void openStoredReceipt(r);
+                          } else {
+                            setViewReceiptId(r.id);
+                          }
+                        }} className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-slate-300 px-3 py-2 font-dm text-[11px] font-extrabold tracking-wide text-[#1A2B4A] transition-colors hover:bg-slate-50">
+                        <FileCheck size={13} /> VIEW DELIVERY RECEIPT
                       </button>
                     </section>
                   )}
@@ -3349,28 +3867,77 @@ function LogisticsTab({ clientName }: { clientName: string }) {
                         <div className="inline-flex items-center gap-2 font-dm text-xs font-extrabold uppercase tracking-wide text-emerald-800"><CheckCircle2 size={14} /> Received</div>
                         <div className="mt-1 font-dm text-xs text-slate-700">Delivery Date: {realMode ? formatWorkflowDate(r.deliveryDate) : formatWorkflowTimestamp(r.deliveryDate)}</div>
                         <div className="mt-0.5 break-all font-dm text-xs text-slate-600">{r.signedDRFileName}</div>
-                        {r.signedDRDataUrl && (
+                        {(realMode ? r.signedReceiptDocumentId : r.signedDRDataUrl) && (
                           <div className="mt-2 flex flex-wrap gap-2">
-                            <a href={r.signedDRDataUrl} target="_blank" rel="noreferrer" className="rounded-md border border-emerald-200 bg-white px-3 py-2 font-dm text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-50">VIEW SIGNED DR</a>
-                            <a href={r.signedDRDataUrl} download={r.signedDRFileName} className="rounded-md border border-emerald-200 bg-white px-3 py-2 font-dm text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-50">DOWNLOAD SIGNED DR</a>
+                            <a
+                              href={realMode ? undefined : r.signedDRDataUrl}
+                              role={realMode ? "button" : undefined}
+                              tabIndex={realMode ? 0 : undefined}
+                              onClick={realMode ? event => {
+                                event.preventDefault();
+                                void openStoredReceipt(r, true);
+                              } : undefined}
+                              onKeyDown={realMode ? event => {
+                                if (event.key === "Enter" || event.key === " ") {
+                                  event.preventDefault();
+                                  void openStoredReceipt(r, true);
+                                }
+                              } : undefined}
+                              target="_blank" rel="noreferrer" className="rounded-md border border-emerald-200 bg-white px-3 py-2 font-dm text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-50">VIEW SIGNED DR</a>
+                            <a
+                              href={realMode ? undefined : r.signedDRDataUrl}
+                              role={realMode ? "button" : undefined}
+                              tabIndex={realMode ? 0 : undefined}
+                              onClick={realMode ? event => {
+                                event.preventDefault();
+                                void openStoredReceipt(r, true, true);
+                              } : undefined}
+                              onKeyDown={realMode ? event => {
+                                if (event.key === "Enter" || event.key === " ") {
+                                  event.preventDefault();
+                                  void openStoredReceipt(r, true, true);
+                                }
+                              } : undefined}
+                              download={r.signedDRFileName} className="rounded-md border border-emerald-200 bg-white px-3 py-2 font-dm text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-50">DOWNLOAD SIGNED DR</a>
                           </div>
                         )}
                       </div>
-                    ) : realMode ? (<div role="status" className="mt-3 font-dm text-xs text-slate-500">Signed Delivery Receipt submission is unavailable.</div>) : r.clientHandoffSent ? (
+                    ) : realMode && (
+                      !r.receiptDocumentId || !["IN TRANSIT", "DELIVERED"].includes(r.status)
+                    ) ? (
+                      <div role="status" className="mt-3 font-dm text-xs text-slate-500">
+                        {!r.receiptDocumentId
+                          ? "Awaiting the official Delivery Receipt from Logistics."
+                          : "Signed receipt submission becomes available after dispatch."}
+                      </div>
+                    ) : r.clientHandoffSent ? (
                       <>
                         {r.pendingSignedDRFileName && (
                           <div className="mt-4 rounded-xl bg-amber-50 p-4">
                             <div className="font-dm text-xs font-extrabold uppercase tracking-wide text-amber-900">Signed DR uploaded — pending submission</div>
                             <div className="mt-2 font-dm break-all text-xs text-slate-700">{r.pendingSignedDRFileName}</div>
                             {r.pendingSignedDRDataUrl && (
-                              <a
-                                href={r.pendingSignedDRDataUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="mt-3 inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2.5 font-dm text-xs font-bold text-amber-900 hover:bg-amber-100"
-                              >
-                                VIEW PENDING SIGNED DR
-                              </a>
+                              <button
+            type="button"
+            onClick={() => {
+              if (!r.pendingSignedDRDataUrl) return;
+
+              setDocumentPreview(previous => {
+                if (previous?.url.startsWith("blob:")) {
+                  URL.revokeObjectURL(previous.url);
+                }
+
+                return {
+                  url: r.pendingSignedDRDataUrl!,
+                  filename: r.pendingSignedDRFileName || "Signed Delivery Receipt",
+                  title: "Pending Signed Delivery Receipt"
+                };
+              });
+            }}
+            className="mt-3 inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2.5 font-dm text-xs font-bold text-amber-900 hover:bg-amber-100"
+          >
+            VIEW PENDING SIGNED DR
+          </button>
                             )}
                             <button
                               type="button"
@@ -3399,18 +3966,20 @@ function LogisticsTab({ clientName }: { clientName: string }) {
                         </label>
                       </>
                     ) : (
-                      <p className="mt-2 font-dm text-sm text-slate-600">Upload the signed copy of this order's Delivery Receipt after delivery.</p>
+                      <p className="mt-2 font-dm text-sm text-slate-600">Upload and submit the signed Delivery Receipt to confirm delivery.</p>
                     )}
                   </section>}
 
                   <section className="mt-4 rounded-xl border border-slate-200/80 bg-white p-4 sm:p-5">
                     <h3 className="font-syne text-sm font-extrabold text-slate-900">Payment Cycle</h3>
-                    {!hasSignedDR ? (
+                    {(!hasSignedDR || (realMode && !r.paymentCycleStartedAt)) ? (
                       <div className="mt-3 flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-3">
                         <Info size={16} className="mt-0.5 shrink-0 text-amber-700" />
                         <div>
-                          <div className="font-dm text-xs font-bold text-amber-900">{realMode ? "Payment cycle status unavailable" : "Payment cycle not active"}</div>
-                          <div className="mt-0.5 font-dm text-xs leading-5 text-amber-800">Awaiting signed delivery receipt</div>
+                          <div className="font-dm text-xs font-bold text-amber-900">"Payment cycle not active"</div>
+                          <div className="mt-0.5 font-dm text-xs leading-5 text-amber-800">{hasSignedDR && realMode
+      ? "Awaiting confirmed fulfillment and invoice activation"
+      : "Awaiting signed delivery receipt"}</div>
                         </div>
                       </div>
                     ) : (
@@ -3471,6 +4040,18 @@ function LogisticsTab({ clientName }: { clientName: string }) {
 
       {visible.length === 0 && <div className="rounded-xl border border-slate-200 bg-white p-6 font-dm text-sm text-slate-600">No orders match this delivery filter.</div>}
       {receiptRow && <ClientDeliveryReceiptModal row={receiptRow} onClose={() => setViewReceiptId(null)} />}
+      {documentPreview && (
+        <ClientReceiptViewer
+          document={documentPreview}
+          onClose={() => {
+            if (documentPreview.url.startsWith("blob:")) {
+              URL.revokeObjectURL(documentPreview.url);
+            }
+            setDocumentPreview(null);
+          }}
+        />
+      )}
+
       <AlertDialog open={Boolean(submitSignedDRId)} onOpenChange={(open) => {
         if (signedDRSubmitInProgress.current) return;
         if (open) setSubmitSignedDRId(submitSignedDRId);

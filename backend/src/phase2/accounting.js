@@ -36,6 +36,64 @@ export function createAccountingService({
       FROM ${invoiceFrom} JOIN client c ON c.client_id=i.client_id
       WHERE ${where.join(' AND ')} ORDER BY v.invoice_id DESC LIMIT ?`, [...p, String(pageSize)]);
     const data = await presentInvoiceQuotationReferences(c, records);
+
+    for (const record of data) {
+      const receipt = await one(c, `
+        SELECT
+          COUNT(*) paymentCount,
+          COUNT(t.official_receipt_document_id) linkedCount,
+          COUNT(DISTINCT t.official_receipt_document_id) documentCount,
+          CAST(MIN(t.official_receipt_document_id) AS CHAR) documentId
+        FROM payment_transaction t
+        WHERE t.invoice_id=?
+          AND t.approval_status='approved'
+      `, [record.id]);
+
+      record.officialReceiptDocumentId = null;
+      record.officialReceiptReference = null;
+      record.officialReceiptIssuedAt = null;
+      record.officialReceiptStatus = 'not_issued';
+
+      if (Number(receipt?.linkedCount ?? 0) === 0) {
+        continue;
+      }
+
+      if (
+        Number(receipt.documentCount) !== 1 ||
+        Number(receipt.linkedCount) !== Number(receipt.paymentCount)
+      ) {
+        record.officialReceiptStatus = 'conflict';
+        continue;
+      }
+
+      const document = await one(c, `
+        SELECT
+          CAST(document_id AS CHAR) documentId,
+          file_name filename,
+          uploaded_at issuedAt
+        FROM document
+        WHERE document_id=?
+          AND storage_status='available'
+          AND mime_type='application/pdf'
+      `, [receipt.documentId]);
+
+      if (
+        !document ||
+        !/^OR-[0-9]{4}-[0-9]+[.]pdf$/.test(document.filename) ||
+        !document.filename.endsWith(
+          '-' + String(record.id).padStart(4, '0') + '.pdf'
+        )
+      ) {
+        record.officialReceiptStatus = 'unavailable';
+        continue;
+      }
+
+      record.officialReceiptDocumentId = document.documentId;
+      record.officialReceiptReference = document.filename.slice(0,-4);
+      record.officialReceiptIssuedAt = document.issuedAt;
+      record.officialReceiptStatus = 'issued';
+    }
+
     if (target && data[0]) {
       const record = data[0];
       const lines = await rows(c, `SELECT CAST(qi.quotation_item_id AS CHAR) id,qi.line_no lineNumber,qi.description,${quotationLineSpecifications},
@@ -142,7 +200,7 @@ export function createAccountingService({
         proofId: paymentId,
         amount: proof.amount_declared
       });
-      await notifyClient(c, inquiry.clientId, 'Payment proof reviewed', decision, 'payment');
+      await notifyClient(c, inquiry.clientId, decision === 'verified' ? 'Payment verified' : 'Payment rejected', `INV-${String(proof.invoice_id).padStart(3,'0')}: Payment ${decision}.${note ? ` Reason: ${note}` : ''}`, 'payment');
       return ok({
         paymentId: paymentIdResult,
         proofId: paymentId,

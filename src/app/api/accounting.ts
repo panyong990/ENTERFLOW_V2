@@ -30,6 +30,10 @@ export interface AccountingInvoice {
   verifiedDownpaymentAmount?: string;
   outstandingAmount?: string;
   hasPendingProof?: number | boolean;
+  officialReceiptDocumentId?: string | null;
+  officialReceiptReference?: string | null;
+  officialReceiptIssuedAt?: string | null;
+  officialReceiptStatus?: 'not_issued' | 'issued' | 'conflict' | 'unavailable';
   latestProofStatus?: string | null;
   lines?: { id: string; lineNumber: number; description: string; subDescription?: string | null; quantity: number; unitPrice: string; lineTotal: string }[];
 }
@@ -65,4 +69,26 @@ export function listAccountingPayments(limit = 100, signal?: AbortSignal) {
 
 export function getAccountingPayment(id: string, signal?: AbortSignal) {
   return api<AccountingPayment>(`/api/accounting/payments/${encodeURIComponent(id)}`, { signal });
+}
+
+
+export interface OfficialReceiptIssuance {
+  invoiceId: string;
+  documentId: string;
+  reference: string;
+  issueDate?: string;
+  issuedAt?: string;
+  alreadyIssued: boolean;
+}
+
+export function issueAccountingOfficialReceipt(
+  invoiceId: string
+) {
+  return api<OfficialReceiptIssuance>(
+    `/api/phase2/accounting/invoices/${encodeURIComponent(invoiceId)}/official-receipt`,
+    {
+      method: 'POST',
+      body: { confirmed: true }
+    }
+  );
 }

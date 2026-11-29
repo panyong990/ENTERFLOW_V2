@@ -1,0 +1,53 @@
+// Fill MAIN event gaps at committed business transitions. Called on the existing
+// transaction connection after audit insertion; no polling or UI action emits events.
+import {inquiryReference} from './inquiry-reference.js';
+import {jobOrderReference} from './job-order-reference.js';
+const policies={
+  'inquiry.submitted':{roles:['owner','operations'],title:'New inquiry',type:'inquiry'},
+  'job_order.created':{roles:['owner','operations'],title:'Job order prepared',type:'production'},
+  'quotation.accepted':{roles:['sales'],title:'Quotation accepted',type:'quotation',column:'quotation_no',clientDecision:true},
+  'quotation.rejected':{roles:['sales'],title:'Quotation rejected',type:'quotation',column:'quotation_no',clientDecision:true},
+  'purchase_order.received':{roles:['owner','operations','sales'],client:true,title:'Purchase Order received',type:'purchase_order',table:'purchase_order',column:'po_no'},
+  'payment.proof_submitted':{roles:['owner','operations','accounting'],title:'Payment proof submitted',type:'payment',table:'proof_of_payment'},
+  'quotation.sent':{roles:['owner','operations','sales'],title:'Quotation sent',type:'quotation',table:'quotation',column:'quotation_no'},
+  'invoice.issued':{roles:['owner','operations','accounting'],title:'Invoice issued',type:'invoice',table:'sales_invoice'},
+  'payment.proof_verified':{roles:['owner','operations','sales'],title:'Payment verified',type:'payment',table:'proof_of_payment'},
+};
+
+export async function dispatchNotificationEvent(c,{action,subject,after,actorRole}) {
+  const policy=policies[action];
+  if(!policy||policy.clientDecision&&actorRole!=='client')return;
+  const [recipients]=await c.execute(`SELECT CAST(u.user_id AS CHAR) id FROM user_account u JOIN role r ON r.role_id=u.role_id WHERE LOWER(r.role_name) IN (${policy.roles.map(()=>'?').join(',')}) AND u.status='active' AND NOT EXISTS(SELECT 1 FROM client_user cu WHERE cu.client_user_id=u.user_id)`,policy.roles);
+  const ids=new Set(recipients.map(row=>row.id));
+  if(policy.client&&after?.inquiryId) {
+    const [clients]=await c.execute('SELECT CAST(cu.client_user_id AS CHAR) id FROM client_user cu JOIN inquiry i ON i.client_id=cu.client_id JOIN user_account u ON u.user_id=cu.client_user_id WHERE i.inquiry_id=? AND u.status=\'active\'',[after.inquiryId]);
+    for(const row of clients)ids.add(row.id);
+  }
+  if(!ids.size)return;
+  let reference;
+  if(action==='inquiry.submitted')reference=inquiryReference(subject);
+  else if(action==='job_order.created') {
+    const [[row]]=await c.execute('SELECT YEAR(jo_date) referenceYear FROM job_order WHERE jo_id=?',[subject]);
+    if(!row)throw new Error('Notification job order identity unavailable');
+    reference=jobOrderReference(subject,row.referenceYear);
+  }
+  else if(action==='purchase_order.received')reference=`PO-${subject.padStart(3,'0')}`;
+  else if(action==='invoice.issued')reference=`INV-${subject.padStart(3,'0')}`;
+  else if(policy.column) {
+    const [[row]]=await c.execute('SELECT quotation_no reference FROM quotation WHERE quotation_id=?',[subject]);
+    if(!row)throw new Error('Notification quotation identity unavailable');
+    reference=row.reference;
+  } else {
+    const [[row]]=await c.execute('SELECT CAST(invoice_id AS CHAR) invoiceId FROM proof_of_payment WHERE receipt_id=?',[subject]);
+    if(!row)throw new Error('Notification payment identity unavailable');
+    reference=`INV-${row.invoiceId.padStart(3,'0')}`;
+  }
+  // Subject identity makes independent proof uploads distinct even on one invoice.
+  const message=policy.type==='payment'?`${reference}: ${policy.title} (submission ${subject}).`:`${reference}: ${policy.title}.`;
+  for(const userId of ids) {
+    // Same subject transitions already hold business locks. Keep retries and
+    // duplicate event dispatch idempotent without altering historical messages.
+    await c.execute('INSERT INTO notification(user_id,title,message,notification_type) SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM notification WHERE user_id=? AND title=? AND message=? AND notification_type=?)',
+      [userId,policy.title,message,policy.type,userId,policy.title,message,policy.type]);
+  }
+}

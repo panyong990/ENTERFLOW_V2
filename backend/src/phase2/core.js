@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { currentRequestId } from '../config/request-context.js';
 import { inquiryReference } from './inquiry-reference.js';
+import { dispatchNotificationEvent } from './notification-events.js';
 export const ok = data => ({
   success: true,
   data
@@ -236,7 +237,9 @@ export async function audit(c, actor, action, type, subject, before, after, reas
       requestId: actor.requestId
     } : {})
   };
-  return insert(c, `INSERT INTO audit_event(actor_user_id,action,subject_type,subject_id,before_value,after_value,reason) VALUES (?,?,?,?,?,?,?)`, [actor.userId, action, type, subject, before == null ? null : JSON.stringify(before), value == null ? null : JSON.stringify(value), reason]);
+  const eventId=await insert(c, `INSERT INTO audit_event(actor_user_id,action,subject_type,subject_id,before_value,after_value,reason) VALUES (?,?,?,?,?,?,?)`, [actor.userId, action, type, subject, before == null ? null : JSON.stringify(before), value == null ? null : JSON.stringify(value), reason]);
+  await dispatchNotificationEvent(c,{action,subject,after:value,actorRole:actor.roleCode});
+  return eventId;
 }
 export async function notify(c, userId, title, message, type) {
   return insert(c, 'INSERT INTO notification(user_id,title,message,notification_type) VALUES (?,?,?,?)', [userId, title, message, type]);

@@ -85,6 +85,17 @@ function harness(options = {}) {
             }]];
           }
 
+
+          if (query.startsWith('SELECT operation_key FROM stock_movement')) {
+            assert.deepEqual(params,[
+              'shortage-supply:701','501','601'
+            ]);
+
+            return [options.unsupplied
+              ? []
+              : [{operation_key:'shortage-supply:701'}]];
+          }
+
           if (query.startsWith('UPDATE material_shortage_report')) {
             writes.push({query,params});
             return [{
@@ -271,4 +282,18 @@ test('Partial shortage resolution does not send a resume notification', async ()
   assert.equal(result.success,true);
   assert.equal(result.data.paused,true);
   assert.equal(h.commits,1);
+});
+
+test('Production cannot resolve an unsupplied shortage', async () => {
+  const h = harness({unsupplied:true});
+
+  const result = await h.service.resolveShortage(
+    actor,'501','701',confirmation
+  );
+
+  assert.equal(result.success,false);
+  assert.equal(result.code,'INVALID_STATE');
+  assert.equal(h.writes.length,0);
+  assert.equal(h.commits,0);
+  assert.equal(h.rollbacks,1);
 });

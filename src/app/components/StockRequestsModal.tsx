@@ -12,6 +12,7 @@ import { useStockRequests, type StockRequest, type StockRequestMaterial, type St
 type Mode = "sales" | "warehouse";
 
 export type StockRequestPresentation = StockRequest & {
+  liveStock?: Record<string, number | null>;
   reference?: string;
   quotationReference?: string;
   historyUnavailable?: boolean;
@@ -136,16 +137,10 @@ export function StockRequestsModal({ mode, onClose, initialRequestId, adapter }:
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(initialRequestId ?? null);
   const [warehouseQuery, setWarehouseQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StockRequestStatus | "all">("all");
-  const [observedQuantities, setObservedQuantities] = useState<Record<string, string>>({});
-  const [confirmingInventory, setConfirmingInventory] = useState(false);
-  const [inventoryReason, setInventoryReason] = useState("");
   const [commandError, setCommandError] = useState("");
   const commandLock = useRef(false);
 
   useEffect(() => {
-    setObservedQuantities({});
-    setConfirmingInventory(false);
-    setInventoryReason("");
     setCommandError("");
   }, [selectedRequestId, requests]);
 
@@ -270,22 +265,22 @@ export function StockRequestsModal({ mode, onClose, initialRequestId, adapter }:
   const latestResponse = selectedRequest?.latestResponse;
   const hasRemainingShortage = !!latestResponse?.materials.some((material) => material.status === "shortage");
 
-  const validObservations = () => !!selectedRequest?.requestedMaterials.length && selectedRequest.requestedMaterials.every((material) =>
-    /^(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(observedQuantities[material.materialId] ?? "") && Number(observedQuantities[material.materialId]) <= 1000000000);
-  const observationError = "Enter an observed non-negative quantity for every material line. Blank means not recorded.";
-  const submitObservedResponse = async (updateInventory: boolean) => {
-    if (!selectedRequest || !adapter?.respond || writesUnavailable || commandLock.current || (updateInventory && !confirmingInventory)) return;
-    if (!validObservations()) { setCommandError(observationError); return; }
-    if (updateInventory && (!inventoryReason.trim() || inventoryReason.trim().length > 5000)) { setCommandError("Enter an inventory adjustment reason (up to 5000 characters)."); return; }
+  const submitLiveResponse = async () => {
+    if (!selectedRequest || !adapter?.respond ||
+        writesUnavailable || commandLock.current ||
+        !["pending", "responded", "update_requested"].includes(selectedRequest.status)) return;
+
     commandLock.current = true;
     setCommandError("");
+
     try {
-      await adapter.respond(selectedRequest, observedQuantities, updateInventory, updateInventory ? inventoryReason.trim() : undefined);
-      setConfirmingInventory(false);
-      toast.success(updateInventory ? "Recorded inventory quantities saved" : "Stock levels sent to Sales");
+      await adapter.respond(selectedRequest, {}, false);
+      toast.success("Stock levels sent to Sales");
     } catch (cause) {
       setCommandError(cause instanceof Error ? cause.message : "Stock Request update failed.");
-    } finally { commandLock.current = false; }
+    } finally {
+      commandLock.current = false;
+    }
   };
 
   const close = () => {
@@ -437,7 +432,7 @@ export function StockRequestsModal({ mode, onClose, initialRequestId, adapter }:
                   </div>
                   <table className="w-full text-left">
                     <thead>
-                      <tr>{["Material", "Required", ...(apiMode ? ["Stock at Request", "Shortage at Request"] : []), "Current Stock", ...(mode === "warehouse" && adapter?.respond ? ["Observed Quantity"] : []), "Status", "Shortage"].map((heading) => (
+                      <tr>{["Material", "Required", ...(apiMode && mode !== "warehouse" ? ["Stock at Request", "Shortage at Request"] : []), "Current Stock", "Status", "Shortage"].map((heading) => (
                         <th key={heading} className="px-3 py-2 font-dm" style={{ backgroundColor: "#F1F5F9", fontSize: 10, fontWeight: 800, color: "#64748B" }}>{heading}</th>
                       ))}</tr>
                     </thead>
@@ -448,21 +443,39 @@ export function StockRequestsModal({ mode, onClose, initialRequestId, adapter }:
                           <tr key={material.materialId} style={{ borderTop: "1px solid #E2E8F0" }}>
                             <td className="px-3 py-2 font-dm" style={{ fontSize: 11, color: "#0F172A" }}>{material.materialName}</td>
                             <td className="px-3 py-2 font-mono-jb" style={{ fontSize: 11 }}>{quantity(material.requiredQuantity)} {material.unit}</td>
-                            {apiMode && <>
+                            {apiMode && mode !== "warehouse" && <>
                               <td className="px-3 py-2 font-mono-jb text-xs">{material.stockAtRequest == null ? "Not recorded" : `${quantity(material.stockAtRequest)} ${material.unit}`}</td>
                               <td className="px-3 py-2 font-mono-jb text-xs">{material.shortageAtRequest == null ? "Not recorded" : `${quantity(material.shortageAtRequest)} ${material.unit}`}</td>
                             </>}
-                            <td className="px-3 py-2 font-mono-jb" style={{ fontSize: 11 }}>
+                            {mode === "warehouse" && adapter ? (() => {
+    const stock = selectedRequest.liveStock?.[material.materialId];
+    const known = stock != null && Number.isFinite(stock);
+    const shortage = known ? Math.max(0, material.requiredQuantity - stock) : null;
+
+    return <>
+      <td className="px-3 py-2 font-mono-jb text-xs">
+        {known ? quantity(stock) + " " + material.unit : "Not verified"}
+      </td>
+      <td className="px-3 py-2 font-dm text-xs font-bold"
+          style={{ color: !known ? "#64748B" : shortage! > 0 ? "#B45309" : "#15803D" }}>
+        {!known ? "UNVERIFIED" : shortage! > 0 ? "SHORTAGE" : "SUFFICIENT"}
+      </td>
+      <td className="px-3 py-2 font-mono-jb text-xs">
+        {shortage == null ? "Not verified" : shortage > 0 ? quantity(shortage) + " " + material.unit : "-"}
+      </td>
+    </>;
+  })() : <>
+  <td className="px-3 py-2 font-mono-jb" style={{ fontSize: 11 }}>
                               {response ? `${quantity(response.currentQuantity)} ${response.unit}` : !apiMode && "stockAtRequest" in material && material.stockAtRequest !== undefined ? `${quantity(material.stockAtRequest)} ${material.unit}` : "Not recorded"}
                             </td>
-                            {mode === "warehouse" && adapter?.respond && <td className="px-3 py-2"><input aria-label={`Current quantity for ${material.materialName}`} type="number" min="0" max="1000000000" step="0.0001" disabled={writesUnavailable || confirmingInventory} value={observedQuantities[material.materialId] ?? ""} onChange={(event) => { setCommandError(""); setObservedQuantities((current) => ({ ...current, [material.materialId]: event.target.value })); }} className="w-32 rounded border border-slate-300 px-2 py-1 font-dm text-xs" /></td>}
                             <td className="px-3 py-2 font-dm" style={{ fontSize: 11, fontWeight: 800, color: response ? response.status === "sufficient" ? "#15803D" : "#B45309" : !apiMode && "shortageAtRequest" in material && material.shortageAtRequest !== undefined ? "#B45309" : "#64748B" }}>
                               {response ? response.status === "sufficient" ? "SUFFICIENT" : "SHORTAGE" : !apiMode && "shortageAtRequest" in material && material.shortageAtRequest !== undefined ? "SHORTAGE" : "—"}
                             </td>
                             <td className="px-3 py-2 font-mono-jb" style={{ fontSize: 11 }}>
                               {response?.status === "shortage" ? `${quantity(response.shortageQuantity ?? 0)} ${response.unit}` : !apiMode && !response && "shortageAtRequest" in material && material.shortageAtRequest !== undefined ? `${quantity(material.shortageAtRequest)} ${material.unit}` : "—"}
                             </td>
-                          </tr>
+                          </>}
+</tr>
                         );
                       })}
                     </tbody>
@@ -488,17 +501,26 @@ export function StockRequestsModal({ mode, onClose, initialRequestId, adapter }:
                 {mode === "warehouse" && (
                   <div className="px-4 py-3 border-t border-slate-200 flex items-center justify-end gap-2 flex-wrap">
                     {adapter?.respond && <>
-                      <p className="w-full font-dm text-xs text-slate-500">Enter actual observed quantities. Sending stock levels records a response. Recording received stock replaces quantities on hand after confirmation.</p>
-                      <button type="button" disabled={writesUnavailable || confirmingInventory} onClick={() => void submitObservedResponse(false)} className="px-4 py-2 rounded-md text-white font-dm disabled:opacity-50" style={{ backgroundColor: "#1A2B4A", fontSize: 11, fontWeight: 800 }}>SEND UPDATED STOCK LEVELS</button>
-                      <button type="button" disabled={writesUnavailable || confirmingInventory} onClick={() => { if (!validObservations()) { setCommandError(observationError); return; } setCommandError(""); setConfirmingInventory(true); }} className="rounded-md border border-slate-300 px-4 py-2 font-dm text-xs font-bold disabled:opacity-50">Record received stock</button>
-                      {confirmingInventory && <div role="alertdialog" aria-label="Confirm manual inventory quantities" className="w-full rounded-lg border border-blue-200 bg-blue-50 p-3 font-dm text-xs">
-                        <p>Confirm these observed quantities. This replaces the quantity on hand; it does not add requested quantities or reserve stock.</p>
-                        {selectedRequest.requestedMaterials.map((material) => <p key={material.materialId} className="mt-1">{material.materialName}: {observedQuantities[material.materialId]} {material.unit}</p>)}
-                        <label className="mt-3 block">Inventory adjustment reason<textarea aria-label="Inventory adjustment reason" value={inventoryReason} maxLength={5000} disabled={busy} onChange={event => setInventoryReason(event.target.value)} className="mt-1 w-full rounded border border-slate-300 bg-white p-2"/></label>
-                        <div className="mt-3 flex justify-end gap-3"><button type="button" disabled={busy} onClick={() => setConfirmingInventory(false)}>Cancel inventory update</button><button type="button" disabled={writesUnavailable} onClick={() => void submitObservedResponse(true)} className="rounded bg-slate-900 px-3 py-2 text-white disabled:opacity-50">Confirm recorded quantities</button></div>
-                      </div>}
-                    </>}
-                    {!apiMode && (selectedRequest.status === "pending" || selectedRequest.status === "update_requested" || (selectedRequest.status === "responded" && hasRemainingShortage)) && (
+    <p className="w-full font-dm text-xs text-slate-500">
+      Current stock is retrieved from Inventory. Replenish materials through Inventory before sending revised stock levels.
+    </p>
+    <button type="button"
+      disabled={writesUnavailable}
+      onClick={() => void adapter.retry?.()}
+      className="rounded-md border border-slate-300 px-4 py-2 font-dm text-xs font-bold disabled:opacity-50">
+      REFRESH STOCK
+    </button>
+    {["pending", "responded", "update_requested"].includes(selectedRequest.status) &&
+      <button type="button"
+        disabled={writesUnavailable}
+        onClick={() => void submitLiveResponse()}
+        className="px-4 py-2 rounded-md text-white font-dm disabled:opacity-50"
+        style={{ backgroundColor: "#1A2B4A", fontSize: 11, fontWeight: 800 }}>
+        {busy ? "SENDING..." : "SEND UPDATED STOCK LEVELS"}
+      </button>
+    }
+  </>}
+  {!apiMode && (selectedRequest.status === "pending" || selectedRequest.status === "update_requested" || (selectedRequest.status === "responded" && hasRemainingShortage)) && (
                       <button onClick={() => sendStockResponse(selectedRequest)} className="px-4 py-2 rounded-md text-white font-dm" style={{ backgroundColor: "#1A2B4A", fontSize: 11, fontWeight: 800 }}>
                         SEND UPDATED STOCK LEVELS
                       </button>

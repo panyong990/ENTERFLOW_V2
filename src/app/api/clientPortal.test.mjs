@@ -106,6 +106,7 @@ function poSubmission(quotations) {
       uploadPurchaseOrderDocument: (...args) => { const result = api.uploadPurchaseOrderDocument(...args); requests.push(result); return result; },
     } };
     if (request === './adapters' || request === '../../store/attachments') return {};
+    if (request === '../../notificationModel.mjs') return require('../notificationModel.mjs');
     return require(request);
   };
   dataModule._compile(transformSync(dataSource, { loader: 'tsx', format: 'cjs' }).code, 'clientData.fixture.cjs');

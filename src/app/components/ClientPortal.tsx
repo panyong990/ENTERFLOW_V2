@@ -24,6 +24,9 @@ import {
   invoiceTotal,
   poNumberForDisplay,
   primaryOrderReference,
+  currentOrderDocumentReference,
+  orderDocumentReferences,
+  orderProductSummary,
   poReviewStatus,
   stageLabel,
   fromMoneyCents,
@@ -389,10 +392,7 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId }: {
       ...inquiry.products.flatMap((product) => [product.type, product.filterName, product.oem]),
       ...("source" in inquiry ? (inquiry as ClientView).source.purchaseOrder?.submissions?.flatMap(po => [po.reference,po.legacyReference]) ?? [] : []),
     ];
-    const quotationMatch = matchesQuotationReference((inquiry as ClientView).source?.quotations, normalizedOrderSearch);
-    const matchesSearch = "source" in inquiry && isConciseQuotationReference(normalizedOrderSearch)
-      ? quotationMatch
-      : !normalizedOrderSearch || quotationMatch || searchableValues.some((value) => value?.toLowerCase().includes(normalizedOrderSearch));
+    const matchesSearch = matchesClientOrderSearch(inquiry, normalizedOrderSearch, searchableValues);
     return matchesStatus && matchesSearch;
   }).sort((left, right) => {
     const leftDate = Date.parse(left.submittedDate);
@@ -1672,6 +1672,19 @@ function CancellationTermsPanel() {
   );
 }
 
+function OrderReferenceHeading({ reference, documentReference }: { reference: string; documentReference?: string }) {
+  return (
+    <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
+      <span className="font-mono-jb text-sm font-bold text-slate-800">{reference}</span>
+      {documentReference && (
+        <span className="max-w-full break-all rounded-full bg-slate-100 px-2 py-0.5 font-mono-jb text-[10px] font-medium text-slate-600">
+          {documentReference}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inquiry: Inquiry; onUploadPO: () => void; onCancel: (reason: string, termsAcknowledged: boolean) => Promise<unknown>; onPayInvoice: (invoiceId?: string) => void }) {
   const { realMode } = useClientData();
   const { push: pushNotif } = useNotifications();
@@ -1794,13 +1807,13 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
 
   return (
     <article className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
-      <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50">
-        <div className="flex items-center gap-3 flex-wrap text-left">
-          <span className="font-mono-jb" style={{ fontSize: 13, fontWeight: 600, color: "#1A2B4A" }}>{primaryOrderReference(inquiry)}</span>
-          <span className="font-dm" style={{ fontSize: 13, color: "#0F172A", fontWeight: 600 }}>{inquiry.products.length} {inquiry.products.length === 1 ? "product" : "products"}</span>
+      <button onClick={() => setOpen((v) => !v)} className="flex w-full flex-col items-start justify-between gap-3 px-5 py-4 hover:bg-slate-50 sm:flex-row sm:items-center">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-left">
+          <OrderReferenceHeading reference={primaryOrderReference(inquiry)} documentReference={currentOrderDocumentReference(inquiry)} />
+          <span className="font-dm" style={{ fontSize: 13, color: "#0F172A", fontWeight: 600 }}>{orderProductSummary(inquiry)}</span>
           <span className="font-dm" style={{ fontSize: 12, color: "#64748B" }}>· {inquiry.submittedDate}</span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {inquiry.urgent && <span className="font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 10, fontWeight: 800, backgroundColor: "#FEE2E2", color: "#C8102E", letterSpacing: 0.3 }}>🚨 RUSH</span>}
           <span className="font-dm px-2.5 py-1 rounded-full" style={{ fontSize: 11, fontWeight: 600, backgroundColor: status.bg, color: status.fg }}>{status.label}</span>
           {total > 0 && <span className="font-syne" style={{ fontSize: 14, fontWeight: 700, color: "#0F172A" }}>{peso(total)}</span>}
@@ -1812,6 +1825,9 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
         <div className="px-5 pb-5 border-t border-slate-200" style={{ backgroundColor: "#FAFBFC" }}>
           <div className="mt-4 rounded-md px-3 py-2.5 font-dm" style={{ backgroundColor: status.bg, color: status.fg, fontSize: 12, fontWeight: 700 }}>
             {status.message}
+          </div>
+          <div className="flex flex-wrap gap-x-4 font-dm text-xs text-slate-600 [&:not(:empty)]:mt-3">
+            {orderDocumentReferences(inquiry).map(reference => <span key={reference}>{reference}</span>)}
           </div>
           {latestSubmittedPayment?.verificationStatus === "rejected" && (
             <div className="mt-2 rounded-md border border-red-200 px-3 py-2.5 font-dm" style={{ backgroundColor: "#FEF2F2", color: "#991B1B", fontSize: 12 }}>
@@ -2294,7 +2310,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
                   <div className="rounded-md p-3 font-dm bg-white" style={{ fontSize: 12, color: "#0F172A", border: "1px solid #FECACA" }}>
                     <div><span style={{ color: "#64748B" }}>Order:</span> <span className="font-mono-jb" style={{ fontWeight: 700 }}>{primaryOrderReference(inquiry)}</span></div>
                     <div><span style={{ color: "#64748B" }}>Submitted:</span> {inquiry.submittedDate}</div>
-                    <div><span style={{ color: "#64748B" }}>Items:</span> {inquiry.products.length} product(s) · {inquiry.products.reduce((s, p) => s + p.qty, 0)} pcs total</div>
+                    <div><span style={{ color: "#64748B" }}>Items:</span> {orderProductSummary(inquiry)}{!(inquiry as ClientView).source?.specificationsUnavailable && ` · ${inquiry.products.reduce((s, p) => s + p.qty, 0)} pcs total`}</div>
                     {total > 0 && <div><span style={{ color: "#64748B" }}>Total:</span> <span style={{ fontWeight: 700 }}>₱{displayNumber(total)}</span></div>}
                   </div>
                   <div className="flex flex-col gap-1.5">
@@ -2392,7 +2408,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
                 <div className="font-dm mb-1" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>Current Quotation</div>
                 <div className="flex items-baseline gap-2">
                   <span className="font-syne" style={{ fontSize: 18, fontWeight: 800, color: "#0F172A" }}>{peso(total)}</span>
-                  <span className="font-dm" style={{ fontSize: 12, color: "#64748B" }}>· {inquiry.products.length} item{inquiry.products.length > 1 ? "s" : ""} · {inquiry.paymentTerms}</span>
+                  <span className="font-dm" style={{ fontSize: 12, color: "#64748B" }}>· {orderProductSummary(inquiry)} · {inquiry.paymentTerms}</span>
                 </div>
                 <div className="font-dm mt-1" style={{ fontSize: 11, color: "#64748B" }}>Lead time: {inquiry.quotation?.leadTimeDays ?? "—"} days</div>
               </div>
@@ -2506,11 +2522,20 @@ function clientDeliveryStatus(inquiry: Inquiry): ClientDeliveryStatus {
   return hasClientDeliveryHandoff(inquiry) ? "IN TRANSIT" : "PENDING DELIVERY";
 }
 
+function matchesClientOrderSearch(inquiry: Inquiry, query: string, values: (string | null | undefined)[]) {
+  if (!query) return true;
+  const quotationMatch = matchesQuotationReference((inquiry as ClientView).source?.quotations, query);
+  if ("source" in inquiry && isConciseQuotationReference(query)) return quotationMatch;
+  return quotationMatch || [...values, ...orderDocumentReferences(inquiry)].some(value => value?.toLowerCase().includes(query));
+}
+
 interface ActiveOrder {
   id: string;
-  po: string;
+  reference: string;
+  documentReference?: string;
+  documentReferences: string[];
   product: string;
-  qty: number;
+  qty?: number;
   client: string;
   paid: boolean; /* if paid, hidden from tracker */
   badge: { label: string; bg: string; fg: string };
@@ -2519,6 +2544,7 @@ interface ActiveOrder {
 
 /* DERIVED: expose client milestones without internal production or accounting stages. */
 function inquiryToActiveOrder(inq: Inquiry): ActiveOrder {
+  const { sourceJob, source } = inq as ClientView;
   const liveTracker = 'source' in inq ? liveTrackerProjection(inq as ClientView) : null;
   const downstreamOfJO = ["in_production", "quality_inspection", "ready_for_dispatch", "dispatched", "delivered", "paid", "overdue"];
   const payment = paymentState(inq);
@@ -2565,13 +2591,15 @@ function inquiryToActiveOrder(inq: Inquiry): ActiveOrder {
 
   return {
     id: inq.id,
-    po: primaryOrderReference(inq),
-    product: (inq as ClientView).sourceJob ? "Job-to-product association unavailable" : inq.products.length > 1
+    reference: primaryOrderReference(inq),
+    documentReference: currentOrderDocumentReference(inq),
+    documentReferences: orderDocumentReferences(inq),
+    product: source?.specificationsUnavailable || !sourceJob && inq.products.length === 0
+      ? orderProductSummary(inq)
+      : sourceJob ? "Job-to-product association unavailable" : inq.products.length > 1
       ? `${inq.products.length} filters · ${inq.products.map((p) => p.type).join(", ")}`
       : `${inq.products[0]?.type ?? "Filter"}${inq.products[0]?.height ? ` ${inq.products[0].od1 ?? ""}×${inq.products[0].id1 ?? ""}×${inq.products[0].height}mm` : ""}`,
-    qty: (inq as ClientView).sourceJob ? (inq as ClientView).sourceJob!.quantity : inq.products.length > 1
-      ? inq.products.reduce((s, p) => s + p.qty, 0)
-      : (inq.products[0]?.qty ?? 0),
+    qty: sourceJob ? sourceJob.quantity : source?.specificationsUnavailable ? undefined : inq.products.reduce((s, p) => s + p.qty, 0),
     client: inq.clientName,
     paid: inq.stage === "paid",
     badge: liveTracker?.badge ?? stageBadgeForClient(inq),
@@ -2623,7 +2651,7 @@ function StatusTab({ clientName }: { clientName: string }) {
   const filteredOrders = activeOrders
     .filter(({ inquiry, order }) => {
       const query = searchOrders.trim().toLowerCase();
-      const matchesSearch = !query || [
+      const matchesSearch = matchesClientOrderSearch(inquiry, query, [
         inquiry.code,
         inquiry.legacyReference,
         inquiry.poLegacyReference,
@@ -2633,9 +2661,8 @@ function StatusTab({ clientName }: { clientName: string }) {
         inquiry.clientName,
         inquiry.contactPerson,
         ...("source" in inquiry ? (inquiry as ClientView).source.purchaseOrder?.submissions?.flatMap(po => [po.reference,po.legacyReference]) ?? [] : []),
-        order.po,
         order.product,
-      ].some((value) => value?.toLowerCase().includes(query));
+      ]);
       const matchesStatus = statusFilter === "all"
         || (statusFilter === "revisionRequested"
           ? inquiry.stage === "quotation" && hasPendingRevisionRequest(inquiry)
@@ -2748,16 +2775,15 @@ function CollapsibleStatusCard({ order, expanded, onToggle, onViewJO, hasJO }: {
   return (
     <article className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
       {/* Compact header (always visible) */}
-      <button onClick={onToggle} className="w-full px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:bg-slate-50 transition-colors text-left">
-        <div className="flex items-start gap-4 flex-1 min-w-0">
-          <span className="font-mono-jb shrink-0" style={{ fontSize: 14, fontWeight: 700, color: "#1A2B4A" }}>{order.po}</span>
-          <div className="hidden md:block w-px h-6 bg-slate-200" />
+      <button onClick={onToggle} className="flex w-full flex-col gap-3 px-6 py-4 text-left transition-colors hover:bg-slate-50 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-start sm:gap-x-4">
+          <OrderReferenceHeading reference={order.reference} documentReference={order.documentReference} />
           <div className="min-w-0 flex-1">
             <div className="font-syne truncate" style={{ fontSize: 14, fontWeight: 700, color: "#0F172A" }}>{order.product}</div>
-            <div className="font-dm mt-1" style={{ fontSize: 12, color: "#64748B" }}>Qty {order.qty}</div>
+            {order.qty != null && <div className="font-dm mt-1" style={{ fontSize: 12, color: "#64748B" }}>Qty {order.qty}</div>}
           </div>
         </div>
-        <div className="flex items-center justify-between sm:justify-end gap-4 sm:gap-3 shrink-0">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 lg:justify-end">
           <div className="flex flex-col items-start sm:items-end gap-1">
             <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>{doneCount} of {stepCount} stages complete</div>
             <div className="w-32 h-1.5 rounded-full bg-slate-200 overflow-hidden">
@@ -2777,6 +2803,9 @@ function CollapsibleStatusCard({ order, expanded, onToggle, onViewJO, hasJO }: {
           <div role="status" aria-label="Current order status" className="mx-6 mt-4 rounded-lg border px-4 py-3 font-dm" style={{ backgroundColor: statusTone.background, borderColor: statusTone.border, color: statusTone.label }}>
             <div className="text-xs font-bold">{order.badge.label}</div>
             <p className="mt-1 text-sm">{statusDescription}</p>
+          </div>
+          <div className="mx-6 flex flex-wrap gap-x-4 font-dm text-xs text-slate-600 [&:not(:empty)]:my-3">
+            {order.documentReferences.map(reference => <span key={reference}>{reference}</span>)}
           </div>
           {/* Action bar */}
           <div className="px-6 py-3 flex items-center justify-end gap-2 border-b border-slate-100" style={{ backgroundColor: "#F8FAFC" }}>

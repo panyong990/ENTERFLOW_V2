@@ -86,7 +86,8 @@ test('issued Client Orders retain earlier links through compact access and hide 
   const data = bundle(po);
   data.invoices = [{ id:'44', orderId:'19', purchaseOrderId:'17', reference:'INV-original', status:'issued' }];
   const inquiry = project(data,{companyName:'Offline client'},'orders')[0];
-  assert.equal(model.primaryOrderReference(inquiry), 'INV-original');
+  assert.equal(model.primaryOrderReference(inquiry), 'INQ-019');
+  assert(model.orderDocumentReferences(inquiry).includes('Invoice: INV-original'));
   const html = renderToStaticMarkup(React.createElement(ClientDetails,{inquiry,isInvoiceSent:true}));
   assert.match(html,/View earlier PO submissions · PO-015.*1 submission/);
   assert.match(html,/purchase-order-files\/7015\?purchaseOrderId=15/);
@@ -102,14 +103,15 @@ test('legacy rejection without a reason has an explicit fallback in both portals
   }
 });
 
-test('two corrections and approval keep PO-015 as the primary reference while retaining old decisions and exact file links', async () => {
+test('two corrections and approval retain the inquiry headline, business PO and exact file links', async () => {
   const first=row('15','Incorrect total.'),second=row('16','Missing signature.');
   const third=row('17',null,'received');
   for(const records of [[first],[second,first],[third,second,first],[row('17',null,'validated'),second,first]]){
     const po=await response(records), mapped=mapSalesPurchaseOrder(po);
     for(const surface of ['orders','status']){
       const view=project(bundle(po),{companyName:'Offline client'},surface)[0];
-      assert.equal(model.primaryOrderReference(view),'PO-015');assert.equal(view.poNumber,'PO-015');
+      assert.equal(model.primaryOrderReference(view),'INQ-019');assert.equal(view.poNumber,'PO-015');
+      assert.deepEqual(model.orderDocumentReferences(view), ['PO: PO-015']);
       assert.equal(view.poSubmissionReference,po.reference);
     }
     assert.equal(inquiryDraft({id:'19',reference:'INQ-019',companyName:'Offline client',items:[],purchaseOrders:[mapped]}).poNumber,'PO-015');

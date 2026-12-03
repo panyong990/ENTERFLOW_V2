@@ -5,7 +5,7 @@ import {
 } from '../validation/sales.validation.js';
 import {paymentTermLabel} from '../phase2/core.js';
 
-const clientColumns = `
+export const clientProfileColumns = `
   CAST(c.client_id AS CHAR) id,
   c.company_name companyName,
   c.industry,
@@ -17,12 +17,36 @@ const clientColumns = `
   c.city_province cityProvince,
   c.zip_code postalCode,
   c.default_payment_terms paymentTermCode,
+  DATE_FORMAT(c.client_since, '%Y-%m-%d') joinedOn,
+  DATE_FORMAT(c.created_at, '%Y-%m-%dT%H:%i:%s.%fZ') createdAt
+`;
+
+const clientColumns = `${clientProfileColumns},
   c.default_payment_terms paymentTermLabel,
   CASE WHEN c.status = 'active' THEN 1 ELSE 0 END active,
-  DATE_FORMAT(c.client_since, '%Y-%m-%d') joinedOn,
-  DATE_FORMAT(c.created_at, '%Y-%m-%dT%H:%i:%s.%fZ') createdAt,
   NULL updatedAt
 `;
+
+export function clientDirectoryCriteria(input, inactive = "c.status <> 'active'", { includeIndustry = false } = {}) {
+  const where = ['1=1'];
+  const parameters = [];
+  if (input.status === 'active') where.push("c.status = 'active'");
+  if (input.status === 'inactive') where.push(inactive);
+  if (input.q) {
+    where.push(`(
+      LOCATE(?, c.company_name) > 0
+      OR LOCATE(?, CAST(c.client_id AS CHAR)) > 0
+      OR LOCATE(?, COALESCE(c.contact_person, '')) > 0
+      OR LOCATE(?, COALESCE(c.email, '')) > 0
+      ${includeIndustry ? "OR LOCATE(?, COALESCE(c.industry, '')) > 0" : ''}
+    )`);
+    parameters.push(input.q, input.q, input.q, input.q);
+    if (includeIndustry) parameters.push(input.q);
+  }
+  const column = input.sort.startsWith('id') ? 'c.client_id' : 'c.company_name';
+  const direction = input.sort.endsWith('desc') ? 'DESC' : 'ASC';
+  return { filter: where.join(' AND '), parameters, orderBy: `${column} ${direction}, c.client_id ${direction}` };
+}
 
 function project(row) {
   if (!row) return null;
@@ -57,31 +81,13 @@ export function createSalesClientsService({ db }) {
     const input = validation.data;
 
     return withConnection(db, async connection => {
-      const where = ['1=1'];
-      const parameters = [];
-
-      if (input.status === 'active') {
-        where.push("c.status = 'active'");
-      } else if (input.status === 'inactive') {
-        where.push("c.status <> 'active'");
-      }
-
-      if (input.q) {
-        where.push(`(
-          LOCATE(?, c.company_name) > 0
-          OR LOCATE(?, CAST(c.client_id AS CHAR)) > 0
-          OR LOCATE(?, COALESCE(c.contact_person, '')) > 0
-          OR LOCATE(?, COALESCE(c.email, '')) > 0
-        )`);
-
-        parameters.push(input.q, input.q, input.q, input.q);
-      }
+      const { filter, parameters, orderBy } = clientDirectoryCriteria(input);
 
       const from = 'client c';
 
       const [[count]] = await connection.execute(
         `SELECT COUNT(*) total FROM ${from}
-         WHERE ${where.join(' AND ')}`,
+         WHERE ${filter}`,
         parameters
       );
 
@@ -91,18 +97,11 @@ export function createSalesClientsService({ db }) {
         Math.max(1, Math.ceil(total / input.pageSize))
       );
 
-      const sortColumn = input.sort.startsWith('id')
-        ? 'c.client_id'
-        : 'c.company_name';
-
-      const direction = input.sort.endsWith('desc') ? 'DESC' : 'ASC';
-
       const [rows] = await connection.execute(
         `SELECT ${clientColumns}
          FROM ${from}
-         WHERE ${where.join(' AND ')}
-         ORDER BY ${sortColumn} ${direction},
-                  c.client_id ${direction}
+         WHERE ${filter}
+         ORDER BY ${orderBy}
          LIMIT ? OFFSET ?`,
         [
           ...parameters,

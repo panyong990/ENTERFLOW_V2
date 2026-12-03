@@ -1,5 +1,5 @@
 import { InquiryRejectionArchive } from './sales/InquiryRejectionArchive';
-import type { EmployeeRole } from "../role-access";
+import { resolveWorkspaceRoute, type EmployeeRole } from "../role-access";
 import { Dashboard } from "./Dashboard";
 import { SalesOrders } from "./SalesOrders";
 import { ProductionFloor } from "./ProductionFloor";
@@ -49,10 +49,10 @@ function OriginalRoleScreen({ role, route, onNavigate, targetInquiryId }: { role
 }
 
 export function RealRoleWorkspace({ role, route, onNavigate, targetInquiryId }: { role: EmployeeRole; route: string; onNavigate: (id: string, inquiryId?: string) => void; targetInquiryId?: string }) {
-  if (route==='inquiry-rejections' && (role==='owner'||role==='operations')) return <InquiryRejectionArchive />;
+  if (route === "inquiry-rejections" && role === "operations") return <InquiryRejectionArchive />;
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     <div className="min-h-0 flex-1 overflow-hidden" aria-label="Existing role workspace">
-      <OriginalRoleScreen role={role} route={route} onNavigate={onNavigate} targetInquiryId={targetInquiryId} />
+      <OriginalRoleScreen role={role} route={resolveWorkspaceRoute(role, route)} onNavigate={onNavigate} targetInquiryId={targetInquiryId} />
     </div>
   </div>;
 }

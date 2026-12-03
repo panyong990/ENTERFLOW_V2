@@ -15,6 +15,23 @@ const client=compile('./client/adapters.ts');
 const drafts=compile('./sales/drafts.ts',{'sonner':{toast:{info(){}}}});
 const sales=compile('./sales/useOriginalSalesAdapter.ts',{'../../api/salesOrders.js':{},'./drafts':drafts,'./usePipelineDetails':{},'./cancellationModel.mjs':{},'./useSalesInvoiceGeneration':{}});
 
+test('Sales archive classification honors explicit state, keeps the reason, and preserves pipeline handoff', () => {
+  const row = { id: '19', reference: 'INQ-019', companyName: 'Client', stageCode: 'po', archivedAt: null };
+  for (const status of ['cancelled', 'rejected', 'archived']) {
+    const record = sales.originalSalesInquiry({ ...row, status, archived: true });
+    assert.equal(sales.salesHistoryBucket(record), 'archive');
+    assert.equal(record.archiveReason, status === 'archived' ? undefined : status);
+    assert.equal(record.archiveDate, undefined);
+  }
+  const legacy = sales.originalSalesInquiry({ ...row, archivedAt: '2026-11-28', archiveReason: 'rejected' });
+  assert.equal(sales.salesHistoryBucket(legacy), 'archive');
+  assert.equal(legacy.archiveDate, '2026-11-28');
+  const issued = { ...row, invoiceReference: 'INV-example', archived: false, archivedAt: '2026-11-28' };
+  assert.equal(sales.salesHistoryBucket(sales.originalSalesInquiry(issued)), 'pipeline');
+  assert.equal(sales.salesHistoryBucket(sales.originalSalesInquiry({ ...issued, stageCode: 'jo' })), 'completed');
+  assert.equal(sales.salesHistoryBucket(sales.originalSalesInquiry({ ...issued, fulfillmentCompletedAt: '2026-11-29' })), 'completed');
+});
+
 test('Client, Sales list and quotation preparation retain one display reference and original routing IDs',()=>{
   const reference='INQ-019',legacyReference='INQ-c84fd8f6-9789-48a8-b735-876094446799';
   const order={id:'19',reference,legacyReference,items:[],companyName:'Client',stageCode:'inquiry',stageLabel:'Inquiry',paymentTermCode:'NET15',paymentTermLabel:'15-Day Terms'};

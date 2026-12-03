@@ -1,44 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listSalesClients } from "../api/salesClients.js";
 import type { ApiError } from "../api/client";
+import { listOwnerClients, type ClientDirectoryFilters, type ClientDirectoryResult } from "../api/ownerClients";
 
-export interface SalesClientRow {
-  id: string;
-  companyName: string;
-  industry: string | null;
-  contactPerson: string | null;
-  email: string;
-  phone: string | null;
-  addressLine1: string | null;
-  addressLine2: string | null;
-  cityProvince: string | null;
-  postalCode: string | null;
-  paymentTermCode: string | null;
-  paymentTermLabel: string | null;
-  active: boolean;
-  status: "active" | "inactive";
-  joinedOn: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface SalesClientListResult {
-  items: SalesClientRow[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
-
-export interface SalesClientFilters {
-  q: string;
-  status: "all" | "active" | "inactive";
-  sort: "name-asc" | "name-desc" | "id-asc" | "id-desc";
-  page: number;
-  pageSize: number;
-}
-
-export function useSalesClients(enabled: boolean, filters: SalesClientFilters) {
-  const [data, setData] = useState<SalesClientListResult | null>(null);
+export function useClientDirectory(enabled: boolean, filters: ClientDirectoryFilters, owner: boolean) {
+  const [data, setData] = useState<ClientDirectoryResult | null>(null);
   const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
@@ -57,9 +23,10 @@ export function useSalesClients(enabled: boolean, filters: SalesClientFilters) {
     setLoading(true);
     setError("");
 
-    listSalesClients(filters, controller.signal)
+    const list = owner ? listOwnerClients : listSalesClients;
+    list(filters, controller.signal)
       .then(result => {
-        if (token === sequence.current) setData(result as SalesClientListResult);
+        if (token === sequence.current) setData(result as ClientDirectoryResult);
       })
       .catch((cause: ApiError) => {
         if (token === sequence.current && !controller.signal.aborted) {
@@ -77,7 +44,7 @@ export function useSalesClients(enabled: boolean, filters: SalesClientFilters) {
   // filterKey makes each filter value part of the request identity without
   // depending on a newly allocated filters object.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, filterKey, version]);
+  }, [enabled, filterKey, owner, version]);
 
   return { data, loading, error, refresh };
 }

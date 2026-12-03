@@ -8,7 +8,11 @@ import { NotificationBell } from "./NotificationBell";
 import { toast, Toaster } from "sonner";
 import { useSession } from "../store/session";
 import { getSalesClient } from "../api/salesClients.js";
-import { useSalesClients, type SalesClientRow } from "./useSalesClients";
+import { getOwnerClient, type ClientDirectoryProfile } from "../api/ownerClients";
+import { formatWorkflowDate, formatWorkflowTimestamp } from "../workflowTimestamps.mjs";
+import { useClientDirectory } from "./useClientDirectory";
+import { OwnerClientHistory } from "./OwnerClientHistory";
+import { ownerContent, ownerHeader } from "./ownerWorkspace";
 import { AdminFeedback } from "./admin/AdminFeedback";
 
 interface LinkedDoc { type: string; ref: string }
@@ -30,7 +34,8 @@ interface JobOrder {
 interface Client {
   id: string; name: string; industry: string; contact: string;
   email: string; phone: string; address: string; since: string;
-  totalOrders: number; totalRevenue: number; status: "active" | "inactive";
+  totalOrders: number; totalRevenue: number; status: "active" | "inactive" | null;
+  ownerCounts?: { totalOrders?: number | null; activeJobs?: number | null };
   paymentTerms?: string; lastOrder?: string; notes?: string;
   transactions: Transaction[]; jobs: JobOrder[];
 }
@@ -147,8 +152,10 @@ const txStyle: Record<string, { bg: string; fg: string }> = {
 
 export function Clients() {
   const { byClient } = useOrders();
-  const { mode } = useSession();
+  const { mode, role } = useSession();
+  const ownerWorkspace = role === "owner";
   const realMode = mode === "real";
+  const ownerReal = ownerWorkspace && realMode;
   const [rawClients, setClients] = useState<Client[]>(() => realMode ? [] : CLIENTS_DATA);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<"all" | "active" | "inactive">("all");
@@ -160,23 +167,28 @@ export function Clients() {
   const detailSequence = useRef(0);
   const detailController = useRef<AbortController | null>(null);
   const pageSize = 25;
-  const remote = useSalesClients(realMode, { q: query, status, sort, page, pageSize });
+  const remote = useClientDirectory(realMode, { q: query, status, sort, page, pageSize }, ownerWorkspace);
 
   useEffect(() => () => detailController.current?.abort(), []);
 
-  const fromRemote = (row: SalesClientRow): Client => ({
+  const fromRemote = (row: ClientDirectoryProfile): Client => ({
     id: row.id,
     name: row.companyName,
-    industry: row.industry ?? "",
-    contact: row.contactPerson ?? "",
-    email: row.email,
-    phone: row.phone ?? "",
-    address: [row.addressLine1, row.addressLine2, row.cityProvince, row.postalCode].filter(Boolean).join(", "),
-    since: row.joinedOn ?? row.createdAt.slice(0, 10),
+    industry: ownerReal ? row.industry?.trim() || "Not specified" : row.industry ?? "",
+    contact: ownerReal ? row.contactPerson?.trim() ?? "" : row.contactPerson ?? "",
+    email: row.email ?? "",
+    phone: ownerReal ? row.phone?.trim() ?? "" : row.phone ?? "",
+    address: [row.addressLine1, row.addressLine2, row.cityProvince, row.postalCode]
+      .map(value => ownerReal ? value?.trim() : value).filter(Boolean).join(", "),
+    since: ownerReal ? formatWorkflowDate(row.joinedOn, "—") : row.joinedOn ?? row.createdAt.slice(0, 10),
     totalOrders: 0,
     totalRevenue: 0,
     status: row.status,
-    paymentTerms: row.paymentTermLabel ?? row.paymentTermCode ?? undefined,
+    paymentTerms: row.paymentTermLabel ?? (!ownerReal ? row.paymentTermCode ?? undefined : undefined),
+    ...(ownerReal && {
+      ownerCounts: { totalOrders: row.totalOrders, activeJobs: row.activeJobs },
+      lastOrder: formatWorkflowTimestamp(row.lastOrderAt, "—"),
+    }),
     transactions: [],
     jobs: [],
   });
@@ -198,10 +210,14 @@ export function Clients() {
     c.name.toLowerCase().includes(query.toLowerCase()) ||
     c.industry.toLowerCase().includes(query.toLowerCase())
   );
-  const clients = realMode ? (remote.data?.items ?? []).map(fromRemote) : demoClients;
+  const ready = !remote.loading && !remote.error && remote.data !== null;
+  const summary = ready ? remote.data?.summary : undefined;
+  const filtered = Boolean(query.trim() || status !== "all");
+  const clients = realMode ? (ownerWorkspace && !ready ? [] : remote.data?.items ?? []).map(fromRemote) : demoClients;
   const visible = realMode ? clients : demoVisible;
   const totalClients = realMode ? (remote.data?.total ?? 0) : demoClients.length;
-  const pageCount = Math.max(1, Math.ceil(totalClients / pageSize));
+  const resultPageSize = ownerWorkspace ? remote.data?.pageSize ?? pageSize : pageSize;
+  const pageCount = Math.max(1, Math.ceil(totalClients / resultPageSize));
   const currentPage = realMode ? (remote.data?.page ?? page) : 1;
 
   const openClient = (client: Client) => {
@@ -213,9 +229,10 @@ export function Clients() {
     detailController.current = controller;
     const token = ++detailSequence.current;
     setDetailLoading(true);
-    getSalesClient(client.id, controller.signal)
+    const getClient = ownerReal ? getOwnerClient : getSalesClient;
+    getClient(client.id, controller.signal)
       .then(row => {
-        if (token === detailSequence.current) setSelected(fromRemote(row as SalesClientRow));
+        if (token === detailSequence.current) setSelected(fromRemote(row as ClientDirectoryProfile));
       })
       .catch(cause => {
         if (token === detailSequence.current && !controller.signal.aborted) {
@@ -227,11 +244,17 @@ export function Clients() {
       });
   };
 
+  function closeClient() {
+    ++detailSequence.current;
+    detailController.current?.abort();
+    setSelected(null);
+  }
+
   return (
     <div className="flex-1 h-full overflow-auto" style={{ backgroundColor: "#F4F6F9" }}>
       <Toaster position="bottom-right" richColors />
 
-      <header className="bg-white border-b border-slate-200/70 px-8 py-5 sticky top-0 z-10 flex items-start justify-between">
+      <header className={`bg-white border-b border-slate-200/70 sticky top-0 z-10 flex items-start justify-between ${ownerWorkspace ? ownerHeader : "px-8 py-5"}`}>
         <div>
           <h1 className="font-syne" style={{ fontSize: 28, fontWeight: 800, color: "#0F172A", lineHeight: 1.1 }}>
             Client Management
@@ -243,15 +266,15 @@ export function Clients() {
         <NotificationBell />
       </header>
 
-      <div className="px-8 py-8 flex flex-col gap-6">
+      <div className={`flex flex-col gap-6 ${ownerWorkspace ? ownerContent : "px-8 py-8"}`}>
         {realMode && <AdminFeedback loading={remote.loading} error={remote.error} retry={remote.refresh} />}
         {/* Stats */}
-        <div className="grid grid-cols-4 gap-6">
+        <div aria-label={ownerReal ? "Client directory summary" : undefined} role={ownerReal ? "region" : undefined} className={ownerWorkspace ? "grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" : "grid grid-cols-4 gap-6"}>
           {[
-            { label: "Total Clients", value: realMode ? String(totalClients) : String(clients.length) },
-            { label: "Active", value: realMode ? "—" : String(clients.filter((c) => c.status === "active").length), color: "#16A34A" },
-            { label: "Active Job Orders", value: "—", color: "#2563EB" },
-            { label: "Inactive", value: realMode ? "—" : String(clients.filter((c) => c.status === "inactive").length), color: "#94A3B8" },
+            { label: "Total Clients", value: ownerReal ? summary?.total ?? "—" : realMode ? totalClients : clients.length },
+            { label: ownerReal ? "Active Clients" : "Active", value: ownerReal ? summary?.active ?? "—" : realMode ? "—" : clients.filter((c) => c.status === "active").length, color: "#16A34A" },
+            { label: "Active Job Orders", value: ownerReal ? summary?.activeJobs ?? "—" : "—", color: "#2563EB" },
+            { label: ownerReal ? "Inactive Clients" : "Inactive", value: ownerReal ? summary?.inactive ?? "—" : realMode ? "—" : clients.filter((c) => c.status === "inactive").length, color: "#94A3B8" },
           ].map((k) => (
             <div key={k.label} className="bg-white rounded-xl border border-slate-200/70 p-5" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
               <div className="font-dm" style={{ fontSize: 11, fontWeight: 600, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>{k.label}</div>
@@ -266,7 +289,7 @@ export function Clients() {
           <input
             value={query}
             onChange={(e) => { setQuery(e.target.value); setPage(1); }}
-            placeholder={realMode ? "Search by client name, ID, contact, or email..." : "Search by client name or industry..."}
+            placeholder={ownerReal ? "Search by client name, industry, ID, contact, or email..." : realMode ? "Search by client name, ID, contact, or email..." : "Search by client name or industry..."}
             className="font-dm w-full pl-9 pr-4 py-2.5 rounded-lg border border-slate-200 outline-none focus:border-slate-400 bg-white"
             style={{ fontSize: 13 }}
           />
@@ -287,11 +310,11 @@ export function Clients() {
         )}
 
         {/* Table */}
-        <div className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
-          <table className="w-full">
+        <div className={`bg-white rounded-xl border border-slate-200/70 ${ownerWorkspace ? "overflow-x-auto" : "overflow-hidden"}`} style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
+          <table className={ownerWorkspace ? "w-full min-w-[640px]" : "w-full"}>
             <thead style={{ backgroundColor: "#F4F6F9" }}>
               <tr>
-                {["Client", "Industry", "Contact", "Total Orders", "Active Jobs", "Status"].map((h) => (
+                {["Client", "Industry", "Contact", ownerReal ? "Total Inquiries & Orders" : "Total Orders", "Active Jobs", "Status"].map((h) => (
                   <th key={h} className="font-dm text-left px-4 py-3" style={{ fontSize: 11, fontWeight: 600, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>{h}</th>
                 ))}
               </tr>
@@ -299,6 +322,7 @@ export function Clients() {
             <tbody>
               {realMode && remote.loading && <tr><td colSpan={6} className="px-4 py-8 text-center font-dm text-sm text-slate-500">Loading client records…</td></tr>}
               {realMode && !remote.loading && remote.error && <tr><td colSpan={6} className="px-4 py-8 text-center font-dm text-sm text-red-700">Client records could not be loaded. Use Refresh records to retry.</td></tr>}
+              {ownerReal && ready && totalClients === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center font-dm text-sm text-slate-500">{filtered ? "No clients match the current search and filters." : "No client companies are available."}</td></tr>}
               {visible.map((c) => (
                 <tr
                   key={c.id}
@@ -324,19 +348,19 @@ export function Clients() {
                       </div>
                       <div>
                         <div className="font-dm" style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{c.name}</div>
-                        <div className="font-dm" style={{ fontSize: 11, color: "#64748B" }}>Since {c.since}</div>
+                        <div className="font-dm" style={{ fontSize: 11, color: "#64748B" }}>{ownerReal ? `Client ID ${c.id}` : `Since ${c.since}`}</div>
                       </div>
                     </div>
                   </td>
                   <td className="px-4 py-3 font-dm" style={{ fontSize: 13, color: "#475569" }}>{c.industry}</td>
-                  <td className="px-4 py-3 font-dm" style={{ fontSize: 13, color: "#475569" }}>{c.contact}</td>
-                  <td className="px-4 py-3 font-dm" style={{ fontSize: 13, color: "#0F172A", fontWeight: 600 }}>{c.totalOrders}</td>
+                  <td className="px-4 py-3 font-dm" style={{ fontSize: 13, color: "#475569" }}>{ownerReal ? c.contact || "—" : c.contact}</td>
+                  <td className="px-4 py-3 font-dm" style={{ fontSize: 13, color: "#0F172A", fontWeight: 600 }}>{ownerReal ? c.ownerCounts?.totalOrders ?? "—" : c.totalOrders}</td>
                   <td className="px-4 py-3">
                     <span
                       className="font-dm px-2.5 py-1 rounded-full"
                       style={{ fontSize: 11, fontWeight: 600, backgroundColor: realMode ? "#E2E8F0" : (c.jobs.filter((j) => j.status === "active").length > 0 ? "#DBEAFE" : "#E2E8F0"), color: realMode ? "#475569" : (c.jobs.filter((j) => j.status === "active").length > 0 ? "#1D4ED8" : "#475569") }}
                     >
-                      {realMode ? "—" : `${c.jobs.filter((j) => j.status === "active").length} active`}
+                      {ownerReal ? c.ownerCounts?.activeJobs ?? "—" : realMode ? "—" : `${c.jobs.filter((j) => j.status === "active").length} active`}
                     </span>
                   </td>
                   <td className="px-4 py-3">
@@ -344,7 +368,7 @@ export function Clients() {
                       className="font-dm px-2.5 py-1 rounded-full"
                       style={{ fontSize: 11, fontWeight: 600, backgroundColor: c.status === "active" ? "#DCFCE7" : "#E2E8F0", color: c.status === "active" ? "#15803D" : "#475569" }}
                     >
-                      {c.status === "active" ? "Active" : "Inactive"}
+                      {c.status === "active" ? "Active" : c.status === "inactive" ? "Inactive" : "Unavailable"}
                     </span>
                   </td>
                 </tr>
@@ -352,13 +376,13 @@ export function Clients() {
             </tbody>
           </table>
         </div>
-        {realMode && (
-          <div className="flex items-center justify-between font-dm text-xs text-slate-500">
-            <span>{totalClients === 0 ? "Showing 0 results" : `Showing ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, totalClients)} of ${totalClients}`}</span>
+        {realMode && (!ownerWorkspace || ready) && (
+          <div className={`flex items-center justify-between font-dm text-xs text-slate-500 ${ownerWorkspace ? "flex-wrap gap-3" : ""}`}>
+            <span>{totalClients === 0 ? "Showing 0 results" : `Showing ${(currentPage - 1) * resultPageSize + 1}–${Math.min(currentPage * resultPageSize, totalClients)} of ${totalClients}`}</span>
             <div className="flex items-center gap-2">
-              <button type="button" disabled={currentPage <= 1 || remote.loading} onClick={() => setPage(value => Math.max(1, value - 1))} className="rounded border border-slate-200 bg-white px-3 py-1.5 disabled:opacity-50">Previous</button>
+              <button type="button" disabled={currentPage <= 1 || remote.loading} onClick={() => setPage(value => Math.max(1, (ownerReal ? currentPage : value) - 1))} className="rounded border border-slate-200 bg-white px-3 py-1.5 disabled:opacity-50">Previous</button>
               <span>Page {currentPage} of {pageCount}</span>
-              <button type="button" disabled={currentPage >= pageCount || remote.loading} onClick={() => setPage(value => Math.min(pageCount, value + 1))} className="rounded border border-slate-200 bg-white px-3 py-1.5 disabled:opacity-50">Next</button>
+              <button type="button" disabled={currentPage >= pageCount || remote.loading} onClick={() => setPage(value => Math.min(pageCount, (ownerReal ? currentPage : value) + 1))} className="rounded border border-slate-200 bg-white px-3 py-1.5 disabled:opacity-50">Next</button>
             </div>
           </div>
         )}
@@ -368,11 +392,12 @@ export function Clients() {
       {selected && (
         <ClientDetailDrawer
           client={selected}
+          ownerReal={ownerReal}
           readOnly={realMode}
           loading={detailLoading}
           loadError={detailError}
           retry={() => openClient(selected)}
-          onClose={() => setSelected(null)}
+          onClose={closeClient}
           onUpdate={(updated) => {
             setClients((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
             setSelected(updated);
@@ -386,10 +411,11 @@ export function Clients() {
 
 /* ─── Client Detail Drawer (580px) ─── */
 function ClientDetailDrawer({
-  client, onClose, onUpdate, readOnly = false, loading = false, loadError = "", retry,
+  client, onClose, onUpdate, readOnly = false, ownerReal = false, loading = false, loadError = "", retry,
 }: {
-  client: Client; onClose: () => void; onUpdate: (c: Client) => void; readOnly?: boolean; loading?: boolean; loadError?: string; retry?: () => void;
+  client: Client; onClose: () => void; onUpdate: (c: Client) => void; readOnly?: boolean; ownerReal?: boolean; loading?: boolean; loadError?: string; retry?: () => void;
 }) {
+  const { role } = useSession();
   const [tab, setTab] = useState<"overview" | "transactionsOrders">("overview");
   const [draft, setDraft] = useState({ ...client });
   const [expandedTx, setExpandedTx] = useState<string | null>(null);
@@ -490,7 +516,7 @@ function ClientDetailDrawer({
       onClick={requestClose}
     >
       <div
-        className="bg-white h-full overflow-auto flex flex-col"
+        className={`bg-white h-full overflow-auto flex flex-col ${role === "owner" ? "max-w-full" : ""}`}
         style={{ width: 580, boxShadow: "-20px 0 40px rgba(0,0,0,0.2)" }}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(event) => {
@@ -514,8 +540,11 @@ function ClientDetailDrawer({
               {client.name.split(" ").map((s) => s[0]).slice(0, 2).join("")}
             </div>
             <div>
-              <h2 className="font-syne" style={{ fontSize: 20, fontWeight: 700, color: "#0F172A" }}>{draft.name}</h2>
-              <p className="font-dm" style={{ fontSize: 12, color: "#64748B" }}>{draft.industry || "Industry not specified"} · Client since {client.since}</p>
+              <h2 className="font-syne" style={{ fontSize: 20, fontWeight: 700, color: "#0F172A" }}>{ownerReal ? client.name : draft.name}</h2>
+              <p className="font-dm" style={{ fontSize: 12, color: "#64748B" }}>
+                {(ownerReal ? client.industry : draft.industry) || "Industry not specified"}
+                {(!ownerReal || client.since !== "—") && ` · Client since ${client.since}`}
+              </p>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -605,6 +634,10 @@ function ClientDetailDrawer({
                       <ReadOnlyField label="Phone" value={client.phone} />
                       <ReadOnlyField label="Email" value={client.email} fullWidth />
                       <ReadOnlyField label="Address" value={client.address} fullWidth />
+                      {ownerReal && <>
+                        <ReadOnlyField label="Client ID" value={client.id} />
+                        <ReadOnlyField label="Company Status" value={client.status === "active" ? "Active" : client.status === "inactive" ? "Inactive" : "Unavailable"} />
+                      </>}
                     </>
                   )}
                 </div>
@@ -612,14 +645,15 @@ function ClientDetailDrawer({
 
               <section>
                 <div className="font-syne mb-3" style={{ fontSize: 13, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Quick Stats</div>
-                <div className="grid grid-cols-3 gap-3">
-                  <StatCard label="Total Orders" value={readOnly ? "—" : String(client.totalOrders)} />
-                  <StatCard label="Last Order" value={client.lastOrder ?? "—"} />
-                  <StatCard label="Payment Terms" value={client.paymentTerms ?? "—"} />
+                <div className={ownerReal ? "grid grid-cols-2 gap-3" : "grid grid-cols-3 gap-3"}>
+                  <StatCard label={ownerReal ? "Total Inquiries & Orders" : "Total Orders"} value={ownerReal ? String(client.ownerCounts?.totalOrders ?? "—") : readOnly ? "—" : String(client.totalOrders)} />
+                  {ownerReal && <StatCard label="Active Job Orders" value={String(client.ownerCounts?.activeJobs ?? "—")} />}
+                  <StatCard label={ownerReal ? "Latest Inquiry" : "Last Order"} value={client.lastOrder ?? "—"} />
+                  <StatCard label={ownerReal ? "Default Payment Terms" : "Payment Terms"} value={client.paymentTerms ?? "—"} />
                 </div>
               </section>
 
-              <section>
+              {!ownerReal && <section>
                 <div className="font-syne mb-2" style={{ fontSize: 13, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Internal Notes</div>
                 {!readOnly && editing ? (
                   <textarea
@@ -636,12 +670,13 @@ function ClientDetailDrawer({
                     {client.notes || "No internal notes."}
                   </p>
                 )}
-              </section>
+              </section>}
             </>
           )}
 
           {/* ─── TRANSACTIONS & ORDERS TAB ─── */}
           {tab === "transactionsOrders" && (() => {
+            if (ownerReal) return <OwnerClientHistory clientId={client.id} />;
             if (readOnly) {
               return <section className="rounded-lg border border-slate-200 bg-slate-50 p-4 font-dm text-sm text-slate-600">
                 Transaction and job-order summaries are provided by separate Sales order APIs and are not included in this client-directory response.

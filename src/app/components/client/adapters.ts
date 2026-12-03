@@ -5,6 +5,7 @@ import type { Inquiry, ProductLine, QuotationDoc, Stage } from './model';
 // Keep API entities intact. The original UI's per-tab projections are views, never records to save.
 export interface OrderBundle {
   order: ClientOrderDetail;
+  specificationsUnavailable?: boolean;
   quotations: ClientQuotation[];
   purchaseOrder: ClientPurchaseOrder | null;
   jobOrders: ClientJobOrder[];

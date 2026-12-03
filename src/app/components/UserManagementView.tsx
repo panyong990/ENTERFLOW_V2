@@ -4,6 +4,7 @@ import { Toaster, toast } from "sonner";
 import { getAccounts, getEmployeeDirectory, saveAccounts, type Account, type AccountRole, type EmployeeDirectoryEntry } from "../store/accounts";
 import { useOwnerEmployeeDirectory } from "./admin/useDirectory";
 import { useSession } from "../store/session";
+import { ownerContent, ownerHeader } from "./ownerWorkspace";
 import { Unauthorized } from "./Unauthorized";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { EmployeeManagement } from "./EmployeeManagement";
@@ -79,7 +80,12 @@ const workforceTitleByRole: Record<StaffRole, string> = {
 
 const workforcePageSize = 10;
 
-type DirectoryEmployee = EmployeeDirectoryEntry & { email?: string; phone?: string };
+type DirectoryEmployee = Omit<EmployeeDirectoryEntry, "active"> & { active: boolean | null; email?: string | null; phone?: string };
+
+function accountStatus(active: DirectoryEmployee["active"]) {
+  if (active === null) return "Unavailable";
+  return active ? "Active" : "Inactive";
+}
 
 function EmployeeDirectory() {
   const { mode } = useSession();
@@ -96,13 +102,14 @@ function EmployeeDirectory() {
   const [page, setPage] = useState(1);
   const [selectedEmployee, setSelectedEmployee] = useState<DirectoryEmployee | null>(null);
   const remote = useOwnerEmployeeDirectory(realMode, { q: query, department: departmentFilter, role: roleFilter, status: statusFilter, page, pageSize: workforcePageSize });
+  const result = !remote.loading && !remote.error ? remote.data : null;
   const employees: DirectoryEmployee[] = realMode
-    ? (remote.data?.items ?? []).map((employee) => ({
+    ? (result?.items ?? []).map((employee) => ({
       id: employee.id,
       employeeId: employee.employeeId ?? employee.id,
       name: employee.name ?? "",
       role: employee.roleCode as EmployeeDirectoryEntry["role"],
-      active: employee.active === true,
+      active: employee.active,
       department: employee.department,
       jobTitle: employee.jobTitle,
       email: employee.email,
@@ -126,8 +133,13 @@ function EmployeeDirectory() {
       workforceTitleByRole[employee.role],
     ].some((value) => value.toLocaleLowerCase().includes(normalizedQuery));
   });
-  const pageCount = realMode ? Math.max(1, Math.ceil((remote.data?.total ?? 0) / workforcePageSize)) : Math.max(1, Math.ceil(filteredEmployees.length / workforcePageSize));
-  const currentPage = realMode ? (remote.data?.page ?? page) : Math.min(page, pageCount);
+  const totalEmployees = realMode ? result?.summary?.total : employees.length;
+  const totalActive = realMode ? result?.summary?.active : activeEmployees.length;
+  const matchedEmployees = realMode ? result?.total : filteredEmployees.length;
+  const pageSize = result?.pageSize ?? workforcePageSize;
+  const pageCount = Math.max(1, Math.ceil((matchedEmployees ?? 0) / pageSize));
+  const currentPage = realMode ? (result?.page ?? page) : Math.min(page, pageCount);
+  const firstResult = (currentPage - 1) * pageSize + 1;
   const visibleEmployees = realMode
     ? filteredEmployees
     : filteredEmployees.slice((currentPage - 1) * workforcePageSize, currentPage * workforcePageSize);
@@ -165,30 +177,33 @@ function EmployeeDirectory() {
 
   return (
     <main className="flex-1 min-w-0 h-full overflow-auto" style={{ backgroundColor: "#F5F7FB" }}>
-      <header className="sticky top-0 z-10 border-b border-slate-200/80 bg-white/95 px-5 py-5 backdrop-blur sm:px-8">
-        <div className="mx-auto flex max-w-[1600px] items-center justify-end">
+      <header className={`sticky top-0 z-10 border-b border-slate-200/80 bg-white/95 backdrop-blur ${ownerHeader}`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="font-syne text-[28px] font-extrabold leading-tight text-slate-900">Employee Directory</h1>
+            <p className="mt-1 font-dm text-[13px] text-slate-500">Employee profiles, assigned roles, and account status</p>
+          </div>
           <div className="flex items-center gap-3">
-            <div aria-live="polite" className="font-dm text-sm font-semibold text-slate-600">{realMode ? "—" : filteredEmployees.length} employees</div>
+            <div aria-live="polite" className="font-dm text-sm font-semibold text-slate-600">{matchedEmployees == null ? "Matches unavailable" : `${matchedEmployees} matching employees`}</div>
             {realMode && <button type="button" onClick={remote.refresh} disabled={remote.loading} className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-dm text-xs font-semibold text-slate-700 disabled:opacity-50">Refresh</button>}
           </div>
         </div>
       </header>
 
-      <section className="mx-auto flex max-w-[1600px] flex-col gap-6 px-5 py-6 sm:px-8 sm:py-8">
+      <section className={`flex flex-col gap-6 ${ownerContent}`}>
         {realMode && remote.loading && <div role="status" className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-950">Loading authorized employee records…</div>}
         {realMode && remote.error && !remote.loading && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">{remote.error} <button type="button" onClick={remote.refresh} className="ml-2 rounded border border-red-300 px-2 py-1 font-semibold">Retry</button></div>}
-        {realMode && !remote.loading && !remote.error && <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">Employee records are limited to what the authenticated directory API permits. Demo accounts are excluded.</div>}
         <section aria-label="Workforce summary" className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {[
-            { label: "Total Employees", count: realMode ? "—" : employees.length, icon: Users, color: "text-blue-700", background: "bg-blue-50" },
-            { label: "Active Employees", count: realMode ? "—" : activeEmployees.length, icon: UserRound, color: "text-emerald-700", background: "bg-emerald-50" },
+            { label: "Total Employees", count: totalEmployees, icon: Users, color: "text-blue-700", background: "bg-blue-50" },
+            { label: "Active Employees", count: totalActive, icon: UserRound, color: "text-emerald-700", background: "bg-emerald-50" },
           ].map(({ label, count, icon: Icon, color, background }) => (
             <article key={label} className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
               <div className="flex items-start justify-between">
                 <span className="font-dm text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</span>
                 <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${background} ${color}`}><Icon size={18} /></span>
               </div>
-              <div className="mt-3 font-syne text-3xl font-bold text-slate-900">{count}</div>
+              <div className="mt-3 font-syne text-3xl font-bold text-slate-900">{count ?? "—"}</div>
               <p className="mt-2 font-dm text-xs text-slate-500">{label === "Total Employees" ? "Employee accounts in the directory" : "Employees with active system access"}</p>
             </article>
           ))}
@@ -196,7 +211,7 @@ function EmployeeDirectory() {
 
         <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
           <div className="flex flex-col justify-between gap-4 border-b border-slate-200/80 px-4 py-4 sm:px-5 md:flex-row md:items-center">
-            <div className="flex w-full min-w-0 items-center gap-2 md:max-w-3xl md:ml-auto">
+            <div className="flex w-full min-w-0 items-center gap-2 md:max-w-3xl">
               <label className="relative min-w-0 flex-1">
                 <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
@@ -317,16 +332,16 @@ function EmployeeDirectory() {
                       <td className="px-5 py-3.5 font-dm text-xs text-slate-600">{employee.email || employee.phone || "—"}</td>
                       <td className="px-5 py-3.5">
                         <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-dm text-[11px] font-semibold ${employee.active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>
-                          <span className={`h-1.5 w-1.5 rounded-full ${employee.active ? "bg-emerald-500" : "bg-slate-400"}`} />{employee.active ? "Active" : "Inactive"}
+                          <span className={`h-1.5 w-1.5 rounded-full ${employee.active ? "bg-emerald-500" : "bg-slate-400"}`} />{accountStatus(employee.active)}
                         </span>
                       </td>
                     </tr>
                   );
                 })}
-                {visibleEmployees.length === 0 && (
+                {matchedEmployees === 0 && (
                   <tr>
                     <td colSpan={5} className="px-5 py-14 text-center font-dm text-sm text-slate-500">
-                      {employees.length === 0 ? "No employee records available." : "No employees match the current search and filters."}
+                      {totalEmployees === 0 ? "No employee records available." : "No employees match the current search and filters."}
                     </td>
                   </tr>
                 )}
@@ -335,24 +350,25 @@ function EmployeeDirectory() {
           </div>
           <div className="flex flex-col gap-3 border-t border-slate-100 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
             <p aria-live="polite" className="font-dm text-xs text-slate-500">
-              {filteredEmployees.length === 0
-                ? "Showing 0 employees"
-                : `Showing ${(currentPage - 1) * workforcePageSize + 1}–${Math.min(currentPage * workforcePageSize, filteredEmployees.length)} of ${filteredEmployees.length} employees`}
+              {matchedEmployees == null
+                ? remote.loading ? "Loading employees…" : "Employee results unavailable."
+                : matchedEmployees === 0 ? "Showing 0 employees"
+                : `Showing ${firstResult}–${Math.min(currentPage * pageSize, matchedEmployees)} of ${matchedEmployees} employees`}
             </p>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setPage((current) => Math.max(1, current - 1))}
-                disabled={currentPage <= 1}
+                onClick={() => setPage(currentPage - 1)}
+                disabled={matchedEmployees == null || currentPage <= 1}
                 className="rounded-lg border border-slate-200 px-3 py-2 font-dm text-xs font-semibold text-slate-700 enabled:hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Previous
               </button>
-              <span className="min-w-20 text-center font-dm text-xs text-slate-500">Page {currentPage} of {pageCount}</span>
+              <span className="min-w-20 text-center font-dm text-xs text-slate-500">{matchedEmployees == null ? "Page —" : `Page ${currentPage} of ${pageCount}`}</span>
               <button
                 type="button"
-                onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
-                disabled={currentPage >= pageCount}
+                onClick={() => setPage(currentPage + 1)}
+                disabled={matchedEmployees == null || currentPage >= pageCount}
                 className="rounded-lg border border-slate-200 px-3 py-2 font-dm text-xs font-semibold text-slate-700 enabled:hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Next
@@ -361,7 +377,7 @@ function EmployeeDirectory() {
           </div>
         </section>
       </section>
-      {selectedEmployee && <div className="fixed inset-0 z-50 flex items-center justify-end bg-slate-900/40" role="presentation" onClick={() => setSelectedEmployee(null)}><aside className="h-full w-full max-w-md overflow-auto bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-label="Employee details" onClick={(event) => event.stopPropagation()}><div className="flex items-start justify-between"><div><p className="font-dm text-xs font-bold uppercase tracking-widest text-red-700">Employee profile</p><h2 className="mt-1 font-syne text-xl font-bold text-slate-900">{selectedEmployee.name}</h2></div><button type="button" onClick={() => setSelectedEmployee(null)} aria-label="Close employee details" className="rounded p-2 hover:bg-slate-100"><X size={18} /></button></div><dl className="mt-6 grid grid-cols-2 gap-4 text-sm"><div><dt className="text-xs font-semibold uppercase text-slate-500">Employee ID</dt><dd className="mt-1">{selectedEmployee.employeeId || selectedEmployee.id}</dd></div><div><dt className="text-xs font-semibold uppercase text-slate-500">Role</dt><dd className="mt-1">{workforceTitleByRole[selectedEmployee.role] || "—"}</dd></div><div><dt className="text-xs font-semibold uppercase text-slate-500">Department</dt><dd className="mt-1">{selectedEmployee.department || "—"}</dd></div><div><dt className="text-xs font-semibold uppercase text-slate-500">Status</dt><dd className="mt-1">{selectedEmployee.active ? "Active" : "Inactive"}</dd></div><div className="col-span-2"><dt className="text-xs font-semibold uppercase text-slate-500">Email</dt><dd className="mt-1">{selectedEmployee.email || "—"}</dd></div><div className="col-span-2"><dt className="text-xs font-semibold uppercase text-slate-500">Phone</dt><dd className="mt-1">{selectedEmployee.phone || "—"}</dd></div></dl></aside></div>}
+      {selectedEmployee && <div className="fixed inset-0 z-50 flex items-center justify-end bg-slate-900/40" role="presentation" onClick={() => setSelectedEmployee(null)}><aside className="h-full w-full max-w-md overflow-auto bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-label="Employee details" onClick={(event) => event.stopPropagation()}><div className="flex items-start justify-between"><div><p className="font-dm text-xs font-bold uppercase tracking-widest text-red-700">Employee profile</p><h2 className="mt-1 font-syne text-xl font-bold text-slate-900">{selectedEmployee.name}</h2></div><button type="button" onClick={() => setSelectedEmployee(null)} aria-label="Close employee details" className="rounded p-2 hover:bg-slate-100"><X size={18} /></button></div><dl className="mt-6 grid grid-cols-2 gap-4 text-sm"><div><dt className="text-xs font-semibold uppercase text-slate-500">Employee ID</dt><dd className="mt-1">{selectedEmployee.employeeId || selectedEmployee.id}</dd></div><div><dt className="text-xs font-semibold uppercase text-slate-500">Role</dt><dd className="mt-1">{workforceTitleByRole[selectedEmployee.role] || "—"}</dd></div><div><dt className="text-xs font-semibold uppercase text-slate-500">Department</dt><dd className="mt-1">{selectedEmployee.department || "—"}</dd></div><div><dt className="text-xs font-semibold uppercase text-slate-500">Status</dt><dd className="mt-1">{accountStatus(selectedEmployee.active)}</dd></div><div className="col-span-2"><dt className="text-xs font-semibold uppercase text-slate-500">Email</dt><dd className="mt-1">{selectedEmployee.email || "—"}</dd></div><div className="col-span-2"><dt className="text-xs font-semibold uppercase text-slate-500">Phone</dt><dd className="mt-1">{selectedEmployee.phone || "—"}</dd></div></dl></aside></div>}
     </main>
   );
 }

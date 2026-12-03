@@ -5,7 +5,11 @@ import { createPhase2Reads } from './reads.js';
 import { createAccountingService } from './accounting.js';
 import { fixture, actor, result } from '../../test/phase2-service-fixture.mjs';
 
-function database({ decision = 'purchase_order.validated', quoteStatus = 'accepted', isCurrent = 1 } = {}) {
+function database({
+  decision = 'purchase_order.validated', quoteStatus = 'accepted', isCurrent = 1,
+  receiptLinks = { paymentCount: 0, linkedCount: 0, documentCount: 0, documentId: null },
+  receiptDocument = null
+} = {}) {
   let saved = null, inserts = 0;
   const h = fixture({ handler(sql, params, state) {
     if (sql.startsWith('SELECT p.*,q.total_amount')) {
@@ -30,6 +34,20 @@ function database({ decision = 'purchase_order.validated', quoteStatus = 'accept
       saved.issuedAt = '2026-11-28T04:00:00.123000Z';
     }
     if (sql.includes('FROM sales_invoice v JOIN purchase_order')) return saved ? [{ ...saved }] : [];
+    if (sql.includes('COUNT(t.official_receipt_document_id) linkedCount')) {
+      assert.match(sql, /COUNT\(\*\) paymentCount/);
+      assert.match(sql, /COUNT\(DISTINCT t.official_receipt_document_id\) documentCount/);
+      assert.match(sql, /CAST\(MIN\(t.official_receipt_document_id\) AS CHAR\) documentId/);
+      assert.match(sql, /FROM payment_transaction t\s+WHERE t.invoice_id=\?\s+AND t.approval_status='approved'/);
+      assert.deepEqual(params, ['69']);
+      return [receiptLinks];
+    }
+    if (sql.includes('CAST(document_id AS CHAR) documentId') && sql.includes('file_name filename')) {
+      assert.match(sql, /FROM document\s+WHERE document_id=\?\s+AND storage_status='available'\s+AND mime_type='application\/pdf'/);
+      assert.ok(receiptDocument, 'Only consistent receipt links should read a document');
+      assert.deepEqual(params, [receiptDocument.documentId]);
+      return [receiptDocument];
+    }
     if (sql.includes('FROM quotation_item qi WHERE') || sql.includes('FROM quotation_item qi\n')) {
       assert.deepEqual(params, ['9']);
       return [{ id: '30', quantity: 2, unitPrice: '50.0000', lineTotal: '100.00' }];
@@ -65,6 +83,8 @@ test('generation records issuance, automatically exposes the same invoice to Cli
   assert.equal(h.wrote('notification').filter(write => write.params[1] === 'Invoice issued').length, 1);
   const client = result(await createPhase2Reads({ ...h, clientId: '29' }).invoices('19'))[0];
   assert.equal(client.id, issued.id); assert.equal(client.issuedAt, issued.issuedAt); assert.equal(client.quotationId, '9');
+  assert.equal(client.officialReceiptStatus, 'not_issued');
+  assert.equal(client.officialReceiptDocumentId, null);
   assert.equal(Object.hasOwn(client, 'sentAt'), false);
   const accounting = createAccountingService(h);
   const invoice = result(await accounting.getInvoice(actor('accounting'), '69'));
@@ -72,6 +92,31 @@ test('generation records issuance, automatically exposes the same invoice to Cli
   assert.equal(invoice.verifiedDownpaymentAmount, '0.00');
   assert.equal(invoice.lines[0].lineTotal, '100.00');
   assert.equal(h.state.writes.some(write => /payment_transaction|proof_of_payment/.test(write.sql)), false);
+});
+
+test('Client invoice read-back exposes a single available Official Receipt shared by the approved payments', async () => {
+  const receiptDocument = { documentId: '501', filename: 'OR-2026-0069.pdf', issuedAt: '2026-11-29T01:00:00Z' };
+  const h = database({ receiptLinks: { paymentCount: 2, linkedCount: 2, documentCount: 1, documentId: '501' }, receiptDocument });
+  result(await h.service.generateInvoice('19', actor('sales')));
+  const [invoice] = result(await createPhase2Reads({ ...h, clientId: '29' }).invoices('19'));
+  assert.equal(invoice.officialReceiptStatus, 'issued');
+  assert.equal(invoice.officialReceiptDocumentId, receiptDocument.documentId);
+  assert.equal(invoice.officialReceiptReference, 'OR-2026-0069');
+  assert.equal(invoice.officialReceiptIssuedAt, receiptDocument.issuedAt);
+});
+
+test('Client invoice read-back reports conflicting Official Receipt links without exposing a document', async () => {
+  for (const receiptLinks of [
+    { paymentCount: 2, linkedCount: 2, documentCount: 2, documentId: '501' },
+    { paymentCount: 2, linkedCount: 1, documentCount: 1, documentId: '501' }
+  ]) {
+    const h = database({ receiptLinks });
+    result(await h.service.generateInvoice('19', actor('sales')));
+    const [invoice] = result(await createPhase2Reads({ ...h, clientId: '29' }).invoices('19'));
+    assert.equal(invoice.officialReceiptStatus, 'conflict');
+    assert.equal(invoice.officialReceiptDocumentId, null);
+    assert.equal(invoice.officialReceiptReference, null);
+  }
 });
 
 test('non-Sales actor cannot generate an invoice', async () => {

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { RealIdentity } from "../api/client";
-import { isAllowedWorkspaceRoute, landingFor, type EmployeeRole } from "../role-access";
+import { isAllowedWorkspaceRoute, landingFor, resolveWorkspaceRoute, type EmployeeRole } from "../role-access";
 import { SessionProvider } from "../store/session";
 import { OrdersProvider } from "../store/orders";
 import { MaterialsProvider } from "../store/materials";
@@ -34,9 +34,11 @@ export function RealWorkspaceUnavailable({ title, detail, onLogout }: { title: s
 
 export function RealEmployeeShell({ identity, onLogout }: { identity: RealIdentity & { roleCode: EmployeeRole }; onLogout: () => void }) {
   const role = identity.roleCode;
-  const [active, setActive] = useState(landingFor[role]);
+  const [requestedRoute, setActive] = useState(landingFor[role]);
+  const active = resolveWorkspaceRoute(role, requestedRoute);
   const [targetInquiryId, setTargetInquiryId] = useState<string | undefined>();
-  const navigate = (route: string, inquiryId?: string) => {
+  const navigate = (requested: string, inquiryId?: string) => {
+    const route = resolveWorkspaceRoute(role, requested);
     if (isAllowedWorkspaceRoute(role, route)) { setTargetInquiryId(inquiryId); setActive(route); }
   };
   const screen = !isAllowedWorkspaceRoute(role, active)

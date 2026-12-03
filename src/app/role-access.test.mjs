@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { allowedFor, hasMatchingDatabaseModules, isAllowedWorkspaceRoute, landingFor } from "./role-access.js";
+import { allowedFor, hasMatchingDatabaseModules, isAllowedWorkspaceRoute, landingFor, resolveWorkspaceRoute } from "./role-access.js";
 
-test("Owner and Operations rejection history is a frontend route, not an expected database module", () => {
-  for (const role of ["owner", "operations"]) {
+test("Operations rejection history is a frontend route, not an expected database module", () => {
+  for (const role of ["operations"]) {
     const databaseModules = allowedFor[role].filter(code => code !== "inquiry-rejections").reverse();
     const routesBefore = [...allowedFor[role]];
     const modulesBefore = [...databaseModules];
@@ -17,6 +17,18 @@ test("Owner and Operations rejection history is a frontend route, not an expecte
     }
     assert.equal(hasMatchingDatabaseModules(role, [...databaseModules, "unexpected-module"]), false);
     assert.equal(hasMatchingDatabaseModules(role, [...databaseModules, "inquiry-rejections"]), false, "unexpected database registration remains detectable");
+  }
+});
+
+test("Owner restores MAIN navigation and stale rejection links resolve to Analytics", () => {
+  assert.equal(landingFor.owner, "analytics");
+  assert.deepEqual(allowedFor.owner, ["analytics", "clients", "users", "notifications", "settings"]);
+  assert.equal(isAllowedWorkspaceRoute("owner", "inquiry-rejections"), false);
+  assert.equal(resolveWorkspaceRoute("owner", "inquiry-rejections"), "analytics");
+  assert.equal(resolveWorkspaceRoute("operations", "inquiry-rejections"), "inquiry-rejections");
+  for (const route of allowedFor.owner) {
+    assert.equal(resolveWorkspaceRoute("owner", route), route);
+    assert.equal(isAllowedWorkspaceRoute("owner", route), true);
   }
 });
 

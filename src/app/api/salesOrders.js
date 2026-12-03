@@ -61,7 +61,7 @@ export function mapSalesOrder(row) {
     ...row,
     id: String(row.id),
     clientId: row.clientId == null ? null : String(row.clientId),
-    archived: Boolean(row.archived),
+    archived: row.archived == null ? undefined : Boolean(row.archived),
     urgent: Boolean(row.urgent),
     ...(Array.isArray(row.items) ? {
       requests,

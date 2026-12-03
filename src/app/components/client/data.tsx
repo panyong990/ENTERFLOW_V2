@@ -54,12 +54,15 @@ export function ClientDataProvider({ children }: { children: ReactNode }) {
       // Bound fan-out; keep every child collection and each endpoint's failure separate.
       for (let start = 0; start < ordersResult.value.length && !signal.aborted; start += 4) {
         loaded.push(...await Promise.all(ordersResult.value.slice(start, start + 4).map(async row => {
-          const calls = [clientPortalApi.order(row.id, signal), clientPortalApi.quotations(row.id, signal), clientPortalApi.purchaseOrder(row.id, signal), clientPortalApi.jobOrders(row.id, signal), clientPortalApi.delivery(row.id, signal), clientPortalApi.invoices(row.id, signal), clientPortalApi.payments(row.id, signal)];
+          const calls = [clientPortalApi.order(row.id, signal), clientPortalApi.quotations(row.id, signal), clientPortalApi.purchaseOrder(row.id, signal), clientPortalApi.jobOrders(row.id, signal), clientPortalApi.delivery(row.id, signal), clientPortalApi.invoices(row.id, signal), clientPortalApi.payments(row.id, signal)] as const;
           const values = await Promise.allSettled(calls);
           const labels = ['Specifications', 'Quotations', 'Purchase order', 'Job orders', 'Delivery', 'Invoices', 'Payments'];
           const errors = values.flatMap((value, i) => value.status === 'rejected' ? [`${labels[i]}: ${value.reason.message}`] : []);
           const value = (i: number, fallback: unknown) => values[i].status === 'fulfilled' ? (values[i] as PromiseFulfilledResult<unknown>).value : fallback;
-          return { order: value(0, { ...row, items: [] }), quotations: value(1, []), purchaseOrder: value(2, null), jobOrders: (value(3, { jobOrders: [] }) as {jobOrders: unknown[]}).jobOrders, shipments: (value(4, { shipments: [] }) as {shipments: unknown[]}).shipments, invoices: value(5, []), payments: value(6, []), errors } as OrderBundle;
+          const detail = values[0];
+          const order = detail.status === 'fulfilled' && Array.isArray(detail.value?.items) ? detail.value : null;
+          if (detail.status === 'fulfilled' && !order) errors.push('Specifications: The service returned an invalid response.');
+          return { order: order ?? { ...row, items: [] }, specificationsUnavailable: !order, quotations: value(1, []), purchaseOrder: value(2, null), jobOrders: (value(3, { jobOrders: [] }) as {jobOrders: unknown[]}).jobOrders, shipments: (value(4, { shipments: [] }) as {shipments: unknown[]}).shipments, invoices: value(5, []), payments: value(6, []), errors } as OrderBundle;
         })));
       }
       if (!signal.aborted) { setBundles(loaded); setError([...errors, ...loaded.flatMap(b => b.errors.map(e => `${b.order.reference}: ${e}`))].join(' ')); }

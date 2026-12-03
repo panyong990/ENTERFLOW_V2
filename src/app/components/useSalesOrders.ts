@@ -36,6 +36,8 @@ export interface SalesOrderRow {
   generalNotes: string | null;
   revision?: string;
   archiveNote?: string | null;
+  archived?: boolean;
+  status?: string;
   archiveReason: string | null;
   archivedAt: string | null;
   fulfillmentCompletedAt: string | null;

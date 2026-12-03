@@ -31,7 +31,7 @@ import { NotificationsProvider, useNotifications } from "./store/notifications";
 import { StockRequestsProvider } from "./store/stockRequests";
 import { SessionProvider } from "./store/session";
 import { api, enableRealRequests, type RealIdentity } from "./api/client";
-import { allowedFor, landingFor } from "./role-access";
+import { allowedFor, landingFor, resolveWorkspaceRoute } from "./role-access";
 import { RealEmployeeShell, RealWorkspaceUnavailable } from "./components/RealEmployeeShell";
 import { MandatoryPasswordChange } from "./components/MandatoryPasswordChange";
 import { RealClientPortal } from "./components/RealClientPortal";
@@ -47,7 +47,7 @@ function Shell({session,onLogout}: {session:Session;onLogout:()=>void}) {
   const logout = onLogout;
   const navigate = (id: string, inquiryId?: string) => {
     setTargetInquiryId(inquiryId);
-    setActive(id);
+    setActive(resolveWorkspaceRoute(session.role, id));
   };
 
   if (session.role === "client") {

@@ -4,11 +4,14 @@ import { Toaster, toast } from "sonner";
 import { useSettings, type CompanySettings } from "../store/settings";
 import { NotificationBell } from "./NotificationBell";
 import { useSession } from "../store/session";
+import { ownerContent, ownerHeader } from "./ownerWorkspace";
 
 export function Settings() {
   const { settings, update, save, mode } = useSettings();
-  const { mode: sessionMode } = useSession();
+  const { mode: sessionMode, role } = useSession();
   const realMode = mode === "real" || sessionMode === "real";
+  const ownerWorkspace = role === "owner";
+  const unavailable = ownerWorkspace && realMode;
   // Email gateway not implemented
   const [emailAlerts, setEmailAlerts] = useState(true);
   const [emailTriggers, setEmailTriggers] = useState({
@@ -30,11 +33,11 @@ export function Settings() {
     <div className="flex-1 h-full overflow-auto" style={{ backgroundColor: "#F4F6F9" }}>
       <Toaster position="bottom-right" richColors />
 
-      {realMode && <div role="status" className="border-b border-amber-200 bg-amber-50 px-8 py-3 font-dm text-xs text-amber-950">
+      {realMode && !ownerWorkspace && <div role="status" className="border-b border-amber-200 bg-amber-50 px-8 py-3 font-dm text-xs text-amber-950">
         <strong>Real Mode settings limitation:</strong> company-settings and notification-preference persistence APIs are unavailable. Demo values are excluded. Organization fields are read-only; notification toggles below are local to this session and are not saved.
       </div>}
 
-      <header className="bg-white border-b border-slate-200/70 px-8 py-5 sticky top-0 z-10 flex items-center justify-between">
+      <header className={`bg-white border-b border-slate-200/70 sticky top-0 z-10 flex items-center justify-between ${ownerWorkspace ? `${ownerHeader} flex-wrap gap-3` : "px-8 py-5"}`}>
         <div>
           <h1 className="font-syne" style={{ fontSize: 28, fontWeight: 800, color: "#0F172A", lineHeight: 1.1 }}>
             Company Settings
@@ -56,7 +59,8 @@ export function Settings() {
         </div>
       </header>
 
-      <div className="px-8 py-8 max-w-5xl flex flex-col gap-6">
+      <div className={`max-w-5xl flex flex-col gap-6 ${ownerWorkspace ? ownerContent : "px-8 py-8"}`}>
+        {unavailable && <p className="font-dm text-sm text-slate-600">Saving company settings is unavailable. Saved company values can be viewed when provided.</p>}
         <Section icon={Building2} title="Company Information" desc="Used on quotation, JO, and invoice headers">
           <Row>
             <Field label="Company Name" wide>
@@ -97,10 +101,10 @@ export function Settings() {
           </div>
         </Section>
 
-        <Section icon={Bell} title="Notification Preferences" desc="Email alerts for system events">
+        <Section icon={Bell} title="Notification Preferences" desc={unavailable ? "Email delivery and preference changes are unavailable. Use the bell for in-app notifications." : "Email alerts for system events"}>
           {/* Master toggle */}
-          <div className="grid grid-cols-2 gap-3">
-            <ToggleRow icon={Mail} label="Email Alerts" subtitle="Sent via SendGrid (configure at deployment)" enabled={emailAlerts} onToggle={() => setEmailAlerts(v => !v)} accent="#2563EB" />
+          <div className={ownerWorkspace ? "grid grid-cols-1 gap-3 sm:grid-cols-2" : "grid grid-cols-2 gap-3"}>
+            <ToggleRow icon={Mail} label="Email Alerts" subtitle={unavailable ? "Unavailable" : "Sent via SendGrid (configure at deployment)"} enabled={!unavailable && emailAlerts} disabled={unavailable} onToggle={() => setEmailAlerts(v => !v)} accent="#2563EB" />
           </div>
 
           {/* Per-trigger matrix */}
@@ -127,8 +131,8 @@ export function Settings() {
                   <span className="font-dm py-1.5" style={{ fontSize: 12, color: "#0F172A" }}>{label}</span>
                   <div className="flex items-center justify-center">
                     <Checkbox
-                      checked={emailTriggers[key as keyof typeof emailTriggers] && emailAlerts}
-                      disabled={!emailAlerts}
+                      checked={!unavailable && emailTriggers[key as keyof typeof emailTriggers] && emailAlerts}
+                      disabled={unavailable || !emailAlerts}
                       onChange={() => setEmailTriggers(p => ({ ...p, [key]: !p[key as keyof typeof emailTriggers] }))}
                       color="#2563EB"
                     />
@@ -138,9 +142,9 @@ export function Settings() {
             </div>
           </div>
 
-          <div className="rounded-md p-3 font-dm" style={{ fontSize: 11, color: "#1E40AF", backgroundColor: "#EFF6FF", border: "1px solid #BFDBFE" }}>
+          {!unavailable && <div className="rounded-md p-3 font-dm" style={{ fontSize: 11, color: "#1E40AF", backgroundColor: "#EFF6FF", border: "1px solid #BFDBFE" }}>
             ℹ️ Email alerts via <strong>SendGrid</strong> · Configured at deployment. Each user account can override these defaults in their personal settings.
-          </div>
+          </div>}
         </Section>
 
         <Section icon={FileText} title="Document Footer" desc="Shown on all PDFs (Quotation, JO, SI, DR)">
@@ -153,20 +157,21 @@ export function Settings() {
             style={{ fontSize: 13, color: "#0F172A" }}
           />
           <div className="rounded-md p-3 font-mono-jb" style={{ backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0", fontSize: 11, color: "#475569" }}>
-            Preview: <span style={{ color: "#0F172A" }}>{realMode ? "—" : previewFooter(settings)}</span>
+            Preview: <span style={{ color: "#0F172A" }}>{realMode ? (ownerWorkspace ? "Unavailable" : "—") : previewFooter(settings)}</span>
           </div>
         </Section>
 
-        <div className="flex items-center justify-between gap-3 rounded-xl px-5 py-4 bg-white border border-slate-200/70">
+        <div className={`flex items-center justify-between gap-3 rounded-xl px-5 py-4 bg-white border border-slate-200/70 ${ownerWorkspace ? "flex-wrap" : ""}`}>
           <span className="font-dm" style={{ fontSize: 13, color: "#64748B" }}>
             These values auto-populate in: logistics delivery panels · client portal pick-up info · PDF document footers · Lalamove sender info copy.
           </span>
           <button
             onClick={handleSave}
+            disabled={unavailable}
             className="flex items-center gap-2 px-5 py-2.5 rounded-lg text-white font-dm hover:opacity-90"
-            style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700, letterSpacing: 0.4 }}
+            style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700, letterSpacing: 0.4, opacity: unavailable ? 0.55 : 1 }}
           >
-            <Save size={15} strokeWidth={2.5} /> SAVE SETTINGS
+            <Save size={15} strokeWidth={2.5} /> {unavailable ? "SAVE UNAVAILABLE" : "SAVE SETTINGS"}
           </button>
         </div>
       </div>
@@ -197,7 +202,9 @@ function Section({ icon: Icon, title, desc, children }: { icon: any; title: stri
 }
 
 function Row({ children }: { children: React.ReactNode }) {
-  return <div className="grid grid-cols-2 gap-3">{children}</div>;
+  const { role } = useSession();
+  const ownerWorkspace = role === "owner";
+  return <div className={ownerWorkspace ? "grid grid-cols-1 gap-3 sm:grid-cols-2" : "grid grid-cols-2 gap-3"}>{children}</div>;
 }
 
 function Field({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
@@ -224,8 +231,8 @@ function Input({ v, onChange }: { v: string; onChange: (v: string) => void }) {
   );
 }
 
-function ToggleRow({ icon: Icon, label, subtitle, enabled, onToggle, accent }: {
-  icon: any; label: string; subtitle: string; enabled: boolean; onToggle: () => void; accent: string;
+function ToggleRow({ icon: Icon, label, subtitle, enabled, disabled, onToggle, accent }: {
+  icon: any; label: string; subtitle: string; enabled: boolean; disabled?: boolean; onToggle: () => void; accent: string;
 }) {
   return (
     <div className="rounded-lg p-4 flex items-center gap-3" style={{ border: enabled ? `1.5px solid ${accent}` : "1px solid #E2E8F0", backgroundColor: enabled ? `${accent}10` : "#FFFFFF" }}>
@@ -237,8 +244,13 @@ function ToggleRow({ icon: Icon, label, subtitle, enabled, onToggle, accent }: {
         <div className="font-dm" style={{ fontSize: 11, color: "#64748B" }}>{subtitle}</div>
       </div>
       <button
+        type="button"
+        role="switch"
+        aria-label={label}
+        aria-checked={enabled}
+        disabled={disabled}
         onClick={onToggle}
-        className="relative w-11 h-6 rounded-full transition-colors"
+        className="relative w-11 h-6 shrink-0 rounded-full transition-colors"
         style={{ backgroundColor: enabled ? accent : "#CBD5E1" }}
       >
         <span className="absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all" style={{ left: enabled ? 22 : 2, boxShadow: "0 1px 3px rgba(0,0,0,0.2)" }} />

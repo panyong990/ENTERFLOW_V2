@@ -20,6 +20,9 @@ test("Real Settings excludes Demo values and blocks false persistence", () => {
   assert.match(settings, /Settings save is unavailable/);
   assert.match(settings, /disabled=\{realMode\}/);
   assert.match(settings, /readOnly=\{realMode\}/);
+  assert.equal((settings.match(/onClick=\{handleSave\}[^>]*disabled=\{(?:realMode|unavailable)\}/g) ?? []).length, 2);
+  assert.match(settings, /disabled=\{unavailable \|\| !emailAlerts\}/);
+  assert.match(settings, /Email delivery and preference changes are unavailable/);
   const saveHandler = settings.slice(settings.indexOf("const handleSave"), settings.indexOf("return ("));
   assert.match(saveHandler, /if \(realMode\)[\s\S]*return;[\s\S]*save\(\);[\s\S]*toast\.success\("Settings saved"/);
 });

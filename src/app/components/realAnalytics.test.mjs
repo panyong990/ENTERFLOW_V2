@@ -16,7 +16,9 @@ test("Real Mode routes to the complete Analytics interface", () => {
 
 test("Real analytics never presents empty Real stores as live metrics or exports", () => {
   assert.match(analytics, /const realMode = mode === "real"/);
-  assert.match(analytics, /Live analytics data unavailable/);
+  assert.match(analytics, /Authenticated overview metrics are available on All Analytics/);
+  assert.match(analytics, /label="Verified Collections".*accountingMoney\(overview\?\.verifiedRevenue\)/);
+  for (const basis of ["Current inquiries awaiting review", "Current quotation revisions marked sent", "Cumulative purchase order records", "All-time approved payment transactions"]) assert.ok(analytics.includes(basis));
   assert.match(analytics, /Live reporting data is unavailable from the authenticated APIs/);
   assert.match(analytics, /Report export is unavailable/);
   assert.match(analytics, /const companyHealth = realMode/);
@@ -25,7 +27,7 @@ test("Real analytics never presents empty Real stores as live metrics or exports
 });
 
 test("Demo analytics behavior remains backed by Demo stores", () => {
-  assert.match(analytics, /displayedValue = mode === "real" \? "—" : value/);
+  assert.match(analytics, /displayedValue = mode === "real" \? liveValue \?\? "—" : value/);
   assert.match(analytics, /downloadCsv\(`enter-flow-\$\{report\}/);
   assert.doesNotMatch(analytics, /localStorage|sessionStorage|indexedDB/);
 });

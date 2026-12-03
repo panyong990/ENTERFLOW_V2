@@ -18,12 +18,16 @@ export function originalSalesInquiry(row: SalesOrderRow, detail?: SalesOrderDeta
   };
   const requests = (detail?.requests ?? []) as { id: string; kind: string; reason?: string; requestedAt?: string; status: string; resolvedAt?: string }[];
   const pending = requests.find(request => request.kind === "cancellation" && request.status === "pending");
+  const status = row.status ?? String(row.stageCode);
+  const statusReason = status === "cancelled" || status === "rejected" ? status : undefined;
+  const archived = row.archived ?? Boolean(row.archivedAt || statusReason || status === "archived");
+  const archiveReason = row.archiveReason === "cancelled" || row.archiveReason === "rejected" ? row.archiveReason : statusReason;
   return {
     ...base, salesRecord: row, salesDetail: detail,
     poNumber: base.poNumber ?? row.businessPurchaseOrderReference ?? row.purchaseOrderReference ?? undefined,
     poSubmissionReference: base.poSubmissionReference ?? row.purchaseOrderReference ?? undefined,
     poLegacyReference: base.poLegacyReference ?? row.legacyPurchaseOrderReference ?? undefined,
-    archived: Boolean(row.archivedAt), archiveReason: row.archiveReason as Inquiry["archiveReason"],
+    archived, archiveReason: archived ? archiveReason : undefined,
     archiveDate: row.archivedAt || undefined, archiveNote: row.archiveNote || undefined,
     fulfillmentCompletedAt: row.fulfillmentCompletedAt || undefined,
     pendingCancellation: pending ? { reason: pending.reason || "Reason unavailable", requestedAt: pending.requestedAt || "Date unavailable", requestedBy: "client" } : undefined,
@@ -32,6 +36,12 @@ export function originalSalesInquiry(row: SalesOrderRow, detail?: SalesOrderDeta
       status: request.status === "pending" ? "pending" : "processed",
     })),
   };
+}
+
+export function salesHistoryBucket(record: Inquiry) {
+  if (record.archived) return "archive";
+  if (!record.fulfillmentCompletedAt && ["inquiry", "quotation", "po"].includes(record.stage)) return "pipeline";
+  return "completed";
 }
 
 // The original pipeline has no page controls. Read every server page before
@@ -86,7 +96,7 @@ export function useOriginalSalesAdapter() {
     } finally { locks.current.delete(inquiry.id); setBusy(locks.current.size > 0); }
   };
   const reject = (inquiry: Inquiry, reason: string) => write(inquiry, async detail => {
-    if (detail.stageCode !== "inquiry" || detail.archivedAt || !detail.revision) throw new Error("This inquiry is no longer eligible for rejection.");
+    if (detail.stageCode !== "inquiry" || (detail.archived ?? Boolean(detail.archivedAt)) || !detail.revision) throw new Error("This inquiry is no longer eligible for rejection.");
     if (!reason.trim() || !reason.isWellFormed() || [...reason.trim()].length > 1000) throw new Error("Enter a reason of 1 to 1000 Unicode characters.");
     const result = await rejectSalesInquiry(inquiry.id, reason.trim(), detail.revision);
     if (result.notification?.clientRecipientAvailable === false) setActionError("Rejection saved. No eligible Client portal notification recipient was available.");
@@ -98,9 +108,9 @@ export function useOriginalSalesAdapter() {
   });
   return {
     ...state, ...invoiceGeneration, details, refresh, actionError, busy, reject, cancel,
-    inquiries: records.filter(record => !record.archived && !record.fulfillmentCompletedAt && ["inquiry", "quotation", "po"].includes(record.stage)),
-    archivedInquiries: records.filter(record => record.archived),
-    completedJOs: records.filter(record => !record.archived && (Boolean(record.fulfillmentCompletedAt) || !["inquiry", "quotation", "po"].includes(record.stage))),
+    inquiries: records.filter(record => salesHistoryBucket(record) === "pipeline"),
+    archivedInquiries: records.filter(record => salesHistoryBucket(record) === "archive"),
+    completedJOs: records.filter(record => salesHistoryBucket(record) === "completed"),
   };
 }
 

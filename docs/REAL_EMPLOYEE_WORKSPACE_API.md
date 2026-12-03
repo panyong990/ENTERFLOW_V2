@@ -22,4 +22,51 @@ For list APIs, use bounded pagination and server-side role scoping. Mutation pay
 
 ## Data boundary
 
+### Owner Client Management (Phase 2 Batch 2)
+
+The following GET routes authenticate an Owner employee. They require the
+existing `clients:read`, `orders:read` and `production:read` permissions,
+with `quotations:read` also required for history.
+
+| Route | Response |
+|---|---|
+| `/api/owner/clients` | Company directory plus global summary and separate filtered pagination. Accepts `q`, `status`, `sort`, `page` and `pageSize`. |
+| `/api/owner/clients/:id` | Company ID, name, industry, business contact and address, company status, recorded client-since date, recognized default payment terms, order and active-JO counts, and most recent eligible inquiry date. |
+| `/api/owner/clients/:id/history` | Paginated eligible inquiry, quotation, PO and JO records. Each has a reference, related INQ reference, recorded date and available workflow status. JO records include the related PO reference. Accepts `page` and `pageSize`. |
+| `/api/owner/clients/:id/inquiries` | Paginated inquiry headers for the grouped drawer. Returns canonical INQ reference, current status, submission timestamp, inquiry-item count, first persisted business PO reference, and exact PO submission count. Accepts `q`, `page`, and `pageSize`. |
+| `/api/owner/clients/:id/inquiries/:inquiryId/records/:kind` | Separately paginated `products`, `quotations`, `purchase-orders`, or `job-orders` for one eligible inquiry belonging to the selected client. Accepts `page` and `pageSize`. |
+
+The grouped drawer requests 15 inquiry headers per page and 10 records per
+opened subsection. Search runs across the eligible client history before
+pagination. It matches canonical INQ, PO and JO references, exact canonical
+quotation aliases, stored quotation/PO/JO references, quotation revision
+numbers by label, and persisted product names and types. Owner directory
+search also covers industry.
+
+Quotation revision numbers and currentness are separate from stored status.
+POs display the exact submission reference and latest recorded validation or
+rejection outcome when available. Rejection reasons and document files are
+outside this projection. Job Orders display their exact source PO.
+Owner submission and send timestamps display in Asia/Manila, while stored
+calendar dates retain their recorded day.
+
+- Total Clients counts company rows in `client`. Active and Inactive Clients count
+  the explicit `active` and `inactive` company statuses. Unrecognized status is
+  unavailable and contributes only to Total Clients. Linked accounts are independent.
+- Total Orders counts eligible inquiry records for the client, including
+  inquiries before the PO stage. Archived, cancelled and rejected inquiries
+  are excluded. Last Order uses the most recent creation date in that same set.
+- Active Job Orders counts `prepared` and `in_production` job orders with a
+  null `archived_at`, linked through PO and quotation to an eligible inquiry.
+  The global card includes jobs for all eligible companies regardless of a
+  directory filter or company status. Child items, stages and deliveries are
+  outside the count.
+- History excludes draft and internally approved quotations and archived or
+  cancelled jobs. Dates use inquiry creation, quotation send date or recorded
+  quotation date, PO receipt date and JO date. History covers operational
+  metadata. Invoice references and per-client financial detail require a
+  separately approved Owner projection.
+
+### Historical shell milestone
+
 The real shell intentionally does not mount `OrdersProvider`, `MaterialsProvider`, `NotificationsProvider`, or other Demo data providers. It displays explicit unavailable states instead of rendering their sample-backed workspace content. Demo Mode continues to use the existing providers and components.

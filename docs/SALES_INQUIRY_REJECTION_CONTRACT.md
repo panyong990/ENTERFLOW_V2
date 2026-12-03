@@ -64,6 +64,12 @@ audit snapshots or unrelated internal notes. Reasons render as ordinary React te
 
 ## Real and Demo frontend
 
+**Owner workspace scope update (2026-12-03).** CEO Batch 1 restores MAIN
+navigation and removes the standalone Owner view without relocating its
+contents. Stale Owner navigation opens Analytics. This revises the earlier
+Owner presentation requirement above for team review. The Sales workflow,
+Operations archive, and existing rejection API access remain in place.
+
 Real Sales requires current detail/revision, shows the action only for eligible
 records, validates reason, locks submission, and uses the authenticated API.
 Conflicts/uncertain outcomes instruct refresh; no local success substitutes for

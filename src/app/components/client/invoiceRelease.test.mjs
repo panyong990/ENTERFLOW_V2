@@ -41,11 +41,16 @@ const baseBundle = invoice => ({ order: { id: '19', reference: 'INQ-019', compan
   invoices: [invoice], payments: [], jobOrders: [], shipments: [], errors: [] });
 
 async function issuedInvoice() {
-  const h = fixture({ handler(sql) {
+  const h = fixture({ handler(sql, params) {
     if (sql.includes('FROM inquiry i JOIN client')) return [{ id: '19', reference: 'legacy' }];
     if (sql.includes('FROM sales_invoice v JOIN purchase_order')) return [{ id: '69', orderId: '19', purchaseOrderId: '16', quotationId: '9', reference: 'INV-069',
       status: 'issued', issuedOn: '2026-11-28', issuedAt: '2026-11-28T04:00:00Z', amount: '100.00', paymentTermCode: 'NET15',
       requiredDownpayment: '20.00', verifiedDownpaymentAmount: '0.00', verifiedAmount: '0.00', outstandingAmount: '100.00' }];
+    if (sql.includes('COUNT(t.official_receipt_document_id) linkedCount')) {
+      assert.match(sql, /FROM payment_transaction t\s+WHERE t.invoice_id=\?\s+AND t.approval_status='approved'/);
+      assert.deepEqual(params, ['69']);
+      return [{ paymentCount: 0, linkedCount: 0, documentCount: 0, documentId: null }];
+    }
   }});
   return result(await createPhase2Reads({ ...h, clientId: '29' }).invoices('19'))[0];
 }

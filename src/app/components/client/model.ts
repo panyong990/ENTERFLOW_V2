@@ -1,4 +1,5 @@
 import type { BOMLine, CostConfig } from "../../store/materials";
+import type { ClientView } from "./adapters";
 /* Quotation document — what the client sees */
 export interface QuotationLineItem {
   no: number;
@@ -528,15 +529,61 @@ export function poNumberForDisplay(inquiry: Pick<Inquiry, "poNumber" | "poFileNa
 }
 
 export function primaryOrderReference(inquiry: Inquiry): string {
-  if ('source' in inquiry) {
-    if (invoiceAvailable(inquiry)) return inquiry.invoiceNo!;
-    const source = inquiry.source as { purchaseOrder?: { reference?: string | null; businessReference?: string | null } | null; invoices?: { reference: string; status?: string; purchaseOrderId?: string }[] } | undefined;
-    const po = source?.purchaseOrder as { id?: string } | undefined;
-    const issued = po?.id && source?.invoices?.findLast(invoice => invoice.purchaseOrderId === po.id && ['issued', 'partially_paid', 'paid'].includes(invoice.status ?? ''));
-    if (issued) return issued.reference;
-    return source?.purchaseOrder?.businessReference?.trim() || source?.purchaseOrder?.reference?.trim() || inquiry.code;
+  return inquiry.code;
+}
+
+export function currentOrderDocumentReference(inquiry: Inquiry): string | undefined {
+  const { source, sourceJob } = inquiry as ClientView;
+  if (!source) return undefined;
+  if (sourceJob) return sourceJob.reference || undefined;
+
+  if (["jo", "in_production", "quality_inspection", "ready_for_dispatch", "dispatched", "delivered", "paid", "overdue"].includes(inquiry.stage)) {
+    const jobs = source.jobOrders.filter(job => (job.statusCode ?? job.status)?.toLowerCase() !== "cancelled");
+    return jobs.length === 1 ? jobs[0].reference || undefined : undefined;
   }
-  return poNumberForDisplay(inquiry) ?? inquiry.code;
+
+  if (inquiry.stage === "po") {
+    const po = source.purchaseOrder;
+    const invoices = source.invoices.filter(invoice => invoice.orderId === source.order.id &&
+      invoice.purchaseOrderId && (!po || invoice.purchaseOrderId === po.id) &&
+      ["issued", "partially_paid", "paid"].includes(invoice.status ?? ""));
+    if (invoices.length) return invoices.length === 1 ? invoices[0].reference || undefined : undefined;
+    return po?.businessReference || po?.reference || undefined;
+  }
+
+  if (inquiry.stage === "quotation") {
+    const quotation = source.quotations.at(-1);
+    if (quotation && quotation.isLatestRevision !== false && ["sent", "accepted", "rejected", "expired"].includes(quotation.status)) {
+      return quotation.revisionDisplayReference || quotation.displayReference || quotation.reference || undefined;
+    }
+  }
+}
+
+export function orderDocumentReferences(inquiry: Inquiry): string[] {
+  const { source, sourceJob } = inquiry as ClientView;
+  const po = sourceJob?.purchaseOrderId
+    ? [source.purchaseOrder, ...(source.purchaseOrder?.submissions ?? [])].find(record => record?.id === sourceJob.purchaseOrderId)
+    : sourceJob ? undefined : source?.purchaseOrder;
+  const poReference = source ? po?.businessReference || po?.reference : poNumberForDisplay(inquiry);
+  const invoices = source
+    ? source.invoices.filter(invoice => invoice.orderId === source.order.id &&
+      (!sourceJob || Boolean(sourceJob.purchaseOrderId && invoice.purchaseOrderId === sourceJob.purchaseOrderId)) &&
+      ['issued', 'partially_paid', 'paid'].includes(invoice.status ?? '')).map(invoice => invoice.reference)
+    : invoiceAvailable(inquiry) ? [inquiry.invoiceNo] : [];
+  const jobs = sourceJob ? [sourceJob.reference] : source ? source.jobOrders.map(job => job.reference) : [inquiry.joNumber];
+  return [...new Set([
+    ...(poReference ? [`PO: ${poReference}`] : []),
+    ...invoices.filter(Boolean).map(reference => `Invoice: ${reference}`),
+    ...jobs.filter(Boolean).map(reference => `JO: ${reference}`),
+  ])];
+}
+
+export function orderProductSummary(inquiry: Inquiry): string {
+  const { source } = inquiry as ClientView;
+  const count = source?.specificationsUnavailable ? source.order.itemCount : inquiry.products.length;
+  if (!Number.isSafeInteger(count) || count < 0) return "Product count unavailable";
+  const label = `${count} ${count === 1 ? "product" : "products"}`;
+  return source?.specificationsUnavailable ? `${label} · Specifications unavailable` : label;
 }
 
 export interface FinalizeJOData {

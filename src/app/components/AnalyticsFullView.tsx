@@ -13,6 +13,8 @@ import {
 import { Toaster, toast } from "sonner";
 import { NotificationBell } from "./NotificationBell";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import { accountingMoney } from "./RealAccounting";
+import { ownerContent, ownerGutters, ownerHeader } from "./ownerWorkspace";
 import { useMaterials, partCategoryMeta, type RawMaterial } from "../store/materials";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import {
@@ -285,6 +287,7 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
   const { mode, role } = useSession();
   const realMode = mode === "real";
   const owner = useSalesWorkspaceData<SalesDashboardData>('/api/owner/dashboard', realMode && role === 'owner');
+  const overview = !owner.loading && !owner.error ? owner.data : null;
 
   const allOrders = useMemo(() => {
     const unique = new Map<string, Inquiry>();
@@ -577,20 +580,14 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
     <div className="ceo-analytics flex-1 h-full min-w-0 overflow-auto" style={{ backgroundColor: "#F4F6F9" }}>
       <Toaster position="bottom-right" richColors />
 
-      {realMode && (
-        <div role="status" className="border-b border-amber-200 bg-amber-50 px-4 py-3 font-dm text-xs text-amber-950 sm:px-6 lg:px-8">
-          <strong>Live analytics data unavailable:</strong> this complete dashboard is shown for navigation and presentation, but no authenticated reporting endpoint is connected to the Real Mode workspace. Metrics, charts, tables, and report exports do not use Demo records or inferred zero values.
-        </div>
-      )}
-
       <header className="border-b border-slate-200/70 bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3 sm:px-6 lg:px-8">
+        <div className={`flex flex-wrap items-center justify-between gap-x-6 gap-y-3 ${ownerHeader}`}>
           <div className="flex min-w-0 items-center">
             <div className="min-w-0">
-              <h1 className="font-syne truncate" style={{ fontSize: 24, fontWeight: 700, color: palette.text, lineHeight: 1.2 }}>
+              <h1 className="font-syne" style={{ fontSize: 28, fontWeight: 800, color: palette.text, lineHeight: 1.2 }}>
                 CEO Analytics
               </h1>
-              <p className="font-dm mt-1 truncate" style={{ fontSize: 12, color: palette.muted }}>
+              <p className="font-dm mt-1" style={{ fontSize: 13, color: palette.muted }}>
                 Executive-level company performance and operational health
               </p>
             </div>
@@ -601,14 +598,14 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
               <PopoverTrigger asChild>
                 <button
                   type="button"
-                  aria-label={`Reporting Period: ${periodDisplay(reportMonth)}. Change reporting period`}
+                  aria-label={`Reporting Period: ${realMode ? "Unavailable" : periodDisplay(reportMonth)}. Change reporting period`}
                   aria-haspopup="dialog"
                   aria-expanded={periodOpen}
                   className="flex min-w-[210px] flex-col rounded-lg border border-slate-200 bg-white px-3 py-2 text-left transition-colors hover:border-slate-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 sm:min-w-[230px]"
                 >
                   <span className="font-dm" style={{ fontSize: 10, fontWeight: 600, color: palette.muted }}>Reporting Period</span>
                   <span className="mt-0.5 flex w-full items-center justify-between gap-4 font-dm" style={{ fontSize: 13, fontWeight: 700, color: palette.text }}>
-                    {periodDisplay(reportMonth)}
+                    {realMode ? "Unavailable" : periodDisplay(reportMonth)}
                     <ChevronDown size={15} aria-hidden="true" />
                   </span>
                 </button>
@@ -616,12 +613,12 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
               <PopoverContent aria-labelledby="reporting-period-title" align="end" sideOffset={6} className="w-[min(22rem,calc(100vw-2rem))] p-4">
                 <div className="mb-3">
                   <h2 id="reporting-period-title" className="font-dm" style={{ fontSize: 14, fontWeight: 700, color: palette.text }}>Reporting Period</h2>
-                  <p className="mt-1 font-dm" style={{ fontSize: 11, color: palette.muted }}>Choose the month and year to review.</p>
+                  <p className="mt-1 font-dm" style={{ fontSize: 11, color: palette.muted }}>{realMode ? "Period reporting is unavailable. This selector does not filter the overview." : "Choose the month and year to review."}</p>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <label className="min-w-0">
                     <span className="mb-1 block font-dm" style={{ fontSize: 11, fontWeight: 600, color: palette.muted }}>Month</span>
-                    <Select value={String(draftMonth)} onValueChange={(value) => setDraftMonth(Number(value))}>
+                    <Select disabled={realMode} value={String(draftMonth)} onValueChange={(value) => setDraftMonth(Number(value))}>
                       <SelectTrigger aria-label="Reporting month" className="h-9 bg-white font-dm text-xs focus-visible:ring-2">
                         <SelectValue />
                       </SelectTrigger>
@@ -676,7 +673,7 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
       </header>
 
       <nav aria-label="Analytics sections" className="sticky top-0 z-10 overflow-x-auto border-b border-slate-200/70 bg-white">
-        <div className="flex min-w-max px-2 sm:px-4 lg:px-6" role="tablist" aria-label="CEO analytics views">
+        <div className={`flex min-w-max ${ownerGutters}`} role="tablist" aria-label="CEO analytics views">
           {navItems.map((item, index) => {
             const Icon = item.icon;
             const selected = view === item.id;
@@ -710,25 +707,24 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
         id="analytics-panel"
         role="tabpanel"
         aria-labelledby={`analytics-tab-${view}`}
-        className="mx-auto flex w-full max-w-[1200px] flex-col gap-5 p-4 sm:p-5 xl:p-6"
+        className={`flex w-full flex-col gap-6 ${ownerContent}`}
       >
-        {!periodAvailable && (
+        {realMode && <p className="font-dm text-sm text-slate-600">Authenticated overview metrics are available on All Analytics. Detailed reporting and period filtering are limited.</p>}
+        {!realMode && !periodAvailable && (
           <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 font-dm" style={{ fontSize: 12, color: "#92400E" }}>
-            {realMode
-              ? `No authenticated reporting records are available for ${periodDisplay(reportMonth)}. The sections below remain visible, but live metrics cannot be verified.`
-              : `No transaction records are available for ${periodDisplay(reportMonth)}. Current workflow and inventory indicators reflect the latest available system status.`}
+            {`No transaction records are available for ${periodDisplay(reportMonth)}. Current workflow and inventory indicators reflect the latest available system status.`}
           </div>
         )}
         {view === "all" && (
           <>
             <section aria-labelledby="company-health-heading">
               <SectionHeading
-                eyebrow={`CURRENT BUSINESS STATUS · ${periodDisplay(reportMonth).toUpperCase()}`}
+                eyebrow={realMode ? undefined : `CURRENT BUSINESS STATUS · ${periodDisplay(reportMonth).toUpperCase()}`}
                 title="Company Health"
                 description="Executive overview of current company performance and operational health."
                 id="company-health-heading"
               />
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-4">
                 <MetricCard
                   label="Business Status"
                   value={companyHealth.label}
@@ -737,10 +733,10 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
                   color={companyHealth.color}
                 />
                 {realMode ? <>
-                  <MetricCard label="Pending Inquiries" value="—" liveValue={owner.data?.pendingInquiries} detail="Current Owner overview · not period filtered" icon={ShoppingCart} color={palette.red} />
-                  <MetricCard label="Quotations Sent" value="—" liveValue={owner.data?.quotationsSent} detail="Current Owner overview · not period filtered" icon={Factory} color={palette.navy} />
-                  <MetricCard label="POs Received" value="—" liveValue={owner.data?.purchaseOrdersReceived} detail="Current Owner overview · not period filtered" icon={Truck} color={palette.blue} />
-                  <MetricCard label="Verified Revenue" value="—" liveValue={owner.data ? `₱${owner.data.verifiedRevenue}` : undefined} detail="Verified payments · not period filtered" icon={Calculator} color={palette.green} />
+                  <MetricCard label="Pending Inquiries" value="—" liveValue={overview?.pendingInquiries ?? "—"} detail="Current inquiries awaiting review" icon={ShoppingCart} color={palette.red} />
+                  <MetricCard label="Quotations Sent" value="—" liveValue={overview?.quotationsSent ?? "—"} detail="Current quotation revisions marked sent" icon={Factory} color={palette.navy} />
+                  <MetricCard label="POs Received" value="—" liveValue={overview?.purchaseOrdersReceived ?? "—"} detail="Cumulative purchase order records" icon={Truck} color={palette.blue} />
+                  <MetricCard label="Verified Collections" value="—" liveValue={accountingMoney(overview?.verifiedRevenue)} detail="All-time approved payment transactions" icon={Calculator} color={palette.green} />
                 </> : <><MetricCard
                   label="Active Orders"
                   value={currentActiveOrders.length}
@@ -1026,7 +1022,7 @@ function MetricCard({
   liveValue?: string | number;
 }) {
   const { mode } = useSession();
-  const displayedValue = mode === "real" ? "—" : value;
+  const displayedValue = mode === "real" ? liveValue ?? "—" : value;
   return (
     <article className="min-w-0 rounded-xl border border-slate-200/80 bg-white p-3.5 sm:p-4" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.035)" }}>
       <div className="flex items-start justify-between gap-3">
@@ -1035,10 +1031,10 @@ function MetricCard({
           <Icon size={15} aria-hidden="true" />
         </span>
       </div>
-      <div className="font-syne mt-2 truncate" title={String(displayedValue)} style={{ fontSize: typeof displayedValue === "string" && displayedValue.length > 12 ? 20 : 28, fontWeight: 700, color: palette.text, lineHeight: 1.15 }}>
-        {mode === "real" && liveValue != null ? liveValue : displayedValue}
+      <div className="font-syne mt-2 break-words" style={{ fontSize: String(displayedValue).length > 12 ? 20 : 28, fontWeight: 700, color: palette.text, lineHeight: 1.15 }}>
+        {displayedValue}
       </div>
-      <div className="font-dm mt-1 truncate" style={{ fontSize: 11, color: palette.muted }}>{detail}</div>
+      <div className="font-dm mt-1" style={{ fontSize: 11, color: palette.muted }}>{mode === "real" && liveValue == null ? "Unavailable" : detail}</div>
     </article>
   );
 }

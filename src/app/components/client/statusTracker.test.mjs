@@ -18,14 +18,16 @@ const tracker=compile(readFileSync(new URL('./statusTracker.ts',import.meta.url)
 const clientModel=compile(readFileSync(new URL('./model.ts',import.meta.url),'utf8'));
 const {project,normalizeClientStage}=compile(readFileSync(new URL('./adapters.ts',import.meta.url),'utf8'));
 const portal=readFileSync(new URL('../ClientPortal.tsx',import.meta.url),'utf8');
-const card=parse(portal,{sourceType:'module',plugins:['typescript','jsx']}).program.body
-  .find(node=>node.type==='FunctionDeclaration'&&node.id.name==='CollapsibleStatusCard');
-const {CollapsibleStatusCard}=compile(`import {trackerProgress,trackerTone} from 'tracker';\n${portal.slice(card.start,card.end)}\nexport {CollapsibleStatusCard};`,'tsx',{tracker});
+const portalFunctions=parse(portal,{sourceType:'module',plugins:['typescript','jsx']}).program.body;
+const portalFunction=name=>portalFunctions.find(node=>node.type==='FunctionDeclaration'&&node.id.name===name);
+const card=portalFunction('CollapsibleStatusCard');
+const heading=portalFunction('OrderReferenceHeading');
+const {CollapsibleStatusCard}=compile(`import {trackerProgress,trackerTone} from 'tracker';\n${portal.slice(heading.start,heading.end)}\n${portal.slice(card.start,card.end)}\nexport {CollapsibleStatusCard};`,'tsx',{tracker});
 const projectionNode=parse(portal,{sourceType:'module',plugins:['typescript','jsx']}).program.body
   .find(node=>node.type==='FunctionDeclaration'&&node.id.name==='inquiryToActiveOrder');
 const {inquiryToActiveOrder}=compile(`
   import {liveTrackerProjection} from 'tracker';
-  import {primaryOrderReference,invoiceAvailable} from 'model';
+  import {primaryOrderReference,currentOrderDocumentReference,invoiceAvailable,orderDocumentReferences,orderProductSummary} from 'model';
   const paymentState=()=>({invoiceTotal:0,state:'UNAVAILABLE',requiredDownpaymentAmount:0});
   const poNumberForDisplay=i=>i.poNumber;
   const stageBadgeForClient=()=>({label:'PO Validation',bg:'#FEE2E2',fg:'#B00E28'});
@@ -36,7 +38,7 @@ function snapshot(level) {
   return {order:{id:'19',reference:'INQ-019',stageLabel:level>=10?'Delivered':level>=6?'Job Order':level>=2?'Purchase Order':level>=1?'Quotation':'Inquiry',items:[]},
     quotations:level>=1?[{id:'301',reference:'QT-301',status:level>=2?'accepted':'sent',sentAt:'2026-11-28T01:00:00Z',lines:[]}]:[],
     purchaseOrder:level>=2?{id:'16',reference:'PO-016',status:level>=3?'validated':'received',files:[]}:null,
-    invoices:level>=4?[{id:'69',purchaseOrderId:'16',reference:'INV-69',status:'issued',requiredDownpayment:'20.00',verifiedDownpaymentAmount:level>=5?'20.00':'0.00'}]:[],
+    invoices:level>=4?[{id:'69',orderId:'19',purchaseOrderId:'16',reference:'INV-69',status:'issued',requiredDownpayment:'20.00',verifiedDownpaymentAmount:level>=5?'20.00':'0.00'}]:[],
     jobOrders:level>=6?[{id:'89',purchaseOrderId:'16',reference:'JO-89',statusCode:level>=10?'delivered':level>=8?'ready_for_dispatch':level>=7?'in_production':'prepared',
       productionStageLabel:level>=7?'Quality inspection':null,completed:level>=8,completedAt:level>=8?'2026-11-28T02:00:00Z':null}]:[],
     shipments:level>=9?[{id:'99',jobOrderId:'89',statusCode:level>=10?'delivered':'in_transit'}]:[],payments:[]};
@@ -45,13 +47,13 @@ function activeOrder(source) {
   return inquiryToActiveOrder(project(source,{companyName:'Offline client'},'status')[0]);
 }
 
-test('actual tracker projection displays only PO-016 while retaining the inquiry routing ID',()=>{
+test('actual tracker projection displays the inquiry headline and labeled PO while retaining the routing ID',()=>{
   const [view]=project({order:{id:'15',reference:'INQ-015',stageLabel:'Purchase Order',items:[]},quotations:[],
     purchaseOrder:{id:'16',reference:'PO-016',status:'received',files:[{id:'701'}]},jobOrders:[],shipments:[],invoices:[],payments:[]},{companyName:'Client'},'status');
   const order=inquiryToActiveOrder(view);
-  assert.equal(order.id,'15');assert.equal(order.po,'PO-016');
+  assert.equal(order.id,'15');assert.equal(order.reference,'INQ-015');
   const html=renderToStaticMarkup(React.createElement(CollapsibleStatusCard,{order,expanded:true,onToggle(){},onViewJO(){},hasJO:false}));
-  assert(html.includes('PO-016'));assert(!html.includes('INQ-015'));
+  assert(html.includes('PO: PO-016'));assert(html.includes('INQ-015'));
 });
 
 test('authoritative PO submission stage completes inquiry/quotation without advancing downstream',()=>{
@@ -81,7 +83,7 @@ test('tracker shows the sent revision and keeps the PO milestone tied to its acc
 test('active PO card renders red marker, label, connector and background while future steps remain gray',()=>{
   const states=activeOrder(snapshot(2)).steps.map(step=>step.state);
   const labels=['Inquiry Submitted','Quotation Received','PO Validation','Invoiced','Payment Cleared','Job Order Created','In Production','Quality Inspection','Ready for Dispatch','Delivered'];
-  const order={id:'19',po:'PO-19',product:'Filter',qty:1,badge:{label:'PO Validation',bg:'#FEE2E2',fg:'#B00E28'},
+  const order={id:'19',reference:'INQ-019',documentReferences:['PO: PO-19'],product:'Filter',qty:1,badge:{label:'PO Validation',bg:'#FEE2E2',fg:'#B00E28'},
     steps:states.map((state,index)=>({state,label:labels[index],date:state==='current'?'now':'—',detail:state==='current'?'PO submitted. Awaiting Sales validation.':''}))};
   const html=renderToStaticMarkup(React.createElement(CollapsibleStatusCard,{order,expanded:true,onToggle(){},onViewJO(){},hasJO:false}));
   assert.match(html,/2 of 10 stages complete/);
@@ -137,7 +139,8 @@ for (const [level,name,current,description] of [
 
 test('current payment badges distinguish missing, pending and rejected proof while clearance stays incomplete', () => {
   const source = snapshot(4);
-  assert.equal(activeOrder(source).po, 'INV-69');
+  assert.equal(activeOrder(source).reference, 'INQ-019');
+  assert(activeOrder(source).documentReferences.includes('Invoice: INV-69'));
   assert.equal(activeOrder(source).badge.label, 'Awaiting Downpayment');
   source.payments = [{ invoiceId: '69', verificationStatus: 'pending' }];
   assert.equal(activeOrder(source).badge.label, 'Awaiting Payment Verification');

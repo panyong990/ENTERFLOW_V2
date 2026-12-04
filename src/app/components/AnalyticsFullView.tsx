@@ -1,5 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { useSalesWorkspaceData, type SalesDashboardData } from "./sales/useSalesWorkspaceData";
+import { RealOwnerOverview } from "./RealOwnerOverview";
+import { RealOwnerPayments } from "./RealOwnerPayments";
+import { RealOwnerRevenue } from "./RealOwnerRevenue";
 import type { LucideIcon } from "lucide-react";
 import {
   AlertTriangle, Boxes, Calculator, CheckCircle2, ChevronDown,
@@ -13,7 +15,7 @@ import {
 import { Toaster, toast } from "sonner";
 import { NotificationBell } from "./NotificationBell";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
-import { accountingMoney } from "./RealAccounting";
+
 import { ownerContent, ownerGutters, ownerHeader } from "./ownerWorkspace";
 import { useMaterials, partCategoryMeta, type RawMaterial } from "../store/materials";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
@@ -286,8 +288,10 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
   const { inquiries, completedJOs } = useOrders();
   const { mode, role } = useSession();
   const realMode = mode === "real";
-  const owner = useSalesWorkspaceData<SalesDashboardData>('/api/owner/dashboard', realMode && role === 'owner');
-  const overview = !owner.loading && !owner.error ? owner.data : null;
+  const realOverview = realMode && role === "owner" && view === "all";
+  const realPayments = realMode && role === "owner" && view === "payments";
+  const realRevenue = realMode && role === "owner" && view === "revenue";
+  const latestMonth = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 7);
 
   const allOrders = useMemo(() => {
     const unique = new Map<string, Inquiry>();
@@ -594,6 +598,25 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
           </div>
 
           <div className="flex items-center gap-3">
+            {(realOverview || realPayments || realRevenue) ? (
+              <label className="flex min-w-[210px] flex-col rounded-lg border border-slate-200 bg-white px-3 py-2 font-dm">
+                <span className="text-[10px] font-semibold text-slate-500">Reporting Period</span>
+                <input
+                  type="month"
+                  aria-label="Reporting Period"
+                  min="2000-01"
+                  max={latestMonth}
+                  value={reportMonth}
+                  onChange={event => {
+                    const value = event.target.value;
+                    if (/^20\d{2}-(0[1-9]|1[0-2])$/.test(value) && value <= latestMonth) {
+                      setReportMonth(value as ReportMonth);
+                    }
+                  }}
+                  className="mt-1 w-full bg-transparent text-sm font-semibold text-slate-800 focus:outline-none focus-visible:ring-2"
+                />
+              </label>
+            ) : (
             <Popover open={periodOpen} onOpenChange={updatePeriodPopover}>
               <PopoverTrigger asChild>
                 <button
@@ -667,6 +690,7 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
                 </div>
               </PopoverContent>
             </Popover>
+            )}
             <NotificationBell role="owner" />
           </div>
         </div>
@@ -709,13 +733,16 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
         aria-labelledby={`analytics-tab-${view}`}
         className={`flex w-full flex-col gap-6 ${ownerContent}`}
       >
-        {realMode && <p className="font-dm text-sm text-slate-600">Authenticated overview metrics are available on All Analytics. Detailed reporting and period filtering are limited.</p>}
+        {realMode && view !== "all" && !realPayments && !realRevenue && <p className="font-dm text-sm text-slate-600">Detailed reporting for this section is not yet connected.</p>}
         {!realMode && !periodAvailable && (
           <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 font-dm" style={{ fontSize: 12, color: "#92400E" }}>
             {`No transaction records are available for ${periodDisplay(reportMonth)}. Current workflow and inventory indicators reflect the latest available system status.`}
           </div>
         )}
-        {view === "all" && (
+        {realOverview && (
+          <RealOwnerOverview key={reportMonth} month={reportMonth} onNavigate={setView} />
+        )}
+        {view === "all" && !realMode && (
           <>
             <section aria-labelledby="company-health-heading">
               <SectionHeading
@@ -732,12 +759,7 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
                   icon={companyHealth.label === "On track" ? CheckCircle2 : AlertTriangle}
                   color={companyHealth.color}
                 />
-                {realMode ? <>
-                  <MetricCard label="Pending Inquiries" value="—" liveValue={overview?.pendingInquiries ?? "—"} detail="Current inquiries awaiting review" icon={ShoppingCart} color={palette.red} />
-                  <MetricCard label="Quotations Sent" value="—" liveValue={overview?.quotationsSent ?? "—"} detail="Current quotation revisions marked sent" icon={Factory} color={palette.navy} />
-                  <MetricCard label="POs Received" value="—" liveValue={overview?.purchaseOrdersReceived ?? "—"} detail="Cumulative purchase order records" icon={Truck} color={palette.blue} />
-                  <MetricCard label="Verified Collections" value="—" liveValue={accountingMoney(overview?.verifiedRevenue)} detail="All-time approved payment transactions" icon={Calculator} color={palette.green} />
-                </> : <><MetricCard
+                <><MetricCard
                   label="Active Orders"
                   value={currentActiveOrders.length}
                   detail="Current non-terminal orders"
@@ -753,9 +775,9 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
                   icon={Calculator}
                   color={currentOverdueReceivables ? palette.amber : palette.blue}
                 />
-                </>}
+                </>
               </div>
-              {realMode && role === 'owner' && <div className="mt-3 text-sm text-slate-600">{owner.loading ? <p role="status">Loading Owner overview…</p> : owner.error ? <p role="alert">{owner.error}</p> : null}<button onClick={owner.refresh} disabled={owner.loading} className="rounded border bg-white px-3 py-2 text-xs font-semibold">{owner.error ? 'Retry Owner overview' : 'Refresh Owner overview'}</button></div>}
+
             </section>
 
             <div className="grid grid-cols-1 gap-5 xl:grid-cols-5">
@@ -822,7 +844,19 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
           </>
         )}
 
-        {view === "revenue" && (
+        {realRevenue && (
+          <RealOwnerRevenue
+            key={reportMonth}
+            month={reportMonth}
+            onMonthChange={value => {
+              if (/^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(value) && value <= latestMonth) {
+                setReportMonth(value as ReportMonth);
+              }
+            }}
+          />
+        )}
+
+        {view === "revenue" && !realRevenue && (
           <>
             <SectionHeading title="Revenue" description={`Invoice-backed revenue, verified collections, and client contribution · ${periodDisplay(reportMonth)}.`} />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -938,7 +972,10 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
           </>
         )}
 
-        {view === "payments" && (
+        {realPayments && (
+          <RealOwnerPayments key={reportMonth} month={reportMonth} />
+        )}
+        {view === "payments" && !realPayments && (
           <>
             <SectionHeading title="Payments & Collections" description={`Verified collections, open balances, and receivables at ${periodDisplay(reportMonth)} month-end.`} />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">

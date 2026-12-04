@@ -8,7 +8,7 @@ import {
 } from "../api/warehouseDashboard";
 import { useMemo, useState } from "react";
 import { useProductionJobOrders } from "./useProductionJobOrders";
-import { useSalesOrders } from "./useSalesOrders";
+import { useSalesOrders, useSalesOrderDetail } from "./useSalesOrders";
 import { useSalesWorkspaceData, type SalesDashboardData } from "./sales/useSalesWorkspaceData";
 import { useRealLogisticsShipments, shipmentStatus } from "./RealLogisticsShipments";
 import { ShoppingCart, Factory, AlertTriangle, DollarSign, Search, Sparkles, Inbox, ArrowRight, CheckCircle2, Truck, Boxes, Clock3, ArrowUpRight } from "lucide-react";
@@ -23,8 +23,105 @@ import { PRODUCTION_STAGES, stageLabel, useOrders, type Inquiry } from "../store
 import { getFinishedGoodStockStatus, getRawMaterialStockStatus, useMaterials, type FinishedGood, type RawMaterial } from "../store/materials";
 import { buildOrderHistory, getFinishedGoodOrderActivity } from "../store/recurringOrders";
 import { FinishedGoodsOrderActivity } from "./FinishedGoodsOrderActivity";
+import { FinishedGoodsOrderActivity as SalesFinishedGoodsOrderActivity } from "./sales/FinishedGoodsOrderActivity";
+import { TopClientsTable } from "./sales/TopClientsTable";
 import type { Role } from "./Login";
 import { useSession } from "../store/session";
+
+
+
+function buildLiveRevenueTrend(
+  records: SalesDashboardData["monthlyVerifiedRevenue"] | undefined,
+  now = Date.now()
+) {
+  if (!records) return [];
+
+  const manilaNow = new Date(now + 8 * 60 * 60 * 1000);
+
+  const amounts = new Map(
+    records
+      .filter(record =>
+        /^\d{4}-\d{2}$/.test(record.month) &&
+        Number.isFinite(Number(record.amount))
+      )
+      .map(record => [record.month, record.amount])
+  );
+
+  return Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(Date.UTC(
+      manilaNow.getUTCFullYear(),
+      manilaNow.getUTCMonth() - 5 + index,
+      1
+    ));
+
+    const key = date.toISOString().slice(0, 7);
+    const amount = amounts.get(key) ?? "0.00";
+
+    return {
+      m: date.toLocaleDateString("en-US", {
+        month: "short",
+        timeZone: "UTC"
+      }),
+      v: Number(amount),
+      exactAmount: amount
+    };
+  });
+}
+
+function buildLiveWeeklyOrders(
+  records: SalesDashboardData["weeklyOrders"]
+) {
+  if (!records) return [];
+
+  const manilaNow = new Date(Date.now() + 8 * 60 * 60 * 1000);
+  const today = new Date(Date.UTC(
+    manilaNow.getUTCFullYear(),
+    manilaNow.getUTCMonth(),
+    manilaNow.getUTCDate()
+  ));
+
+  const monday = new Date(today);
+  monday.setUTCDate(
+    today.getUTCDate() - ((today.getUTCDay() + 6) % 7)
+  );
+
+  const counts = new Map(
+    records.map(record => [record.date, Number(record.orders)])
+  );
+
+  return ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    .map((day, index) => {
+      const date = new Date(monday);
+      date.setUTCDate(monday.getUTCDate() + index);
+
+      const key = date.toISOString().slice(0, 10);
+
+      return {
+        day,
+        orders: date > today ? null : counts.get(key) ?? 0
+      };
+    });
+}
+
+function buildLiveProductionStages(
+  records: SalesDashboardData["productionStages"]
+) {
+  if (!records) return [];
+
+  const definitions = [
+    { status: "prepared", name: "Prepared", color: "#1A2B4A" },
+    { status: "in_production", name: "In Production", color: "#C8102E" },
+    { status: "ready_for_dispatch", name: "Ready for Dispatch", color: "#16A34A" }
+  ];
+
+  return definitions.map(stage => ({
+    name: stage.name,
+    color: stage.color,
+    value: Number(
+      records.find(record => record.status === stage.status)?.total ?? 0
+    )
+  })).filter(stage => stage.value > 0);
+}
 
 const weekly = import.meta.env.DEV ? [
   { day: "Mon", orders: 14 },
@@ -878,7 +975,86 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
   const shipments = useRealLogisticsShipments(realMode && role === 'logistics');
   const { inquiries, completedJOs } = useOrders();
   const { rawMaterials, finishedGoods } = useMaterials();
-  const pendingInquiries = realMode ? (pending.data?.items ?? []).map(row => ({ id: row.id, code: row.reference, clientName: row.companyName, urgent: row.urgent, submittedDate: row.submittedAt, products: [] as {type:string}[] })) : inquiries.filter(i => i.stage === "inquiry");
+
+  const pendingRows =
+    realMode && role === "sales" &&
+    !pending.loading && !pending.error
+      ? (pending.data?.items ?? []).slice(0, 4)
+      : [];
+
+  const pendingDetailEnabled = realMode && role === "sales";
+
+  const pendingDetail1 = useSalesOrderDetail(
+    pendingDetailEnabled,
+    pendingRows[0] ? String(pendingRows[0].id) : null
+  );
+
+  const pendingDetail2 = useSalesOrderDetail(
+    pendingDetailEnabled,
+    pendingRows[1] ? String(pendingRows[1].id) : null
+  );
+
+  const pendingDetail3 = useSalesOrderDetail(
+    pendingDetailEnabled,
+    pendingRows[2] ? String(pendingRows[2].id) : null
+  );
+
+  const pendingDetail4 = useSalesOrderDetail(
+    pendingDetailEnabled,
+    pendingRows[3] ? String(pendingRows[3].id) : null
+  );
+
+  const pendingDetails = [
+    pendingDetail1,
+    pendingDetail2,
+    pendingDetail3,
+    pendingDetail4
+  ];
+
+  const pendingInquiries = realMode
+    ? pendingRows.map((row, index) => {
+        const detail = pendingDetails[index];
+
+        const matchingDetail =
+          detail.data &&
+          String(detail.data.id) === String(row.id)
+            ? detail.data
+            : null;
+
+        const products =
+          detail.error
+            ? [{ type: "Product details unavailable" }]
+            : detail.loading || !matchingDetail
+              ? [{ type: "Loading product..." }]
+              : (matchingDetail.items ?? []).map(item => ({
+                  type: item.filterName?.trim() ||
+                    item.filterTypeCode?.trim() ||
+                    "Product details unavailable"
+                }));
+
+        const submitted = row.submittedAt
+          ? new Date(row.submittedAt)
+          : null;
+
+        return {
+          id: row.id,
+          code: row.reference,
+          clientName: row.companyName,
+          urgent: row.urgent,
+          submittedDate:
+            submitted && !Number.isNaN(submitted.getTime())
+              ? submitted.toLocaleDateString("en-PH", {
+                  month: "short",
+                  day: "numeric",
+                  year: "numeric",
+                  timeZone: "Asia/Manila"
+                })
+              : "Date unavailable",
+          products
+        };
+      })
+    : inquiries.filter(i => i.stage === "inquiry");
+
   const meta = dashboardTitle[role] ?? { title: "Dashboard", subtitle: "Real-time overview" };
 
   /* DERIVED KPIs — single source of truth across the entire system */
@@ -1044,10 +1220,10 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
           )}
           {role === "sales" && (
             <>
-              <KPICard label="Pending Inquiries" value={String(pendingInquiries.length)} liveValue={summary.data ? String(summary.data.pendingInquiries) : undefined} delta="awaiting review" trend="up" icon={Inbox} accent="#C8102E" />
-              <KPICard label="Quotations Sent" value={String(quotationsSent)} liveValue={summary.data ? String(summary.data.quotationsSent) : undefined} delta="awaiting PO" trend="up" icon={ShoppingCart} accent="#1A2B4A" />
-              <KPICard label="POs Received" value={String(posReceived)} liveValue={summary.data ? String(summary.data.purchaseOrdersReceived) : undefined} delta={realMode ? 'PO records received; Job Order prerequisites still apply' : 'ready for JO'} trend="up" icon={Factory} accent="#C9A84C" />
-              <KPICard label={realMode ? 'Verified Revenue' : 'Monthly Revenue'} value={formatPeso(revenueTotal)} liveValue={summary.data ? `₱${summary.data.verifiedRevenue}` : undefined} delta={realMode ? 'all-time verified payments' : 'paid orders'} trend="up" icon={DollarSign} accent="#16A34A" />
+              <KPICard label="Pending Inquiries" value={String(pendingInquiries.length)} liveValue={summary.data ? String(summary.data.pendingInquiries) : undefined} delta="awaiting review" trend="up" showTrend={!realMode} icon={Inbox} accent="#C8102E" />
+              <KPICard label="Quotations Sent" value={String(quotationsSent)} liveValue={summary.data ? String(summary.data.quotationsSent) : undefined} delta="awaiting PO" trend="up" showTrend={!realMode} icon={ShoppingCart} accent="#1A2B4A" />
+              <KPICard label={realMode ? "Active POs" : "POs Received"} value={String(posReceived)} liveValue={summary.data?.activePurchaseOrders != null ? String(summary.data.activePurchaseOrders) : undefined} delta={realMode ? 'Orders currently at PO stage' : 'ready for JO'} trend="up" showTrend={!realMode} icon={Factory} accent="#C9A84C" />
+              <KPICard label={realMode ? 'Monthly Verified Revenue' : 'Monthly Revenue'} value={formatPeso(revenueTotal)} liveValue={summary.data?.currentMonthVerifiedRevenue != null ? formatPeso(Number(summary.data.currentMonthVerifiedRevenue)) : undefined} delta={realMode ? 'Approved payments this month' : 'paid orders'} trend="up" showTrend={!realMode} icon={DollarSign} accent="#16A34A" />
             </>
           )}
           {role === "accounting" && (
@@ -1162,7 +1338,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
         <div className="grid grid-cols-12 gap-6 mb-8">
           <Card title="Weekly Orders" className="relative col-span-5">
             <ResponsiveContainer width="100%" height={240}>
-              <BarChart data={realMode ? [] : weekly} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+              <BarChart data={realMode ? (role === "sales" && !summary.loading && !summary.error ? buildLiveWeeklyOrders(summary.data?.weeklyOrders) : []) : weekly} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                 <XAxis dataKey="day" tick={{ fontSize: 11, fill: "#64748B", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif" }} axisLine={false} tickLine={false} />
                 <YAxis tick={{ fontSize: 11, fill: "#64748B", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif" }} axisLine={false} tickLine={false} />
@@ -1170,12 +1346,23 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                 <Bar dataKey="orders" fill="#C8102E" radius={[6, 6, 0, 0]} barSize={28} />
               </BarChart>
             </ResponsiveContainer>
-            {realMode && <p className="absolute inset-x-0 top-1/2 text-center text-xs text-slate-500">Real orders API is not connected.</p>}
+            {realMode && (
+      role !== "sales" || summary.loading || summary.error ||
+      !summary.data?.weeklyOrders
+    ) && (
+      <p className="absolute inset-x-0 top-1/2 text-center text-xs text-slate-500">
+        {role !== "sales"
+          ? "Real orders API is not connected."
+          : summary.loading
+            ? "Loading weekly orders..."
+            : "Weekly order data unavailable."}
+      </p>
+    )}
           </Card>
 
-          <Card title={realMode ? 'Verified Revenue · Server Months' : 'Revenue Trend · 6 months'} className="relative col-span-4">
+          <Card title={realMode && role === "sales" ? "Verified Revenue - 6 months" : (realMode ? 'Verified Revenue · Server Months' : 'Revenue Trend · 6 months')} className="relative col-span-4">
             <ResponsiveContainer width="100%" height={240}>
-              <LineChart data={realMode ? (summary.data?.monthlyVerifiedRevenue ?? []).filter(record => Number.isFinite(Number(record.amount))).map(record => ({ m: record.month, v: Number(record.amount), exactAmount: record.amount })) : revenueTrend} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+              <LineChart data={realMode && role === "sales" ? (!summary.loading && !summary.error ? buildLiveRevenueTrend(summary.data?.monthlyVerifiedRevenue) : []) : (realMode ? (summary.data?.monthlyVerifiedRevenue ?? []).filter(record => Number.isFinite(Number(record.amount))).map(record => ({ m: record.month, v: Number(record.amount), exactAmount: record.amount })) : revenueTrend)} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                 <XAxis dataKey="m" tick={{ fontSize: 11, fill: "#64748B", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif" }} axisLine={false} tickLine={false} />
                 <YAxis tick={{ fontSize: 11, fill: "#64748B", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif" }} axisLine={false} tickLine={false} />
@@ -1183,14 +1370,29 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                 <Line type="monotone" dataKey="v" stroke="#1A2B4A" strokeWidth={2.5} dot={{ r: 4, fill: "#C8102E", strokeWidth: 0 }} activeDot={{ r: 6 }} />
               </LineChart>
             </ResponsiveContainer>
-            {realMode && !summary.loading && !summary.error && summary.data?.monthlyVerifiedRevenue.length === 0 && <p className="absolute inset-x-0 top-1/2 text-center text-xs text-slate-500">No verified monthly payments returned.</p>}
+            {realMode && role === "sales" ? (
+      (summary.loading || summary.error ||
+        !summary.data?.monthlyVerifiedRevenue) && (
+        <p className="absolute inset-x-0 top-1/2 text-center text-xs text-slate-500">
+          {summary.loading
+            ? "Loading revenue..."
+            : "Revenue data unavailable."}
+        </p>
+      )
+    ) : (
+      realMode && !summary.loading && !summary.error &&
+      summary.data?.monthlyVerifiedRevenue.length === 0 &&
+      <p className="absolute inset-x-0 top-1/2 text-center text-xs text-slate-500">
+        No verified monthly payments returned.
+      </p>
+    )}
           </Card>
 
           <Card title="Production Stages" className="relative col-span-3">
             <ResponsiveContainer width="100%" height={240}>
               <PieChart>
-                <Pie data={realMode ? [] : stages} dataKey="value" innerRadius={48} outerRadius={72} paddingAngle={2}>
-                  {(realMode ? [] : stages).map((s) => <Cell key={s.name} fill={s.color} />)}
+                <Pie data={realMode ? (role === "sales" && !summary.loading && !summary.error ? buildLiveProductionStages(summary.data?.productionStages) : []) : stages} dataKey="value" innerRadius={48} outerRadius={72} paddingAngle={2}>
+                  {(realMode ? (role === "sales" && !summary.loading && !summary.error ? buildLiveProductionStages(summary.data?.productionStages) : []) : stages).map((s) => <Cell key={s.name} fill={s.color} />)}
                 </Pie>
                 <Legend
                   verticalAlign="bottom"
@@ -1200,7 +1402,21 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                 <Tooltip contentStyle={{ borderRadius: 8, border: "1px solid #E2E8F0", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif", fontSize: 12 }} />
               </PieChart>
             </ResponsiveContainer>
-            {realMode && <p className="absolute inset-x-0 top-1/2 text-center text-xs text-slate-500">Real production API is not connected.</p>}
+            {realMode && (
+      role !== "sales" || summary.loading || summary.error ||
+      !summary.data?.productionStages ||
+      buildLiveProductionStages(summary.data.productionStages).length === 0
+    ) && (
+      <p className="absolute inset-x-0 top-1/2 text-center text-xs text-slate-500">
+        {role !== "sales"
+          ? "Real production API is not connected."
+          : summary.loading
+            ? "Loading production stages..."
+            : summary.error || !summary.data?.productionStages
+              ? "Production data unavailable."
+              : "No active production jobs."}
+      </p>
+    )}
           </Card>
         </div>
         )}
@@ -1234,7 +1450,11 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                   >
                     <span className="font-mono-jb" style={{ fontSize: 11, fontWeight: 700, color: "#1A2B4A" }}>{inq.code}</span>
                     {inq.urgent && <span className="font-dm px-1.5 py-0.5 rounded-full" style={{ fontSize: 9, fontWeight: 800, backgroundColor: "#FEE2E2", color: "#C8102E" }}>RUSH</span>}
-                    <span className="font-dm flex-1 truncate" style={{ fontSize: 12, color: "#0F172A" }}>{inq.clientName} · {inq.products[0]?.type}</span>
+                    <span className="font-dm flex-1 truncate" style={{ fontSize: 12, color: "#0F172A" }}>{inq.clientName} · {inq.products[0]?.type ||
+      (realMode ? "Product details unavailable" : "")}
+     {realMode && role === "sales" && inq.products.length > 1
+       ? " +" + (inq.products.length - 1) + " more"
+       : ""}</span>
                     <span className="font-dm" style={{ fontSize: 11, color: "#94A3B8" }}>{inq.submittedDate}</span>
                   </button>
                 ))}
@@ -1246,7 +1466,11 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
               </div>
             </Card>
 
-            <FinishedGoodsOrderActivity className="col-span-7" />
+            {role === "sales" ? (
+              <SalesFinishedGoodsOrderActivity className="col-span-7" />
+            ) : (
+              <FinishedGoodsOrderActivity className="col-span-7" />
+            )}
           </div>
         )}
 
@@ -1287,7 +1511,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
             <Card title="Top Clients by Volume" className="col-span-12"
               action={<span className="font-dm px-2 py-1 rounded-full" style={{ fontSize: 11, fontWeight: 600, backgroundColor: "#FEE2E2", color: "#991B1B" }}>Last 12 months</span>}
             >
-              <table className="w-full">
+              {realMode ? <TopClientsTable /> : <table className="w-full">
                 <thead style={{ backgroundColor: "#F4F6F9" }}>
                   <tr>
                     {["Rank", "Client", "Total Orders", "Revenue", "Last Order", "Status"].map((h) => (
@@ -1306,9 +1530,8 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                       <td className="px-4 py-3"><span className="font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 11, fontWeight: 600, backgroundColor: r.status === "Active" ? "#DCFCE7" : r.status === "New Inquiry" ? "#FEF3C7" : "#E2E8F0", color: r.status === "Active" ? "#15803D" : r.status === "New Inquiry" ? "#92400E" : "#64748B" }}>{r.status}</span></td>
                     </tr>
                   ))}
-                  {realMode && <tr><td colSpan={6} className="border-t border-slate-200/70 px-4 py-8 text-center text-sm text-slate-500">Client analytics API is not connected. No live ranking is available.</td></tr>}
                 </tbody>
-              </table>
+              </table>}
             </Card>
           </div>
         )}

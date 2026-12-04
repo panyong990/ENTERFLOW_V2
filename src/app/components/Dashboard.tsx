@@ -25,6 +25,8 @@ import { buildOrderHistory, getFinishedGoodOrderActivity } from "../store/recurr
 import { FinishedGoodsOrderActivity } from "./FinishedGoodsOrderActivity";
 import { FinishedGoodsOrderActivity as SalesFinishedGoodsOrderActivity } from "./sales/FinishedGoodsOrderActivity";
 import { TopClientsTable } from "./sales/TopClientsTable";
+import { useAccountingDashboard } from "./accounting/useAccountingDashboard";
+import { AccountingDashboardMetrics, AccountingDashboardStatus, AccountingUpcomingDueDates, AccountingPartialPayments } from "./accounting/AccountingDashboardSections";
 import type { Role } from "./Login";
 import { useSession } from "../store/session";
 
@@ -968,6 +970,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
   const isAcc = role === "accounting";
   const { mode } = useSession();
   const realMode = mode === "real";
+  const accountingDashboard = useAccountingDashboard(realMode && role === 'accounting');
   const production = useProductionJobOrders({ q: '', status: 'all' }, null, realMode && role === 'operations');
   const productionDashboard = useProductionDashboard(realMode && role === 'production');
   const summary = useSalesWorkspaceData<SalesDashboardData>(role === 'owner' ? '/api/owner/dashboard' : '/api/sales/dashboard', realMode && (role === 'sales' || role === 'owner'));
@@ -1174,7 +1177,8 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
       </header>
 
       <div className={role === "production" ? "px-4 sm:px-8 py-5 sm:py-8" : "px-8 py-8"} style={role === "production" ? undefined : { paddingLeft: 32, paddingRight: 32 }}>
-        {realMode && role !== "production" && <div role="status" className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Supported records are loaded from the role's authenticated APIs. Dashboard metrics without an approved aggregate remain unavailable.</div>}
+        {realMode && role !== "production" && role !== "accounting" && <div role="status" className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Supported records are loaded from the role's authenticated APIs. Dashboard metrics without an approved aggregate remain unavailable.</div>}
+        {realMode && role === 'accounting' && <AccountingDashboardStatus state={accountingDashboard} />}
         {realMode && (role === 'sales' || role === 'owner') && <div className="mb-4 text-sm text-slate-600">{summary.loading ? <p role="status">Loading dashboard…</p> : summary.error ? <p role="alert">{summary.error}</p> : null}<button onClick={summary.refresh} disabled={summary.loading} className="rounded border bg-white px-3 py-2 text-xs font-semibold">{summary.error ? 'Retry dashboard' : 'Refresh dashboard'}</button></div>}
         {import.meta.env.DEV && isAcc && !realMode && (
           <div
@@ -1227,7 +1231,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
             </>
           )}
           {role === "accounting" && (
-            <>
+            realMode ? <AccountingDashboardMetrics state={accountingDashboard} /> : <>
               <KPICard label="Total Receivables"   value={formatPeso(totalReceivables)}   delta="open balance"           trend="down" icon={DollarSign}      accent="#C8102E" />
               <KPICard label="Collected This Month" value={formatPeso(collectedThisMonth)} delta={`${paidInquiries.length} paid`} trend="up"   icon={DollarSign}      accent="#16A34A" />
               <KPICard label="Overdue Amount"      value={formatPeso(overdueAmount)}      delta={`${overdueInvoices.length} invoices`} trend="down" icon={AlertTriangle} accent="#D97706" />
@@ -1543,7 +1547,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
               action={<span className="font-dm px-2 py-1 rounded-full" style={{ fontSize: 11, fontWeight: 600, backgroundColor: "#FEF3C7", color: "#92400E" }}>Auto-flag overdue</span>}
             >
               <div className="flex flex-col gap-2">
-                {(realMode ? [] : demoDueDates).map((r) => (
+                {realMode ? <AccountingUpcomingDueDates state={accountingDashboard} /> : demoDueDates.map((r) => (
                   <div key={r.inv} className="flex items-center gap-3 px-3 py-2.5 rounded-md border border-slate-200">
                     <div className="flex-1">
                       <div className="font-mono-jb" style={{ fontSize: 12, fontWeight: 700, color: "#1A2B4A" }}>{r.inv}</div>
@@ -1555,12 +1559,11 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                     </div>
                   </div>
                 ))}
-                {realMode && <p className="py-4 text-center text-sm text-slate-500">Invoice read API is not connected. No live due-date data is available.</p>}
               </div>
             </Card>
             <Card title="Partial Payments In Progress" className="col-span-5">
               <div className="flex flex-col gap-3">
-                {(realMode ? [] : demoPartialPayments).map((p) => {
+                {realMode ? <AccountingPartialPayments state={accountingDashboard} /> : demoPartialPayments.map((p) => {
                   const pct = (p.paid / p.total) * 100;
                   return (
                     <div key={p.inv} className="rounded-lg border border-slate-200 p-3">
@@ -1579,7 +1582,6 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                     </div>
                   );
                 })}
-                {realMode && <p className="py-4 text-center text-sm text-slate-500">Payment read API is not connected. No live payment data is available.</p>}
               </div>
             </Card>
           </div>

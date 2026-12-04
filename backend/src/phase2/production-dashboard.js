@@ -61,6 +61,45 @@ LEFT JOIN production_stage s ON s.stage_id=js.stage_id
 ORDER BY p.rush DESC,p.productionDueDate,p.jo_id,s.stage_order
 `;
 
+const RECENTLY_COMPLETED_SQL = `
+WITH recent AS (
+  SELECT j.jo_id,j.jo_date,j.status,j.completed_at,cl.company_name clientName
+  FROM job_order j
+  JOIN purchase_order p ON p.po_id=j.po_id
+  JOIN quotation q ON q.quotation_id=p.quotation_id
+  JOIN inquiry i ON i.inquiry_id=q.inquiry_id
+  JOIN client cl ON cl.client_id=i.client_id
+  WHERE j.archived_at IS NULL
+    AND j.status IN ('ready_for_dispatch','delivered')
+    AND j.completed_at IS NOT NULL
+    AND j.completed_at <= UTC_TIMESTAMP(3)
+  ORDER BY j.completed_at DESC,j.jo_id DESC
+  LIMIT 5
+)
+SELECT CAST(j.jo_id AS CHAR) id,
+  ${jobOrderReferenceSql()} reference,j.clientName,j.status,
+  DATE_FORMAT(j.completed_at,'%Y-%m-%dT%H:%i:%s.%fZ') completedAt,
+  (SELECT CAST(SUM(ji.quantity) AS CHAR) FROM job_order_item ji
+    WHERE ji.jo_id=j.jo_id) quantity,
+  (SELECT COUNT(*) FROM job_order_item ji
+    WHERE ji.jo_id=j.jo_id) itemCount,
+  (SELECT ji.item_name FROM job_order_item ji
+    WHERE ji.jo_id=j.jo_id
+    ORDER BY ji.line_no,ji.jo_item_id LIMIT 1) firstItemName
+FROM recent j
+ORDER BY j.completed_at DESC,j.jo_id DESC
+`;
+
+function productPresentation(row) {
+  const itemCount = Number(row.itemCount);
+  const firstItemName = row.firstItemName ?? null;
+  return {
+    itemCount,
+    firstItemName,
+    productSummary: itemCount > 1 ? `${itemCount} product lines` : firstItemName
+  };
+}
+
 export function readProductionDashboard(db) {
   return read(db, async c => {
     // One statement keeps totals and preview on the same read snapshot.
@@ -80,9 +119,8 @@ export function readProductionDashboard(db) {
           clientName: row.clientName,
           productionDueDate: row.productionDueDate,
           status: row.status,
-          productSummary: Number(row.itemCount) > 1
-            ? `${row.itemCount} product lines`
-            : row.firstItemName ?? null,
+          ...productPresentation(row),
+          rush: Number(row.rush) === 1,
           stages: []
         });
       }
@@ -96,6 +134,7 @@ export function readProductionDashboard(db) {
       }
     }
 
+    const recentlyCompleted = await rows(c, RECENTLY_COMPLETED_SQL);
     return ok({
       activeJobs: String(first.activeJobs),
       inProgress: String(first.inProgress),
@@ -105,7 +144,8 @@ export function readProductionDashboard(db) {
       items: [...jobs.values()].map(({ stages, ...job }) => ({
         ...job,
         ...progress(stages)
-      }))
+      })),
+      recentlyCompleted: recentlyCompleted.map(row => ({ ...row, ...productPresentation(row) }))
     });
   });
 }

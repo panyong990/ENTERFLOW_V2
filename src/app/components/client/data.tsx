@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { clientPortalApi, type ClientProfile, type ClientNotification, type ClientInquiryInput, type ClientInquiryCreated, type ClientQuotationDecision, type InquirySketchInput } from '../../api/clientPortal';
+import { clientPortalApi, type ClientProfile, type ClientNotification, type ClientInquiryInput, type ClientInquiryCreated, type ClientOrder, type ClientOrderDetail, type ClientQuotationDecision, type InquirySketchInput } from '../../api/clientPortal';
+import { ApiError } from '../../api/client';
 import type { Inquiry } from './model';
 import { project, type OrderBundle, type Surface } from './adapters';
 import { getReferenceData } from '../../api/referenceData';
@@ -9,7 +10,7 @@ import { loadNotificationPages, notificationDepartment, notificationTime, notifi
 export const unavailableMessage = 'This feature is not yet connected to the backend. Your draft has not been submitted.';
 export function unavailable(..._args: unknown[]) { toast.info(unavailableMessage); return false; }
 const blocked = (..._args: unknown[]): never => { throw new Error(unavailableMessage); };
-export type State = { profile: ClientProfile | null; bundles: OrderBundle[]; notifications: ClientNotification[]; loading: boolean; error: string; refresh: () => void; markRead: (id: string) => Promise<void>; realMode: true;
+export type State = { profile: ClientProfile | null; bundles: OrderBundle[]; notifications: ClientNotification[]; loading: boolean; error: string; refresh: () => void; refreshOnReturn: () => void; refreshOrder: (id: string) => Promise<void>; markRead: (id: string) => Promise<void>; realMode: true;
   notificationLoading?: boolean; notificationError?: string; refreshNotifications?: () => void; markingNotifications?: boolean; markAllNotificationsRead?: () => Promise<void> };
 const Context = createContext<State | null>(null);
 export function useOptionalClientData() { return useContext(Context); }
@@ -24,61 +25,165 @@ async function allPages<T>(read: (page: number) => Promise<{ items: T[]; total: 
   }
   throw new Error('Request cancelled');
 }
+function reportOrderReadFailure(cause: unknown) {
+  if (cause instanceof ApiError && cause.requestId) {
+    console.warn('Client order read failed', { requestId: cause.requestId, status: cause.status });
+  }
+}
+
+function mergeOrderDetail(order: ClientOrderDetail, previous?: OrderBundle): OrderBundle {
+  const sections = {
+    quotations: order.quotations,
+    purchaseOrder: order.purchaseOrder,
+    jobOrders: order.jobOrders,
+    deliveries: order.deliveries,
+    invoices: order.invoices,
+    payments: order.payments
+  };
+  const errors = Object.keys(sections).filter(key =>
+    order.unavailableSections?.includes(key) || sections[key as keyof typeof sections] === undefined);
+  return {
+    order,
+    quotations: sections.quotations ?? previous?.quotations ?? [],
+    purchaseOrder: sections.purchaseOrder === undefined ? previous?.purchaseOrder ?? null : sections.purchaseOrder,
+    jobOrders: sections.jobOrders ?? previous?.jobOrders ?? [],
+    shipments: sections.deliveries ?? previous?.shipments ?? [],
+    invoices: sections.invoices ?? previous?.invoices ?? [],
+    payments: sections.payments ?? previous?.payments ?? [],
+    errors
+  };
+}
+const PARTIAL_ORDER_ERROR = 'Some order details could not be updated. Retry to load the latest information.';
+
 export function ClientDataProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<ClientProfile | null>(null);
   const [bundles, setBundles] = useState<OrderBundle[]>([]);
   const [notifications, setNotifications] = useState<ClientNotification[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [revision, setRevision] = useState(0);
+  const [listError, setListError] = useState('');
   const [notificationRevision,setNotificationRevision] = useState(0);
   const [notificationLoading,setNotificationLoading] = useState(true);
   const [notificationError,setNotificationError] = useState('');
   const [markingNotifications,setMarkingNotifications] = useState(false);
   const notificationMutation=useRef<AbortController|null>(null);
   const notificationSnapshot=useRef(false);
-  useEffect(() => {
+  const listRead = useRef<AbortController | null>(null);
+  const listAdditions = useRef(new Set<string>());
+  const orderReads = useRef(new Map<string, { controller: AbortController; pending: Promise<void> }>());
+  const hasSnapshot = useRef(false);
+  const lastListStart = useRef(0);
+  const knownNotifications = useRef<Set<string> | null>(null);
+
+  const readOrder = useCallback((id: string, row?: ClientOrder, invalidate = false) => {
+    if (!row && listRead.current) listAdditions.current.add(id);
+    const existing = orderReads.current.get(id);
+    if (existing && !invalidate) return existing.pending;
+    existing?.controller.abort();
+    const controller = new AbortController();
+    const update = (project: (previous?: OrderBundle) => OrderBundle | undefined) => {
+      if (controller.signal.aborted) return;
+      setBundles(current => {
+        if (controller.signal.aborted) return current;
+        const index = current.findIndex(bundle => bundle.order.id === id);
+        const updated = project(current[index]);
+        return !updated ? current : index === -1 ? [...current, updated]
+          : current.map((bundle, i) => i === index ? updated : bundle);
+      });
+    };
+    const pending = clientPortalApi.order(id, controller.signal).then(order => {
+      if (order?.id !== id || !Array.isArray(order.items)) throw new Error('Invalid order response');
+      update(previous => mergeOrderDetail(order, previous));
+    }).catch(cause => {
+      if (!controller.signal.aborted) reportOrderReadFailure(cause);
+      update(previous => previous ? { ...previous, errors: ['order'] } : row ? {
+        order: { ...row, items: [] }, specificationsUnavailable: true,
+        quotations: [], purchaseOrder: null, jobOrders: [], shipments: [], invoices: [], payments: [], errors: ['order']
+      } : undefined);
+      if (!controller.signal.aborted && !row) setListError(PARTIAL_ORDER_ERROR);
+    }).finally(() => {
+      if (orderReads.current.get(id)?.controller === controller) orderReads.current.delete(id);
+    });
+    orderReads.current.set(id, { controller, pending });
+    return pending;
+  }, []);
+
+  const refresh = useCallback(() => {
+    if (listRead.current) return;
     const controller = new AbortController(), signal = controller.signal;
-    setLoading(true); setError(''); setBundles([]);
+    listRead.current = controller;
+    listAdditions.current.clear();
+    lastListStart.current = Date.now();
+    setLoading(!hasSnapshot.current);
+    setListError('');
     const load = async () => {
-      const nextProfile = await clientPortalApi.profile(signal);
-      if (signal.aborted) return;
-      setProfile(nextProfile);
-      const [ordersResult] = await Promise.allSettled([
-        allPages(page => clientPortalApi.orders({ page, pageSize: 100, status: 'all', sort: 'submitted-desc' }, signal), signal),
+      const [nextProfile, orders] = await Promise.all([
+        clientPortalApi.profile(signal),
+        allPages(page => clientPortalApi.orders({ page, pageSize: 100, status: 'all', sort: 'submitted-desc' }, signal), signal)
       ]);
       if (signal.aborted) return;
-      const errors: string[] = [];
-      if (ordersResult.status === 'rejected') { setError([...errors, `Orders: ${ordersResult.reason.message}`].join(' ')); return; }
-      const loaded: OrderBundle[] = [];
-      // Bound fan-out; keep every child collection and each endpoint's failure separate.
-      for (let start = 0; start < ordersResult.value.length && !signal.aborted; start += 4) {
-        loaded.push(...await Promise.all(ordersResult.value.slice(start, start + 4).map(async row => {
-          const calls = [clientPortalApi.order(row.id, signal), clientPortalApi.quotations(row.id, signal), clientPortalApi.purchaseOrder(row.id, signal), clientPortalApi.jobOrders(row.id, signal), clientPortalApi.delivery(row.id, signal), clientPortalApi.invoices(row.id, signal), clientPortalApi.payments(row.id, signal)] as const;
-          const values = await Promise.allSettled(calls);
-          const labels = ['Specifications', 'Quotations', 'Purchase order', 'Job orders', 'Delivery', 'Invoices', 'Payments'];
-          const errors = values.flatMap((value, i) => value.status === 'rejected' ? [`${labels[i]}: ${value.reason.message}`] : []);
-          const value = (i: number, fallback: unknown) => values[i].status === 'fulfilled' ? (values[i] as PromiseFulfilledResult<unknown>).value : fallback;
-          const detail = values[0];
-          const order = detail.status === 'fulfilled' && Array.isArray(detail.value?.items) ? detail.value : null;
-          if (detail.status === 'fulfilled' && !order) errors.push('Specifications: The service returned an invalid response.');
-          return { order: order ?? { ...row, items: [] }, specificationsUnavailable: !order, quotations: value(1, []), purchaseOrder: value(2, null), jobOrders: (value(3, { jobOrders: [] }) as {jobOrders: unknown[]}).jobOrders, shipments: (value(4, { shipments: [] }) as {shipments: unknown[]}).shipments, invoices: value(5, []), payments: value(6, []), errors } as OrderBundle;
-        })));
+      setProfile(nextProfile);
+      for (let start = 0; start < orders.length && !signal.aborted; start += 3) {
+        await Promise.all(orders.slice(start, start + 3).map(row => readOrder(row.id, row)));
       }
-      if (!signal.aborted) { setBundles(loaded); setError([...errors, ...loaded.flatMap(b => b.errors.map(e => `${b.order.reference}: ${e}`))].join(' ')); }
+      if (!signal.aborted) {
+        const currentIds = new Set([...orders.map(order => order.id), ...listAdditions.current]);
+        setBundles(current => signal.aborted ? current : current.filter(bundle => currentIds.has(bundle.order.id)));
+        hasSnapshot.current = true;
+      }
     };
-    void load().catch(cause => { if (!signal.aborted) setError(cause.message ?? 'Client data unavailable.'); }).finally(() => { if (!signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [revision]);
+    void load().catch(cause => {
+      if (signal.aborted) return;
+      reportOrderReadFailure(cause);
+      setListError('Orders could not be updated. Retry to load the latest information.');
+    }).finally(() => {
+      if (listRead.current === controller) listRead.current = null;
+      if (!signal.aborted) setLoading(false);
+    });
+  }, [readOrder]);
+
+  const refreshOnReturn = useCallback(() => {
+    if (document.visibilityState !== 'hidden' && Date.now() - lastListStart.current > 3000) refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    refresh();
+    window.addEventListener('focus', refreshOnReturn);
+    document.addEventListener('visibilitychange', refreshOnReturn);
+    return () => {
+      window.removeEventListener('focus', refreshOnReturn);
+      document.removeEventListener('visibilitychange', refreshOnReturn);
+      listRead.current?.abort();
+      listRead.current = null;
+      for (const read of orderReads.current.values()) read.controller.abort();
+      orderReads.current.clear();
+    };
+  }, [refresh, refreshOnReturn]);
+
+  const refreshOrder = async (id: string) => {
+    await readOrder(id, undefined, true);
+    setNotificationRevision(value => value + 1);
+  };
+  const error = listError || (bundles.some(bundle => bundle.errors.length) ? PARTIAL_ORDER_ERROR : '');
   useEffect(() => {
     const controller=new AbortController();
     setNotificationLoading(!notificationSnapshot.current);setNotificationError('');
     void loadNotificationPages((page:number,signal:AbortSignal)=>clientPortalApi.notifications({page,pageSize:100,status:'all',sort:'created-desc'},signal),controller.signal)
-      .then(rows=>{if(!controller.signal.aborted&&rows){notificationSnapshot.current=true;setNotifications(rows);}})
+      .then(rows => {
+        if (controller.signal.aborted || !rows) return;
+        const previous = knownNotifications.current;
+        knownNotifications.current = new Set(rows.map(row => row.id));
+        if (previous) {
+          const affected = new Set(rows.filter(row => !previous.has(row.id) && row.orderId).map(row => row.orderId!));
+          if (affected.size > 3) refresh();
+          else for (const id of affected) void readOrder(id);
+        }
+        notificationSnapshot.current = true;
+        setNotifications(rows);
+      })
       .catch(cause=>{if(!controller.signal.aborted)setNotificationError(cause instanceof Error?cause.message:'Notifications are unavailable.');})
       .finally(()=>{if(!controller.signal.aborted)setNotificationLoading(false);});
     return ()=>controller.abort();
-  },[notificationRevision,revision]);
+  },[notificationRevision,readOrder,refresh]);
   useEffect(()=>watchNotificationRefresh(()=>{if(!notificationMutation.current)setNotificationRevision(value=>value+1);}),[]);
   useEffect(()=>()=>notificationMutation.current?.abort(),[]);
   const persistNotificationRead = async (ids:string[]) => {
@@ -97,25 +202,25 @@ export function ClientDataProvider({ children }: { children: ReactNode }) {
   };
   const markRead=async(id:string)=>{if(notifications.some(item=>item.id===id&&!item.isRead))await persistNotificationRead([id]);};
   const markAllNotificationsRead=()=>persistNotificationRead(notifications.filter(item=>!item.isRead).map(item=>item.id));
-  return <Context.Provider value={{ profile, bundles, notifications, loading, error, refresh: () => setRevision(v => v + 1), markRead, realMode: true,
+  return <Context.Provider value={{ profile, bundles, notifications, loading, error, refresh, refreshOnReturn, refreshOrder, markRead, realMode: true,
     notificationLoading,notificationError,markingNotifications,markAllNotificationsRead,refreshNotifications:()=>setNotificationRevision(value=>value+1) }}>{children}</Context.Provider>;
 }
 export function useOrders(surface: Surface = 'orders') {
   return useOrderAdapter(useClientData(), surface);
 }
-export function useOrderAdapter({ profile, bundles, refresh }: State, surface: Surface = 'orders') {
+export function useOrderAdapter({ profile, bundles, refreshOrder }: State, surface: Surface = 'orders') {
   const rows = useMemo(() => profile ? bundles.flatMap(bundle => project(bundle, profile, surface)) : [], [profile, bundles, surface]);
   const addInquiry = async (input: ClientInquiryInput, sketches: InquirySketchInput[] = [], key?: string): Promise<ClientInquiryCreated> => {
     const created = sketches.length
       ? await clientPortalApi.createInquiryWithSketches(input, sketches, key!)
       : await clientPortalApi.createInquiry(input, undefined, key);
-    refresh();
+    await refreshOrder(created.id);
     window.dispatchEvent(new Event('enterflow:client-inquiry-submitted'));
     return created;
   };
   const decideQuotation = async (orderId: string, quotationId: string, input: ClientQuotationDecision) => {
     const result = await clientPortalApi.decideQuotation(orderId, quotationId, input);
-    refresh();
+    await refreshOrder(orderId);
     return result;
   };
   const submitPurchaseOrder = async (orderId: string, file?: File) => {
@@ -123,25 +228,25 @@ export function useOrderAdapter({ profile, bundles, refresh }: State, surface: S
     const quotation = quotations?.find(quote => quote.isLatestRevision && (quote.decision === 'accepted' || quote.status === 'accepted'));
     if (!file || !quotation) throw new Error('An accepted current quotation and PO document are required.');
     const result = await clientPortalApi.uploadPurchaseOrderDocument(orderId, { file, quotationId: quotation.id });
-    refresh();
+    await refreshOrder(orderId);
     return result;
   };
   const requestQuotationRevision = async (orderId: string, reason: string) => {
     const quotationId = bundles.find(bundle => bundle.order.id === orderId)?.quotations.find(quote => quote.isLatestRevision)?.id;
     if (!quotationId) throw new Error('Reload the current quotation before requesting a revision.');
     const result = await clientPortalApi.requestQuotationRevision(orderId, { reason, quotationId });
-    refresh();
+    await refreshOrder(orderId);
     return result;
   };
   const requestCancellation = async (orderId: string, input: { reason: string; termsAcknowledged: boolean }) => {
     if (!input.termsAcknowledged) throw new Error('Acknowledge the cancellation terms before submitting.');
     const result = await clientPortalApi.requestCancellation(orderId, { reason: input.reason, termsAcknowledged: true });
-    refresh();
+    await refreshOrder(orderId);
     return result;
   };
   const submitPayment = async (orderId: string, invoiceId: string, input: { amount: string | number; method?: string; paymentMethodId?: string; referenceNumber?: string; file: File }) => {
     const result = await clientPortalApi.uploadPaymentProof(orderId, { invoiceId, ...input });
-    refresh();
+    await refreshOrder(orderId);
     return result;
   };
   return useMemo(() => ({ inquiries: rows, completedJOs: rows.filter(row => !!row.joNumber), byClient: (_name: string) => rows,
@@ -162,7 +267,7 @@ export function useSettings(loadPaymentMethods = false) {
     id: method.id,
     label: method.name,
     type: '',
-    details: method.instructions?.trim() || 'Instructions unavailable'
+    details: method.instructions?.trim() || 'Payment instructions have not been configured for this method.'
 })));
     }).catch(() => { if (!controller.signal.aborted) setPaymentMethods([]); });
     return () => controller.abort();

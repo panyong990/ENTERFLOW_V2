@@ -1,4 +1,7 @@
-import { useState, useMemo, useEffect } from "react";
+import { QUOTATION_VALIDITY_DAYS, manilaDate, quotationValidityDate } from "../../../shared/quotationValidity.mjs";
+import { quotationAddonPerUnit, quotationDecimal, quotationDownpaymentCents, quotationLineCents, quotationVatLabel, rounded } from '../../../shared/quotationPricing.mjs';
+import { formatWorkflowDate } from "../workflowTimestamps.mjs";
+import { useState, useEffect } from "react";
 import { Eye, Send, ChevronDown, ChevronUp } from "lucide-react";
 import { toast } from "sonner";
 import { useMaterials, type BOMLine, type RawMaterial } from "../store/materials";
@@ -41,12 +44,6 @@ export function QuotationBuilder({ inquiry, productBoms, manufacturingUnitCost, 
   const session = useSession();
   const product = inquiry.products[0];
   const defaultLeadDays = inquiry.quotation?.leadTimeDays ?? 14;
-
-  const defaultValidUntil = (() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 30);
-    return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-  })();
 
   /* Initial line items: from saved doc, else build from inquiry + per-product unit cost from Tab 2 */
   const initialLineItems: QuotationLineItem[] = inquiry.quotationDoc?.lineItems ?? inquiry.products.map((p, i) => ({
@@ -109,7 +106,9 @@ export function QuotationBuilder({ inquiry, productBoms, manufacturingUnitCost, 
     inquiry.quotationDoc?.timeOfDelivery ?? ""
   );
   const [placeOfDelivery, setPlaceOfDelivery] = useState(inquiry.quotationDoc?.placeOfDelivery ?? (serverPreparation ? "" : clientAddress(inquiry.clientName)));
-  const [validUntil, setValidUntil] = useState(inquiry.quotationDoc?.validUntil ?? defaultValidUntil);
+  const savedDocument = inquiry.quotationDoc;
+  const issuedOn = manilaDate();
+  const validUntil = quotationValidityDate(issuedOn) ?? "";
   const [downpaymentPercent, setDownpaymentPercent] = useState(() => {
     const existing = inquiry.quotationDoc?.downpaymentPercent ?? inquiry.downpaymentPercent;
     return serverPreparation ? existing ?? 20 : existing ?? 30;
@@ -161,27 +160,43 @@ export function QuotationBuilder({ inquiry, productBoms, manufacturingUnitCost, 
   );
 
   /* When add-ons are flagged "include in unit price", spread their cost across all units in the quotation. */
-  const inclusivePerUnit =
+  const demoInclusivePerUnit =
     (packagingOpen && packagingInUnit && totalQty > 0 ? packagingCostPerOrder / totalQty : 0) +
     (shippingOpen && shippingInUnit && totalQty > 0 ? shippingCost / totalQty : 0);
 
-  /* Final unit price the client sees = base unit price + inclusive add-ons */
-  const adjustedItems = useMemo(() => lineItems.map((li) => ({
-    ...li,
-    unitPrice: Number((li.unitPrice + inclusivePerUnit).toFixed(2)),
-  })), [lineItems, inclusivePerUnit]);
+  const packPrice = quotationDecimal(packagingUnitPrice);
+  const packQuantity = quotationDecimal(packagingQty);
+  const packagingCents = packagingOpen && packPrice !== undefined && packQuantity !== undefined
+    ? rounded(rounded(packPrice * packQuantity, 10_000n), 100n) : 0n;
+  const freightCents = quotationDecimal(shippingCost, 2) ?? 0n;
+  const includedCents = (packagingInUnit ? packagingCents : 0n) + (shippingInUnit ? freightCents : 0n);
+  const scaledAddon = quotationAddonPerUnit(includedCents, BigInt(Number.isSafeInteger(totalQty) ? totalQty : 0));
+  const inclusivePerUnit = serverPreparation ? Number(scaledAddon) / 10_000 : demoInclusivePerUnit;
 
-  const lineSubtotal = adjustedItems.reduce((s, li) => s + li.unitPrice * li.qty, 0);
-  const separateAddons =
-    (packagingOpen && !packagingInUnit ? packagingCostPerOrder : 0) +
+  /* Final unit price the client sees = base unit price + inclusive add-ons */
+  const adjustedItems = lineItems.map(li => {
+    if (!serverPreparation) return { ...li, unitPrice: Number((li.unitPrice + inclusivePerUnit).toFixed(2)) };
+    const base = quotationDecimal(li.unitPrice);
+    if (base === undefined || !Number.isSafeInteger(li.qty)) return { ...li, lineTotal: Number.NaN };
+    const price = base + scaledAddon;
+    return { ...li, unitPrice: Number(price) / 10_000, lineTotal: Number(quotationLineCents(price, BigInt(li.qty))) / 100 };
+  });
+
+  const lineSubtotal = adjustedItems.reduce((s, li) => s + (li.lineTotal ?? li.unitPrice * li.qty), 0);
+  const separateAddons = serverPreparation
+    ? Number((packagingInUnit ? 0n : packagingCents) + (shippingInUnit ? 0n : freightCents)) / 100
+    : (packagingOpen && !packagingInUnit ? packagingCostPerOrder : 0) +
     (shippingOpen && !shippingInUnit ? shippingCost : 0);
-  const grandTotal = lineSubtotal + separateAddons;
+  const totalCents = quotationDecimal(Number((lineSubtotal + separateAddons).toFixed(2)), 2);
+  const grandTotal = serverPreparation && totalCents !== undefined ? Number(totalCents) / 100 : lineSubtotal + separateAddons;
+  const downpaymentAmount = serverPreparation && totalCents !== undefined && Number.isInteger(downpaymentPercent)
+    ? Number(quotationDownpaymentCents(totalCents, BigInt(downpaymentPercent))) / 100 : grandTotal * downpaymentPercent / 100;
   const discountRates = [...new Set(discounts.filter((discount) => discount.percent > 0).map((discount) => discount.percent))];
   const quotationDiscounts = discountRates.length === 1
     ? [{ label: "Discount", percent: discountRates[0] }]
     : discounts.filter((discount) => discount.percent > 0);
 
-  const vatLabel =
+  const vatLabel = serverPreparation ? quotationVatLabel({ vatType, applyVat: inquiry.productsCostConfig?.[0]?.applyVAT }) :
     vatType === "Exclusive" ? "VAT EXCLUSIVE" :
     vatType === "Inclusive" ? "VAT INCLUSIVE" :
     "ZERO-RATED";
@@ -193,8 +208,8 @@ export function QuotationBuilder({ inquiry, productBoms, manufacturingUnitCost, 
   };
 
   const buildDoc = (): QuotationDoc => ({
-    quotationNo: inquiry.quotationDoc?.quotationNo ?? (serverPreparation ? "UNSAVED" : generateQuotationNumber()),
-    date: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+    quotationNo: serverPreparation ? savedDocument?.displayReference || "Quotation preview" : inquiry.quotationDoc?.quotationNo ?? generateQuotationNumber(),
+    date: issuedOn,
     validUntil,
     lineItems: adjustedItems.map((lineItem, productIndex) => ({
       ...lineItem,
@@ -243,7 +258,7 @@ export function QuotationBuilder({ inquiry, productBoms, manufacturingUnitCost, 
     sentAt: inquiry.quotationDoc?.sentAt,
     sentBy: inquiry.quotationDoc?.sentBy,
     downpaymentPercent,
-    downpaymentAmount: grandTotal * (downpaymentPercent / 100),
+    downpaymentAmount,
   });
 
 const handlePreview = () => {
@@ -318,7 +333,7 @@ const handlePreview = () => {
             <tbody>
 {adjustedItems.map((li, idx) => {
   const finalUnit = li.unitPrice;
-  const finalTotal = finalUnit * li.qty;
+  const finalTotal = li.lineTotal ?? finalUnit * li.qty;
                 return (
                   <tr key={idx} style={{ borderBottom: "1px solid #E2E8F0" }}>
                     <td className="px-2 py-2 font-mono-jb" style={{ fontSize: 12, fontWeight: 700, color: "#1A2B4A", textAlign: "center" }}>{li.no}</td>
@@ -334,7 +349,7 @@ const handlePreview = () => {
                         {inclusivePerUnit > 0 && (
                           <span className="font-mono-jb mt-0.5" style={{ fontSize: 10, color: "#16A34A" }}>+ ₱{inclusivePerUnit.toFixed(2)} add-ons</span>
                         )}
-                        <span className="font-mono-jb mt-0.5" style={{ fontSize: 11, color: "#475569" }}>= ₱{(Number.isFinite(finalUnit) ? finalUnit.toFixed(2) : "—")}</span>
+                        <span className="font-mono-jb mt-0.5" style={{ fontSize: 11, color: "#475569" }}>= ₱{(Number.isFinite(finalUnit) ? finalUnit.toFixed(serverPreparation ? 4 : 2) : "—")}</span>
                       </div>
                     </td>
                     <td className="px-2 py-2 font-mono-jb" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A", textAlign: "right" }}>
@@ -456,8 +471,11 @@ const handlePreview = () => {
               <Field label="Place of Delivery *">
                 <input aria-label="Place of Delivery" value={placeOfDelivery} onChange={(e) => setPlaceOfDelivery(e.target.value)} className="font-dm w-full px-2 py-1.5 rounded border border-slate-200 bg-white outline-none focus:border-slate-400" style={{ fontSize: 12 }} />
               </Field>
-              <Field label="Validity">
-                <input aria-label="Validity" value={validUntil} onChange={(e) => setValidUntil(e.target.value)} placeholder="e.g. 30 days · May 26, 2026" className="font-dm w-full px-2 py-1.5 rounded border border-slate-200 bg-white outline-none focus:border-slate-400" style={{ fontSize: 12 }} />
+              <Field label="Validity Duration">
+                <output aria-label="Validity duration" className="block w-full rounded border border-slate-200 bg-slate-50 px-2 py-1.5">{QUOTATION_VALIDITY_DAYS} calendar days</output>
+              </Field>
+              <Field label="Estimated Valid Until">
+                <output aria-label="Valid Until" className="block w-full rounded border border-slate-200 bg-slate-50 px-2 py-1.5">{formatWorkflowDate(validUntil)}</output>
               </Field>
 
             </div>
@@ -465,7 +483,7 @@ const handlePreview = () => {
           {/* Totals */}
           <div className="rounded-lg overflow-hidden" style={{ border: "1.5px solid #1A2B4A" }}>
             <div className="px-5 py-4 flex flex-col items-end gap-1.5" style={{ backgroundColor: "#1A2B4A", color: "white" }}>
-              <span className="font-dm" style={{ fontSize: 11, fontWeight: 800, letterSpacing: 0.5, textTransform: "uppercase", opacity: 0.7 }}>Total</span>
+              <span className="font-dm" style={{ fontSize: 11, fontWeight: 800, letterSpacing: 0.5, textTransform: "uppercase", opacity: 0.7 }}>{serverPreparation ? 'Estimated total' : 'Total'}</span>
               <span className="font-syne" style={{ fontSize: 26, lineHeight: 1.15, fontWeight: 800 }}>₱ {(Number.isFinite(grandTotal) ? grandTotal.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—")}</span>
               {quotationDiscounts.map((discount) => (
                 <span key={`${discount.label}-${discount.percent}`} className="font-dm mt-1 pt-2" style={{ fontSize: 11, fontWeight: 600, color: "#BBF7D0", borderTop: "1px solid rgba(187,247,208,0.25)" }}>
@@ -572,6 +590,7 @@ const handlePreview = () => {
       {showPreview && (
         <QuotationPreviewModal
           inquiry={inquiry}
+          estimated={!!serverPreparation}
           doc={buildDoc()}
           vatLabel={vatLabel}
           total={grandTotal}

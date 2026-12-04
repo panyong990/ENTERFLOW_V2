@@ -1,4 +1,6 @@
 import ClientReceiptViewer, { type ClientReceiptPreview } from "./ClientReceiptViewer";
+import { quotationExpiry } from '../../../shared/quotationValidity.mjs';
+import { quotationDecimal, quotationMoney } from '../../../shared/quotationPricing.mjs';
 import { SecureDocumentPreview } from "./SecureDocumentPreview";
 import { formatWorkflowDate, formatWorkflowTimestamp } from "../workflowTimestamps.mjs";
 import { isConciseQuotationReference, matchesQuotationReference } from "../quotationReferences.mjs";
@@ -91,6 +93,14 @@ type ClientOrderStatusId =
   | "awaitingQuotation"
   | "quotationSent"
   | "revisionRequested"
+  | "revisionPreparing"
+  | "quotationExpired"
+  | "jobOrder"
+  | "inProduction"
+  | "readyForDispatch"
+  | "outForDelivery"
+  | "delivered"
+  | "balanceDue"
   | "awaitingPOVerification"
   | "poReceived"
   | "poRejected"
@@ -126,8 +136,43 @@ const clientOrderStatus = (inquiry: Inquiry): ClientOrderStatus => {
       message: "This order has been cancelled.",
     };
   }
-  if (inquiry.stage === 'unavailable') return { id: 'unavailable', label: (inquiry as ClientView).publicStage, bg: '#F1F5F9', fg: '#475569', message: 'The Client API does not provide the detailed workflow state for this record.' };
-  if ((inquiry as ClientView).source?.invoices.some(invoice => ['issued', 'partially_paid', 'paid'].includes(invoice.status ?? ''))) return { id: 'invoiceSent', label: 'INVOICE ISSUED', bg: '#FEF3C7', fg: '#B45309', message: 'Issued invoices are available in Invoices & Payments.' };
+  const source = (inquiry as ClientView).source;
+  if (source) {
+    const invoice = source.invoices.find(record => record.purchaseOrderId === source.purchaseOrder?.id
+      && ['issued', 'partially_paid', 'paid'].includes(record.status ?? ''));
+    const job = source.jobOrders.filter(record => record.purchaseOrderId === source.purchaseOrder?.id
+      && (record.statusCode ?? record.status)?.toLowerCase() !== 'cancelled').at(-1);
+    const jobStatus = (job?.statusCode ?? job?.status)?.toLowerCase().replaceAll('_', ' ');
+    const shipmentStatuses = source.shipments.filter(record => job && record.jobOrderId === job.id)
+      .map(record => (record.statusCode ?? record.status)?.toLowerCase().replaceAll('_', ' ')).filter(value => value !== 'cancelled');
+    const status = (id: ClientOrderStatusId, label: string, message: string): ClientOrderStatus => {
+      const attention = id === 'invoiceSent' || id === 'balanceDue';
+      const complete = id === 'fullPaymentVerified' || id === 'downpaymentVerified' || id === 'delivered';
+      return { id, label, message, bg: attention ? '#FEF3C7' : complete ? '#DCFCE7' : '#DBEAFE',
+        fg: attention ? '#92400E' : complete ? '#166534' : '#1D4ED8' };
+    };
+    if (jobStatus === 'delivered' || shipmentStatuses.length > 0 && shipmentStatuses.every(value => ['delivered', 'picked up'].includes(value ?? ''))) {
+      if (invoice?.status === 'paid') return status('fullPaymentVerified', 'FULL PAYMENT VERIFIED', 'Delivery and full payment are recorded.');
+      if (invoice && (quotationDecimal(invoice.outstandingAmount, 2) ?? 0n) > 0n)
+        return status('balanceDue', 'DELIVERED · BALANCE DUE', 'The remaining invoice balance is available in Invoices & Payments.');
+      return status('delivered', 'DELIVERED', 'Delivery is recorded.');
+    }
+    if (shipmentStatuses.includes('in transit')) return status('outForDelivery', 'OUT FOR DELIVERY', 'The shipment is in transit.');
+    if (jobStatus === 'ready for dispatch') return status('readyForDispatch', 'READY FOR DISPATCH', 'Production is complete and the order is ready for dispatch.');
+    if (jobStatus === 'in production' || jobStatus === 'quality inspection') return status('inProduction', 'IN PRODUCTION', 'Production is underway.');
+    if (job) return status('jobOrder', 'JOB ORDER CREATED', 'Your Job Order is recorded.');
+    if (invoice) {
+      if (invoice.status === 'paid') return status('fullPaymentVerified', 'FULL PAYMENT VERIFIED', 'The invoice is paid.');
+      const required = quotationDecimal(invoice.requiredDownpayment, 2);
+      const verified = quotationDecimal(invoice.verifiedDownpaymentAmount, 2);
+      if (required !== undefined && verified !== undefined && required > 0n && verified >= required)
+        return status('downpaymentVerified', 'DOWNPAYMENT VERIFIED', 'The order is awaiting Job Order preparation.');
+      if (source.payments.some(record => record.invoiceId === invoice.id && record.verificationStatus === 'pending'))
+        return status('awaitingPaymentVerification', 'AWAITING PAYMENT VERIFICATION', 'Accounting is reviewing the submitted proof.');
+      return status('invoiceSent', 'INVOICE ISSUED · AWAITING DOWNPAYMENT', 'View the issued invoice in Invoices & Payments.');
+    }
+  }
+  if (inquiry.stage === 'unavailable') return { id: 'unavailable', label: (inquiry as ClientView).publicStage, bg: '#F1F5F9', fg: '#475569', message: 'The current order status is unavailable.' };
   const payment = paymentState(inquiry);
   const invoiceSent = invoiceAvailable(inquiry);
   if (invoiceSent && payment.invoiceTotal > 0 && payment.state === "FULLY_PAID") {
@@ -167,7 +212,7 @@ const clientOrderStatus = (inquiry: Inquiry): ClientOrderStatus => {
       message: "Invoice issued — awaiting required payment.",
     };
   }
-  if (inquiry.stage === "po" && inquiry.poFileName) {
+  if (inquiry.stage === "po" && (inquiry.poFileName || source?.purchaseOrder)) {
     const poStatus = poReviewStatus(inquiry);
     if (poStatus === "Rejected") {
       return {
@@ -209,7 +254,10 @@ const clientOrderStatus = (inquiry: Inquiry): ClientOrderStatus => {
       message: "Quotation rejected. Sales can review the recorded decision before any further quotation is issued."
     };
 
-    if (hasPendingRevisionRequest(inquiry)) {
+    if (inquiry.quotationRevisionState === "preparing" || inquiry.quotationIsLatestRevision === false) return {
+      id: "revisionPreparing", label: "PREPARING REVISED QUOTATION", bg: "#FEF3C7", fg: "#92400E", message: "Sales is preparing your revised quotation."
+    };
+    if (hasPendingRevisionRequest(inquiry) || inquiry.quotationRevisionState === "requested") {
       return {
         id: "revisionRequested",
         label: "REVISION REQUESTED",
@@ -231,12 +279,15 @@ if (
   };
 }
 
+    if (source && (inquiry.quotationStatus === "expired" || inquiry.quotationStatus === "sent" && quotationExpiry(inquiry.quotationDoc?.validUntil) === "Expired")) return {
+      id: "quotationExpired", label: "QUOTATION EXPIRED", bg: "#FEE2E2", fg: "#991B1B", message: "Request a revision from Sales to continue."
+    };
     return {
       id: "quotationSent",
-      label: "QUOTATION SENT",
+      label: source ? "QUOTATION RECEIVED · AWAITING REVIEW" : "QUOTATION SENT",
       bg: "#DBEAFE",
       fg: "#1D4ED8",
-      message: "Quotation sent — awaiting client purchase order.",
+      message: source ? "Review the quotation and record your decision." : "Quotation sent — awaiting client purchase order.",
     };
   }
   return {
@@ -490,15 +541,6 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId }: {
           <p className="font-dm mt-0.5" style={{ fontSize: 13, color: "#64748B" }}>Inquiries, quotations, POs, and issued invoices · create a new inquiry or reorder a previous Job Order.</p>
         </div>
         <div className="flex items-center gap-2">
-          {realMode && <button
-            type="button"
-            onClick={refresh}
-            disabled={loading}
-            aria-label="Refresh My Orders"
-            className="font-dm rounded-md border border-slate-200 bg-white px-4 py-3 text-xs font-bold text-slate-700 disabled:opacity-50"
-          >
-            Refresh
-          </button>}
           <button
             onClick={() => setShowCreateOptions(true)}
             className="font-dm flex items-center gap-2 px-5 py-3 rounded-md text-white hover:opacity-90 shadow-sm"
@@ -516,7 +558,7 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId }: {
       </div>
 
       {realMode && loading && <div role="status">Loading authenticated orders…</div>}
-      {realMode && error && <div role="alert">Unable to load authenticated orders. {error}<button onClick={refresh}>Retry</button></div>}
+      {realMode && error && <div role="alert">{error} <button onClick={refresh}>Retry</button></div>}
       {myOrders.length === 0 && !loading && !error && (
         <div className="bg-white rounded-xl border border-slate-200/70 p-10 text-center font-dm" style={{ fontSize: 13, color: "#64748B" }}>
           No active orders yet — click <strong>Create Order</strong> to submit your first inquiry.
@@ -544,15 +586,25 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId }: {
             <option value="cancellationRequested">Cancellation Requested</option>
             <option value="cancelled">Cancelled</option>
             <option value="awaitingQuotation">Awaiting Quotation</option>
-            <option value="quotationSent">Quotation Sent</option>
+            <option value="quotationSent">Quotation Received · Awaiting Review</option>
+            <option value="quotationAccepted">Quotation Accepted</option>
+            <option value="quotationRejected">Quotation Rejected</option>
+            <option value="quotationExpired">Quotation Expired</option>
+            <option value="revisionPreparing">Preparing Revised Quotation</option>
             <option value="revisionRequested">Revision Requested</option>
             <option value="awaitingPOVerification">Purchase Order Submitted</option>
             <option value="poReceived">Purchase Order Approved</option>
             <option value="poRejected">Purchase Order Rejected</option>
             <option value="awaitingPaymentVerification">Awaiting Payment Verification</option>
             <option value="downpaymentVerified">Downpayment Verified</option>
-            <option value="invoiceSent">Invoice Sent</option>
-            <option value="fullPaymentVerified">Paid / Completed</option>
+            <option value="invoiceSent">Invoice Issued · Awaiting Downpayment</option>
+            <option value="jobOrder">Job Order Created</option>
+            <option value="inProduction">In Production</option>
+            <option value="readyForDispatch">Ready for Dispatch</option>
+            <option value="outForDelivery">Out for Delivery</option>
+            <option value="delivered">Delivered</option>
+            <option value="balanceDue">Delivered · Balance Due</option>
+            <option value="fullPaymentVerified">Full Payment Verified</option>
           </select>
           <select
             value={orderSortOrder}
@@ -1293,7 +1345,7 @@ if (missingSketchIndex !== -1) {
 
         {submissionError && <div role="alert" className="mx-6 mt-3 rounded-md border border-red-200 bg-red-50 p-3 font-dm text-xs text-red-800">{submissionError}</div>}
         {/* Product tabs (multi-product) — always visible, with + Add Another */}
-        <div className="px-6 py-3 border-b border-slate-200 flex items-center gap-2 overflow-auto" style={{ backgroundColor: "#FAFBFC" }}>
+        <div className="px-6 py-3 border-b border-slate-200 flex flex-wrap items-center gap-2" style={{ backgroundColor: "#FAFBFC" }}>
           {products.map((p, i) => (
             <button
               key={p.id}
@@ -1700,7 +1752,17 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
   const [showRevisionModal, setShowRevisionModal] = useState(false);
   const [revisionNoteDraft, setRevisionNoteDraft] = useState("");
   const [decisionReason, setDecisionReason] = useState("");
+  const [showRejectionReason, setShowRejectionReason] = useState(false);
+  const quoteExpiry = inquiry.quotationStatus === "expired" ? "Expired" : quotationExpiry(inquiry.quotationDoc?.validUntil);
+  const revisionState = inquiry.quotationRevisionState;
+  const clientSource = (inquiry as ClientView).source;
+  const quotationUnavailable = Boolean(clientSource?.errors.some(section => section === 'order' || section === 'quotations'));
   const [decisionError, setDecisionError] = useState("");
+  useEffect(() => {
+    setDecisionReason("");
+    setShowRejectionReason(false);
+    setDecisionError("");
+  }, [inquiry.quotationId]);
   const [decisionSubmitting, setDecisionSubmitting] = useState(false);
   const [revisionSubmitting, setRevisionSubmitting] = useState(false);
   const revisionSubmissionLock = useRef(false);
@@ -1778,7 +1840,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
 
   const submitRevision = async () => {
     if (!realMode) { submitDemoRevision(); return; }
-    if (hasPendingRevisionRequest(inquiry) || inquiry.quotationIsLatestRevision === false || inquiry.quotationStatus !== "sent") return;
+    if (quotationUnavailable || revisionState || hasPendingRevisionRequest(inquiry) || inquiry.quotationIsLatestRevision === false || !["sent", "expired"].includes(inquiry.quotationStatus ?? "")) return;
     if (revisionNoteDraft.trim().length < 5) { toast.error("Please describe what you'd like changed (at least a few words)"); return; }
     if (revisionSubmissionLock.current) return;
     revisionSubmissionLock.current = true;
@@ -1794,12 +1856,13 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
   };
 
   const submitQuotationDecision = async (decision: "accepted" | "rejected") => {
-    if (!inquiry.quotationId || decisionSubmitting) return;
+    if (!inquiry.quotationId || decisionSubmitting || quotationUnavailable || revisionState || inquiry.quotationIsLatestRevision === false ||
+      inquiry.quotationStatus !== "sent" || quoteExpiry === "Expired" || quoteExpiry === "Unavailable") return;
     if (decision === "rejected" && decisionReason.trim().length < 5) { setDecisionError("Please provide a brief reason for rejecting this quotation."); return; }
     setDecisionSubmitting(true); setDecisionError("");
     try {
       await decideQuotation((inquiry as ClientView).orderId, inquiry.quotationId, { decision, ...(decision === "rejected" ? { reason: decisionReason.trim() } : {}) });
-      toast.success(decision === "accepted" ? "Quotation accepted" : "Quotation rejected", { description: "The decision was recorded by the backend." });
+      toast.success(decision === "accepted" ? "Quotation accepted" : "Quotation rejected");
     } catch (cause) {
       setDecisionError(cause instanceof Error ? cause.message : "The quotation decision could not be recorded.");
     } finally { setDecisionSubmitting(false); }
@@ -1864,7 +1927,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
           {realMode && inquiry.products.map(item => <EngineerSketchSection key={item.id} orderId={(inquiry as ClientView).orderId} itemId={item.id} label={item.filterName || item.type} />)}
           {invoiceViews.map(invoice => <section key={invoice.id} className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div><div className="font-syne text-sm font-bold text-emerald-900">{invoice.invoiceNo}</div><div className="font-dm mt-1 text-xs text-emerald-800">Amount: ₱{invoice.sourceInvoice?.amount} · Due: {invoice.invoiceDueDate ?? 'Unavailable'}</div></div>
+              <div><div className="font-syne text-sm font-bold text-emerald-900">{invoice.invoiceNo}</div><div className="font-dm mt-1 text-xs text-emerald-800">Amount: {quotationMoney(invoice.sourceInvoice?.amount)} · {invoice.sourceInvoice?.paymentCycleStartedAt ? `Due ${formatWorkflowDate(invoice.sourceInvoice.dueOn)}` : 'Due date pending signed delivery receipt'}</div></div>
               <div className="flex gap-2"><button className="rounded-md border border-emerald-200 bg-white px-3 py-2 text-xs font-bold" onClick={() => setShowInvoice(invoice)}>VIEW INVOICE</button><button className="rounded-md bg-[#1A2B4A] px-3 py-2 text-xs font-bold text-white" onClick={() => onPayInvoice(invoice.id)}>VIEW IN ACCOUNTING</button></div>
             </div>
           </section>)}
@@ -1891,7 +1954,6 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
                   <tbody>
                     {realMode ? (<>
                     {inquiry.quotationDoc.lineItems.map((docLine, i) => {
-                      const u = docLine.unitPrice;
                       const rowQty = docLine.qty;
                       return (
                         <tr key={docLine.no} className="border-t border-slate-200">
@@ -1899,14 +1961,22 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
                             <span style={{ fontWeight: 700 }}>#{i + 1}</span> {docLine.description}{docLine.subDescription && <span className="font-mono-jb ml-1" style={{ fontSize: 11, color: "#64748B" }}>· {docLine.subDescription}</span>}
                           </td>
                           <td className="px-3 py-3 font-dm" style={{ fontSize: 13, color: "#475569" }}>{rowQty}</td>
-                          <td className="px-3 py-3 font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{peso(u)}</td>
-                          <td className="px-3 py-3 font-syne" style={{ fontSize: 14, fontWeight: 800, color: "#C8102E" }}>{peso(u * rowQty)}</td>
+                          <td className="px-3 py-3 font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{quotationMoney(docLine.recordedUnitPrice ?? docLine.unitPrice, 4)}</td>
+                          <td className="px-3 py-3 font-syne" style={{ fontSize: 14, fontWeight: 800, color: "#C8102E" }}>{quotationMoney(docLine.recordedLineTotal ?? docLine.lineTotal)}</td>
                         </tr>
                       );
                     })}
+                    {inquiry.quotationDoc.packaging && !inquiry.quotationDoc.packaging.includeInUnit && <tr className="border-t border-slate-200">
+                      <td className="px-3 py-3" colSpan={3}>Packaging · {inquiry.quotationDoc.packaging.materialName}</td>
+                      <td className="px-3 py-3">{quotationMoney((inquiry.quotationDoc.packaging.qty * inquiry.quotationDoc.packaging.unitPrice).toFixed(2))}</td>
+                    </tr>}
+                    {inquiry.quotationDoc.shipping && !inquiry.quotationDoc.shipping.includeInUnit && <tr className="border-t border-slate-200">
+                      <td className="px-3 py-3" colSpan={3}>Freight · {inquiry.quotationDoc.shipping.label}</td>
+                      <td className="px-3 py-3">{quotationMoney(inquiry.quotationDoc.shipping.amount)}</td>
+                    </tr>}
                     <tr style={{ backgroundColor: "#1A2B4A" }}>
                       <td colSpan={3} className="px-3 py-3 font-dm text-white/70" style={{ fontSize: 12, fontWeight: 600, letterSpacing: 0.5, textTransform: "uppercase" }}>Total</td>
-                      <td className="px-3 py-3 font-syne text-white" style={{ fontSize: 18, fontWeight: 800 }}>{peso(total)}</td>
+                      <td className="px-3 py-3 font-syne text-white" style={{ fontSize: 18, fontWeight: 800 }}>{quotationMoney(inquiry.quotationDoc.recordedTotal ?? total)}</td>
                     </tr>
                     </>) : (<>
                     {inquiry.products.map((p, i) => {
@@ -1935,7 +2005,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
                 </table>
               </div>
               <div className="font-dm" style={{ fontSize: 12, color: "#64748B" }}>
-                {realMode ? "Internal costing is unavailable from the Client API." : "Pricing based on Raw Materials + Labor + Markup."} Lead time: <span style={{ fontWeight: 700, color: "#0F172A" }}>{realMode ? inquiry.quotationDoc?.timeOfDelivery || 'Unavailable' : `${inquiry.quotation?.leadTimeDays} business days`}</span>. MOQ: 10 pcs per product.
+                {!realMode && "Pricing based on Raw Materials + Labor + Markup. "}Lead time: <span style={{ fontWeight: 700, color: "#0F172A" }}>{realMode ? inquiry.quotationDoc?.timeOfDelivery || 'Unavailable' : `${inquiry.quotation?.leadTimeDays} business days`}</span>. MOQ: 10 pcs per product.
               </div>
               {inquiry.quotationDoc?.discounts?.map((discount) => (
                 <div key={`${discount.label}-${discount.percent}`} className="font-dm" style={{ fontSize: 12, color: "#15803D", fontWeight: 700 }}>
@@ -2012,41 +2082,45 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
               {(inquiry.stage === "quotation" || inquiry.quotationDecision) && (
                 <>
                   {realMode ? (<>
-                  {inquiry.quotationDecision ? (
+                  {quotationUnavailable ? <p role="status">Current quotation details are unavailable. Retry to load the latest quotation.</p> : inquiry.quotationDecision ? (
                     <>
                     <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 font-dm text-xs text-slate-600">
                       Client decision: <strong>{inquiry.quotationDecision === "accepted" ? "Accepted" : "Rejected"}</strong>
                       {inquiry.quotationDecisionReason && <> · {inquiry.quotationDecisionReason}</>}
                     </div>
-                    {inquiry.quotationDecision === "accepted" && !inquiry.poNumber && <button onClick={onUploadPO} className="flex w-full items-center justify-center gap-2 rounded-md bg-[#1A2B4A] py-3 font-dm text-sm font-bold text-white hover:opacity-90"><FileCheck size={15} /> RECORD PURCHASE ORDER REFERENCE</button>}
+                    {inquiry.quotationDecision === "accepted" && !inquiry.poNumber && <button onClick={onUploadPO} className="flex w-full items-center justify-center gap-2 rounded-md bg-[#1A2B4A] py-3 font-dm text-sm font-bold text-white hover:opacity-90"><FileCheck size={15} /> UPLOAD PURCHASE ORDER</button>}
                     </>
-                  ) : inquiry.quotationIsLatestRevision === false ? (
+                  ) : revisionState === "preparing" || inquiry.quotationIsLatestRevision === false ? (
                     <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 font-dm text-xs text-amber-900" role="status">
                       Sales is preparing a newer quotation revision. This previously sent version remains available in quotation history but can no longer be accepted, rejected, or revised.
                     </div>
-                  ) : inquiry.quotationStatus !== "sent" ? (
+                  ) : revisionState === "requested" || hasPendingRevisionRequest(inquiry) ? (
+                    <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-950" role="status">Revision requested · Awaiting Sales</p>
+                  ) : !["sent", "expired"].includes(inquiry.quotationStatus ?? "") ? (
                     <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 font-dm text-xs text-slate-700" role="status">
                       This quotation is no longer active. Sales must issue a current sent revision before you can record a decision.
                     </div>
-                  ) : inquiry.quotationDownpaymentValid === false ? (
+                  ) : quoteExpiry !== "Expired" && inquiry.quotationDownpaymentValid === false ? (
                     <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2.5 font-dm text-xs text-red-800">
                       This quotation cannot be accepted because its mandatory 20% or 50% downpayment is missing or invalid. Please wait for Sales to issue a corrected quotation.
                     </div>
-                  ) : !hasPendingRevisionRequest(inquiry) ? (
+                  ) : (
                     <div className="flex flex-col gap-3">
-                      <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2.5 font-dm text-xs text-blue-900">
-                        Review this quotation and record your decision. Accepting does not create a purchase order or start production.
-                      </div>
+                      <p className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs text-blue-900" role="status">
+                        {quoteExpiry} · Valid until {formatWorkflowDate(inquiry.quotationDoc?.validUntil)}
+                      </p>
+                      {quoteExpiry !== "Expired" && quoteExpiry !== "Unavailable" && <>
                       {decisionError && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2.5 font-dm text-xs text-red-800">{decisionError}</div>}
-                      <textarea value={decisionReason} onChange={event => setDecisionReason(event.target.value)} placeholder="Reason required when rejecting" className="min-h-20 w-full rounded-md border border-slate-200 px-3 py-2 font-dm text-xs outline-none focus:border-slate-400" />
+                      {showRejectionReason && <textarea aria-label="Quotation rejection reason" value={decisionReason} onChange={event => setDecisionReason(event.target.value)} placeholder="Reason required when rejecting" className="min-h-20 w-full rounded-md border border-slate-200 px-3 py-2 font-dm text-xs outline-none focus:border-slate-400" />}
                       <div className="flex items-center gap-3">
                         <button disabled={decisionSubmitting} onClick={() => void submitQuotationDecision("accepted")} className="flex-1 flex items-center justify-center gap-2 py-3 rounded-md text-white font-dm hover:opacity-90 disabled:opacity-50" style={{ backgroundColor: "#166534", fontSize: 13, fontWeight: 700, letterSpacing: 0.4 }}>
                           <FileCheck size={15} strokeWidth={2.5} /> {decisionSubmitting ? "SAVING..." : "ACCEPT QUOTATION"}
                         </button>
-                        <button disabled={decisionSubmitting} onClick={() => void submitQuotationDecision("rejected")} className="rounded-md border-2 border-red-200 px-4 py-3 font-dm text-red-700 hover:bg-red-50 disabled:opacity-50" style={{ fontSize: 13, fontWeight: 700 }}>
-                          REJECT QUOTATION
+                        <button disabled={decisionSubmitting} onClick={() => showRejectionReason ? void submitQuotationDecision("rejected") : setShowRejectionReason(true)} className="rounded-md border-2 border-red-200 px-4 py-3 font-dm text-red-700 hover:bg-red-50 disabled:opacity-50" style={{ fontSize: 13, fontWeight: 700 }}>
+                          {showRejectionReason ? "CONFIRM REJECTION" : "REJECT QUOTATION"}
                         </button>
-                      </div>
+                        {showRejectionReason && <button type="button" onClick={() => { setShowRejectionReason(false); setDecisionError(""); }}>Cancel</button>}
+                      </div></>}
                       <button
                         disabled={decisionSubmitting || revisionSubmitting}
                         onClick={() => { revisionSubmissionLock.current = false; setShowRevisionModal(true); }}
@@ -2055,10 +2129,6 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
                       >
                         REQUEST QUOTATION REVISION
                       </button>
-                    </div>
-                  ) : (
-                    <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 font-dm text-xs text-amber-900" role="status">
-                      Revision requested · Awaiting Sales
                     </div>
                   )}
                   </>) : (<>
@@ -2079,7 +2149,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
                   </>)}
                 </>
               )}
-              {inquiry.stage === "po" && inquiry.poFileName && !isInvoiceSent && (
+              {inquiry.stage === "po" && (inquiry.poFileName || liveView?.source.purchaseOrder) && !isInvoiceSent && (
                 <div className="rounded-md p-3 font-dm" style={{
                   backgroundColor: status.id === "poRejected" ? "#FEF2F2" : status.id === "poReceived" ? "#F0FDF4" : "#EFF6FF",
                   border: `1px solid ${status.id === "poRejected" ? "#FECACA" : status.id === "poReceived" ? "#86EFAC" : "#BFDBFE"}`,
@@ -2087,7 +2157,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
                   color: status.fg,
                 }}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span><strong>{status.label}</strong> · {inquiry.poFileName}</span>
+                    <span className="min-w-0 break-all"><strong>{status.label}</strong> · {inquiry.poFileName}</span>
                     <span>Uploaded {formatWorkflowTimestamp(inquiry.poUploadedAt)}</span>
                     {realMode && <span>Submitted {formatWorkflowTimestamp(inquiry.poSubmittedAt)}</span>}
                     {(realMode ? inquiry.poFileId : inquiry.poFileDataUrl) && (
@@ -2130,12 +2200,12 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
 </>
                     )}
                   </div>
-                  {status.id === "poRejected" && poSubmissions[poSubmissions.length - 1]?.rejectionReason && (
+                  {status.id === "poRejected" && (inquiry.poRejectionReason || poSubmissions.at(-1)?.rejectionReason) && (
                     <div className="mt-2 rounded border border-red-200 bg-white p-2" style={{ color: "#991B1B" }}>
-                      <strong>Rejection reason:</strong> {poSubmissions[poSubmissions.length - 1].rejectionReason}
+                      <strong>Rejection reason:</strong> {inquiry.poRejectionReason || poSubmissions.at(-1)?.rejectionReason}
                     </div>
                   )}
-                  {poSubmissions.length > 0 && (
+                  {!realMode && poSubmissions.length > 0 && (
                     <details className="group mt-3 border-t border-current/20 pt-2">
                       <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded focus-visible:outline focus-visible:outline-2 [&::-webkit-details-marker]:hidden">
                         <span><span className="font-dm" style={{ fontSize: 10, fontWeight: 800, textTransform: "uppercase" }}>Submission History</span>
@@ -2160,7 +2230,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
               {inquiry.stage === "po" && poReviewStatus(inquiry) === "Rejected" && (
                 <button onClick={onUploadPO} className="flex w-full items-center justify-center gap-2 rounded-md py-3 font-dm text-white hover:opacity-90" style={{ backgroundColor: "#16A34A", fontSize: 13, fontWeight: 700, letterSpacing: 0.4 }}>
                   <FileCheck size={15} strokeWidth={2.5} />
-                  RESUBMIT PO
+                  RESUBMIT PURCHASE ORDER
                 </button>
               )}
 
@@ -2169,8 +2239,9 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
 
           {liveView && isInvoiceSent && liveView.source.purchaseOrder && (
             <div className="mt-3 rounded-md border border-slate-200 p-3 font-dm text-xs text-slate-600">
-              <strong>{purchaseOrderStatusLabel(liveView.source.purchaseOrder.status)}</strong>
-              {inquiry.poFileName && <> · {inquiry.poFileName}</>}
+              <strong>{liveView.source.purchaseOrder.businessReference && liveView.source.purchaseOrder.submissionNumber
+                ? `${liveView.source.purchaseOrder.businessReference} · Submission ${liveView.source.purchaseOrder.submissionNumber} · ` : ""}{purchaseOrderStatusLabel(liveView.source.purchaseOrder.status)}</strong>
+              {inquiry.poFileName && <span className="break-all"> · {inquiry.poFileName}</span>}
               {inquiry.poFileId && <>
   <button
     type="button"
@@ -2410,7 +2481,8 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
                   <span className="font-syne" style={{ fontSize: 18, fontWeight: 800, color: "#0F172A" }}>{peso(total)}</span>
                   <span className="font-dm" style={{ fontSize: 12, color: "#64748B" }}>· {orderProductSummary(inquiry)} · {inquiry.paymentTerms}</span>
                 </div>
-                <div className="font-dm mt-1" style={{ fontSize: 11, color: "#64748B" }}>Lead time: {inquiry.quotation?.leadTimeDays ?? "—"} days</div>
+                {realMode && <div className="mt-1 text-xs text-slate-600">{inquiry.quotationDoc?.termsOfPayment} · {inquiry.quotationDoc?.downpaymentPercent}% downpayment</div>}
+                <div className="font-dm mt-1" style={{ fontSize: 11, color: "#64748B" }}>Lead time: {realMode ? inquiry.quotationDoc?.timeOfDelivery || "Unavailable" : `${inquiry.quotation?.leadTimeDays ?? "—"} days`}</div>
               </div>
               <div>
                 <label className="font-dm block mb-1.5" style={{ fontSize: 12, fontWeight: 700, color: "#475569" }}>What would you like changed? *</label>
@@ -2463,18 +2535,18 @@ function POUploadOverlay({ onClose, onSubmit, isResubmission }: { onClose: () =>
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,0.5)" }} onClick={onClose}>
       <div className="bg-white rounded-xl w-full max-w-lg" style={{ boxShadow: "0 20px 40px rgba(0,0,0,0.2)" }} onClick={(e) => e.stopPropagation()}>
         <div className="px-6 py-5 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="font-syne" style={{ fontSize: 18, fontWeight: 700, color: "#0F172A" }}>Upload Purchase Order</h3>
+          <h3 className="font-syne" style={{ fontSize: 18, fontWeight: 700, color: "#0F172A" }}>{isResubmission ? "Resubmit Purchase Order" : "Upload Purchase Order"}</h3>
           <button onClick={onClose} aria-label="Close" className="w-8 h-8 rounded-md hover:bg-slate-100 flex items-center justify-center"><X size={16} /></button>
         </div>
         <div className="p-6 flex flex-col gap-4">
 
           <label onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files?.[0]; if (f) readPOFile(f); }} className="flex flex-col items-center justify-center gap-2 py-10 rounded-lg cursor-pointer transition-colors" style={{ border: `2px dashed ${drag ? "#C8102E" : "#CBD5E1"}`, backgroundColor: drag ? "#FEF2F2" : "#F8FAFC" }}>
             <Upload size={28} style={{ color: file ? "#16A34A" : "#94A3B8" }} />
-            <span className="font-dm" style={{ fontSize: 13, color: "#0F172A", fontWeight: 600 }}>{file ? file.name : "Drop your PO here or click to browse"}</span>
+            <span className="max-w-full break-all px-3 text-center font-dm" style={{ fontSize: 13, color: "#0F172A", fontWeight: 600 }}>{file ? file.name : "Drop your PO here or click to browse"}</span>
             <span className="font-dm" style={{ fontSize: 11, color: "#94A3B8" }}>Accepts PDF, JPG, PNG</span>
             <input type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden" onChange={(e) => { const selected = e.target.files?.[0]; if (selected) readPOFile(selected); e.currentTarget.value = ""; }} />
           </label>
-          <div className="rounded-md p-2 font-dm" style={{ fontSize: 11, backgroundColor: "#F1F5F9", color: "#64748B" }}>{realMode ? "Internal reference assigned after upload" : `Auto-generated reference: ${autoRef}`}</div>
+          {!realMode && <div className="rounded-md bg-slate-100 p-2 text-xs text-slate-600">Purchase Order {autoRef}</div>}
           {/* Section E — always submit the auto-generated reference, never the uploaded file's name */}
           <button onClick={() => setConfirmSubmit(true)} disabled={submitting || !file || (!realMode && !fileDataUrl)} className="flex items-center justify-center gap-2 py-3 rounded-md text-white font-dm hover:opacity-90 disabled:opacity-40" style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700, letterSpacing: 0.5 }}>
             {isResubmission ? "REVIEW REVISED PURCHASE ORDER" : "REVIEW PURCHASE ORDER"} {!realMode && `(${autoRef})`}
@@ -2484,8 +2556,8 @@ function POUploadOverlay({ onClose, onSubmit, isResubmission }: { onClose: () =>
       <AlertDialog open={confirmSubmit} onOpenChange={setConfirmSubmit}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle className="font-syne text-[#1A2B4A]">{isResubmission ? "SUBMIT REVISED PURCHASE ORDER?" : "SUBMIT PURCHASE ORDER?"}</AlertDialogTitle>
-            <AlertDialogDescription className="font-dm text-slate-600">
+            <AlertDialogTitle className="font-syne text-[#1A2B4A]">{isResubmission ? "RESUBMIT PURCHASE ORDER?" : "SUBMIT PURCHASE ORDER?"}</AlertDialogTitle>
+            <AlertDialogDescription className="break-words font-dm text-slate-600">
               {file?.name} will be sent to Sales for review. {isResubmission ? "The rejected submission and its history will be preserved." : "You cannot replace this PO unless Sales rejects it."}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -2543,6 +2615,10 @@ interface ActiveOrder {
 }
 
 /* DERIVED: expose client milestones without internal production or accounting stages. */
+function trimDimension(value?: string | number) {
+  return String(value ?? "").replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1");
+}
+
 function inquiryToActiveOrder(inq: Inquiry): ActiveOrder {
   const { sourceJob, source } = inq as ClientView;
   const liveTracker = 'source' in inq ? liveTrackerProjection(inq as ClientView) : null;
@@ -2594,11 +2670,10 @@ function inquiryToActiveOrder(inq: Inquiry): ActiveOrder {
     reference: primaryOrderReference(inq),
     documentReference: currentOrderDocumentReference(inq),
     documentReferences: orderDocumentReferences(inq),
-    product: source?.specificationsUnavailable || !sourceJob && inq.products.length === 0
-      ? orderProductSummary(inq)
-      : sourceJob ? "Job-to-product association unavailable" : inq.products.length > 1
+    product: sourceJob ? sourceJob.itemNames?.trim() || "Job items unavailable" : source?.specificationsUnavailable || inq.products.length === 0
+      ? orderProductSummary(inq) : inq.products.length > 1
       ? `${inq.products.length} filters · ${inq.products.map((p) => p.type).join(", ")}`
-      : `${inq.products[0]?.type ?? "Filter"}${inq.products[0]?.height ? ` ${inq.products[0].od1 ?? ""}×${inq.products[0].id1 ?? ""}×${inq.products[0].height}mm` : ""}`,
+      : `${inq.products[0]?.type ?? "Filter"}${inq.products[0]?.height ? ` ${trimDimension(inq.products[0].od1)}×${trimDimension(inq.products[0].id1)}×${trimDimension(inq.products[0].height)} mm` : ""}`,
     qty: sourceJob ? sourceJob.quantity : source?.specificationsUnavailable ? undefined : inq.products.reduce((s, p) => s + p.qty, 0),
     client: inq.clientName,
     paid: inq.stage === "paid",
@@ -2632,22 +2707,12 @@ function StatusTab({ clientName }: { clientName: string }) {
   const { byClient } = useOrders("status");
   const [showJO, setShowJO] = useState<string | null>(null);
   const [searchOrders, setSearchOrders] = useState("");
-  const [statusFilter, setStatusFilter] = useState<
-    "all" | "awaitingQuotation" | "revisionRequested" | "poSubmitted" | "inProduction" | "readyForDispatch" | "outForDelivery" | "delivered"
-  >("all");
+  const [statusFilter, setStatusFilter] = useState<ClientOrderStatusId | "all">("all");
 
   /* DERIVED: pull this client's inquiries, exclude paid + cancelled, map to ActiveOrder timelines */
-  const myInquiries = byClient(clientName).filter((i) => !i.archived && i.stage !== "paid");
+  const myInquiries = byClient(clientName).filter(i => !i.archived && i.stage !== "paid" && clientOrderStatus(i).id !== "fullPaymentVerified");
   const activeOrders = myInquiries.map((inquiry) => ({ inquiry, order: inquiryToActiveOrder(inquiry) }));
   const [expandedPO, setExpandedPO] = useState<string | null>(activeOrders[0]?.order.id ?? null);
-  const statusStages = {
-    awaitingQuotation: "inquiry",
-    poSubmitted: "po",
-    inProduction: "in_production",
-    readyForDispatch: "ready_for_dispatch",
-    outForDelivery: "dispatched",
-    delivered: "delivered",
-  } as const;
   const filteredOrders = activeOrders
     .filter(({ inquiry, order }) => {
       const query = searchOrders.trim().toLowerCase();
@@ -2663,10 +2728,7 @@ function StatusTab({ clientName }: { clientName: string }) {
         ...("source" in inquiry ? (inquiry as ClientView).source.purchaseOrder?.submissions?.flatMap(po => [po.reference,po.legacyReference]) ?? [] : []),
         order.product,
       ]);
-      const matchesStatus = statusFilter === "all"
-        || (statusFilter === "revisionRequested"
-          ? inquiry.stage === "quotation" && hasPendingRevisionRequest(inquiry)
-          : inquiry.stage === statusStages[statusFilter]);
+      const matchesStatus = statusFilter === "all" || clientOrderStatus(inquiry).id === statusFilter;
       return matchesSearch && matchesStatus;
     });
 
@@ -2694,7 +2756,7 @@ function StatusTab({ clientName }: { clientName: string }) {
         />
         <select
           value={statusFilter}
-          onChange={(event) => setStatusFilter(event.target.value)}
+          onChange={(event) => setStatusFilter(event.target.value as ClientOrderStatusId | "all")}
           aria-label="Filter orders by status"
           className="font-dm rounded-md border border-slate-200 bg-white px-3 py-2 outline-none focus:border-slate-400"
           style={{ fontSize: 12, color: "#475569" }}
@@ -2702,7 +2764,20 @@ function StatusTab({ clientName }: { clientName: string }) {
           <option value="all">All Statuses</option>
           <option value="awaitingQuotation">Awaiting Quotation</option>
           <option value="revisionRequested">Revision Requested</option>
-          <option value="poSubmitted">PO Submitted</option>
+          <option value="quotationSent">Quotation Received · Awaiting Review</option>
+          <option value="quotationAccepted">Quotation Accepted</option>
+          <option value="quotationRejected">Quotation Rejected</option>
+          <option value="quotationExpired">Quotation Expired</option>
+          <option value="revisionPreparing">Preparing Revised Quotation</option>
+          <option value="cancellationRequested">Cancellation Requested</option>
+          <option value="awaitingPOVerification">PO Submitted</option>
+          <option value="poReceived">PO Approved</option>
+          <option value="poRejected">PO Rejected</option>
+          <option value="invoiceSent">Invoice Issued · Awaiting Downpayment</option>
+          <option value="awaitingPaymentVerification">Awaiting Payment Verification</option>
+          <option value="downpaymentVerified">Downpayment Verified</option>
+          <option value="jobOrder">Job Order Created</option>
+          <option value="balanceDue">Delivered · Balance Due</option>
           <option value="inProduction">In Production</option>
           <option value="readyForDispatch">Ready for Dispatch</option>
           <option value="outForDelivery">Out for Delivery</option>
@@ -2712,7 +2787,7 @@ function StatusTab({ clientName }: { clientName: string }) {
 
       {activeOrders.length === 0 ? (
         <div className="bg-white rounded-xl border border-dashed border-slate-300 p-12 text-center font-dm" style={{ fontSize: 13, color: "#94A3B8" }}>
-          ✅ All your orders are fully paid and archived. Submit a new inquiry to track progress here.
+          No orders are currently available to track.
         </div>
       ) : filteredOrders.length === 0 ? (
         <div className="bg-white rounded-xl border border-dashed border-slate-300 p-10 text-center font-dm" style={{ fontSize: 13, color: "#94A3B8" }}>
@@ -2800,15 +2875,15 @@ function CollapsibleStatusCard({ order, expanded, onToggle, onViewJO, hasJO }: {
       {/* Expanded detail */}
       {expanded && (
         <div className="border-t border-slate-200">
-          <div role="status" aria-label="Current order status" className="mx-6 mt-4 rounded-lg border px-4 py-3 font-dm" style={{ backgroundColor: statusTone.background, borderColor: statusTone.border, color: statusTone.label }}>
+          <div role="status" aria-label="Current order status" className="mx-6 mt-4 rounded-lg border px-4 py-3 font-dm" style={{ backgroundColor: order.badge.bg, borderColor: statusTone.border, color: order.badge.fg }}>
             <div className="text-xs font-bold">{order.badge.label}</div>
             <p className="mt-1 text-sm">{statusDescription}</p>
           </div>
           <div className="mx-6 flex flex-wrap gap-x-4 font-dm text-xs text-slate-600 [&:not(:empty)]:my-3">
-            {order.documentReferences.map(reference => <span key={reference}>{reference}</span>)}
+            {order.documentReferences.filter(reference => reference !== order.documentReference && !reference.endsWith(` ${order.documentReference}`)).map(reference => <span key={reference}>{reference}</span>)}
           </div>
           {/* Action bar */}
-          <div className="px-6 py-3 flex items-center justify-end gap-2 border-b border-slate-100" style={{ backgroundColor: "#F8FAFC" }}>
+          {hasJO && <div className="px-6 py-3 flex items-center justify-end gap-2 border-b border-slate-100" style={{ backgroundColor: "#F8FAFC" }}>
             <button
               onClick={onViewJO}
               disabled={!hasJO}
@@ -2818,7 +2893,7 @@ function CollapsibleStatusCard({ order, expanded, onToggle, onViewJO, hasJO }: {
             >
               📄 View Job Order
             </button>
-          </div>
+          </div>}
 
           {/* Vertical timeline with real-time stage details */}
           <ol className="px-6 py-5 flex flex-col gap-1 relative">
@@ -2846,7 +2921,7 @@ function CollapsibleStatusCard({ order, expanded, onToggle, onViewJO, hasJO }: {
                     {s.state === "current" && <span className="font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 9, fontWeight: 700, backgroundColor: "#FEE2E2", color: "#C8102E", letterSpacing: 0.4, textTransform: "uppercase" }}>NOW</span>}
                   </div>
                   <div className="font-dm mt-0.5" style={{ fontSize: 12, color: s.state === "pending" ? "#CBD5E1" : "#475569" }}>{s.date}</div>
-                  {s.detail && s.state !== "pending" && (
+                  {s.detail && s.state === "done" && (
                     <div className="font-dm mt-1 rounded-md px-3 py-2" style={{ fontSize: 11, color: trackerTone(s.state).label, backgroundColor: trackerTone(s.state).background, border: `1px solid ${trackerTone(s.state).border}` }}>
                       {s.detail}
                     </div>
@@ -5108,12 +5183,13 @@ function ClientPortalPages({ onLogout, clientName = "Client" }: { onLogout?: () 
   const navigateFromNotification = (id: string, inquiryId?: string) => {
     if (!isClientDestination(id)) return;
     setTargetInquiryId(inquiryId);
+    if ((id === "orders" || id === "status") && tab !== id) data.refreshOnReturn();
     setTab(id);
   };
   return (
     <Shell active={tab} onChange={navigateFromNotification} clientName={clientName} onLogout={onLogout}>
-      {data.realMode && tab !== 'orders' && data.loading && <div role="status" className="px-8 py-3 font-dm text-sm">Loading authenticated records…</div>}
-      {data.realMode && tab !== 'orders' && data.error && <div role="alert" className="px-8 py-3 font-dm text-sm">Some records could not be loaded. {data.error}<button className="ml-3 underline" onClick={data.refresh}>Retry</button></div>}
+      {data.realMode && tab !== 'orders' && data.loading && <div role="status" className="px-8 py-3 font-dm text-sm">Loading orders…</div>}
+      {data.realMode && tab !== 'orders' && data.error && <div role="alert" className="px-8 py-3 font-dm text-sm">{data.error}<button className="ml-3 underline" onClick={data.refresh}>Retry</button></div>}
       {tab === "orders" && <OrdersTab clientName={clientName} targetInquiryId={targetInquiryId} onSubmitted={() => setTab("status")} onPayInvoice={(id) => { setPaymentInvoiceId(id); setTab("accounting"); }} />}
       {tab === "status" && <StatusTab clientName={clientName} />}
       {tab === "logistics" && <LogisticsTab clientName={clientName} />}

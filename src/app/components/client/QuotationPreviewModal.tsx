@@ -1,3 +1,5 @@
+import { formatWorkflowDate } from "../../workflowTimestamps.mjs";
+import { quotationDecimal, quotationMoney, quotationVatLabel as pricingVatLabel } from "../../../../shared/quotationPricing.mjs";
 import { displayNumber } from "./adapters";
 import { X, Printer, Download } from "lucide-react";
 import type { Inquiry, QuotationDoc } from "./model";
@@ -24,6 +26,9 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
   const handlePrint = () => window.print();
   const downpaymentPercent = doc.downpaymentPercent ?? inquiry.downpaymentPercent;
   const downpaymentAmount = doc.downpaymentAmount ?? inquiry.downpaymentAmount;
+  const totalCents = quotationDecimal(doc.recordedTotal ?? total, 2);
+  const deposit = quotationDecimal(doc.recordedDownpayment ?? downpaymentAmount, 2);
+  const balance = totalCents !== undefined && deposit !== undefined && totalCents >= deposit ? totalCents - deposit : undefined;
   const hasDownpayment = (downpaymentPercent ?? 0) > 0 || (downpaymentAmount ?? 0) > 0;
   const savedLeadTimeDays = inquiry.quotation?.leadTimeDays;
   const timeOfDelivery = doc.timeOfDelivery || (
@@ -84,15 +89,15 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                 <div className="mt-3 font-dm" style={{ fontSize: 11 }}>
                   <div className="flex justify-end gap-2">
                     <span style={{ color: "#64748B" }}>Quotation No.</span>
-                    <span className="font-mono-jb" style={{ color: "#0F172A", fontWeight: 700 }}>{doc.quotationNo}</span>
+                    <span className="font-mono-jb" style={{ color: "#0F172A", fontWeight: 700 }}>{doc.revisionDisplayReference || doc.quotationNo}</span>
                   </div>
                   <div className="flex justify-end gap-2 mt-0.5">
                     <span style={{ color: "#64748B" }}>Date</span>
-                    <span style={{ color: "#0F172A", fontWeight: 600 }}>{doc.date || "—"}</span>
+                    <span style={{ color: "#0F172A", fontWeight: 600 }}>{formatWorkflowDate(doc.date, doc.date || "—")}</span>
                   </div>
                   <div className="flex justify-end gap-2 mt-0.5">
                     <span style={{ color: "#64748B" }}>Valid Until</span>
-                    <span style={{ color: "#0F172A", fontWeight: 600 }}>{doc.validUntil || "—"}</span>
+                    <span style={{ color: "#0F172A", fontWeight: 600 }}>{formatWorkflowDate(doc.validUntil, doc.validUntil || "—")}</span>
                   </div>
                 </div>
               </div>
@@ -146,8 +151,8 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                         </div>
                       )}
                     </td>
-                    <td className="font-mono-jb py-3 px-3" style={{ fontSize: 12, color: "#0F172A", textAlign: "right" }}>₱{displayNumber(li.unitPrice, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                    <td className="font-mono-jb py-3 px-3" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A", textAlign: "right" }}>₱{displayNumber(li.unitPrice * li.qty, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                    <td className="font-mono-jb py-3 px-3" style={{ fontSize: 12, color: "#0F172A", textAlign: "right" }}>{quotationMoney(li.recordedUnitPrice ?? li.unitPrice, 4)}</td>
+                    <td className="font-mono-jb py-3 px-3" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A", textAlign: "right" }}>{quotationMoney(li.recordedLineTotal ?? li.lineTotal ?? (li.unitPrice * li.qty).toFixed(2))}</td>
                   </tr>
                 ))}
                 {doc.packaging && !doc.packaging.includeInUnit && (
@@ -199,7 +204,7 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                       )}
                     </>
                   )}
-                  <Term label="Validity" value={doc.validUntil || "—"} />
+                  <Term label="Validity" value={formatWorkflowDate(doc.validUntil, doc.validUntil || "—")} />
                 </div>
               </div>
               {/* Totals */}
@@ -207,7 +212,7 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
               {doc.pricingSummary && <div className="font-dm text-xs text-slate-600">
                 <p>Product subtotal (discount and applicable VAT included): ₱{displayNumber(doc.subtotal ?? NaN, {minimumFractionDigits:2,maximumFractionDigits:2})}</p>
                 <p>Discount applied: ₱{displayNumber(doc.pricingSummary.discountAmount, {minimumFractionDigits:2,maximumFractionDigits:2})}</p>
-                <p>{doc.pricingSummary.applyVat ? doc.pricingSummary.vatType : 'VAT not applied'} · VAT amount: ₱{displayNumber(doc.pricingSummary.vatAmount, {minimumFractionDigits:2,maximumFractionDigits:2})}</p>
+                <p>{pricingVatLabel(doc.pricingSummary)}{doc.pricingSummary.applyVat && doc.pricingSummary.vatType === 'Exclusive' && <> · VAT added: {quotationMoney(doc.pricingSummary.vatAmount)}</>}</p>
                 <p>Separate packaging and shipping: ₱{displayNumber(doc.addonsTotal ?? NaN, {minimumFractionDigits:2,maximumFractionDigits:2})}</p>
               </div>}
                 <div className="rounded w-full" style={{ backgroundColor: "#1A2B4A", color: "white", padding: "12px 16px" }}>
@@ -215,7 +220,7 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                     <span>Total</span>
                   </div>
                   <div className="font-syne mt-1.5" style={{ fontSize: 26, lineHeight: 1.15, fontWeight: 800, textAlign: "right" }}>
-                    ₱ {displayNumber(total, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {quotationMoney(doc.recordedTotal ?? total)}
                   </div>
                   {doc.discounts?.map((discount) => (
                     <div key={`${discount.label}-${discount.percent}`} className="font-dm mt-2 pt-2" style={{ fontSize: 11, fontWeight: 600, color: "#BBF7D0", textAlign: "right", borderTop: "1px solid rgba(187,247,208,0.25)" }}>
@@ -234,14 +239,14 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                     <div className="font-mono-jb mt-2" style={{ fontSize: 18, fontWeight: 800, color: "#1D4ED8", textAlign: "right" }}>
                       {downpaymentAmount === undefined
                         ? "—"
-                        : `₱ ${displayNumber(downpaymentAmount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                        : quotationMoney(doc.recordedDownpayment ?? downpaymentAmount)}
                     </div>
                     <div style={{ fontSize: 10, color: "#3B82F6", marginTop: 4 }}>
                       due before production begins
                     </div>
-                    {downpaymentAmount !== undefined && (
+                    {balance !== undefined && (
                       <div style={{ fontSize: 10, color: "#60A5FA", marginTop: 6, paddingTop: 6, borderTop: "1px solid #BFDBFE" }}>
-                        Balance: ₱{displayNumber(total - downpaymentAmount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} upon delivery
+                        Balance: {quotationMoney(`${balance / 100n}.${String(balance % 100n).padStart(2, "0")}`)} upon delivery
                       </div>
                     )}
                   </div>
@@ -313,7 +318,7 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
 export function quotationVatLabel(inquiry: Inquiry): string {
   if ("source" in inquiry) {
     const summary = inquiry.quotationDoc?.pricingSummary;
-    return !summary ? 'VAT information unavailable' : !summary.applyVat ? 'VAT NOT APPLIED' : summary.vatType === 'Zero-Rated' ? 'ZERO-RATED' : `VAT ${summary.vatType.toUpperCase()}`;
+    return pricingVatLabel(summary ?? undefined);
   }
   const vatType = inquiry.productsCostConfig?.find((config) => config?.vatType)?.vatType
     ?? inquiry.costConfig?.vatType;

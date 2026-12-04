@@ -50,10 +50,12 @@ export function useOriginalSalesAdapter() {
   const invoiceGeneration = useSalesInvoiceGeneration();
   const [state, setState] = useState<{ rows?: SalesOrderRow[]; loading: boolean; error: string }>({ loading: true, error: "" });
   const [version, setVersion] = useState(0);
+  const readInProgress = useRef(false);
   const refresh = useCallback(() => setVersion(value => value + 1), []);
   useEffect(() => {
     const controller = new AbortController();
-    setState({ loading: true, error: "" });
+    readInProgress.current = true;
+    setState(current => ({ ...current, loading: !current.rows, error: "" }));
     void (async () => {
       const rows: SalesOrderRow[] = [];
       let page = 1;
@@ -66,15 +68,31 @@ export function useOriginalSalesAdapter() {
         page += 1;
       }
       if (!controller.signal.aborted) setState({ rows: Array.from(new Map(rows.map(row => [row.id, row])).values()), loading: false, error: "" });
-    })().catch(cause => { if (!controller.signal.aborted) setState({ loading: false, error: cause instanceof Error ? cause.message : "Sales records unavailable." }); });
-    return () => controller.abort();
+    })().catch(cause => { if (!controller.signal.aborted) setState(current => ({ ...current, loading: false, error: cause instanceof Error ? cause.message : "Sales records unavailable." })); })
+      .finally(() => { if (!controller.signal.aborted) readInProgress.current = false; });
+    return () => { controller.abort(); readInProgress.current = false; };
   }, [version]);
   useEffect(() => {
+    let lastRefresh = 0;
+    const update = () => {
+      if (document.visibilityState === 'hidden' || readInProgress.current || Date.now() - lastRefresh < 3000) return;
+      lastRefresh = Date.now();
+      refresh();
+    };
     window.addEventListener("enterflow:client-inquiry-submitted", refresh);
-    return () => window.removeEventListener("enterflow:client-inquiry-submitted", refresh);
+    window.addEventListener('focus', update);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.removeEventListener("enterflow:client-inquiry-submitted", refresh);
+      window.removeEventListener('focus', update);
+      document.removeEventListener('visibilitychange', update);
+    };
   }, [refresh]);
   const details = usePipelineDetails(state.rows, !state.loading && !state.error);
-  const records = useMemo(() => (state.rows ?? []).map(row => originalSalesInquiry(row, details.records[row.id])), [state.rows, details.records]);
+  const records = useMemo(() => (state.rows ?? []).map(row => {
+    const detail = details.records[row.id];
+    return originalSalesInquiry(detail ? { ...row, ...detail } : row, detail);
+  }), [state.rows, details.records]);
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
   const locks = useRef(new Set<string>());
@@ -86,12 +104,12 @@ export function useOriginalSalesAdapter() {
     try {
       const detail = mapSalesOrder(await getSalesOrder(inquiry.id)) as SalesOrderDetail;
       await operation(detail);
-      refresh();
+      void details.refreshOrder(inquiry.id);
       return true;
     } catch (cause) {
       if (uncertainWrite(cause)) uncertain.current.add(inquiry.id);
       setActionError(cause instanceof Error ? cause.message : "The action could not be confirmed.");
-      refresh();
+      void details.refreshOrder(inquiry.id);
       return false;
     } finally { locks.current.delete(inquiry.id); setBusy(locks.current.size > 0); }
   };
@@ -107,7 +125,7 @@ export function useOriginalSalesAdapter() {
     await reviewSalesCancellation(inquiry.id, String(request.id), decision);
   });
   return {
-    ...state, ...invoiceGeneration, details, refresh, actionError, busy, reject, cancel,
+    ...state, ...invoiceGeneration, details, refresh, refreshOrder: details.refreshOrder, actionError, busy, reject, cancel,
     inquiries: records.filter(record => salesHistoryBucket(record) === "pipeline"),
     archivedInquiries: records.filter(record => salesHistoryBucket(record) === "archive"),
     completedJOs: records.filter(record => salesHistoryBucket(record) === "completed"),

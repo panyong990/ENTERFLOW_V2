@@ -1,3 +1,5 @@
+import { quotationDecimal, quotationMoney } from '../../../shared/quotationPricing.mjs';
+import { formatWorkflowDate } from "../workflowTimestamps.mjs";
 import { X, Printer, Download } from "lucide-react";
 import type { Inquiry, QuotationDoc } from "../store/orders";
 import { DELIVERY_TRANSIT_ESTIMATE_NOTICE, formatTransitTimeEstimate, getDeliveryTransitEstimate } from "../store/productionDeadline";
@@ -5,6 +7,7 @@ import { DELIVERY_TRANSIT_ESTIMATE_NOTICE, formatTransitTimeEstimate, getDeliver
 interface Props {
   inquiry: Inquiry;
   doc: QuotationDoc;
+  estimated?: boolean;
   vatLabel: string;          // "VAT EXCLUSIVE" / "VAT INCLUSIVE" / "ZERO-RATED"
   total: number;
   preparedBy: string;
@@ -19,10 +22,13 @@ interface Props {
  * Print/Download uses the browser's native print dialog (Save as PDF works
  * on all major browsers).
  */
-export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedBy, onClose }: Props) {
+export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedBy, onClose, estimated = false }: Props) {
   const handlePrint = () => window.print();
   const downpaymentPercent = doc.downpaymentPercent ?? inquiry.downpaymentPercent;
   const downpaymentAmount = doc.downpaymentAmount ?? inquiry.downpaymentAmount;
+  const cents = quotationDecimal(total, 2);
+  const deposit = quotationDecimal(downpaymentAmount, 2);
+  const balance = cents !== undefined && deposit !== undefined && cents >= deposit ? cents - deposit : undefined;
   const hasDownpayment = (downpaymentPercent ?? 0) > 0 || (downpaymentAmount ?? 0) > 0;
   const savedLeadTimeDays = inquiry.quotation?.leadTimeDays;
   const timeOfDelivery = doc.timeOfDelivery || (
@@ -87,11 +93,11 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                   </div>
                   <div className="flex justify-end gap-2 mt-0.5">
                     <span style={{ color: "#64748B" }}>Date</span>
-                    <span style={{ color: "#0F172A", fontWeight: 600 }}>{doc.date || "—"}</span>
+                    <span style={{ color: "#0F172A", fontWeight: 600 }}>{formatWorkflowDate(doc.date, doc.date || "—")}</span>
                   </div>
                   <div className="flex justify-end gap-2 mt-0.5">
                     <span style={{ color: "#64748B" }}>Valid Until</span>
-                    <span style={{ color: "#0F172A", fontWeight: 600 }}>{doc.validUntil || "—"}</span>
+                    <span style={{ color: "#0F172A", fontWeight: 600 }}>{formatWorkflowDate(doc.validUntil, doc.validUntil || "—")}</span>
                   </div>
                 </div>
               </div>
@@ -145,8 +151,8 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                         </div>
                       )}
                     </td>
-                    <td className="font-mono-jb py-3 px-3" style={{ fontSize: 12, color: "#0F172A", textAlign: "right" }}>₱{li.unitPrice.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                    <td className="font-mono-jb py-3 px-3" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A", textAlign: "right" }}>₱{(li.unitPrice * li.qty).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                    <td className="font-mono-jb py-3 px-3" style={{ fontSize: 12, color: "#0F172A", textAlign: "right" }}>{quotationMoney(li.unitPrice, estimated ? 4 : 2)}</td>
+                    <td className="font-mono-jb py-3 px-3" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A", textAlign: "right" }}>{quotationMoney(li.lineTotal ?? (li.unitPrice * li.qty).toFixed(2))}</td>
                   </tr>
                 ))}
                 {doc.packaging && !doc.packaging.includeInUnit && (
@@ -198,14 +204,14 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                       )}
                     </>
                   )}
-                  <Term label="Validity" value={doc.validUntil || "—"} />
+                  <Term label="Validity" value={formatWorkflowDate(doc.validUntil, doc.validUntil || "—")} />
                 </div>
               </div>
               {/* Totals */}
               <div className="flex flex-col gap-2">
                 <div className="rounded w-full" style={{ backgroundColor: "#1A2B4A", color: "white", padding: "12px 16px" }}>
                   <div className="font-dm" style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.5, textTransform: "uppercase", opacity: 0.7 }}>
-                    <span>Total</span>
+                    <span>{estimated ? "Estimated total" : "Total"}</span>
                   </div>
                   <div className="font-syne mt-1.5" style={{ fontSize: 26, lineHeight: 1.15, fontWeight: 800, textAlign: "right" }}>
                     ₱ {total.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -234,7 +240,7 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                     </div>
                     {downpaymentAmount !== undefined && (
                       <div style={{ fontSize: 10, color: "#60A5FA", marginTop: 6, paddingTop: 6, borderTop: "1px solid #BFDBFE" }}>
-                        Balance: ₱{(total - downpaymentAmount).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} upon delivery
+                        Balance: {balance === undefined ? quotationMoney((total - downpaymentAmount).toFixed(2)) : quotationMoney(`${balance / 100n}.${String(balance % 100n).padStart(2, "0")}`)} upon delivery
                       </div>
                     )}
                   </div>

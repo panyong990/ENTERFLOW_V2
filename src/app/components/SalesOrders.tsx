@@ -80,6 +80,9 @@ type SalesOrdersStatusFilter =
   | "all"
   | "newInquiry"
   | "quotationAwaitingPO"
+  | "quotationAwaitingDecision"
+  | "quotationExpired"
+  | "revisionPreparing"
   | "revisionRequested"
   | "poPending"
   | "poApproved"
@@ -95,7 +98,10 @@ type SalesWorkspaceSection = "pipeline" | "cancellations" | "cancelled" | "compl
 const salesOrdersStatusOptions: { value: SalesOrdersStatusFilter; label: string }[] = [
   { value: "all", label: "All Statuses" },
   { value: "newInquiry", label: "New Inquiry" },
-  { value: "quotationAwaitingPO", label: "Quotation Sent · Awaiting Client PO" },
+  { value: "quotationAwaitingPO", label: "Quotation Accepted · Awaiting Client PO" },
+  { value: "quotationAwaitingDecision", label: "Quotation Sent · Awaiting Client Decision" },
+  { value: "quotationExpired", label: "Quotation Expired" },
+  { value: "revisionPreparing", label: "Preparing Revised Quotation" },
   { value: "revisionRequested", label: "Revision Requested" },
   { value: "poPending", label: "PO Pending Sales Review" },
   { value: "poApproved", label: "PO Approved" },
@@ -114,6 +120,7 @@ function matchesSalesOrdersStatus(inquiry: Inquiry, status: SalesOrdersStatusFil
       return true;
     case "newInquiry":
       return inquiry.stage === "inquiry";
+    case "quotationAwaitingDecision":
     case "quotationAwaitingPO":
       return inquiry.stage === "quotation" && !hasPORecord(inquiry) && !hasPendingRevisionRequest(inquiry);
     case "revisionRequested":
@@ -137,6 +144,9 @@ function matchesSalesOrdersStatus(inquiry: Inquiry, status: SalesOrdersStatusFil
       const payment = paymentState(inquiry);
       return payment.requiredDownpaymentAmount > 0 && payment.downpaymentStatus !== "COMPLETE";
     }
+    case "quotationExpired":
+    case "revisionPreparing":
+      return false;
     case "cancellationRequested":
       return Boolean(inquiry.pendingCancellation);
   }
@@ -1102,7 +1112,10 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
   const isNewClient = (name: string) => demo?.orders.isNewClient(name) ?? false;
   const session = useSession();
   const [liveAction, setLiveAction] = useState<{ inquiry: LiveInquiry; action: string } | null>(null);
-  const liveMessage = live ? live.loading ? "Loading Sales orders…" : live.error || (live.details.loading ? "Checking product details and order prerequisites…" : Object.keys(live.details.errors).length ? "Some product details and order prerequisites are unavailable. Retry the affected records." : undefined) : undefined;
+  const detailFailures = Object.keys(live?.details.errors ?? {});
+  const loadingDetails = live?.details.loading && live.rows?.some(row => !live.details.records[row.id] && !live.details.errors[row.id]);
+  const liveMessage = live?.loading ? "Loading Sales orders…" : live?.error
+    || (detailFailures.length ? "Some order details could not be updated." : loadingDetails ? "Checking product details and order prerequisites…" : undefined);
   const [query, setQuery] = useState("");
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [viewQuoteId, setViewQuoteId] = useState<string | null>(null);
@@ -1253,19 +1266,10 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
               className="font-dm rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-700 outline-none focus:border-slate-400"
             >
               {salesOrdersStatusOptions.map((option) => (
-                <option key={option.value} value={option.value} disabled={Boolean(live && ["poPending", "poRejected"].includes(option.value))}>{option.label}{live && ["poPending", "poRejected"].includes(option.value) ? " · Unavailable from API" : ""}</option>
+                <option key={option.value} value={option.value} hidden={!live && ["quotationAwaitingDecision", "quotationExpired", "revisionPreparing"].includes(option.value)}>{!live && option.value === "quotationAwaitingPO" ? "Quotation Sent · Awaiting Client PO" : option.label}</option>
               ))}
             </select>
           </>}
-          {live && <button
-            type="button"
-            onClick={live.refresh}
-            disabled={live.loading}
-            aria-label="Refresh Sales records"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-dm text-xs font-semibold text-slate-700 disabled:opacity-50"
-          >
-            Refresh
-          </button>}
           <button onClick={() => setShowStockRequests(true)} className="flex items-center gap-2 px-4 py-2.5 rounded-lg" style={{ backgroundColor: "#1A2B4A" }}>
             <span className="font-dm text-white/75" style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.5, textTransform: "uppercase" }}>Stock Requests</span>
             <span className="font-syne text-white px-1.5 py-0.5 rounded-full" style={{ backgroundColor: "rgba(255,255,255,.16)", fontSize: 12, fontWeight: 800 }}>{live ? "View" : salesStockRequestCount}</span>
@@ -1283,7 +1287,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
         </div>
       </header>
 
-      {liveMessage && <div role={live?.error ? "alert" : "status"} className="mx-8 mt-5 rounded-lg border border-slate-200 bg-white p-4 text-sm">{liveMessage}{live?.error && <button onClick={live.refresh} className="ml-3 underline">Retry Sales records</button>}</div>}
+      {liveMessage && <div role={live?.error ? "alert" : "status"} className="mx-8 mt-5 rounded-lg border border-slate-200 bg-white p-4 text-sm">{liveMessage}{live?.error && <button onClick={live.refresh} className="ml-3 underline">Retry Sales records</button>}{!live?.error && detailFailures.length > 0 && <button type="button" onClick={() => { for (const id of detailFailures) void live?.refreshOrder(id); }} className="ml-3 underline">Retry affected orders</button>}</div>}
       {live?.actionError && <p role="alert" className="mx-8 mt-4 rounded border border-amber-300 bg-amber-50 p-3 text-sm">{live.actionError}</p>}
       <nav className="px-8 pt-5" aria-label="Sales & Orders sections">
         <div className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2">
@@ -1309,7 +1313,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
       {workspaceSection !== "pipeline" && (
         <SalesWorkspaceRecords
           section={workspaceSection}
-          unavailable={liveMessage}
+          unavailable={!live?.rows ? liveMessage : undefined}
           busy={live?.busy}
           onView={live ? (inquiry) => setLiveAction({ inquiry: inquiry as LiveInquiry, action: "history" }) : undefined}
           pending={pendingCancellationRecords}
@@ -1334,7 +1338,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
         <div className="flex items-start gap-2 rounded-lg px-4 py-3" style={{ backgroundColor: "#EFF6FF", border: "1px solid #BFDBFE" }}>
           <Info size={16} style={{ color: "#1D4ED8", marginTop: 2 }} />
           <span className="font-dm" style={{ fontSize: 13, color: "#1E3A8A" }}>
-            {live ? "Client inquiries are loaded from authenticated Sales records. Refresh to check updates from other sessions." : "New inquiries appear automatically when clients submit through the Client Portal."}
+            {live ? "Sales records update when you return to this tab." : "New inquiries appear automatically when clients submit through the Client Portal."}
           </span>
         </div>
       </div>}
@@ -1403,7 +1407,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
                     <h3 className="font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A", letterSpacing: 0.6 }}>{col.title}</h3>
                   </div>
                   <span className="font-dm px-2 py-0.5 rounded-full bg-white border border-slate-200" style={{ fontSize: 11, fontWeight: 600, color: "#475569" }}>
-                    {liveMessage ? "Unavailable" : colCards.length}
+                    {live?.loading ? "Loading…" : live?.error && !live.rows ? "Unavailable" : colCards.length}
                   </span>
                 </div>
 
@@ -1643,7 +1647,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
         />
       )}
       {showStockRequests && (live ? <RealSalesStockRequests rows={live.rows ?? []} onClose={() => setShowStockRequests(false)} /> : <StockRequestsModal mode="sales" onClose={() => setShowStockRequests(false)} />)}
-      {liveAction && live && <LiveSalesModal key={`${liveAction.inquiry.id}-${liveAction.action}`} inquiry={liveAction.inquiry} action={liveAction.action} confirmedInvoice={live.invoiceActions[liveAction.inquiry.id]?.invoice} onClose={() => setLiveAction(null)} onSaved={live.refresh} renderJO={(inquiry, footer, context) => <GenerateJOModal inquiry={inquiry} real={{ footer, ...context }} onClose={() => setLiveAction(null)} onConfirm={() => {}} />} />}
+      {liveAction && live && <LiveSalesModal key={`${liveAction.inquiry.id}-${liveAction.action}`} inquiry={liveAction.inquiry} action={liveAction.action} confirmedInvoice={live.invoiceActions[liveAction.inquiry.id]?.invoice} onClose={() => setLiveAction(null)} onSaved={() => void live.refreshOrder(liveAction.inquiry.id)} renderJO={(inquiry, footer, context) => <GenerateJOModal inquiry={inquiry} real={{ footer, ...context }} onClose={() => setLiveAction(null)} onConfirm={() => {}} />} />}
       {generatingJO && (
         <GenerateJOModal
           inquiry={generatingJO}
@@ -1848,7 +1852,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
       <div className={`flex flex-col items-start gap-2 ${!collapsible || expanded ? "mb-4" : ""}`}>
         {collapsible && !expanded ? (
           <span className="font-dm px-2.5 py-1 rounded-full flex items-center gap-1" style={{ fontSize: 11, fontWeight: 700, color: "#92400E", backgroundColor: "#FEF3C7" }}>
-            {live && !(inquiry as LiveInquiry).salesDetail ? "Product details unavailable" : `${inquiry.products.length} ${inquiry.products.length === 1 ? "product" : "products"}`}
+            {live && !(inquiry as LiveInquiry).salesDetail ? live.details.errors[inquiry.id] ? "Product details unavailable" : "Loading product details…" : `${inquiry.products.length} ${inquiry.products.length === 1 ? "product" : "products"}`}
           </span>
         ) : (
           <button
@@ -1856,7 +1860,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
             className="font-dm px-2.5 py-1 rounded-full flex items-center gap-1"
             style={{ fontSize: 11, fontWeight: 700, color: "#92400E", backgroundColor: "#FEF3C7" }}
           >
-            {live && !(inquiry as LiveInquiry).salesDetail ? "Product details unavailable" : `${inquiry.products.length} ${inquiry.products.length === 1 ? "product" : "products"}`}
+            {live && !(inquiry as LiveInquiry).salesDetail ? live.details.errors[inquiry.id] ? "Product details unavailable" : "Loading product details…" : `${inquiry.products.length} ${inquiry.products.length === 1 ? "product" : "products"}`}
             {open ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
           </button>
         )}

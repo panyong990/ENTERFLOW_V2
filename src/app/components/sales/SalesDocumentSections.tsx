@@ -1,5 +1,8 @@
 import { SecureDocumentPreview } from "../SecureDocumentPreview";
 import { useState } from "react";
+import { templateFields } from './drafts';
+import { quotationExpiry } from '../../../../shared/quotationValidity.mjs';
+import { quotationVatLabel } from '../../../../shared/quotationPricing.mjs';
 import { formatWorkflowDate as formatDate, formatWorkflowTimestamp as timestamp, purchaseOrderFileUploadedAt } from "../../workflowTimestamps.mjs";
 import { PurchaseOrderHistory, purchaseOrderStatusLabel, type POHistoryRecord } from "../PurchaseOrderHistory";
 import { validDocumentId } from "../../api/salesOrderDocuments.js";
@@ -216,9 +219,10 @@ function stockStatusLabel(status: SalesStockAvailability["overallStatus"] | Sale
   }[status];
 }
 
-function stockQuantity(value: number | null | undefined, unit: string | null | undefined) {
-  if (value == null || !Number.isFinite(value)) return "—";
-  return `${value}${unit ? ` ${unit}` : ""}`;
+function stockQuantity(value: number | string | null | undefined, unit: string | null | undefined) {
+  if (value == null || !/^\d+(?:\.\d+)?$/.test(String(value))) return "Unavailable";
+  const quantity = String(value).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1");
+  return `${quantity}${unit ? ` ${unit}` : ""}`;
 }
 
 function StockAvailabilitySection({ availability, loading, error, retry }: { availability: SalesStockAvailability | null; loading: boolean; error: string; retry: () => void }) {
@@ -384,7 +388,7 @@ export function QuotationHistory({ quotations, requests = [], loading, error, re
   </details>;
 }
 
-export function QuotationCard({ quotation, client }: { quotation: SalesQuotation; client: { clientName: string; contactPerson: string } }) {
+export function QuotationCard({ quotation, client, previewOnly = false }: { quotation: SalesQuotation; client: { clientName: string; contactPerson: string }; previewOnly?: boolean }) {
   const [preview, setPreview] = useState(false);
   // Normalize display-only collections without modifying the API record/history.
   quotation = { ...quotation,
@@ -395,24 +399,32 @@ export function QuotationCard({ quotation, client }: { quotation: SalesQuotation
     files: Array.isArray(quotation.files) ? quotation.files.filter(Boolean) : [],
   };
   const previewDoc = {
-    quotationNo: quotation.reference, revisionDisplayReference: quotation.revisionDisplayReference, date: quotation.issuedOn || "Unavailable", validUntil: quotation.validUntil || "Unavailable",
-    lineItems: quotation.lines.map(line => ({ no: line.lineNumber, qty: line.quantity, unit: line.unitLabel, description: line.description, subDescription: line.subDescription || undefined, unitPrice: line.unitPrice ?? "Unavailable" })),
+    quotationNo: quotation.displayReference || quotation.reference, revisionDisplayReference: quotation.revisionDisplayReference, date: quotation.issuedOn || "Unavailable", validUntil: quotation.validUntil || "Unavailable",
+    lineItems: quotation.lines.map(line => ({ no: line.lineNumber, qty: line.quantity, unit: line.unitLabel, description: line.description, subDescription: line.subDescription || undefined, unitPrice: line.unitPrice ?? "Unavailable", lineTotal: line.lineTotal })),
     note: quotation.note || "", noteHighlighted: quotation.noteHighlighted, termsOfPayment: quotation.paymentTermLabel || quotation.paymentTermCode || "Unavailable",
     deliveryMethod: quotation.deliveryMethodLabel,
+    packaging: quotation.addons?.filter(addon => addon.kind === 'packaging').map(addon => ({
+      materialName: addon.label, qty: Number(addon.quantity), unitPrice: Number(addon.unitPrice), includeInUnit: Boolean(Number(addon.includeInUnitPrice)),
+    }))[0],
+    shipping: quotation.addons?.filter(addon => addon.kind === 'shipping').map(addon => ({
+      label: addon.label, amount: Number(addon.quantity) * Number(addon.unitPrice), includeInUnit: Boolean(Number(addon.includeInUnitPrice)),
+    }))[0],
     timeOfDelivery: quotation.timeOfDelivery || "", placeOfDelivery: quotation.placeOfDelivery || "Unavailable", preparedBy: "Unavailable",
     downpaymentPercent: quotation.downpaymentPercent ?? undefined, downpaymentAmount: quotation.downpaymentAmount ?? undefined,
   };
   const previewInquiry = { code: "", ...client, products: [], paymentTerms: previewDoc.termsOfPayment };
+  const previewModal = preview && <QuotationPreviewModal inquiry={previewInquiry as any} doc={previewDoc as any} total={quotation.totalAmount} vatLabel={quotationVatLabel(quotation.pricingSummary ?? undefined)} preparedBy="" serverRecord onClose={() => setPreview(false)} />;
+  if (previewOnly) return <><button type="button" onClick={() => setPreview(true)} className="mb-3 rounded border border-slate-300 px-3 py-1.5 text-xs font-semibold text-[#1A2B4A]">View Accepted Quotation</button>{previewModal}</>;
   return <article className="rounded-lg border border-slate-200 p-4">
-    <button onClick={() => setPreview(true)} className="mb-3 rounded border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700">Preview {quotation.revisionDisplayReference || quotation.reference}</button>
-    {preview && <QuotationPreviewModal inquiry={previewInquiry as any} doc={previewDoc as any} total={quotation.totalAmount} vatLabel="See server costing records for VAT" preparedBy="Unavailable from Sales API" serverRecord onClose={() => setPreview(false)} />}
+    <button type="button" onClick={() => setPreview(true)} className="mb-3 rounded border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700">Preview {quotation.revisionDisplayReference || quotation.reference}</button>
+    {previewModal}
     <div className="flex items-start justify-between gap-3">
       {quotation.decision && <div className={`mb-2 rounded px-2 py-1 text-xs font-semibold ${quotation.decision === "accepted" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"}`}>Client decision: {quotation.decision === "accepted" ? "Accepted" : "Rejected"}{quotation.decisionReason ? ` · ${quotation.decisionReason}` : ""}</div>}
       {quotation.downpaymentValid === false && <div className="mb-2 rounded bg-red-50 px-2 py-1 text-xs font-semibold text-red-700">Mandatory 20% or 50% downpayment is missing or invalid.</div>}
-      <div><div className="flex items-center gap-2"><FileText size={15} className="text-slate-500" /><h4 className="font-semibold text-slate-900">{quotation.reference}</h4><span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">Revision {quotation.revisionNumber}</span></div><p className="mt-1 text-xs text-slate-500">Status: {statusLabel(quotation.status, quotationStatuses)} · {quotation.sent ? "Sent" : "Not sent"}</p></div>
+      <div><div className="flex items-center gap-2"><FileText size={15} className="text-slate-500" /><h4 className="font-semibold text-slate-900">{quotation.revisionDisplayReference || quotation.displayReference || quotation.reference}</h4><span className="rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">Revision {quotation.revisionNumber}</span></div><p className="mt-1 text-xs text-slate-500">Status: {statusLabel(quotation.status, quotationStatuses)} · {quotation.sent ? "Sent" : "Not sent"}</p></div>
       <div className="text-right text-sm font-semibold text-slate-900">{quotation.totalAmount ?? "Unavailable"}</div>
     </div>
-    <div className="mt-4 grid grid-cols-2 gap-3"><DetailField label="Issued" value={formatDate(quotation.issuedOn)} /><DetailField label="Valid until" value={formatDate(quotation.validUntil)} /><DetailField label="Payment terms" value={quotation.paymentTermLabel || quotation.paymentTermCode} /><DetailField label="Created" value={timestamp(quotation.createdAt)} /><DetailField label="Sent" value={timestamp(quotation.sentAt)} />{quotation.decision && <DetailField label="Client decision recorded" value={timestamp(quotation.decidedAt)} />}<DetailField label="Delivery method" value={quotation.deliveryMethodLabel} /><DetailField label="Delivery terms" value={quotation.timeOfDelivery} /><DetailField label="Place of delivery" value={quotation.placeOfDelivery} /><DetailField label="Downpayment rate" value={displayNumber(quotation.downpaymentPercent, "%")} /><DetailField label="Downpayment amount" value={displayNumber(quotation.downpaymentAmount)} /><DetailField label="Stock checked" value={timestamp(quotation.stockCheckedAt)} /></div>
+    <div className="mt-4 grid grid-cols-2 gap-3"><DetailField label="Issued" value={formatDate(quotation.issuedOn)} /><DetailField label={quotation.status === "draft" ? "Estimated valid until" : "Valid until"} value={formatDate(quotation.validUntil)} />{quotation.status === "sent" && quotation.isLatestRevision !== false && <DetailField label="Validity" value={quotationExpiry(quotation.validUntil)} />}<DetailField label="Payment terms" value={quotation.paymentTermLabel || quotation.paymentTermCode} /><DetailField label="Created" value={timestamp(quotation.createdAt)} /><DetailField label="Sent" value={timestamp(quotation.sentAt)} />{quotation.decision && <DetailField label="Client decision recorded" value={timestamp(quotation.decidedAt)} />}<DetailField label="Delivery method" value={quotation.deliveryMethodLabel} /><DetailField label="Delivery terms" value={quotation.timeOfDelivery} /><DetailField label="Place of delivery" value={quotation.placeOfDelivery} /><DetailField label="Downpayment rate" value={displayNumber(quotation.downpaymentPercent, "%")} /><DetailField label="Downpayment amount" value={displayNumber(quotation.downpaymentAmount)} /><DetailField label="Stock checked" value={timestamp(quotation.stockCheckedAt)} /></div>
     {quotation.note && <div className={`mt-4 rounded-md p-3 text-sm ${quotation.noteHighlighted ? "border border-amber-200 bg-amber-50 text-amber-950" : "bg-slate-50 text-slate-700"}`}>{quotation.note}</div>}
     <QuotationLines quotation={quotation} />
     {(quotation.discounts.length > 0 || quotation.addons.length > 0 || quotation.costing.length > 0) && <div className="mt-4 space-y-3 text-xs text-slate-600"><div className="font-semibold uppercase tracking-wide text-slate-500">Costing summary</div>{quotation.costing.length > 0 && <div className="space-y-1"><div className="font-semibold text-slate-700">Costing lines</div>{quotation.costing.map(item => <div key={item.id} className="rounded bg-slate-50 p-2">Unit price: {displayNumber(item.calculatedUnitPrice ?? item.unitPrice)} · Labor: {displayNumber(item.laborCost)} · Markup: {displayNumber(item.markupPercent, "%")} · Discount: {displayNumber(item.discountPercent, "%")}</div>)}</div>}{quotation.discounts.length > 0 && <div className="space-y-1"><div className="font-semibold text-slate-700">Discounts</div>{quotation.discounts.map((discount, index) => <div key={`${discount.lineNumber}-${index}`} className="rounded bg-slate-50 p-2">{discount.label}: {displayNumber(discount.percent, "%")}</div>)}</div>}{quotation.addons.length > 0 && <div className="space-y-1"><div className="font-semibold text-slate-700">Add-ons</div>{quotation.addons.map(addon => <div key={addon.id} className="rounded bg-slate-50 p-2">{addon.label} · Qty {addon.quantity} · Unit price {displayNumber(addon.unitPrice)} · {addon.includeInUnitPrice ? "Included in unit price" : "Separate charge"}</div>)}</div>}</div>}
@@ -436,7 +448,7 @@ export function PurchaseOrderSection({ purchaseOrder, loading, error, retry, cli
     file.purchaseOrderId === purchaseOrder?.id && (!file.state || file.state === "available"));
   const uploadedAt = purchaseOrderFileUploadedAt(purchaseOrder, previewFile ?? files.find(file => file.purchaseOrderId === purchaseOrder?.id));
   const acceptedQuotation = quotations.find(quotation => quotation.id === purchaseOrder?.acceptedQuotationId);
-  const acceptedReference = purchaseOrder?.acceptedQuotationDisplayReference || purchaseOrder?.acceptedQuotationReference || acceptedQuotation?.reference;
+  const acceptedReference = purchaseOrder?.acceptedQuotationDisplayReference || acceptedQuotation?.revisionDisplayReference;
   const canProcess = !readOnly && !loading && !error && canDecidePurchaseOrder(purchaseOrder, quotations);
   const submitDecision = async (decision: "validated" | "rejected") => {
     if (!purchaseOrder || !canProcess) return;
@@ -529,19 +541,12 @@ const numericSpecificationKeys = new Set([
   "springPlateWidth", "springPlateLength", "padOd", "padId",
 ]);
 
-function templateFields(value: unknown): Record<string, unknown> {
-  if (typeof value === "string") {
-    try { value = JSON.parse(value); } catch { return {}; }
-  }
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
 function specificationValue(value: unknown) {
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   return typeof value === "string" ? value.trim() : "";
 }
 
-function ItemCard({ item, orderId }: { item: SalesOrderItem; orderId: string }) {
+export function ItemCard({ item, orderId }: { item: SalesOrderItem; orderId: string }) {
   const template = templateFields(item.templateSpecifications);
   const primary = item as unknown as Record<string, unknown>;
   const sketchId = item.sketchDocumentId;

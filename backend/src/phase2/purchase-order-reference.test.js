@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { purchaseOrderReference, purchaseOrderReferenceSql, publicPurchaseOrder, presentPurchaseOrderReferences } from './purchase-order-reference.js';
+import { purchaseOrderReference, purchaseOrderReferenceSql, businessPurchaseOrderReferenceSql, publicPurchaseOrder, presentPurchaseOrderReferences } from './purchase-order-reference.js';
 import { createPhase2Reads, invoiceColumns } from './reads.js';
 import { createClientPortalService, createSalesOrdersService } from './workflows.js';
 import { createDocumentWorkflowsService } from './documents.js';
@@ -116,7 +116,7 @@ for (const decision of ['validated', 'rejected']) test(`PO ${decision} retains i
   result(await createSalesOrdersService(h).processPurchaseOrder('19', actor('sales'), { purchaseOrderId: '16', decision, reason: 'Repeated review' }), 'PURCHASE_ORDER_ALREADY_DECIDED');
 });
 
-test('inquiry list metadata and production trace format the PO ID independently', async () => {
+test('production trace keeps the submission ID and displays the stable business reference', async () => {
   const h = fixture({ handler(sql) {
     if (sql.startsWith('SELECT COUNT')) return [{ total: 1 }];
     if (sql.includes('FROM inquiry i JOIN client')) return [{ id: '15', reference: 'INQ-legacy', purchaseOrderId: '16', legacyPurchaseOrderReference: legacy }];
@@ -124,12 +124,12 @@ test('inquiry list metadata and production trace format the PO ID independently'
       assert.match(sql,/p\.po_id=j\.po_id/);
       assert.match(sql,/q\.quotation_id=p\.quotation_id/);
       assert.match(sql,/WHERE j\.jo_id=\?/);
-      assert.ok(sql.includes(purchaseOrderReferenceSql()));
+      assert.ok(sql.includes(businessPurchaseOrderReferenceSql()));
 
       return [{
         id: '100',
         purchaseOrderId: '16',
-        purchaseOrderReference: purchaseOrderReference('16'),
+        purchaseOrderReference: purchaseOrderReference('15'),
         legacyPurchaseOrderReference: legacy,
         acceptedQuotationId: '59',
         paymentTermCode: 'NET15',
@@ -145,8 +145,8 @@ test('inquiry list metadata and production trace format the PO ID independently'
   assert.equal(row.reference, 'INQ-015'); assert.equal(row.purchaseOrderReference, 'PO-016');
   assert.equal(row.purchaseOrderId, '16'); assert.equal(row.legacyPurchaseOrderReference, legacy);
   const job = result(await createProductionJobOrdersService(h).detail('100'));
-  assert.equal(job.purchaseOrder.reference, 'PO-016'); assert.equal(job.purchaseOrder.legacyReference, legacy);
-  assert.equal(job.trace.purchaseOrderId, '16'); assert.equal(job.trace.purchaseOrderReference, 'PO-016');
+  assert.equal(job.purchaseOrder.reference, 'PO-015'); assert.equal(job.purchaseOrder.legacyReference, legacy);
+  assert.equal(job.trace.purchaseOrderId, '16'); assert.equal(job.trace.purchaseOrderReference, 'PO-015');
   const detailQuery = h.calls.find(c =>
     c.sql.includes('FROM job_order j JOIN purchase_order p')
   );

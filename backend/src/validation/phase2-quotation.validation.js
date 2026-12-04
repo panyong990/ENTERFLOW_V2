@@ -1,4 +1,5 @@
 import { object, id, requireThat, text, date, paymentTerm, decimal } from '../phase2/core.js';
+import { QUOTATION_VALIDITY_DAYS, quotationValidityDate } from '../../../shared/quotationValidity.mjs';
 export function validatePhase2Quotation(input) {
   // Static field paths/messages only. Never return rejected values or errors.
   let failedField = 'body';
@@ -9,7 +10,7 @@ export function validatePhase2Quotation(input) {
     return work();
   };
   try {
-    object(input, ['status', 'intent', 'reference', 'baseQuotationId', 'issuedOn', 'validUntil', 'paymentTermCode', 'timeOfDelivery', 'placeOfDelivery', 'note', 'noteHighlighted', 'downpaymentPercent', 'vatType', 'vatRate', 'includeLabor', 'applyMarkup', 'applyVat', 'discountPercent', 'packaging', 'shipping', 'deliveryMethodId', 'costing']);
+    object(input, ['status', 'intent', 'reference', 'baseQuotationId', 'issuedOn', 'validUntil', 'validityDays', 'paymentTermCode', 'timeOfDelivery', 'placeOfDelivery', 'note', 'noteHighlighted', 'downpaymentPercent', 'vatType', 'vatRate', 'includeLabor', 'applyMarkup', 'applyVat', 'discountPercent', 'packaging', 'shipping', 'deliveryMethodId', 'costing']);
     check('deliveryMethodId', 'Select a configured delivery method before sending.', () => requireThat(input.status === 'draft' && input.deliveryMethodId == null || id(input.deliveryMethodId)));
     check('status', 'Choose draft or sent.', () => { requireThat(['draft', 'sent'].includes(input.status)); });
     check('intent', 'Save Draft must use draft; Send to Client must use sent.', () => requireThat(input.intent === undefined ||
@@ -20,6 +21,9 @@ export function validatePhase2Quotation(input) {
     check('issuedOn', 'Use a valid calendar date in YYYY-MM-DD format.', () => { date(input.issuedOn); });
     check('validUntil', 'Use a valid calendar date in YYYY-MM-DD format.', () => { date(input.validUntil); });
     check('validUntil', 'Validity must not end before the issue date.', () => { requireThat(input.validUntil >= input.issuedOn); });
+    check('validityDays', `Quotation validity is fixed at ${QUOTATION_VALIDITY_DAYS} calendar days from the issue date.`, () =>
+      requireThat(input.validityDays === undefined ||
+        (input.validityDays === QUOTATION_VALIDITY_DAYS && quotationValidityDate(input.issuedOn) === input.validUntil)));
     check('paymentTermCode', 'Use NET15 or NET30.', () => { paymentTerm(input.paymentTermCode); });
     check('timeOfDelivery', 'Delivery time is required and must contain at most 255 characters.', () => { text(input.timeOfDelivery, 255); });
     check('placeOfDelivery', 'Delivery place is required and must contain at most 2000 characters.', () => { text(input.placeOfDelivery, 2000); });
@@ -46,10 +50,13 @@ export function validatePhase2Quotation(input) {
     const seen = new Set();
     for (const [index, row] of input.costing.entries()) {
       const path = `costing[${index}]`;
-      check(path, 'Use only supported line costing fields.', () => object(row, ['orderItemId', 'uomId', 'laborCost', 'markupPercent', 'materials']));
+      check(path, 'Use only supported line costing fields.', () => object(row, ['orderItemId', 'uomId', 'description', 'laborCost', 'markupPercent', 'materials']));
       check(`${path}.orderItemId`, 'Use a unique inquiry item ID as a positive decimal string.', () => requireThat(id(row.orderItemId) && !seen.has(row.orderItemId)));
       check(`${path}.uomId`, 'Use a configured line unit ID as a positive decimal string.', () => requireThat(id(row.uomId)));
       seen.add(row.orderItemId);
+      check(`${path}.description`, 'Use a product description of up to 255 characters.', () => {
+        if (row.description !== undefined) text(row.description, 255);
+      });
       check(`${path}.laborCost`, 'Use a non-negative labor cost within range and at most four decimal places.', () => requireThat(decimal(row.laborCost) <= 999999999999999n));
       check(`${path}.markupPercent`, 'Use markup between 0 and 1000 with at most four decimal places.', () => requireThat(decimal(row.markupPercent) <= 10000000n));
       check(`${path}.materials`, 'Provide between 1 and 100 explicit material requirements.', () => requireThat(Array.isArray(row.materials) && row.materials.length > 0 && row.materials.length <= 100));

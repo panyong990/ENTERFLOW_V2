@@ -13,7 +13,6 @@ const errors = {
   QUOTATION_NOT_ELIGIBLE: [409, 'This quotation is no longer eligible for a client decision.'],
   QUOTATION_ALREADY_DECIDED: [409, 'This quotation already has a recorded decision.'],
   QUOTATION_CONFLICT: [409, 'The quotation changed before the decision was recorded.']
-  ,QUOTATION_NOT_ELIGIBLE: [409, 'This quotation is not eligible for purchase-order submission.']
   ,QUOTATION_NOT_ACCEPTED: [409, 'The quotation must be accepted before purchase-order submission.']
   ,PURCHASE_ORDER_ALREADY_EXISTS: [409, 'A purchase order already exists for this order.']
   ,REVISION_ALREADY_PENDING: [409, 'A quotation revision request is already pending for this order.']

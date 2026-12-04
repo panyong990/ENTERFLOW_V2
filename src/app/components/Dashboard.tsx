@@ -1,4 +1,5 @@
-import { useProductionDashboard, RealProductionOverview } from "./RealProductionDashboardOverview";
+import { useProductionDashboard, RealProductionOverview, RecentlyCompletedJobOrders, UpcomingProductionDeadlines } from "./RealProductionDashboardOverview";
+import { useProductionCalendarRecords } from "./useProductionCalendarRecords";
 import { WarehouseReference } from "./WarehouseReference";
 import { useEffect as useWarehouseEffect } from "react";
 import {
@@ -123,7 +124,7 @@ const dashboardTitle: Partial<Record<Role, { title: string; subtitle: string }>>
   operations: { title: "Operations Dashboard",  subtitle: "Operational overview — Enter-Fil Industrial Products" },
   sales:      { title: "Sales Dashboard",       subtitle: "Pipeline · Quotations · Top clients" },
   accounting: { title: "Finance Dashboard",     subtitle: "Receivables · Collections · Overdue accounts" },
-  production: { title: "Production Dashboard",  subtitle: "Active JOs by client · Stage progress · Rush orders" },
+  production: { title: "Production Dashboard",  subtitle: "Active JOs · Stage Progress · Production Deadlines" },
   warehouse:  { title: "Warehouse Dashboard",   subtitle: "Inventory overview · Dispatch preparation" },
   logistics:  { title: "Logistics Dashboard",   subtitle: "Active deliveries · Delivery status · History" },
 };
@@ -873,6 +874,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
   const realMode = mode === "real";
   const production = useProductionJobOrders({ q: '', status: 'all' }, null, realMode && role === 'operations');
   const productionDashboard = useProductionDashboard(realMode && role === 'production');
+  const activeProductionDeadlines = useProductionCalendarRecords("deadlines", { enabled: realMode && role === "production" });
   const summary = useSalesWorkspaceData<SalesDashboardData>(role === 'owner' ? '/api/owner/dashboard' : '/api/sales/dashboard', realMode && (role === 'sales' || role === 'owner'));
   const pending = useSalesOrders(realMode && role === 'sales', { q: '', status: 'open', stage: 'inquiry', sort: 'submitted-desc', page: 1, pageSize: 4 });
   const shipments = useRealLogisticsShipments(realMode && role === 'logistics');
@@ -1025,7 +1027,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
           </div>
         )}
         {/* KPI Row — role-specific */}
-        <div className={role === "production" ? "grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6" : role === "operations" ? "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-6 mb-8" : "grid grid-cols-4 gap-6 mb-8"}>
+        <div className={role === "production" ? "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6" : role === "operations" ? "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-6 mb-8" : "grid grid-cols-4 gap-6 mb-8"}>
           {role === "owner" && (
             <>
               <KPICard label={realMode ? 'Pending Inquiries' : 'Active Orders'} value={String(activeOrdersCount)} liveValue={summary.data ? String(summary.data.pendingInquiries) : undefined} delta="Owner overview" trend="up" icon={ShoppingCart} accent="#C8102E" />
@@ -1060,9 +1062,9 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
           )}
           {role === "production" && (
             <>
-              <KPICard label="Active Job Orders" liveValue={realMode ? productionDashboard.data?.activeJobs : undefined} value={String(activeProductionJobs.length)} delta="Currently in the production pipeline" showTrend={false} icon={Factory} accent="#C8102E" />
+              <KPICard label="Active Job Orders" liveValue={realMode ? productionDashboard.data?.activeJobs : undefined} value={String(activeProductionJobs.length)} delta="Awaiting or in production" showTrend={false} icon={Factory} accent="#64748B" />
               <KPICard label="In Progress" liveValue={realMode ? productionDashboard.data?.inProgress : undefined} value={String(inProgressProductionJobs.length)} delta="In production or quality inspection" showTrend={false} icon={Clock3} accent="#1A2B4A" />
-              <KPICard label="Overdue Jobs" liveValue={realMode ? productionDashboard.data?.overdue : undefined} value={String(overdueProductionJobs.length)} delta="Active jobs past their required-by date" showTrend={false} icon={AlertTriangle} accent="#D97706" />
+              <KPICard label="Overdue Jobs" liveValue={realMode ? productionDashboard.data?.overdue : undefined} value={String(overdueProductionJobs.length)} delta="Active jobs past their deadline" showTrend={false} icon={AlertTriangle} accent="#C8102E" />
               <KPICard label="Completed Jobs" liveValue={realMode ? productionDashboard.data?.completedThisMonth : undefined} value={String(completedProductionJobs.length)} delta="Completed this month" showTrend={false} icon={CheckCircle2} accent="#16A34A" />
             </>
           )}
@@ -1077,14 +1079,14 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
         </div>
 
 
-        {realMode && role === 'production' && productionDashboard.loading && (
+        {realMode && role === 'production' && productionDashboard.loading && !productionDashboard.data && (
           <p role="status" className="mb-4 font-dm text-sm text-slate-500">
             Loading Production Dashboard...
           </p>
         )}
         {realMode && role === 'production' && productionDashboard.error && (
           <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-            {productionDashboard.error}
+            {productionDashboard.data ? "Could not refresh Production Dashboard. Showing last available data." : productionDashboard.error}
             <button
               type="button"
               onClick={productionDashboard.refresh}
@@ -1108,20 +1110,21 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
         )}
 
         {role === "production" && (
-          <div className="mb-6">
+          <div className={realMode ? "mb-6 grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" : "mb-6"}>
             <Card
               title="Production Overview"
+              className={realMode ? "min-w-0" : undefined}
               action={
                 <button
                   onClick={() => onNavigate?.("production")}
                   className="font-dm px-3 py-1.5 rounded-md hover:bg-slate-50"
                   style={{ fontSize: 12, fontWeight: 600, color: "#C8102E" }}
                 >
-                  View all →
+                  Open Production Floor →
                 </button>
               }
             >
-              {realMode ? <RealProductionOverview data={productionDashboard.data} loading={productionDashboard.loading} error={productionDashboard.error} /> : (
+              {realMode ? <RealProductionOverview data={productionDashboard.data} loading={productionDashboard.loading} activeJobs={activeProductionDeadlines.jobs} /> : (
 <div className="flex flex-col">
                 {overviewJobs.map((job) => {
                   const stageIndex = job.currentStage ?? (
@@ -1154,8 +1157,10 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
               </div>
 )}
 </Card>
+            {realMode && <UpcomingProductionDeadlines records={activeProductionDeadlines} onViewCalendar={() => onNavigate?.("production-calendar")} />}
           </div>
         )}
+        {realMode && role === "production" && <RecentlyCompletedJobOrders {...productionDashboard} />}
 
         {/* Charts row — Owner / Sales only */}
         {(role === "owner" || role === "sales") && (

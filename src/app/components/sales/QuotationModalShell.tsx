@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 
-export function ModalShell({ title, subtitle, onClose, children, size = "md" }: { title: string; subtitle?: string; onClose: () => void; children: React.ReactNode; size?: "md" | "lg" }) {
+export function ModalShell({ title, subtitle, onClose, children, footer, size = "md" }: { title: string; subtitle?: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; size?: "md" | "lg" }) {
   const max = size === "lg" ? "max-w-5xl" : "max-w-lg";
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,0.5)" }} onClick={onClose}>
@@ -12,7 +12,8 @@ export function ModalShell({ title, subtitle, onClose, children, size = "md" }: 
           </div>
           <button onClick={onClose} aria-label="Close" className="w-8 h-8 rounded-md hover:bg-slate-100 flex items-center justify-center"><X size={16} /></button>
         </div>
-        <div className="p-6 overflow-auto">{children}</div>
+        <div className="min-h-0 overflow-auto p-4 sm:p-6">{children}</div>
+        {footer && <div className="shrink-0 border-t border-slate-200 px-4 py-3 sm:px-6">{footer}</div>}
       </div>
       <style>{`
         .form-input { font-family: "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 13px; padding: 10px 12px; border: 1px solid #E2E8F0; border-radius: 6px; outline: none; width: 100%; background: white; }

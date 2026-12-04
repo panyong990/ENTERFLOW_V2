@@ -9,6 +9,8 @@ export interface QuotationLineItem {
   subDescription?: string;  // "SIZE : 135mm × 99 INCHES"
   unitPrice: number;
   lineTotal?: number;
+  recordedUnitPrice?: string;
+  recordedLineTotal?: string;
   materialAvailability?: {
     materialId: string;
     materialName: string;
@@ -47,6 +49,9 @@ export interface QuotationDoc {
   revisionDisplayReference?: string;
   quotationNo: string;       // "Q-2026-001"
   date: string;              // "Apr 26, 2026"
+  recordedTotal?: string;
+  recordedSubtotal?: string;
+  recordedDownpayment?: string;
   validUntil: string;        // "May 26, 2026"
   lineItems: QuotationLineItem[];
   discounts?: { label: string; percent: number }[];
@@ -54,9 +59,10 @@ export interface QuotationDoc {
   note: string;
   noteHighlighted: boolean;
   /* Packaging add-on */
-  packaging?: { materialId: string; materialName: string; qty: number; unitPrice: number; includeInUnit: boolean };
+  packaging?: { recordedTotal?: string; materialId: string; materialName: string; qty: number; unitPrice: number; includeInUnit: boolean };
   /* Shipping add-on */
   shipping?: {
+    recordedTotal?: string;
     label: string;
     amount: number;
     includeInUnit: boolean;
@@ -362,6 +368,7 @@ export interface Inquiry {
   /* — formal quotation document (Tab 3 output) — */
   quotationDoc?: QuotationDoc;
   quotationId?: string;
+  quotationRevisionState?: 'requested' | 'preparing';
   quotationStatus?: "draft" | "approved" | "sent" | "superseded" | "accepted" | "rejected" | "expired" | null;
   quotationIsLatestRevision?: boolean;
   quotationDecision?: "accepted" | "rejected" | null;

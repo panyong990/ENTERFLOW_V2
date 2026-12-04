@@ -6,6 +6,7 @@ import { transformSync } from 'esbuild';
 import { parse } from '@babel/parser';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import * as pricing from '../../../../shared/quotationPricing.mjs';
 import * as pipeline from './pipelineModel.mjs';
 
 const require = createRequire(import.meta.url);
@@ -31,14 +32,15 @@ const statusLabels = compile(readFileSync(new URL('./SalesCardStatusLabels.tsx',
 });
 const LiveSalesCardActions = extract('./LiveSalesActions.tsx', 'LiveSalesCardActions', `
   import {useState,useRef} from 'react';
+  import {quotationMoney} from 'pricing';
   import {FileText,Calculator,ArrowRight,CheckCircle2,X,AlertTriangle} from 'lucide-react';
   import {QuotationHistoryPanel} from 'panel';
-  import {currentSalesPurchaseOrder,canDecidePurchaseOrder,canGenerateInvoiceForPurchaseOrder} from 'pipeline';
+  import {currentSalesPurchaseOrder,canDecidePurchaseOrder,canGenerateInvoiceForPurchaseOrder,readyForJobOrder} from 'pipeline';
   const actionClass='action';
   const sumVerifiedPaymentAmounts=()=> '0';
   const reviewSalesQuotationRevision=()=>{throw Error('No writes permitted');};
   const toast={success(){},error(){}};
-`, { react: hooks, panel, pipeline });
+`, { react: hooks, panel, pipeline, pricing });
 
 const request = { id: '5', status: 'processed', requestedAt: '2026-11-28T01:00:00Z', note: 'Revision details retained' };
 function liveProps(status = 'received') {
@@ -50,7 +52,7 @@ function liveProps(status = 'received') {
       quotations: [{ id: '70', status: 'accepted', isCurrent: true, reference: 'QT-original', displayReference: 'QT-015', totalAmount: '100.00' }],
       revisionRequests: [{ id: '5', quotationReference: 'QT-015', revisionNumber: 2, status: 'approved' }],
     },
-  }, adapter: { details: { errors: {} }, invoiceActions: {}, refresh() {} }, onAction() {}, onReject() {} };
+  }, adapter: { details: { errors: {} }, invoiceActions: {}, refresh() {}, refreshOrder() {} }, onAction() {}, onReject() {} };
 }
 const html = props => renderToStaticMarkup(LiveSalesCardActions(props));
 function nodes(tree) {
@@ -112,8 +114,7 @@ test('only the actionable latest submission shows PO decisions, while history st
     current.status = status;
     const rendered = html(props);
     const reviewable = ['received', 'pending'].includes(status);
-    assert.equal(rendered.includes('APPROVE PO'), reviewable, status);
-    assert.equal(rendered.includes('REJECT PO'), reviewable, status);
+    assert.equal(rendered.includes('REVIEW PO'), reviewable, status);
     assert.equal(rendered.includes('Awaiting PO Resubmission'), status === 'rejected', status);
     assert(rendered.includes('View Quotation, PO &amp; Document History'));
   }
@@ -128,7 +129,7 @@ test('only the actionable latest submission shows PO decisions, while history st
   corrected.documentStatus = 'available';
   assert(!html(props).includes('Awaiting PO Resubmission'));
   for (const button of nodes(LiveSalesCardActions(props)).filter(node => node.type === 'button')) button.props.onClick();
-  assert.deepEqual(actions, ['history', 'approve', 'reject']);
+  assert.deepEqual(actions, ['history', 'review-po']);
 });
 test('only matching authoritative current PO approval exposes the invoice action and one click issues it', async () => {
   const props = liveProps('validated'); const actions = []; props.onAction = action => actions.push(action);
@@ -184,7 +185,7 @@ test('missing PO, unavailable detail, or failed detail never exposes Generate In
 });
 test('issued invoice retains view and history while hiding further decisions and duplicate issuance', () => {
   const props = liveProps('validated');
-  props.inquiry.salesDetail.invoices = [{ reference: 'INV-015' }];
+  props.inquiry.salesDetail.invoices = [{ reference: 'INV-015', status: 'issued', purchaseOrderId: '16' }];
   const rendered = html(props);
   assert(!/GENERATE (JOB ORDER|JO)/.test(rendered));
   for (const text of ['APPROVE PO', 'REJECT PO', 'GENERATE INVOICE']) assert(!rendered.includes(text));
@@ -254,7 +255,7 @@ test('quotation status appears once beneath product count in both collapsed and 
   const props = statusProps();
   for (const expanded of [false, true]) {
     const rendered = cardHTML(props, expanded);
-    const text = 'QUOTATION SENT · AWAITING CLIENT PO';
+    const text = 'QUOTATION SENT · AWAITING CLIENT DECISION';
     assert(rendered.includes(text));
     assert(rendered.indexOf('1 product') < rendered.indexOf(text));
     assert.equal(rendered.split(text).length - 1, 1);
@@ -278,7 +279,7 @@ test('revision request label uses original wording and disappears when processed
   props.inquiry.salesDetail.revisionRequests = [{ id: '5', status: 'pending', quotationReference: 'QT-015', revisionNumber: 1 }];
   let rendered = cardHTML(props, false);
   assert(rendered.includes('REVISION REQUESTED'));
-  assert(!rendered.includes('QUOTATION SENT · AWAITING CLIENT PO'));
+  assert(!rendered.includes('QUOTATION SENT · AWAITING CLIENT DECISION'));
   props.inquiry.salesDetail.revisionRequests[0] = { ...props.inquiry.salesDetail.revisionRequests[0], status: 'approved', fulfilled: true };
   rendered = cardHTML(props, false);
   assert(!rendered.includes('REVISION REQUESTED'));
@@ -310,14 +311,14 @@ test('Ready for Job Order uses existing verified-payment rules and shows its com
     assert(rendered.indexOf('1 product') < rendered.indexOf('PAYMENT VERIFIED'));
     assert.equal(rendered.split('PAYMENT VERIFIED').length - 1, 1);
     assert(!rendered.includes('REQUIRED DOWNPAYMENT PENDING'));
-    assert(!/GENERATE (JOB ORDER|JO)/.test(rendered));
+    assert(/GENERATE (JOB ORDER|JO)/.test(rendered));
   }
   detail.payments[0].verificationStatus = 'pending';
   detail.invoices[0].verifiedAmount = detail.invoices[0].verifiedDownpaymentAmount = '0.00';
   let rendered = cardHTML(props, false);
   assert(!rendered.includes('PAYMENT VERIFIED'));
-  assert(rendered.includes('INVOICE ISSUED · AWAITING CLIENT PAYMENT'));
-  assert(rendered.includes('REQUIRED DOWNPAYMENT PENDING'));
+  assert(rendered.includes('AWAITING PAYMENT VERIFICATION'));
+  assert(!rendered.includes('REQUIRED DOWNPAYMENT PENDING'));
   detail.invoices[0].purchaseOrderId = '15';
   rendered = cardHTML(props, false);
   assert(!rendered.includes('INVOICE ISSUED · AWAITING CLIENT PAYMENT'));
@@ -360,7 +361,7 @@ test('submitted inquiries and quotation drafts have distinct factual labels', ()
 test('sent quotation labels never claim client acceptance; accepted status remains authoritative', () => {
   const props = statusProps('quotation', 'sent');
   const rendered = renderToStaticMarkup(React.createElement(statusLabels.SalesCardStatusLabels, { inquiry: props.inquiry, unavailable: false }));
-  assert(rendered.includes('QUOTATION SENT · AWAITING CLIENT PO'));
+  assert(rendered.includes('QUOTATION SENT · AWAITING CLIENT DECISION'));
   assert(!rendered.includes('ACCEPTED'));
   props.inquiry.salesDetail.quotations[0].status = 'draft';
   assert(!cardHTML(props, false).includes('QUOTATION SENT · AWAITING CLIENT PO'));
@@ -379,7 +380,7 @@ test('invoice issuance does not claim sending or payment clearance', () => {
   const props = statusProps('quotation', 'accepted'); setCurrentPO(props);
   props.inquiry.salesDetail.invoices = [{ id: '1', purchaseOrderId: '16', status: 'issued', amount: '100.00', requiredDownpayment: '20.00', verifiedAmount: '0.00', verifiedDownpaymentAmount: '0.00' }];
   const rendered = cardHTML(props, false);
-  assert(rendered.includes('INVOICE ISSUED · AWAITING CLIENT PAYMENT'));
+  assert(rendered.includes('INVOICE ISSUED · AWAITING DOWNPAYMENT'));
   assert(!rendered.includes('INVOICE SENT · AWAITING CLIENT PAYMENT'));
   assert(!rendered.includes('PAYMENT VERIFIED'));
 });

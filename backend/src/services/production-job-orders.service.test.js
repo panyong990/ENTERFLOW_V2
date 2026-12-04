@@ -103,6 +103,37 @@ test('missing or nonsequential stages never manufacture progress', async () => {
   }
 });
 
+test('Production list and detail expose the saved final delivery method and keep missing methods null', async () => {
+  for (const deliveryMethodLabel of ['AP Cargo', null]) {
+    const h = database({ jobs: [{ ...header, deliveryMethodLabel }] });
+    const service = createProductionJobOrdersService(h);
+    const list = await service.list();
+    const detail = await service.detail('501');
+    assert.equal(list.data.items[0].deliveryMethodLabel, deliveryMethodLabel);
+    assert.equal(detail.data.deliveryMethodLabel, deliveryMethodLabel);
+
+    const reads = h.calls.filter(call => call.sql.includes('dm.method_name deliveryMethodLabel'));
+    assert.equal(reads.length, 2);
+    for (const { sql } of reads) {
+      assert.match(sql, /LEFT JOIN delivery_method dm ON dm.delivery_method_id=j.delivery_method_id/);
+      assert.doesNotMatch(sql, /dm\.is_active/);
+    }
+  }
+});
+
+test('bounded calendar search preserves a saved product name on multi-line Job Orders', async () => {
+  const h = database({ jobs: [{ ...header, itemCount: 2 }] });
+  const result = await createProductionJobOrdersService(h).list({
+    status: 'all', dueFrom: '2026-12-01', dueTo: '2026-12-31', q: 'Synthetic filter'
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.data.items[0].firstItemName, 'Synthetic filter');
+  assert.equal(result.data.items[0].productSummary, '2 product lines');
+  assert.equal(result.data.items[0].itemCount, 2);
+  assert.ok(h.calls.some(call => call.sql.includes('ji.item_name LIKE ?') &&
+    call.params.includes('%Synthetic filter%') && call.params.includes('2026-12-01')));
+});
+
 test('all nine stages done does not imply Warehouse handover', async () => {
   const h = database({
     stages: stages.map(s => ({...s, status:'completed'}))

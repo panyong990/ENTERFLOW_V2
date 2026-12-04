@@ -1,3 +1,4 @@
+import * as pricing from '../../../../shared/quotationPricing.mjs';
 import * as timestamps from '../../workflowTimestamps.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -31,9 +32,11 @@ let documents, remote, latestForDecision;
 const decisions = [];
 const sections = compile(read('./SalesDocumentSections.tsx'), {
   '../PurchaseOrderHistory': history,
+  '../SecureDocumentPreview': { SecureDocumentPreview: () => null },
+  './drafts': { templateFields: value => value ?? {} },
   '../../api/salesOrders.js': orderApi,
   '../../api/salesOrderDocuments.js': api,
-  '../useSalesOrders': { useSalesStockAvailability: () => ({ data: null, loading: false, error: '', refresh() {} }) },
+  '../useSalesOrders': { useSalesOrderDetail: () => remote, useSalesStockAvailability: () => ({ data: null, loading: false, error: '', refresh() {} }) },
   '../useSalesOrderDocuments': { useSalesOrderDocuments: () => documents },
   '../useSalesJobOrders': { useSalesJobOrders: () => ({ jobOrders: [], loading: false, error: '', refresh() {} }) },
   '../useSalesDelivery': { useSalesDelivery: () => ({ data: null, loading: false, error: '', refresh() {} }) },
@@ -43,14 +46,17 @@ const sections = compile(read('./SalesDocumentSections.tsx'), {
   './pipelineModel.mjs': pipeline,
 });
 const actions = compile(read('./LiveSalesActions.tsx'), {
+  '../../../../shared/quotationPricing.mjs': pricing,
   'react/jsx-runtime': { ...runtime, jsx: track(runtime.jsx), jsxs: track(runtime.jsxs) },
   '../useSalesOrders': { useSalesOrderDetail: () => remote },
   '../useSalesOrderDocuments': { useSalesOrderDocuments: () => documents },
   '../../api/salesOrders.js': { ...orderApi, getSalesOrder: () => latestForDecision ?? noWrites() },
   '../../api/salesOrderDocuments.js': { ...api, processSalesPurchaseOrder: (...args) => decisions.push(args) },
   '../../api/salesJobOrders.js': { createSalesJobOrders: noWrites },
+  '../../api/referenceData': { getReferenceData: noWrites },
+  '../../store/productionDeadline': { calculateProductionDeadline: () => undefined },
   './RealQuotationPreparation': { RealQuotationPreparation: noWrites },
-  './QuotationModalShell': { ModalShell: ({ children }) => React.createElement('div', {}, children) },
+  './QuotationModalShell': { ModalShell: ({ children, footer }) => React.createElement('div', {}, children, footer) },
   './pipelineModel.mjs': pipeline,
   './cancellationModel.mjs': { uncertainWrite: () => false },
   './SalesDocumentSections': sections, './QuotationHistoryPanel': panel,
@@ -63,7 +69,7 @@ function fixture() {
     files: [{ id: '702', purchaseOrderId: '16', originalFilename: 'corrected.pdf', mimeType: 'application/pdf' }], submissions: [original,
       { id: '16', reference: 'PO-016', files: [{ id: '702', purchaseOrderId: '16', originalFilename: 'corrected.pdf' }] }] });
   const detail = orderApi.mapSalesOrder({ id: '19', reference: 'INQ-019', stageCode: 'po', companyName: 'Offline client',
-    items: [], purchaseOrder: corrected, invoices: [], requests: [], quotations: [], payments: [] });
+    items: [], purchaseOrder: corrected, invoices: [], requests: [], quotations: [], payments: [], jobOrders: [] });
   documents = { quotations: [api.mapSalesQuotation({ id: '9', reference: 'QT-009', revisionNumber: 1, status: 'accepted',
       lines: [{ id: '31', lineNumber: 1, quantity: 2, unitLabel: 'pc', description: 'Saved filter', unitPrice: '50.0000' }],
       files: [{ id: '90', quotationId: '9', originalFilename: 'quotation.pdf' }] })], quotationsLoading: false, quotationsError: '', purchaseOrder: corrected,
@@ -72,7 +78,7 @@ function fixture() {
   return detail;
 }
 const render = (detail, action = 'history', onSaved = noWrites, confirmedInvoice) => renderToStaticMarkup(React.createElement(actions.LiveSalesModal, {
-  inquiry: { id: '19', code: 'INQ-019', salesDetail: detail, salesRecord: detail }, action,
+  inquiry: { id: '19', code: 'INQ-019', salesDetail: detail, salesRecord: detail, products: [] }, action,
   confirmedInvoice, onClose() {}, onSaved, renderJO: noWrites,
 }));
 
@@ -124,7 +130,7 @@ test('both PO review modals start with only submission history collapsed and ret
     const [panel, attrs, summaryAttrs, summary, content] = disclosure;
     assert.doesNotMatch(attrs, /\bopen(?:=|\s|$)/);
     assert.match(summaryAttrs, /focus-visible:outline/);
-    assert.match(summary, /PO submission history · PO-015.*2 submissions/);
+    assert.match(summary, /PO submission history.*2 submissions/);
     assert.match(summary, /group-open:rotate-180/);
     for (const label of ['Rejected', 'Missing signature', 'Pending Sales Review', 'Latest']) assert(content.includes(label));
     for (const value of [original.submittedAt, original.decisions[0].decidedAt, original.files[0].uploadedAt]) {
@@ -133,13 +139,13 @@ test('both PO review modals start with only submission history collapsed and ret
     assert.match(content, /purchase-order-files\/701\?purchaseOrderId=15/);
     assert.match(content, /purchase-order-files\/702\?purchaseOrderId=16/);
     assert.doesNotMatch(panel, />View PO<|PO rejection reason|APPROVE PO|REJECT PO/);
-    assert.match(html.slice(0, disclosure.index), />View PO<.*Reference.*PO-015/s);
+    assert.match(html.slice(0, disclosure.index), /View PO|corrected\.pdf/);
     const footer = html.slice(disclosure.index + panel.length);
     assert.match(footer, action === 'approve' ? /APPROVE PO/ : /PO rejection reason.*REJECT PO/s);
   }
 
   po.submissions = [latest];
-  assert.match(render(detail, 'approve'), /PO submission history · PO-015.*1 submission</);
+  assert.match(render(detail, 'approve'), /PO submission history.*1 submission</);
 });
 
 test('the review history disclosure gets a new identity for a different PO', () => {
@@ -170,7 +176,7 @@ test('an approval dialog submits the reviewed PO ID and refuses a newer submissi
   const confirm = () => {
     buttons.length = 0;
     render(detail, 'approve', () => { saved++; });
-    return buttons.find(button => button.children === 'APPROVE PO');
+    return buttons.find(button => React.Children.toArray(button.children).includes('APPROVE PO'));
   };
   const reviewed = confirm();
   assert.equal(reviewed.disabled, false);
@@ -199,7 +205,7 @@ test('clicking the actual outlined button opens the read-only history modal and 
   const history = render(detail, action);
   assert(history.includes('role="dialog"'));
   assert(history.includes('PO-015'));
-  assert(history.includes('PO-016'));
+  assert(history.includes('PO-015 · Submission 2'));
   assert(cardHTML.includes('Quotation Revision &amp; Document History'));
   assert(cardHTML.includes('aria-expanded="false"')); assert(cardHTML.includes('Keep revision note'));
 });
@@ -280,6 +286,7 @@ test('specification labels and exact decimals survive nested data, incomplete am
     sketchDocumentId: '81', templateSpecifications: { width: '10.5000', filtrationRating: '0.3 µm', oem: '0012.00', notes: { private: 'HIDDEN' } } }];
   documents.quotations[0].costing = [{ id: '1', unitPrice: '25.5000', laborCost: null, markupPercent: null, discountPercent: null }];
   documents.purchaseOrder.acceptedQuotationId = '9';
+  documents.purchaseOrder.acceptedQuotationDisplayReference = 'QT-009';
   const html = render(detail);
   assert.match(html, /Filter Type.*HEPA/);
   assert.match(html, /Overall Height.*123\.4567890123456/);

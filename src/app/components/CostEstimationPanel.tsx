@@ -1,3 +1,4 @@
+import { quotationDecimal, quotationLineCents, quotationUnitCosts, quotationVatLabel, rounded } from '../../../shared/quotationPricing.mjs';
 import { useState, useMemo, useEffect, useRef } from "react";
 import "../real-sales-quotation.css";
 import { Pencil, Plus, Sparkles, Trash2, Info } from "lucide-react";
@@ -132,10 +133,32 @@ export function CostEstimationPanel({ inquiry, qty, onApply, serverCosting = fal
           material.unitPrice >= 0
         ))
     );
-const computed = computeUnitPrice(bom, cfg, rawMaterials);
+const demoCosts = computeUnitPrice(bom, cfg, rawMaterials);
 const selectedQty = product?.qty ?? qty;
-const roundedUnitPrice = Number(computed.withVat.toFixed(2));
-const orderTotal = roundedUnitPrice * selectedQty;
+let computed = demoCosts;
+if (serverCosting && pricingReady) {
+  const materialCosts = bom.filter(line => line.qtyConsumed > 0).map(line => {
+    const quantity = quotationDecimal(line.qtyConsumed);
+    const material = rawMaterials.find(entry => entry.id === line.materialId);
+    const price = quotationDecimal(material?.referenceUnitPrice);
+    return quantity === undefined || price === undefined ? undefined : rounded(quantity * price, 10_000n);
+  });
+  const labor = quotationDecimal(cfg.includeLabor ? cfg.laborCost : 0);
+  const markup = quotationDecimal(cfg.applyMarkup ? cfg.markupPct : 0);
+  const discount = quotationDecimal(cfg.discountPct ?? 0);
+  const vat = quotationDecimal(cfg.applyVAT && cfg.vatType === 'Exclusive' ? cfg.vatRate : 0);
+  if (labor !== undefined && markup !== undefined && discount !== undefined && discount <= 1_000_000n &&
+    vat !== undefined && materialCosts.every(cost => cost !== undefined)) {
+    const material = materialCosts.reduce<bigint>((sum, cost) => sum + (cost ?? 0n), 0n);
+    const { base, withMarkup, discounted, final } = quotationUnitCosts(material, labor, markup, discount, vat);
+    computed = { material: Number(material) / 10_000, total: Number(base) / 10_000, withMarkup: Number(withMarkup) / 10_000,
+      afterDiscount: Number(discounted) / 10_000, withVat: Number(final) / 10_000 };
+  }
+}
+const roundedUnitPrice = Number(computed.withVat.toFixed(serverCosting ? 4 : 2));
+const scaledUnitPrice = quotationDecimal(roundedUnitPrice);
+const orderTotal = serverCosting && scaledUnitPrice !== undefined && Number.isSafeInteger(selectedQty)
+  ? Number(quotationLineCents(scaledUnitPrice, BigInt(selectedQty))) / 100 : roundedUnitPrice * selectedQty;
 
   useEffect(() => {
     setBom(initial);
@@ -184,7 +207,10 @@ const orderTotal = roundedUnitPrice * selectedQty;
 
   const addLine = (category: PartCategory) => {
     const candidate = rawMaterials.find((m) => m.category === category);
-    if (!candidate) return;
+    if (!candidate) {
+      if (serverCosting) toast.error(`No ${partCategoryMeta[category].label} material is available in the recorded inventory.`);
+      return;
+    }
     setBom((prev) => [...prev, { materialId: candidate.id, partCategory: category, qtyConsumed: 0 }]);
     if (serverCosting) onDraftChange?.(activeProductIndex);
   };
@@ -529,9 +555,9 @@ total: orderTotal,
               )}
               <div className="px-3 py-2.5 flex items-center justify-between font-dm border-t border-slate-200" style={{ fontSize: 13, backgroundColor: "#FEF2F2" }}>
                 <span style={{ color: "#991B1B", fontWeight: 700, letterSpacing: 0.4, textTransform: "uppercase", fontSize: 11 }}>
-  {cfg.applyVAT ? "With VAT" : "Without VAT"}
+  {serverCosting ? quotationVatLabel({ vatType: cfg.vatType, applyVat: cfg.applyVAT }) : cfg.applyVAT ? "With VAT" : "Without VAT"}
 </span>
-                <span className="font-syne" style={{ fontSize: 18, fontWeight: 800, color: "#C8102E" }}>₱{(serverCosting && !pricingReady) || !Number.isFinite(computed.withVat) ? "—" : computed.withVat.toFixed(2)}</span>
+                <span className="font-syne" style={{ fontSize: 18, fontWeight: 800, color: "#C8102E" }}>₱{(serverCosting && !pricingReady) || !Number.isFinite(computed.withVat) ? "—" : computed.withVat.toFixed(serverCosting ? 4 : 2)}</span>
               </div>
               <div className="px-3 py-2 flex items-center justify-between font-dm border-t border-slate-100" style={{ fontSize: 11, backgroundColor: "#1A2B4A", color: "white" }}>
                 <span style={{ opacity: 0.7 }}>× {selectedQty} pcs = Product Total</span>

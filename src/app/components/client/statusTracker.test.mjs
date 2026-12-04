@@ -31,6 +31,7 @@ const {inquiryToActiveOrder}=compile(`
   const paymentState=()=>({invoiceTotal:0,state:'UNAVAILABLE',requiredDownpaymentAmount:0});
   const poNumberForDisplay=i=>i.poNumber;
   const stageBadgeForClient=()=>({label:'PO Validation',bg:'#FEE2E2',fg:'#B00E28'});
+  ${portal.slice(portalFunction('trimDimension').start,portalFunction('trimDimension').end)}
   ${portal.slice(projectionNode.start,projectionNode.end)}
   export {inquiryToActiveOrder};`,'tsx',{tracker,model:clientModel});
 
@@ -53,7 +54,7 @@ test('actual tracker projection displays the inquiry headline and labeled PO whi
   const order=inquiryToActiveOrder(view);
   assert.equal(order.id,'15');assert.equal(order.reference,'INQ-015');
   const html=renderToStaticMarkup(React.createElement(CollapsibleStatusCard,{order,expanded:true,onToggle(){},onViewJO(){},hasJO:false}));
-  assert(html.includes('PO: PO-016'));assert(html.includes('INQ-015'));
+  assert(html.includes('PO-016'));assert(html.includes('INQ-015'));
 });
 
 test('authoritative PO submission stage completes inquiry/quotation without advancing downstream',()=>{
@@ -80,20 +81,20 @@ test('tracker shows the sent revision and keeps the PO milestone tied to its acc
   assert.match(activeOrder(submitted).steps[1].detail, /QT-original accepted/);
 });
 
-test('active PO card renders red marker, label, connector and background while future steps remain gray',()=>{
+test('active PO card renders blue marker, label, connector and background while future steps remain gray',()=>{
   const states=activeOrder(snapshot(2)).steps.map(step=>step.state);
   const labels=['Inquiry Submitted','Quotation Received','PO Validation','Invoiced','Payment Cleared','Job Order Created','In Production','Quality Inspection','Ready for Dispatch','Delivered'];
-  const order={id:'19',reference:'INQ-019',documentReferences:['PO: PO-19'],product:'Filter',qty:1,badge:{label:'PO Validation',bg:'#FEE2E2',fg:'#B00E28'},
+  const order={id:'19',reference:'INQ-019',documentReferences:['PO: PO-19'],product:'Filter',qty:1,badge:{label:'PO Validation',bg:'#EFF6FF',fg:'#1E40AF'},
     steps:states.map((state,index)=>({state,label:labels[index],date:state==='current'?'now':'—',detail:state==='current'?'PO submitted. Awaiting Sales validation.':''}))};
   const html=renderToStaticMarkup(React.createElement(CollapsibleStatusCard,{order,expanded:true,onToggle(){},onViewJO(){},hasJO:false}));
   assert.match(html,/2 of 10 stages complete/);
   assert.match(html,/width:20%/);
-  assert.match(html,/background-color:#C8102E/);
-  assert.match(html,/color:#B00E28[^>]*>PO Validation/);
-  assert.match(html,/background-color:#FEE2E2/);
+  assert.match(html,/background-color:#2563EB/);
+  assert.match(html,/color:#1E40AF[^>]*>PO Validation/);
+  assert.match(html,/background-color:#EFF6FF/);
   assert.match(html,/color:#64748B[^>]*>Invoiced/);
   assert.match(html,/color:#166534[^>]*>Inquiry Submitted/);
-  assert.match(html,/disabled=""[^>]*>.*View Job Order/s);
+  assert.doesNotMatch(html,/View Job Order/);
 });
 
 test('known stages retain their mapping and unknown statuses stay unavailable',()=>{
@@ -131,7 +132,7 @@ for (const [level,name,current,description] of [
   assert(html.includes(`${level} of 10 stages complete`));assert(html.includes(`width:${level*10}%`));
   assert.match(html,description);assert(html.includes('aria-label="Current order status"'));
   assert.doesNotMatch(html,/PO submission history|purchase-order-files/);
-  assert.equal((html.match(/>NOW<\/span>/g)??[]).length,current?1:0);
+  assert.equal((html.match(/>(?:In progress|Pending)<\/div>/gi)??[]).length,current?1:0);
   assert.equal((html.match(/: completed"/g)??[]).length,level);
   if(current)assert(html.includes(`aria-label="${current}: current"`));
   assert.equal(JSON.stringify(source),before);

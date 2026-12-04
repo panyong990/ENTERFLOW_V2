@@ -2,7 +2,7 @@ import { ok, read, rows, one, id, text, paging, object, requireThat, transaction
 import { presentInvoiceQuotationReferences } from './quotation-display-reference.js';
 import { invoiceFrom, invoiceColumns, invoiceDisplay, quotationLineSpecifications } from './reads.js';
 import { inquiryReferenceSql } from './inquiry-reference.js';
-import { purchaseOrderReferenceSql } from './purchase-order-reference.js';
+import { businessPurchaseOrderReferenceSql } from './purchase-order-reference.js';
 export function createAccountingService({
   db
 }) {
@@ -27,8 +27,7 @@ export function createAccountingService({
     }
     const records = await rows(c, `SELECT ${invoiceColumns}, ${inquiryReferenceSql()} orderReference, c.company_name companyName,
       i.contact_person contactPerson, q.downpayment_percent downpaymentPercent, q.place_of_delivery placeOfDelivery,
-      (SELECT ${purchaseOrderReferenceSql('first_po.po_id')} FROM purchase_order first_po JOIN quotation first_q ON first_q.quotation_id=first_po.quotation_id
-        WHERE first_q.inquiry_id=i.inquiry_id ORDER BY first_po.po_id LIMIT 1) businessPurchaseOrderReference,
+      ${businessPurchaseOrderReferenceSql()} businessPurchaseOrderReference,
       EXISTS(SELECT 1 FROM proof_of_payment rp WHERE rp.invoice_id=v.invoice_id AND rp.review_status='pending') hasPendingProof,
       (SELECT rp.review_status FROM proof_of_payment rp WHERE rp.invoice_id=v.invoice_id ORDER BY rp.receipt_id DESC LIMIT 1) latestProofStatus,
       (SELECT GROUP_CONCAT(DISTINCT COALESCE(NULLIF(ii.filter_name,''),qi.description) SEPARATOR ', ') FROM quotation_item qi

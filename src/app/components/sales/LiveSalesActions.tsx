@@ -1,12 +1,12 @@
-import { generateSalesInvoice as issuePreparedInvoice } from "../../api/salesOrderDocuments.js";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Calculator, FileText, CheckCircle2, X, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
+import { quotationMoney } from "../../../../shared/quotationPricing.mjs";
 import type { Inquiry } from "../../store/orders";
 import type { ClientInvoice } from "../../api/clientPortal";
+import type { SalesPurchaseOrder, SalesQuotation } from "../useSalesOrderDocuments";
 import type { SalesOrderDetail } from "../useSalesOrders";
 import { useSalesOrderDetail } from "../useSalesOrders";
-import { useSalesOrderDocuments } from "../useSalesOrderDocuments";
 import { getSalesOrder, mapSalesOrder, sumVerifiedPaymentAmounts } from "../../api/salesOrders.js";
 import { getSalesPurchaseOrder, processSalesPurchaseOrder, reviewSalesQuotationRevision } from "../../api/salesOrderDocuments.js";
 import { getReferenceData } from "../../api/referenceData";
@@ -17,13 +17,24 @@ import { ModalShell } from "./QuotationModalShell";
 import { canDecidePurchaseOrder, canGenerateInvoiceForPurchaseOrder, currentSalesPurchaseOrder, readyForJobOrder } from "./pipelineModel.mjs";
 import { uncertainWrite } from "./cancellationModel.mjs";
 import type { LiveInquiry, OriginalSalesAdapter } from "./useOriginalSalesAdapter";
-import { PurchaseOrderSection, OrderDetail } from "./SalesDocumentSections";
+import { PurchaseOrderSection, OrderDetail, QuotationCard } from "./SalesDocumentSections";
 import { QuotationHistoryPanel } from "./QuotationHistoryPanel";
-import { SalesIssuedInvoice, SalesInvoicePreparation } from "./SalesIssuedInvoice";
+import { SalesIssuedInvoice } from "./SalesIssuedInvoice";
+import type { RealJobOrderFormOptions } from "./OriginalSalesForms";
 
 const actionClass = "flex items-center justify-center gap-2 rounded-md px-3 py-2.5 font-dm text-xs font-bold disabled:opacity-40";
 // Unknown outcomes survive closing a dialog. Reopening cannot repeat the write.
 const unresolvedWrites = new Set<string>();
+
+function acceptedQuotationForJobOrder(detail: SalesOrderDetail) {
+  const po = (detail.purchaseOrders as SalesPurchaseOrder[]).find(record => record.id === detail.purchaseOrderId);
+  if (!po) return undefined;
+  return (detail.quotations as SalesQuotation[]).find(quote =>
+    quote.id === po.acceptedQuotationId && quote.status === "accepted" &&
+    (quote.isCurrent === true || Number(quote.isCurrent) === 1) &&
+    (detail.invoices as ClientInvoice[]).some(invoice =>
+      invoice.quotationId === quote.id && invoice.purchaseOrderId === po.id));
+}
 
 export function LiveSalesCardActions({ inquiry, adapter, onAction, onReject }: { inquiry: LiveInquiry; adapter: OriginalSalesAdapter; onAction: (action: string) => void; onReject: (reason: string) => void | Promise<void> }) {
   const [rejecting, setRejecting] = useState(false);
@@ -35,7 +46,7 @@ export function LiveSalesCardActions({ inquiry, adapter, onAction, onReject }: {
     revisionLock.current = true; setRevisionBusy(true);
     try {
       await reviewSalesQuotationRevision(inquiry.id, requestId, {decision:'approved'});
-      adapter.refresh();
+      void adapter.refreshOrder(inquiry.id);
       toast.success('Revision request approved. Prepare and send the revised quotation.');
     } catch (cause) { toast.error(cause instanceof Error ? cause.message : 'Revision review failed.'); }
     finally { revisionLock.current = false; setRevisionBusy(false); }
@@ -48,6 +59,7 @@ export function LiveSalesCardActions({ inquiry, adapter, onAction, onReject }: {
     status?: string;
     reference?: string;
     displayReference?: string;
+    revisionDisplayReference?: string;
     isCurrent?: boolean;
     isLatestRevision?: boolean;
   }[];
@@ -57,7 +69,8 @@ export function LiveSalesCardActions({ inquiry, adapter, onAction, onReject }: {
     ?? quotations.at(-1);
 
   const invoiceAction = adapter.invoiceActions[inquiry.id];
-  const invoice = invoiceAction?.invoice ?? detail?.invoices?.[0] as ClientInvoice | undefined;
+  const invoice = invoiceAction?.invoice ?? (detail?.invoices as ClientInvoice[] | undefined)?.find(record =>
+    record.purchaseOrderId === row.purchaseOrderId && ['issued', 'partially_paid', 'paid'].includes(record.status ?? ''));
   const error = adapter.details.errors[inquiry.id];
   // The detail endpoint supplies the current submission, not its historical decisions.
   const currentPO = error ? undefined : currentSalesPurchaseOrder(detail, row.purchaseOrderId);
@@ -68,14 +81,9 @@ export function LiveSalesCardActions({ inquiry, adapter, onAction, onReject }: {
     const purchaseOrderId = currentPO?.id ?? row.purchaseOrderId;
     if (!purchaseOrderId || (!canGenerateInvoice && !invoiceAction?.unconfirmed)) return;
 
-    if (!invoiceAction?.unconfirmed) {
-      onAction("prepare-invoice");
-      return;
-    }
-
-    if (await adapter.issueInvoice(inquiry.id, purchaseOrderId, true)) {
+    if (await adapter.issueInvoice(inquiry.id, purchaseOrderId, Boolean(invoiceAction?.unconfirmed))) {
       toast.success("Invoice issued and available in the Client Portal.");
-      adapter.refresh();
+      void adapter.refreshOrder(inquiry.id);
     }
   };
 
@@ -102,10 +110,9 @@ const approvedRevisionAwaitingQuote = Boolean(
     !inquiry.pendingCancellation
   );
   return <div className="flex flex-col gap-3">
-    {!detail && (error ? <p role="alert" className="text-xs text-red-700">Product details unavailable. {error} <button onClick={adapter.refresh} className="underline">Retry details</button></p> : <p role="status" className="text-xs text-slate-500">Loading product specifications…</p>)}
+    {!detail && (error ? <p role="alert" className="text-xs text-red-700">Product details unavailable. {error} <button onClick={() => void adapter.refreshOrder(inquiry.id)} className="underline">Retry details</button></p> : <p role="status" className="text-xs text-slate-500">Loading product specifications…</p>)}
     <button onClick={() => onAction("history")} className={`${actionClass} self-start border border-red-200 text-red-700`}><FileText size={12} /> View Quotation, PO &amp; Document History</button>
-    {!invoice && row.latestQuotationReference && <p className="text-xs text-slate-600">Quotation: {row.latestQuotationReference} · {row.latestQuotationStatus || "Status unavailable"}</p>}
-    {!invoice && latestQuotation && <p className="font-syne text-sm font-bold text-slate-900" title={latestQuotation.reference}>Quotation {latestQuotation.displayReference || latestQuotation.reference} · ₱{latestQuotation.totalAmount ?? "Unavailable"}</p>}
+    {!invoice && latestQuotation && <p className="font-syne text-sm font-bold text-slate-900" title={latestQuotation.reference}>Quotation {latestQuotation.revisionDisplayReference || latestQuotation.displayReference || latestQuotation.reference} · {quotationMoney(latestQuotation.totalAmount)}</p>}
     {showQuotationHistory && (!!inquiry.revisionRequests?.length || !!detail?.revisionRequests?.length) && <QuotationHistoryPanel>
     {inquiry.revisionRequests?.map(request => <div key={request.id} className="mt-2"><b>{request.status === "pending" ? "Revision Requested" : "Processed"}</b> · {request.requestedAt || "Date unavailable"}<p className="mt-1 whitespace-pre-wrap">{request.note}</p></div>)}
     {detail?.revisionRequests?.map(request => <div key={request.id} className="text-xs text-slate-600"><p>{request.quotationDisplayReference || request.quotationReference || 'Quotation'} · Revision {request.revisionNumber} · {request.status}</p>{request.status === 'pending' && <button type="button" disabled={revisionBusy || adapter.busy} onClick={() => void reviewRevision(request.id)} className={`${actionClass} border border-amber-300 text-amber-950`}>Approve revision request</button>}</div>)}
@@ -121,7 +128,7 @@ const approvedRevisionAwaitingQuote = Boolean(
         </button>
       )}
       {currentPO?.status === "rejected" && <p className="text-xs font-semibold text-amber-800">Awaiting PO Resubmission</p>}
-      {invoice && <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs"><b>Invoice: {invoice.reference || "Reference unavailable"}</b><p>Amount: ₱{invoice.amount ?? "Unavailable"} · Required downpayment: ₱{invoice.requiredDownpayment ?? "Unavailable"}</p><p>Verified payments: ₱{sumVerifiedPaymentAmounts(detail?.payments ?? [])}</p></div>}
+      {invoice && <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs"><b>Invoice: {invoice.reference || "Reference unavailable"}</b><p>Amount: {quotationMoney(invoice.amount)} · Required downpayment: {quotationMoney(invoice.requiredDownpayment)}</p><p>Verified payments: {quotationMoney(invoice.verifiedAmount ?? sumVerifiedPaymentAmounts(detail?.payments ?? []))}</p></div>}
       {(invoice || canGenerateInvoice || invoiceAction?.unconfirmed || invoiceAction?.busy) &&
         <button type="button" disabled={invoiceAction?.busy} aria-busy={invoiceAction?.busy || undefined}
           onClick={() => void handleInvoice()} className={`${actionClass} border border-orange-200 text-orange-800`}>
@@ -149,9 +156,8 @@ const approvedRevisionAwaitingQuote = Boolean(
   </div>;
 }
 
-export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onSaved, renderJO }: { inquiry: LiveInquiry; action: string; confirmedInvoice?: ClientInvoice; onClose: () => void; onSaved: () => void; renderJO: (inquiry: Inquiry, footer: React.ReactNode, context: { quotationTimeframe?: string; quotationMethod?: string; onDeliveryMethodChange?: (method: string) => void; verifiedAt?: string; onFinalItemsChange?: (items: Record<string, string>[]) => void; onSketchFilesChange?: (files: { inquiryItemId: string; file: File }[]) => void; onOtherFilesChange?: (files: { documentName: string; file: File }[]) => void; busy?: boolean; onChecksChange?: (checks: { poVerified: boolean; specsVerified: boolean; termsVerified: boolean }) => void }) => React.ReactNode }) {
+export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onSaved, renderJO }: { inquiry: LiveInquiry; action: string; confirmedInvoice?: ClientInvoice; onClose: () => void; onSaved: () => void; renderJO: (inquiry: Inquiry, footer: React.ReactNode, context: Omit<RealJobOrderFormOptions, "footer">) => React.ReactNode }) {
   const remote = useSalesOrderDetail(true, inquiry.id);
-  const documents = useSalesOrderDocuments(action !== "history" && action !== "invoice" && Boolean(remote.data) && !remote.loading && !remote.error, inquiry.id);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [reason, setReason] = useState("");
@@ -205,11 +211,7 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
     try {
       const latest = await getSalesOrder(inquiry.id) as SalesOrderDetail;
       const po = reviewingPO ? await getSalesPurchaseOrder(inquiry.id) : null;
-      const confirmed = action === "prepare-invoice"
-        ? latest.invoices.some((invoice: any) =>
-            invoice.purchaseOrderId === inquiry.salesRecord.purchaseOrderId &&
-            ["issued", "partially_paid", "paid"].includes(invoice.status))
-        : action === "jo" ? latest.jobOrders.length > 0
+      const confirmed = action === "jo" ? latest.jobOrders.length > 0
         : po?.id === reviewedPOId && ["rejected", "validated"].includes(po?.status ?? "");
       if (confirmed) { unresolvedWrites.delete(writeKey); onSaved(); onClose(); }
       else setError("No completed result has been confirmed. Submission remains disabled because the original request may still be completing. Check again before proceeding.");
@@ -236,94 +238,11 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
     </ModalShell>;
   }
   if (remote.loading || remote.error || !detail) return <ModalShell title={action === "jo" ? "Generate Job Order" : "Sales order review"} subtitle={inquiry.code} onClose={close} size="lg">{remote.error ? <p role="alert">{remote.error} <button onClick={remote.retry}>Retry</button></p> : <p role="status">Loading current order details…</p>}</ModalShell>;
-  if (action === "prepare-invoice") {
-    const expectedPO = detail.purchaseOrders.find(
-      (po: any) => po.id === detail.purchaseOrderId
-    ) as any;
-
-    const expectedQuote = detail.quotations.find(
-      (quote: any) => quote.id === expectedPO?.acceptedQuotationId
-    ) as any;
-
-    const existing = (detail.invoices as ClientInvoice[]).find(
-      invoice => invoice.purchaseOrderId === detail.purchaseOrderId &&
-        ["issued", "partially_paid", "paid"].includes(invoice.status ?? "")
-    );
-
-    if (existing && !uncertain) {
-      return <SalesIssuedInvoice detail={detail}
-        invoiceId={existing.id} onClose={close} />;
-    }
-
-    if (!expectedPO || !expectedQuote ||
-        !canGenerateInvoiceForPurchaseOrder(detail, expectedPO)) {
-      return <ModalShell title="Invoice Preview"
-        subtitle={inquiry.code} onClose={close} size="lg">
-        <p role="alert">Review the current approved PO before generating an invoice.</p>
-      </ModalShell>;
-    }
-
-    const send = () => {
-      if (uncertain) {
-        void checkOutcome();
-        return;
-      }
-
-      void write(async latest => {
-        const po = latest.purchaseOrders.find(
-          (record: any) => record.id === latest.purchaseOrderId
-        ) as any;
-
-        const quote = latest.quotations.find(
-          (record: any) => record.id === po?.acceptedQuotationId
-        ) as any;
-
-        if (latest.stageCode !== "po" ||
-            !po || po.id !== expectedPO.id ||
-            !quote || quote.id !== expectedQuote.id ||
-            String(quote.totalAmount) !== String(expectedQuote.totalAmount) ||
-            String(quote.downpaymentAmount) !== String(expectedQuote.downpaymentAmount) ||
-            !canGenerateInvoiceForPurchaseOrder(latest, po)) {
-          throw new Error("The approved PO or quotation changed. Reopen the invoice preview.");
-        }
-
-        const result = await issuePreparedInvoice(inquiry.id) as ClientInvoice;
-
-        if (!result?.id ||
-            result.orderId !== inquiry.id ||
-            result.purchaseOrderId !== po.id ||
-            result.quotationId !== quote.id ||
-            !["issued", "partially_paid", "paid"].includes(result.status ?? "")) {
-          unresolvedWrites.add(writeKey);
-          setUncertain(true);
-          throw new Error("Invoice issuance could not be confirmed. Check invoice status.");
-        }
-
-        toast.success("Invoice sent to client.");
-      });
-    };
-
-    return <SalesInvoicePreparation
-      detail={detail}
-      onClose={close}
-      onSend={send}
-      busy={saving}
-      error={error}
-      unconfirmed={uncertain}
-    />;
-  }
-
   if (action === "quotation") return <RealQuotationPreparation orderId={inquiry.id} detail={detail} onClose={close} onSaved={status => { onSaved(); onClose(); toast.success(status === "sent" ? "Quotation sent and saved." : "Quotation draft saved."); }} />;
   if (action === "history") return <OrderDetail key={inquiry.id} detail={detail} loading={remote.loading} error={remote.error} retry={remote.retry} onClose={close} readOnly />;
-  const purchaseOrder = documents.purchaseOrder;
-  const loadedPO = !documents.purchaseOrderLoading && !documents.purchaseOrderError &&
-    purchaseOrder?.id === detail.purchaseOrderId ? purchaseOrder : null;
-  const joQuote = detail.quotations.find(
-    (quote: any) => quote.status === "accepted" &&
-      detail.invoices.some((invoice: any) =>
-        String(invoice.quotationId) === String(quote.id) &&
-        String(invoice.purchaseOrderId) === String(detail.purchaseOrderId))
-  ) as { id?: string; timeOfDelivery?: string; deliveryMethodLabel?: string; deliveryMethodId?: string } | undefined;
+  const joQuote = action === "jo" ? acceptedQuotationForJobOrder(detail) : undefined;
+  const quotationPaymentTerms = joQuote?.paymentTermCode === "NET15" ? "15-Day Terms" :
+    joQuote?.paymentTermCode === "NET30" ? "30-Day Terms" : undefined;
 
   const joInvoiceIds = new Set(detail.invoices.filter((invoice: any) =>
     String(invoice.quotationId) === String(joQuote?.id) &&
@@ -371,6 +290,7 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
     new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Manila" })));
   const joMissingRequirements = [
     !readyForJobOrder(detail) && "Approved PO and verified downpayment",
+    !quotationPaymentTerms && "Recorded payment terms on the accepted quotation",
     !finalMethod && "Configured final delivery method",
     !joDeadline && "Valid production deadline",
     (finalItems.length !== inquiry.products.length ||
@@ -393,8 +313,12 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
         </ul>
       </div>
     )}
-    <button disabled={saving || uncertain || !readyForJobOrder(detail) || !finalMethod || !joDeadline || finalItems.length !== inquiry.products.length || !finalItems.every(item => item.enterFilPN?.trim()) || !sketchesReady || !attachmentsReady || !Object.values(joChecks).every(Boolean)} onClick={() => void write(async latest => {
+    <button disabled={saving || uncertain || !readyForJobOrder(detail) || !quotationPaymentTerms || !finalMethod || !joDeadline || finalItems.length !== inquiry.products.length || !finalItems.every(item => item.enterFilPN?.trim()) || !sketchesReady || !attachmentsReady || !Object.values(joChecks).every(Boolean)} onClick={() => void write(async latest => {
     if (!readyForJobOrder(latest)) throw new Error("Job Order prerequisites are no longer satisfied. Refresh the order before continuing.");
+    const latestQuote = acceptedQuotationForJobOrder(latest);
+    if (!joQuote || !latestQuote || latestQuote.id !== joQuote.id || latestQuote.paymentTermCode !== joQuote.paymentTermCode) {
+      throw new Error("Accepted quotation terms changed. Reopen the Job Order form and review the current terms.");
+    }
     const deadline = calculateProductionDeadline(joQuote?.timeOfDelivery, finalDeliveryMethod,
       new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Manila" })));
     if (!finalMethod || !deadline) throw new Error("Select a valid final delivery method and verify the production deadline.");
@@ -438,9 +362,14 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
     });
 
     return createSalesJobOrders(inquiry.id, form);
-  })} className={`${actionClass} mt-4 bg-[#C8102E] text-white`}>{saving ? "Creating..." : "GENERATE JOB ORDER"}</button>{feedback}</div>, { quotationTimeframe: joQuote?.timeOfDelivery, quotationMethod: joQuote?.deliveryMethodLabel, onDeliveryMethodChange: setFinalDeliveryMethod, verifiedAt: joVerifiedAt, onFinalItemsChange: setFinalItems, onSketchFilesChange: setSketchFiles, onOtherFilesChange: setOtherFiles, onChecksChange: setJoChecks, busy: saving || uncertain })}</>;
+  })} className={`${actionClass} mt-4 bg-[#C8102E] text-white`}>{saving ? "Creating..." : "GENERATE JOB ORDER"}</button>{feedback}</div>, { quotationTimeframe: joQuote?.timeOfDelivery ?? undefined, quotationMethod: joQuote?.deliveryMethodLabel ?? undefined, quotationPaymentTerms, onDeliveryMethodChange: setFinalDeliveryMethod, verifiedAt: joVerifiedAt, onFinalItemsChange: setFinalItems, onSketchFilesChange: setSketchFiles, onOtherFilesChange: setOtherFiles, onChecksChange: setJoChecks, busy: saving || uncertain })}</>;
+  const purchaseOrder = detail.purchaseOrders[0] ?? null;
+  const loadedPO = purchaseOrder?.id === detail.purchaseOrderId ? purchaseOrder : null;
   const canReview = Boolean(reviewedPOId && loadedPO?.id === reviewedPOId &&
     canDecidePurchaseOrder(loadedPO, detail.quotations) && !detail.invoices[0]);
+  const acceptedQuote = (detail.quotations as SalesQuotation[]).find(quote =>
+    quote.id === loadedPO?.acceptedQuotationId && quote.status === "accepted");
+  const client = { clientName: detail.companyName, contactPerson: detail.contactPerson || "" };
   const decidePO = (decision: "validated" | "rejected") => {
     if (!canReview || saving || uncertain) return;
     if (decision === "rejected" && !reason.trim()) return;
@@ -462,30 +391,7 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
     });
   };
 
-  return <ModalShell
-    title={`Review Purchase Order - ${detail.reference}`}
-    subtitle={detail.companyName}
-    onClose={close}
-    size="lg"
-  >
-    <PurchaseOrderSection
-      inlinePreview
-      key={reviewedPOId}
-      purchaseOrder={purchaseOrder}
-      loading={documents.purchaseOrderLoading}
-      error={documents.purchaseOrderError}
-      retry={documents.refresh}
-      client={{
-        clientName: detail.companyName,
-        contactPerson: detail.contactPerson || "Unavailable"
-      }}
-      processPurchaseOrder={async () => {}}
-      actionLoading={false}
-      actionError=""
-      readOnly
-      collapseHistory
-    />
-
+  const footer = <>
     {rejectPO && (
       <label className="mt-4 block text-xs font-bold text-red-800">
         Rejection reason (required)
@@ -498,16 +404,7 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
         />
       </label>
     )}
-
-    {!canReview && !documents.purchaseOrderLoading &&
-      !documents.purchaseOrderError && (
-        <p role="status" className="mt-3 text-xs text-slate-600">
-          This submission is no longer available for review.
-          Reopen the latest order details.
-        </p>
-      )}
-
-    <div className="mt-5 flex justify-end gap-3 border-t border-slate-200 pt-4">
+    <div className="mt-2 flex flex-wrap justify-end gap-3">
       {rejectPO ? <>
         <button type="button"
           disabled={saving || uncertain}
@@ -538,5 +435,41 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
       </>}
     </div>
     {feedback}
+  </>;
+
+  return <ModalShell
+    title={`Review Purchase Order - ${detail.reference}`}
+    subtitle={detail.companyName}
+    onClose={close}
+    size="lg"
+    footer={footer}
+  >
+    {acceptedQuote && <QuotationCard quotation={acceptedQuote} client={client} previewOnly />}
+    <PurchaseOrderSection
+      inlinePreview
+      key={reviewedPOId}
+      purchaseOrder={purchaseOrder}
+      loading={false}
+      error=""
+      retry={remote.retry}
+      client={{
+        clientName: detail.companyName,
+        contactPerson: detail.contactPerson || "Unavailable"
+      }}
+      processPurchaseOrder={async () => {}}
+      actionLoading={false}
+      actionError=""
+      readOnly
+      collapseHistory
+      quotations={detail.quotations as SalesQuotation[]}
+    />
+
+    {!canReview && (
+        <p role="status" className="mt-3 text-xs text-slate-600">
+          This submission is no longer available for review.
+          Reopen the latest order details.
+        </p>
+      )}
+
   </ModalShell>;
 }

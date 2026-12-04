@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ItemCard } from './SalesDocumentSections';
+import { QUOTATION_VALIDITY_DAYS, manilaDate, quotationValidityDate } from '../../../../shared/quotationValidity.mjs';
 import { stockAvailabilityQuantityLabel } from "../../store/inventoryModel.js";
 import { RefreshCw } from "lucide-react";
 import { saveSalesQuotationDraft, sendSalesQuotation } from "../../api/salesOrders.js";
@@ -211,8 +213,9 @@ if (!pcsUomId) {
     if (!doc.placeOfDelivery.trim()) { setError("Place of delivery is required."); return; }
     if (!doc.timeOfDelivery.trim()) { setError("Time of delivery is required."); return; }
     if (![20, 50].includes(doc.downpaymentPercent ?? 0)) { setError("Select the required 20% or 50% downpayment."); return; }
-    const validity = new Date(doc.validUntil);
-    if (!Number.isFinite(validity.getTime())) { setError("Enter a valid quotation validity date."); return; }
+    const issuedOn = manilaDate();
+    const validUntil = quotationValidityDate(issuedOn);
+    if (!validUntil) { setError("Could not calculate the quotation validity date."); return; }
     const configs = detail.items.map((_, index) => costs[index]);
     if (configs.some(config => !Number.isFinite(config.laborCost) || config.laborCost < 0 || !Number.isFinite(config.markupPct) || config.markupPct < 0)) { setError("Enter non-negative labor cost and markup."); return; }
     const config = configs[0];
@@ -298,7 +301,7 @@ for (let index = 0; index < detail.items.length; index++) {
     try {
       const persist = status === "draft" ? saveSalesQuotationDraft : sendSalesQuotation;
       const result = await persist(orderId, {
-        baseQuotationId: restored.latest?.id ?? null, issuedOn: new Date().toISOString().slice(0, 10), validUntil: /^\d{4}-\d{2}-\d{2}$/.test(doc.validUntil) ? doc.validUntil : `${validity.getFullYear()}-${String(validity.getMonth()+1).padStart(2,"0")}-${String(validity.getDate()).padStart(2,"0")}`,
+        baseQuotationId: restored.latest?.id ?? null, issuedOn, validUntil, validityDays: QUOTATION_VALIDITY_DAYS,
         paymentTermCode: doc.termsOfPayment === "15-Day Terms" ? "NET15" : "NET30", timeOfDelivery: doc.timeOfDelivery, placeOfDelivery: doc.placeOfDelivery,
         deliveryMethodId: deliveryMethod?.id,
         note: doc.note || undefined, noteHighlighted: doc.noteHighlighted, downpaymentPercent: doc.downpaymentPercent,
@@ -320,6 +323,7 @@ discountPercent: config.discountPct ?? 0,
         } : undefined,
          costing: detail.items.map((item, index) => ({
           orderItemId: item.id,
+          description: doc.lineItems[index]?.description,
           uomId: pcsUomId!,
           laborCost: costs[index].laborCost,
           markupPercent: costs[index].markupPct,
@@ -363,8 +367,9 @@ discountPercent: config.discountPct ?? 0,
       {([{id:"inquiry",label:"1 · Inquiry Details"},{id:"cost",label:"2 · Cost & Material Estimation"},{id:"quote",label:"3 · Quotation"}] as const).map(tab => <button type="button" key={tab.id} role="tab" aria-selected={activeTab===tab.id} onClick={() => setActiveTab(tab.id)} className="px-4 py-2.5 font-dm transition-colors" style={{fontSize:13,fontWeight:600,color:activeTab===tab.id?"#C8102E":"#64748B",borderBottom:activeTab===tab.id?"3px solid #C8102E":"3px solid transparent",marginBottom:-1}}>{tab.label}</button>)}
     </div>
     {error && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-    <div hidden={activeTab!=="inquiry"}><InquiryDetailsTab inquiry={inquiry} isNew={false} onStart={() => setActiveTab("cost")} />
+    <div hidden={activeTab!=="inquiry"}><InquiryDetailsTab inquiry={inquiry} isNew={false} productDetails={<div className="grid min-w-0 gap-3">{detail.items.map(item => <ItemCard key={item.id} item={item} orderId={orderId} />)}</div>} />
         <section className="rounded-lg border border-slate-200 bg-white p-4"><div className="flex flex-wrap items-start justify-between gap-3"><SectionTitle title="Stock availability" detail="Read-only check" /><button type="button" onClick={stock.refresh} disabled={stock.loading} className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 font-dm text-xs font-bold text-[#1A2B4A] hover:bg-slate-50 disabled:opacity-50"><RefreshCw size={12} className={stock.loading ? "animate-spin" : ""} /> Refresh</button></div>{stock.loading && <p role="status" className="mt-4 rounded-md bg-slate-50 p-3 font-dm text-xs text-slate-500">Checking recorded inventory…</p>}{stock.error && <p role="alert" className="mt-4 rounded-md border border-red-200 bg-red-50 p-3 font-dm text-xs text-red-800">{stock.error}</p>}{stock.data && !stock.error && <div className="mt-4"><div className={`rounded-md border p-3 ${stock.data.overallStatus === "available" ? "border-emerald-200 bg-emerald-50 text-emerald-900" : stock.data.overallStatus === "insufficient" || stock.data.overallStatus === "partially_available" ? "border-amber-200 bg-amber-50 text-amber-950" : "border-slate-200 bg-slate-50 text-slate-700"}`}><p className="font-dm text-sm font-bold">{stock.data.overallStatus === "available" ? "Available for the requested products" : stock.data.overallStatus === "insufficient" || stock.data.overallStatus === "partially_available" ? "Some required stock is insufficient" : "Availability cannot be fully confirmed"}</p><p className="mt-1 font-dm text-[11px] opacity-80">Informational only · no stock is reserved or deducted.</p></div><div className="mt-3 space-y-2">{stock.data.assessments.map(assessment => <div key={`${assessment.itemId}-${assessment.specificationId}`} className={`flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 ${availabilityTone(assessment.status)}`}><div><p className="font-dm text-xs font-bold">{assessment.description}</p><p className="mt-1 font-dm text-[11px] opacity-80">Required {assessment.requiredQuantity} {assessment.unit || "units"} · {stockAvailabilityQuantityLabel(assessment)}</p></div><span className="font-dm text-[11px] font-bold">{availabilityLabel(assessment.status)}</span></div>)}</div>{stock.data.unmappedItems.length > 0 && <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 font-dm text-xs text-amber-950"><p className="font-bold">Unmapped requirements</p><p className="mt-1">{stock.data.unmappedItems.length} product requirement{stock.data.unmappedItems.length === 1 ? "" : "s"} could not be matched to inventory. This does not mean stock is available.</p></div>}<p className="mt-3 font-dm text-[10px] text-slate-400">Checked {new Date(stock.data.checkedAt).toLocaleString()}</p></div>}</section>
+    <div className="mt-4 flex justify-end border-t border-slate-200 pt-4"><button type="button" onClick={() => setActiveTab("cost")} className="rounded-md bg-[#C8102E] px-4 py-2.5 text-sm font-bold text-white">Start Quotation</button></div>
     </div>
     <div hidden={activeTab!=="cost"}>
       {restored.latest?.costing?.some((row: any) => row.bomLines?.length) && <section aria-label="Saved material breakdown" className="mb-4 rounded-lg border border-slate-200 p-4"><h3 className="text-sm font-bold">Saved material breakdown · Revision {restored.latest.revisionNumber}</h3><p className="mt-1 text-xs text-slate-500">Historical prices and quantities. A new save recalculates from the current approved BOM and inventory prices.</p>{restored.latest.costing.map((row: any) => <div key={row.id ?? row.orderItemId} className="mt-3 text-xs"><b>{detail.items.find(item=>item.id===row.orderItemId)?.filterName || "Product"}</b>{row.bomLines?.map((line: any)=><p key={line.lineNumber}>{line.materialName} · {line.quantityPerFilter} {line.unit} per product · Unit price ₱{line.unitPrice} · Waste {line.wastePercent}%</p>)}</div>)}</section>}

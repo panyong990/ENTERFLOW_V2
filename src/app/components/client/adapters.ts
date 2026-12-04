@@ -1,3 +1,4 @@
+import { quotationRevisionState } from '../../../../shared/quotationValidity.mjs';
 import { formatWorkflowTimestamp, purchaseOrderFileUploadedAt } from "../../workflowTimestamps.mjs";
 import type { ClientProfile, ClientOrderDetail, ClientQuotation, ClientPurchaseOrder, ClientJobOrder, ClientShipment, ClientInvoice, ClientPayment } from '../../api/clientPortal';
 import type { Inquiry, ProductLine, QuotationDoc, Stage } from './model';
@@ -46,6 +47,7 @@ function quote(q: ClientQuotation): QuotationDoc {
   const shippingAddon = q.addons?.find(addon => addon.kind === "shipping");
   return { deliveryMethod: q.deliveryMethodLabel ?? shippingAddon?.label, deliveryMethodId: q.deliveryMethodId ?? undefined, quotationNo: q.reference, displayReference: q.displayReference, revisionDisplayReference: q.revisionDisplayReference, date: q.issuedOn ?? '—', validUntil: q.validUntil ?? '—',
     termsOfPayment: q.paymentTermLabel ?? '—', timeOfDelivery: q.timeOfDelivery ?? '—', placeOfDelivery: q.placeOfDelivery ?? '—',
+    recordedTotal: q.totalAmount, recordedSubtotal: q.subtotal == null ? undefined : String(q.subtotal), recordedDownpayment: String(q.downpaymentAmount),
     total: draftMoney(q.totalAmount), downpaymentPercent: Number(q.downpaymentPercent), downpaymentAmount: draftMoney(q.downpaymentAmount),
     note: q.note ?? '', noteHighlighted: Boolean(q.noteHighlighted),
     revisionNumber: q.revisionNumber,
@@ -54,18 +56,20 @@ function quote(q: ClientQuotation): QuotationDoc {
     discounts: q.discountPercent == null ? undefined : [{label:'Discount',percent:Number(q.discountPercent)}],
     pricingSummary: q.pricingSummary ? {...q.pricingSummary,discountAmount:draftMoney(q.pricingSummary.discountAmount),vatAmount:draftMoney(q.pricingSummary.vatAmount)} : undefined,
     packaging: packagingAddon ? {
+      recordedTotal: packagingAddon.lineTotal,
       materialId: packagingAddon.materialId ?? "",
       materialName: packagingAddon.label,
       qty: Number(packagingAddon.quantity),
       unitPrice: Number(packagingAddon.unitPrice),
-      includeInUnit: Boolean(packagingAddon.includeInUnitPrice),
+      includeInUnit: Boolean(Number(packagingAddon.includeInUnitPrice)),
     } : undefined,
     shipping: shippingAddon && Number(shippingAddon.quantity) * Number(shippingAddon.unitPrice) > 0 ? {
+      recordedTotal: shippingAddon.lineTotal,
       label: shippingAddon.label,
       amount: Number(shippingAddon.quantity) * Number(shippingAddon.unitPrice),
-      includeInUnit: Boolean(shippingAddon.includeInUnitPrice),
+      includeInUnit: Boolean(Number(shippingAddon.includeInUnitPrice)),
     } : undefined,
-    lineItems: q.lines.map(line => ({ no: line.lineNumber, qty: Number(line.quantity), unit: line.unitLabel ?? '—', description: line.description, subDescription: line.subDescription ?? undefined, unitPrice: quotationUnitPrice(line.unitPrice), lineTotal: line.lineTotal == null ? undefined : draftMoney(line.lineTotal) })),
+    lineItems: q.lines.map(line => ({ no: line.lineNumber, qty: Number(line.quantity), unit: line.unitLabel ?? '—', description: line.description, subDescription: line.subDescription ?? undefined, recordedUnitPrice: line.unitPrice, recordedLineTotal: line.lineTotal, unitPrice: quotationUnitPrice(line.unitPrice), lineTotal: line.lineTotal == null ? undefined : draftMoney(line.lineTotal) })),
   } as QuotationDoc;
 }
 // Public Client contracts expose labels rather than internal stage codes. Unknown labels stay unknown.
@@ -85,6 +89,7 @@ export function project(bundle: OrderBundle, profile: ClientProfile, surface: Su
     dueDate: order.requestedDeliveryDate ?? undefined, quotationDoc: latest ? quote(latest) : undefined,
     quotationId: latest?.id, quotationStatus: latest?.isLatestRevision === false ? 'superseded' : (order.latestQuotationStatus ?? latest?.status), quotationIsLatestRevision: latest?.isLatestRevision, quotationDecision: latest?.decision ?? (latest?.status === 'accepted' || latest?.status === 'rejected' ? latest.status : null), quotationDecisionReason: latest?.decisionReason ?? null, quotationDecidedAt: latest?.decidedAt ?? null,
     quotationDownpaymentValid: latest?.downpaymentValid,
+    quotationRevisionState: quotationRevisionState(order.revisionRequests, latest?.id),
     quotationHistory: quotations.slice(0, -1).map(quote), quotedTotal: latest ? draftMoney(latest.totalAmount) : NaN,
     revisionRequests: order.revisionRequests?.map(request => ({
       id: request.id, quotationNo: request.quotationDisplayReference || request.quotationReference, note: request.reason, requestedAt: request.requestedAt,
@@ -113,7 +118,7 @@ export function project(bundle: OrderBundle, profile: ClientProfile, surface: Su
     // Required DP is authoritative; do not recompute it from a different quotation revision.
     downpaymentAmount: draftMoney(invoice.requiredDownpayment), quotationDoc: invoiceQuotation ? quote(invoiceQuotation) : undefined,
     downpaymentPercent: invoiceQuotation?.downpaymentPercent,
-    poNumber: invoicePO?.businessReference ?? invoicePO?.reference ?? invoice.purchaseOrderReference,
+    poNumber: invoicePO?.businessReference ?? invoice.purchaseOrderReference,
     paymentTerms: invoice.paymentTermLabel,
     payments: bundle.payments.filter(p => p.invoiceId === invoice.id).map(p => ({ id: p.id, inquiryId: order.id, invoiceNo: invoice.reference, paymentType: p.paymentType, submittedAmount: draftMoney(p.submittedAmount), verifiedAmount: p.verifiedAmount == null ? undefined : draftMoney(p.verifiedAmount), method: p.method ?? undefined, referenceNumber: p.referenceNumber ?? undefined, rejectionReason: p.rejectionReason ?? undefined, proofFileId: p.proofFileId ?? undefined, proofFilename: p.proofFilename ?? undefined, paymentDate: p.paidOn, verificationStatus: p.verificationStatus, submittedAt: p.submittedAt, reviewedAt: p.reviewedAt, proofUploadedAt: p.proofFileId ? p.files?.find(file => file.fileId === p.proofFileId)?.uploadedAt : undefined })),
   } as ClientView;
@@ -141,7 +146,7 @@ export function project(bundle: OrderBundle, profile: ClientProfile, surface: Su
   if (surface === 'jobs' || surface === 'status') {
     const jobs = bundle.jobOrders.map(job => ({ ...base, id: job.id, sourceJob: job, joNumber: job.reference, productionDueDate: job.productionDueDate,
       stage: job.completed ? 'ready_for_dispatch' : ({ Scheduled: 'jo', 'In production': 'in_production', 'Quality inspection': 'quality_inspection', 'Ready for dispatch': 'ready_for_dispatch' }[job.status ?? ''] ?? 'unavailable'),
-      // The Client API does not expose a job-to-item association or internal stage events.
+      // Job item names belong to the authorized JO projection, not inferred inquiry products.
       products: [], joCompletedAt: job.completedAt ?? undefined,
     } as unknown as ClientView));
     return surface === 'jobs' || jobs.length ? jobs : [base];

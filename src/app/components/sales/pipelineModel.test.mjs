@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { matchesOriginalSalesStatus } from './originalSalesStatus.mjs';
 import { exactLineAmount, moneyAtLeast, readyForJobOrder, pipelineColumn, verifiedInvoicePaid } from './pipelineModel.mjs';
 const order=()=>({id:'19',purchaseOrderId:'16',stageCode:'po',archivedAt:null,purchaseOrders:[{id:'16',status:'validated',receivedAt:'2026-11-17',clearedAt:'2026-11-17',acceptedQuotationId:'9'}],quotations:[{id:'9',status:'accepted',isCurrent:true}],jobOrders:[],invoices:[{id:'1',orderId:'19',purchaseOrderId:'16',status:'issued',amount:'100.0000',requiredDownpayment:'30.0000',verifiedDownpaymentAmount:'30.0000',issuedAt:'2026-11-17'}],payments:[{invoiceId:'1',verificationStatus:'verified',verifiedAmount:'30.0000'}]});
 test('readiness requires accepted, received and cleared PO, issued invoices and assigned verified amounts',()=>{
@@ -19,6 +20,21 @@ test('decimal precision and zero-downpayment full-payment requirements are prese
   const data=order();data.invoices[0].requiredDownpayment='0.0000';assert.equal(readyForJobOrder(data),false);
   data.payments[0].verifiedAmount='100.0000';assert.equal(readyForJobOrder(data),true);
 });
+test('Sales follow-up filters use persisted quotation, revision, PO and invoice evidence', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-04T00:00:00Z') });
+  const row = { stageCode: 'quotation', latestQuotationStatus: 'sent' };
+  const quotation = { id: '44', isCurrent: true, status: 'sent', validUntil: '2026-12-06' };
+  const detail = { quotations: [quotation] };
+  assert.equal(matchesOriginalSalesStatus(row, detail, 'quotationAwaitingPO'), false);
+  assert.equal(matchesOriginalSalesStatus(row, detail, 'quotationAwaitingDecision'), true);
+  assert.equal(matchesOriginalSalesStatus(row, { ...detail, revisionRequests: [{ quotationId: '44', status: 'pending' }] }, 'revisionRequested'), true);
+  assert.equal(matchesOriginalSalesStatus(row, { ...detail, revisionRequests: [{ quotationId: '44', status: 'approved', fulfilled: 0 }] }, 'revisionPreparing'), true);
+  assert.equal(matchesOriginalSalesStatus(row, { quotations: [{ ...quotation, status: 'accepted' }] }, 'quotationAwaitingPO'), true);
+  assert.equal(matchesOriginalSalesStatus(row, { quotations: [{ ...quotation, validUntil: '2026-12-03' }] }, 'quotationExpired'), true);
+  assert.equal(matchesOriginalSalesStatus({ ...row, purchaseOrderId: '26' }, { purchaseOrders: [{ id: '26', status: 'rejected' }] }, 'poRejected'), true);
+  assert.equal(matchesOriginalSalesStatus(row, { invoices: [{ status: 'issued', issuedAt: '2026-12-04', sentAt: null, id: '7', requiredDownpayment: '25.00' }] }, 'downpaymentPending'), true);
+});
+
 test('downstream and archived rows remain outside the three inquiry columns',()=>{
   assert.equal(pipelineColumn({stageCode:'jo'},order()),'other');
   assert.equal(pipelineColumn({stageCode:'inquiry'},null),'inquiry');

@@ -6,6 +6,8 @@ function requests(options = {}) {
   const h = fixture({
     ...options,
     handler(sql, p, s) {
+      if (sql.startsWith('SELECT rr.request_id FROM quotation_revision_request rr') && sql.includes('WHERE rr.quotation_id=? AND ('))
+        return options.inRevision ? [{request_id:'1'}] : [];
       if (sql.startsWith('SELECT request_id FROM') || sql.startsWith('SELECT rr.request_id')) return [];
       if (sql.startsWith('SELECT DATE_FORMAT(submitted_at')) return [{
         requestedAt: '2026-11-22T00:00:00Z'
@@ -38,7 +40,7 @@ function requests(options = {}) {
         downpayment_amount: '20.00',
         total_amount: '100.00',
         status: options.quoteStatus ?? 'sent',
-        valid_until: options.expired ? '2000-01-01' : '2099-01-01'
+        valid_until: options.validUntil ?? (options.expired ? '2000-01-01' : '2099-01-01')
       }];
       if (sql.startsWith('UPDATE quotation SET')) {
         s.writes.push({
@@ -193,6 +195,8 @@ for (const decision of ['accepted', 'rejected']) test('Client quote ' + decision
 for (const options of [{
   expired: true
 }, {
+  inRevision: true
+}, {
   quoteStatus: 'accepted'
 }, {
   noQuote: true
@@ -206,6 +210,17 @@ for (const options of [{
   }), 'QUOTATION_NOT_ELIGIBLE');
   h.assertRolledBack();
 });
+test('a sent quotation loses decision eligibility at Manila midnight', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-04T16:00:00Z') });
+  for (const decision of ['accepted', 'rejected']) {
+    const h = requests({ role: 'client', validUntil: '2026-12-04' });
+    result(await createClientPortalService(h).decideQuotation('29', '9', '19', '59', {
+      decision, reason: 'Buyer reason'
+    }), 'QUOTATION_NOT_ELIGIBLE');
+    h.assertRolledBack();
+  }
+});
+
 test('Cancelled inquiry cannot accept a sent quote', async () => {
   const h = requests({
     role: 'client'

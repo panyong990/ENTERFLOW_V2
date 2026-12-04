@@ -48,7 +48,7 @@ test('editing a restored draft under a short inquiry reference uses internal inq
     '../useSalesOrders':{useSalesStockAvailability:()=>({loading:false,error:'',refresh(){}})},
     '../CostEstimationPanel':{CostEstimationPanel:'CostEstimationPanel'},'../QuotationBuilder':{QuotationBuilder:'QuotationBuilder'},
     '../../store/materials':{useMaterials:()=>({rawMaterials:[{id:'material-61',databaseId:'61',source:'database',uomId:'2',category:'media'}]})},
-    './QuotationModalShell':{ModalShell:'ModalShell'},'./OriginalSalesForms':{InquiryDetailsTab:'InquiryDetailsTab'},
+    './SalesDocumentSections':{ItemCard:'ItemCard'}, './QuotationModalShell':{ModalShell:'ModalShell'},'./OriginalSalesForms':{InquiryDetailsTab:'InquiryDetailsTab'},
     './drafts':drafts,'../../api/salesOrderDocuments.js':{listSalesQuotations:async()=>history},
     './quotationDraft.js':{restoreQuotationInputs:()=>restored},'./cancellationModel.mjs':{uncertainWrite:()=>false},
     './quotationWriteSafety.mjs':{quotationWriteBlocked:()=>false,quarantineQuotationWrite(){throw new Error('Unexpected uncertainty');}},

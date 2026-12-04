@@ -5,7 +5,7 @@ import { logServiceFailure } from '../controllers/service-failure-log.js';
 import { currentRequestId } from '../config/request-context.js';
 import { isGeneratedQuotationReference, presentInvoiceQuotationReferences, quotationAliasFields, quotationDisplayReferences, searchQuotationAlias } from './quotation-display-reference.js';
 import { inquiryReference, inquiryReferenceSql } from './inquiry-reference.js';
-import { purchaseOrderReference, purchaseOrderReferenceSql, publicPurchaseOrder } from './purchase-order-reference.js';
+import { businessPurchaseOrderReferenceSql, purchaseOrderReference, purchaseOrderReferenceSql, publicPurchaseOrder } from './purchase-order-reference.js';
 import { validateSalesOrderListQuery } from '../validation/sales.validation.js';
 export function termDisplay(row) {
   return {
@@ -26,12 +26,13 @@ export const inquiryColumns = `CAST(i.inquiry_id AS CHAR) id,i.inquiry_no refere
     AND q.is_current=1
   LIMIT 1) latestQuotationStatus`;
 export const invoiceFrom = 'sales_invoice v JOIN purchase_order p ON p.po_id=v.po_id JOIN quotation q ON q.quotation_id=p.quotation_id JOIN inquiry i ON i.inquiry_id=q.inquiry_id';
+const dimensionText = column => `TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM CAST(ii.${column} AS CHAR)))`;
 export const quotationLineSpecifications = `NULLIF(CONCAT_WS(' · ',
-  CONCAT('OD1 ',ii.od1_mm,' mm'), CONCAT('OD2 ',ii.od2_mm,' mm'), CONCAT('ID1 ',ii.id1_mm,' mm'),
-  CONCAT('ID2 ',ii.id2_mm,' mm'), CONCAT('Height ',ii.height_mm,' mm'),
+  CONCAT('OD1 ',${dimensionText('od1_mm')},' mm'), CONCAT('OD2 ',${dimensionText('od2_mm')},' mm'), CONCAT('ID1 ',${dimensionText('id1_mm')},' mm'),
+  CONCAT('ID2 ',${dimensionText('id2_mm')},' mm'), CONCAT('Height ',${dimensionText('height_mm')},' mm'),
   CONCAT('Media: ',NULLIF(TRIM(ii.filter_media),'')), CONCAT('Rating: ',NULLIF(TRIM(ii.filtration_rating),''))),'') subDescription`;
 // Issuance automatically releases the invoice. Sending remains a distinct, unused legacy field.
-export const invoiceColumns = `CAST(v.invoice_id AS CHAR) id,CAST(i.inquiry_id AS CHAR) orderId,CAST(p.po_id AS CHAR) purchaseOrderId,CAST(q.quotation_id AS CHAR) quotationId,q.quotation_no quotationReference,${purchaseOrderReferenceSql()} purchaseOrderReference,p.po_no legacyPurchaseOrderReference,CONCAT('INV-',LPAD(CAST(v.invoice_id AS CHAR),GREATEST(3,CHAR_LENGTH(CAST(v.invoice_id AS CHAR))),'0')) reference,v.invoice_no legacyInvoiceReference,v.invoice_date issuedOn,(SELECT DATE_FORMAT(e.occurred_at,'%Y-%m-%dT%H:%i:%s.%fZ') FROM audit_event e WHERE e.subject_type='sales_invoice' AND e.subject_id=v.invoice_id AND e.action='invoice.issued' ORDER BY e.audit_event_id ASC LIMIT 1) issuedAt,NULL sentAt,v.due_date dueOn,v.delivered_date paymentCycleStartedAt,v.total_amount amount,v.payment_terms paymentTermCode,v.status,q.downpayment_amount requiredDownpayment,
+export const invoiceColumns = `CAST(v.invoice_id AS CHAR) id,CAST(i.inquiry_id AS CHAR) orderId,CAST(p.po_id AS CHAR) purchaseOrderId,CAST(q.quotation_id AS CHAR) quotationId,q.quotation_no quotationReference,${businessPurchaseOrderReferenceSql()} purchaseOrderReference,p.po_no legacyPurchaseOrderReference,CONCAT('INV-',LPAD(CAST(v.invoice_id AS CHAR),GREATEST(3,CHAR_LENGTH(CAST(v.invoice_id AS CHAR))),'0')) reference,v.invoice_no legacyInvoiceReference,CAST(v.invoice_date AS CHAR) issuedOn,(SELECT DATE_FORMAT(e.occurred_at,'%Y-%m-%dT%H:%i:%s.%fZ') FROM audit_event e WHERE e.subject_type='sales_invoice' AND e.subject_id=v.invoice_id AND e.action='invoice.issued' ORDER BY e.audit_event_id ASC LIMIT 1) issuedAt,NULL sentAt,CAST(v.due_date AS CHAR) dueOn,CAST(v.delivered_date AS CHAR) paymentCycleStartedAt,v.total_amount amount,v.payment_terms paymentTermCode,v.status,q.downpayment_amount requiredDownpayment,
   COALESCE((SELECT SUM(t.amount) FROM payment_transaction t WHERE t.invoice_id=v.invoice_id AND t.transaction_type='DOWNPAYMENT' AND t.approval_status='approved'),0) verifiedDownpaymentAmount,
   COALESCE((SELECT SUM(t.amount) FROM payment_transaction t WHERE t.invoice_id=v.invoice_id AND t.approval_status='approved'),0) verifiedAmount,
   v.total_amount-COALESCE((SELECT SUM(t.amount) FROM payment_transaction t WHERE t.invoice_id=v.invoice_id AND t.approval_status='approved'),0) outstandingAmount`;
@@ -273,10 +274,14 @@ export function createPhase2Reads({
       });
       for (const [key, method] of [['quotations', 'quotations'], ['purchaseOrder', 'purchaseOrder'], ['jobOrders', 'jobOrders'], ['deliveries', 'delivery'], ['invoices', 'invoices'], ['payments', 'payments']]) {
         const value = await related[method](inquiryId);
+        if (!value.success && clientId && value.code !== 'NOT_FOUND' && value.code !== 'FORBIDDEN') {
+          (result.unavailableSections ??= []).push(key);
+          continue;
+        }
         requireThat(value.success || key === 'purchaseOrder' && value.code === 'PURCHASE_ORDER_NOT_FOUND', value.code);
         result[key] = value.success ? key === 'jobOrders' ? value.data.jobOrders : key === 'deliveries' ? value.data.shipments : value.data : null;
       }
-      const quotesById = new Map(result.quotations.map(quote => [quote.id, quote]));
+      const quotesById = new Map((result.quotations ?? []).map(quote => [quote.id, quote]));
       for (const request of [...revisionRequests, ...cancellationHistory]) {
         const quote = quotesById.get(request.quotationId);
         if (quote?.revisionDisplayReference) request.quotationDisplayReference = quote.revisionDisplayReference;
@@ -285,7 +290,7 @@ export function createPhase2Reads({
     }, 'detail'),
     quotations: inquiryId => read(db, async c => {
       await owned(c, inquiryId);
-      const quotes = await rows(c, `SELECT CAST(quotation_id AS CHAR) id,quotation_no reference,revision_no revisionNumber,is_current isCurrent,status,quotation_date issuedOn,valid_until validUntil,terms_of_payment paymentTermCode,total_amount totalAmount,subtotal,addons_total addonsTotal,downpayment_percent downpaymentPercent,downpayment_amount downpaymentAmount,sent_at sentAt,time_of_delivery timeOfDelivery,place_of_delivery placeOfDelivery,highlight_note note,highlight_tag highlightTag,requires_downpayment requiresDownpayment,created_at createdAt,
+      const quotes = await rows(c, `SELECT CAST(quotation_id AS CHAR) id,quotation_no reference,revision_no revisionNumber,is_current isCurrent,status,CAST(quotation_date AS CHAR) issuedOn,CAST(valid_until AS CHAR) validUntil,terms_of_payment paymentTermCode,total_amount totalAmount,subtotal,addons_total addonsTotal,downpayment_percent downpaymentPercent,downpayment_amount downpaymentAmount,sent_at sentAt,time_of_delivery timeOfDelivery,place_of_delivery placeOfDelivery,highlight_note note,highlight_tag highlightTag,requires_downpayment requiresDownpayment,created_at createdAt,
         (SELECT e.occurred_at FROM audit_event e WHERE e.subject_type='quotation' AND e.subject_id=quotation.quotation_id
           AND e.action IN ('quotation.accepted','quotation.rejected') ORDER BY e.audit_event_id DESC LIMIT 1) decidedAt
         FROM quotation WHERE inquiry_id=?${clientId ? " AND status NOT IN ('draft','approved')" : ''} ORDER BY revision_no,quotation_id`, [inquiryId]);
@@ -307,7 +312,7 @@ export function createPhase2Reads({
         for (const line of q.lines) for (const key of Object.keys(line)) if (!['id', 'quotationId', 'orderItemId', 'lineNumber', 'description', 'subDescription', 'quantity', 'unitPrice', 'lineTotal', 'uomId', 'unitLabel'].includes(key)) delete line[key];
         try {
   q.addons = await rows(c,
-    'SELECT CAST(quotation_addon_id AS CHAR) id,CAST(quotation_id AS CHAR) quotationId,addon_type kind,CAST(raw_material_id AS CHAR) materialId,label,quantity,unit_price unitPrice,include_in_unit_price includeInUnitPrice FROM quotation_addon WHERE quotation_id=? ORDER BY quotation_addon_id',
+    'SELECT CAST(quotation_addon_id AS CHAR) id,CAST(quotation_id AS CHAR) quotationId,addon_type kind,CAST(raw_material_id AS CHAR) materialId,label,quantity,unit_price unitPrice,line_total lineTotal,include_in_unit_price includeInUnitPrice FROM quotation_addon WHERE quotation_id=? ORDER BY quotation_addon_id',
     [q.id]
   );
 } catch (error) {
@@ -378,12 +383,12 @@ for (const addon of q.addons) {
     }, 'purchaseOrder'),
     jobOrders: inquiryId => read(db, async c => {
       await owned(c, inquiryId);
-      const jobs = await rows(c, `SELECT CAST(j.jo_id AS CHAR) id,${jobOrderReferenceSql()} reference,j.jo_no legacyReference,CAST(j.po_id AS CHAR) purchaseOrderId,j.status,j.payment_terms paymentTermCode,CASE j.payment_terms WHEN 'NET15' THEN '15-Day Terms' WHEN 'NET30' THEN '30-Day Terms' END paymentTermLabel,j.jo_date joDate,j.created_at createdAt,j.due_date productionDueDate,CAST(j.delivery_method_id AS CHAR) deliveryMethodId,(SELECT dm.method_name FROM delivery_method dm WHERE dm.delivery_method_id=j.delivery_method_id) deliveryMethodLabel,j.completed_at completedAt,(SELECT SUM(ji.quantity) FROM job_order_item ji WHERE ji.jo_id=j.jo_id) quantity,(SELECT ps.stage_order-1 FROM job_order_stage js JOIN production_stage ps ON ps.stage_id=js.stage_id WHERE js.jo_id=j.jo_id AND js.status<>'completed' ORDER BY ps.stage_order LIMIT 1) currentStageCursor,(SELECT ps.stage_name FROM job_order_stage js JOIN production_stage ps ON ps.stage_id=js.stage_id WHERE js.jo_id=j.jo_id AND js.status<>'completed' ORDER BY ps.stage_order LIMIT 1) currentStageLabel,(SELECT COUNT(*) FROM cost_estimate_material cm JOIN cost_estimate ce ON ce.estimate_id=cm.estimate_id JOIN job_order_item ji ON ji.quotation_item_id=ce.quotation_item_id WHERE ji.jo_id=j.jo_id) bomLineCount FROM job_order j JOIN purchase_order p ON p.po_id=j.po_id JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=? ORDER BY j.jo_id`, [inquiryId]);
+      const jobs = await rows(c, `SELECT CAST(j.jo_id AS CHAR) id,${jobOrderReferenceSql()} reference,j.jo_no legacyReference,CAST(j.po_id AS CHAR) purchaseOrderId,j.status,j.payment_terms paymentTermCode,CASE j.payment_terms WHEN 'NET15' THEN '15-Day Terms' WHEN 'NET30' THEN '30-Day Terms' END paymentTermLabel,j.jo_date joDate,j.created_at createdAt,j.due_date productionDueDate,(SELECT GROUP_CONCAT(ji.item_name ORDER BY ji.line_no SEPARATOR ', ') FROM job_order_item ji WHERE ji.jo_id=j.jo_id) itemNames,CAST(j.delivery_method_id AS CHAR) deliveryMethodId,(SELECT dm.method_name FROM delivery_method dm WHERE dm.delivery_method_id=j.delivery_method_id) deliveryMethodLabel,j.completed_at completedAt,(SELECT SUM(ji.quantity) FROM job_order_item ji WHERE ji.jo_id=j.jo_id) quantity,(SELECT ps.stage_order-1 FROM job_order_stage js JOIN production_stage ps ON ps.stage_id=js.stage_id WHERE js.jo_id=j.jo_id AND js.status<>'completed' ORDER BY ps.stage_order LIMIT 1) currentStageCursor,(SELECT ps.stage_name FROM job_order_stage js JOIN production_stage ps ON ps.stage_id=js.stage_id WHERE js.jo_id=j.jo_id AND js.status<>'completed' ORDER BY ps.stage_order LIMIT 1) currentStageLabel,(SELECT COUNT(*) FROM cost_estimate_material cm JOIN cost_estimate ce ON ce.estimate_id=cm.estimate_id JOIN job_order_item ji ON ji.quotation_item_id=ce.quotation_item_id WHERE ji.jo_id=j.jo_id) bomLineCount FROM job_order j JOIN purchase_order p ON p.po_id=j.po_id JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=? ORDER BY j.jo_id`, [inquiryId]);
       if (!clientId) for (const job of jobs) job.productionEvents = await rows(c, 'SELECT CAST(e.stage_event_id AS CHAR) id,s.stage_name stageLabel,s.stage_order-1 stagePosition,e.action,e.reason,e.occurred_at occurredAt FROM production_stage_event e JOIN job_order_stage js ON js.jo_stage_id=e.jo_stage_id JOIN production_stage s ON s.stage_id=js.stage_id WHERE js.jo_id=? ORDER BY e.stage_event_id', [job.id]);
       return ok({
         orderId: inquiryId,
         jobOrders: clientId ? jobs.map(j => ({
-          ...pick(j, ['id', 'reference', 'purchaseOrderId', 'quantity', 'productionDueDate', 'deliveryMethodId', 'deliveryMethodLabel', 'completedAt', 'paymentTermCode', 'paymentTermLabel']),
+          ...pick(j, ['id', 'reference', 'purchaseOrderId', 'quantity', 'itemNames', 'productionDueDate', 'deliveryMethodId', 'deliveryMethodLabel', 'completedAt', 'paymentTermCode', 'paymentTermLabel']),
           statusCode: j.status,
           status: {
             prepared: 'Prepared',

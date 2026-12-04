@@ -3,6 +3,7 @@ import { resolveWorkspaceRoute, type EmployeeRole } from "../role-access";
 import { Dashboard } from "./Dashboard";
 import { SalesOrders } from "./SalesOrders";
 import { ProductionFloor } from "./ProductionFloor";
+import { ProductionCalendar } from "./ProductionCalendar";
 import { OperationsProductionFloor } from "./OperationsProductionFloor";
 import { Inventory } from "./Inventory";
 import { WaybillScanner } from "./WaybillScanner";
@@ -27,6 +28,19 @@ function OriginalRoleScreen({ role, route, onNavigate, targetInquiryId }: { role
   if (route === "sales") return <SalesOrders targetInquiryId={targetInquiryId} />;
   if (route === "production" && role === "operations") return <OperationsProductionFloor />;
   if (route === "production") return <ProductionFloor />;
+  if (route === "production-calendar" && role === "production") {
+    return (
+      <main aria-labelledby="production-calendar-title" className="h-full min-w-0 overflow-auto bg-[#F4F6F9]">
+        <header className="sticky top-0 z-10 border-b border-slate-200/70 bg-white px-4 py-5 sm:px-8">
+          <h1 id="production-calendar-title" className="font-syne text-[28px] font-extrabold leading-tight text-slate-900">Production Calendar</h1>
+          <p className="mt-1 font-dm text-[13px] text-slate-500">Monitor production schedules and Job Order deadlines.</p>
+        </header>
+        <div className="p-4 sm:px-8 sm:py-6">
+          <ProductionCalendar onOpenFloor={() => onNavigate("production")} />
+        </div>
+      </main>
+    );
+  }
   if (route === "inventory" || route === "inventory-finished") return <Inventory key={route} initialTab={route === "inventory-finished" ? "finished" : "raw"} />;
   if (route === "waybill" && role === "operations") return <WaybillMonitoring />;
   if (route === "waybill") return <WaybillScanner />;

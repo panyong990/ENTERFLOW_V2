@@ -1,7 +1,7 @@
 import { useSession } from "../store/session";
 import { useState } from "react";
 import { Sheet,SheetContent,SheetTitle,SheetTrigger } from "./ui/sheet";
-import { Bell, Menu, LayoutDashboard, ShoppingCart, Factory, ScanLine, Truck, Calculator, LogOut, Building2, Settings as SettingsIcon, Boxes, BarChart3, ClipboardList, Receipt, UserRoundCog, ShieldCheck, Users } from "lucide-react";
+import { CalendarDays, Bell, Menu, LayoutDashboard, ShoppingCart, Factory, ScanLine, Truck, Calculator, LogOut, Building2, Settings as SettingsIcon, Boxes, BarChart3, ClipboardList, Receipt, UserRoundCog, ShieldCheck, Users } from "lucide-react";
 import type { Role } from "./Login";
 import { roleMetas } from "./Login";
 import { allowedFor } from "../role-access";
@@ -11,6 +11,7 @@ const navItems = [
   { id: "dashboard",  label: "Dashboard",         icon: LayoutDashboard },
   { id: "sales",      label: "Sales & Orders",    icon: ShoppingCart },
   { id: "production", label: "Production Floor",  icon: Factory },
+  { id: "production-calendar", label: "Calendar", icon: CalendarDays },
   { id: "inventory",  label: "Inventory",         icon: Boxes },
   { id: "waybill",    label: "Waybill Scanner",   icon: ScanLine },
   { id: "waybill-history", label: "Waybill History", icon: ClipboardList },
@@ -51,7 +52,7 @@ function SidebarContent({ active = "dashboard", onNavigate, onLogout, role, badg
   const {mode}=useSession();
   const allowed = allowedFor[role];
   const roleItems = role === "sales" && mode === "real" ? [...navItems, { id: "notifications", label: "Notifications", icon: Bell }] : navItems;
-  const visible = roleItems.filter((n) => allowed.includes(n.id) && (n.id!=='inquiry-rejections'||mode==='real') && !(role === "accounting" && n.id === "sales"));
+  const visible = roleItems.filter((n) => (allowed.includes(n.id) || (role === "production" && mode === "real" && n.id === "production-calendar")) && (n.id!=='inquiry-rejections'||mode==='real') && !(role === "accounting" && n.id === "sales"));
   const meta = roleMetas[role];
   const sb = { ...roleSidebar[role], user: userName ?? roleSidebar[role].user };
   const initials = sb.user.split(" ").map(s => s[0]).slice(0, 2).join("");

@@ -1,3 +1,4 @@
+import { quotationExpiry } from '../../../../shared/quotationValidity.mjs';
 import type { ClientView } from './adapters';
 
 export const trackerStages = ['inquiry', 'quotation', 'po', 'invoiced', 'paid', 'jo',
@@ -53,7 +54,9 @@ export function liveTrackerProjection(view: ClientView) {
     'Inquiry received. Awaiting a quotation from Sales.',
     quote?.status === 'accepted' ? `${currentQuotation} accepted. Upload the official PO document for Sales review.`
       : quote?.status === 'rejected' ? `${currentQuotation} rejected. Awaiting a revised quotation.`
-      : quote?.status === 'expired' ? `${currentQuotation} expired. Contact Sales for an updated quotation.`
+      : view.quotationRevisionState === 'requested' ? 'Revision requested. Awaiting Sales review.'
+      : view.quotationRevisionState === 'preparing' || quote?.isLatestRevision === false ? 'Sales is preparing the revised quotation.'
+      : quote?.status === 'expired' || quote?.status === 'sent' && quotationExpiry(quote.validUntil) === 'Expired' ? `${currentQuotation} expired. Contact Sales for an updated quotation.`
       : quote?.status === 'superseded' ? `${currentQuotation} was superseded. Awaiting the revised quotation.`
       : `${currentQuotation} received. Review and accept it before submitting your PO.`,
     po?.status === 'rejected' ? `PO rejected. ${po.decisionReason || 'Submit a corrected PO document for Sales review.'}`
@@ -76,17 +79,23 @@ export function liveTrackerProjection(view: ClientView) {
     'Accounting verified the required downpayment.', 'Job Order created.', 'Production completed.', 'Quality inspection completed.', 'Order dispatched.', 'Delivery confirmed.'];
   const steps = labels.map((label, index) => {
     const state: TrackerState = unavailable ? 'pending' : complete || index < currentIndex ? 'done' : index === currentIndex ? 'current' : 'pending';
-    return { label, state, date: state === 'done' ? 'Confirmed' : state === 'current' ? 'Now' : 'Not started',
+    return { label, state, date: state === 'done' ? 'Confirmed' : state === 'current' ? (index === 4 && !pendingProof ? 'Pending' : 'In progress') : 'Not started',
       detail: state === 'done' ? confirmedDetails[index] : state === 'current' ? currentDetails[index] : '' };
   });
-  const tone = trackerTone(complete ? 'done' : unavailable ? 'pending' : 'current');
   const badgeLabel = complete ? 'Delivered' : unavailable ? 'Status unavailable'
     : currentIndex === 3 ? 'Awaiting invoice' : currentIndex === 5 ? 'Awaiting Job Order'
     : currentIndex === 4 ? pendingProof ? 'Awaiting Payment Verification' : rejectedProof ? 'Payment Rejected'
       : required === null || verified === null ? 'Payment Status Unavailable' : 'Awaiting Downpayment'
     : currentIndex === 6 && jobStatus !== 'in production' ? 'Awaiting production'
     : currentIndex === 2 && po?.status === 'rejected' ? 'PO rejected' : labels[currentIndex];
-  return { steps, badge: { label: badgeLabel, bg: tone.background, fg: tone.label } };
+  const tone = trackerTone(complete ? 'done' : unavailable ? 'pending' : 'current');
+  const rejected = (currentIndex === 2 && po?.status === 'rejected') || (currentIndex === 4 && rejectedProof);
+  const needsPayment = currentIndex === 4 && !pendingProof && !rejected;
+  return { steps, badge: {
+    label: badgeLabel,
+    bg: rejected ? '#FEE2E2' : needsPayment ? '#FEF3C7' : tone.background,
+    fg: rejected ? '#991B1B' : needsPayment ? '#92400E' : tone.label,
+  } };
 }
 
 export function trackerProgress(steps: { state: TrackerState }[]) {
@@ -96,7 +105,7 @@ export function trackerProgress(steps: { state: TrackerState }[]) {
 
 export function trackerTone(state: TrackerState) {
   return state === 'current'
-    ? { marker: '#C8102E', label: '#B00E28', timeline: '#C8102E', background: '#FEE2E2', border: '#F87171' }
+    ? { marker: '#2563EB', label: '#1E40AF', timeline: '#2563EB', background: '#EFF6FF', border: '#93C5FD' }
     : state === 'done'
       ? { marker: '#16A34A', label: '#166534', timeline: '#16A34A', background: '#F0FDF4', border: '#BBF7D0' }
       : { marker: '#CBD5E1', label: '#64748B', timeline: '#E2E8F0', background: '#F8FAFC', border: '#E2E8F0' };

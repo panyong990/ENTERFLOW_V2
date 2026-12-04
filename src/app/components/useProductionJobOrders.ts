@@ -16,6 +16,7 @@ export interface ProductionJobOrderItem {
 export interface ProductionJobOrder {
   items?: ProductionJobOrderItem[];
   jobDate?: string | null;
+  deliveryMethodLabel?: string | null;
   createdBy?: string | null;
   id: string; reference: string; orderId: string; clientId: string; clientName: string; inquiryReference: string;
   orderItemId: string; specificationId: string; filterTypeCode: string | null; filterName: string | null;

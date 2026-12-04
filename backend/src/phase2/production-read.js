@@ -5,12 +5,12 @@ import {
   quotationDisplayReferences
 } from './quotation-display-reference.js';
 import { inquiryReferenceSql } from './inquiry-reference.js';
-import { purchaseOrderReferenceSql } from './purchase-order-reference.js';
+import { businessPurchaseOrderReferenceSql, purchaseOrderReferenceSql } from './purchase-order-reference.js';
 
 import { progress } from './production-stage-policy.js';
 export { progress } from './production-stage-policy.js';
 
-import { ok, read, rows, one, id, text, object, requireThat, paging } from './core.js';
+import { ok, read, rows, one, id, text, object, requireThat, paging, date } from './core.js';
 
 const FROM = `job_order j JOIN purchase_order p ON p.po_id=j.po_id
   JOIN quotation q ON q.quotation_id=p.quotation_id
@@ -26,7 +26,7 @@ const HEADER = `
   ${jobOrderReferenceSql()} reference,
   j.jo_no legacyReference,
   CAST(j.po_id AS CHAR) purchaseOrderId,
-  ${purchaseOrderReferenceSql()} purchaseOrderReference,
+  ${businessPurchaseOrderReferenceSql()} purchaseOrderReference,
   p.po_no legacyPurchaseOrderReference,
   p.received_date poReceivedAt,
   CAST(q.quotation_id AS CHAR) acceptedQuotationId,
@@ -96,6 +96,7 @@ function present(job, stages) {
   return {
     ...record,
     itemCount,
+    firstItemName: firstItemName ?? null,
     filterName: itemCount === 1 ? firstItemName : null,
     productSummary: itemCount > 1
       ? `${itemCount} product lines`
@@ -117,7 +118,7 @@ function present(job, stages) {
 export function createProductionReadMethods(db) {
   return {
     list: (query = {}) => read(db, async c => {
-      object(query, ['q', 'status', 'page', 'pageSize', 'limit']);
+      object(query, ['q', 'status', 'page', 'pageSize', 'limit', 'dueFrom', 'dueTo']);
       const { page, pageSize, offset } = paging(query);
       const where = ['j.archived_at IS NULL'];
       const params = [];
@@ -127,10 +128,10 @@ export function createProductionReadMethods(db) {
         where.push(`(j.jo_no LIKE ? OR ${jobOrderReferenceSql()} LIKE ? OR i.inquiry_no LIKE ?
           OR ${inquiryReferenceSql()} LIKE ?
           OR cl.company_name LIKE ? OR p.po_no LIKE ?
-          OR ${purchaseOrderReferenceSql()} LIKE ?
+          OR ${purchaseOrderReferenceSql()} LIKE ? OR ${businessPurchaseOrderReferenceSql('q.inquiry_id')} LIKE ?
           OR EXISTS(SELECT 1 FROM job_order_item ji
             WHERE ji.jo_id=j.jo_id AND ji.item_name LIKE ?))`);
-        params.push(search, search, search, search, search, search, search, search);
+        params.push(search, search, search, search, search, search, search, search, search);
       }
 
       if (query.status && query.status !== 'all') {
@@ -138,6 +139,28 @@ export function createProductionReadMethods(db) {
           'ready_for_dispatch','delivered','cancelled'].includes(query.status));
         where.push('j.status=?');
         params.push(query.status === 'jo' ? 'prepared' : query.status);
+      }
+
+      const hasDueFrom = query.dueFrom !== undefined;
+      const hasDueTo = query.dueTo !== undefined;
+
+      if (hasDueFrom || hasDueTo) {
+        requireThat(hasDueFrom && hasDueTo);
+
+        const dueFrom = date(query.dueFrom);
+        const dueTo = date(query.dueTo);
+
+        requireThat(dueFrom <= dueTo);
+
+        const rangeDays = (
+          Date.parse(dueTo + 'T00:00:00Z') -
+          Date.parse(dueFrom + 'T00:00:00Z')
+        ) / 86400000;
+
+        requireThat(rangeDays <= 366);
+
+        where.push('j.due_date >= ? AND j.due_date <= ?');
+        params.push(dueFrom, dueTo);
       }
 
       const filter = where.join(' AND ');

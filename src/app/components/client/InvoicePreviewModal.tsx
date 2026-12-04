@@ -1,133 +1,113 @@
-import { formatWorkflowDate, formatWorkflowTimestamp } from "../../workflowTimestamps.mjs";
-import { displayNumber } from "./adapters";
-import { X, Printer, Download } from "lucide-react";
+import { X, Printer } from "lucide-react";
+import { quotationMoney, quotationVatLabel } from "../../../../shared/quotationPricing.mjs";
+import { formatWorkflowDate } from "../../workflowTimestamps.mjs";
+import { CompanyDocumentIdentity } from "../CompanyDocumentIdentity";
+import type { ClientView } from "./adapters";
 import type { Inquiry } from "./model";
-import { invoiceAvailable, invoiceTotal, paymentState, poNumberForDisplay } from "./model";
 import { useSettings } from "./data";
+import { formatInvoiceCents, invoicePaymentSummary } from "./invoicePresentation.mjs";
 
-export function InvoicePreviewModal({ inquiry, onClose, onSend, canSend = false, busy = false, error = "", unconfirmed = false }: { inquiry: Inquiry; onClose: () => void; onSend?: () => void; canSend?: boolean; busy?: boolean; error?: string; unconfirmed?: boolean }) {
-  const { settings } = useSettings();
-  const draft = canSend && Boolean(onSend);
-  const close = () => { if (!busy) onClose(); };
-  const total = draft
-    ? inquiry.invoiceAmount ?? 0
-    : invoiceTotal(inquiry);
-  const state = paymentState(inquiry);
-  const percent = inquiry.quotationDoc?.downpaymentPercent ?? inquiry.downpaymentPercent ?? 0;
-  const paymentType = state.currentPaymentType;
-  const paymentAmount = draft
-    ? inquiry.downpaymentAmount ?? 0
-    : paymentType === "DOWNPAYMENT"
-      ? state.remainingDownpayment
-      : state.remainingInvoiceBalance;
-  const paymentLabel = draft ? "DOWNPAYMENT REQUIRED - " + percent + "%" : state.state === "FULLY_PAID" ? "FULLY PAID"
-    : paymentType === "DOWNPAYMENT" ? `DOWNPAYMENT REQUIRED — ${percent}%`
-    : paymentType === "BALANCE_PAYMENT" ? "BALANCE DUE"
-    : "FULL PAYMENT REQUIRED";
-  // The invoice's exact PO/quotation association is resolved by the adapter.
-  const items = inquiry.quotationDoc?.lineItems ?? [];
+export function InvoicePreviewModal({ inquiry, onClose }: { inquiry: Inquiry; onClose: () => void }) {
+  const { settings } = useSettings(true);
+  const invoice = (inquiry as ClientView).sourceInvoice;
+  const quote = inquiry.quotationDoc;
+  const items = quote?.lineItems ?? [];
+  const summary = invoicePaymentSummary(invoice ?? {});
+  const quotationReference = invoice?.quotationDisplayReference ?? quote?.revisionDisplayReference ??
+    (invoice?.quotationReference && !/^QT-[a-f0-9-]{36}$/i.test(invoice.quotationReference) ? invoice.quotationReference : undefined);
 
-  const money = (n: number, maximumFractionDigits = 2) => Number.isFinite(n)
-    ? `₱${displayNumber(n, { minimumFractionDigits: 2, maximumFractionDigits })}` : "Unavailable";
+  const packaging = quote?.packaging;
+  const shipping = quote?.shipping;
+  const vat = quote?.pricingSummary;
+  const totals = [
+    { label: "Product subtotal", amount: quotationMoney(quote?.recordedSubtotal ?? quote?.subtotal) },
+    ...(packaging && !packaging.includeInUnit ? [{ label: "Separate packaging", amount: quotationMoney(packaging.recordedTotal ?? (packaging.qty * packaging.unitPrice).toFixed(2)) }] : []),
+    ...(shipping && !shipping.includeInUnit ? [{ label: "Separate freight", amount: quotationMoney(shipping.recordedTotal ?? shipping.amount) }] : []),
+  ];
 
-  return <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,.7)" }} onClick={close}>
-    <div className="bg-white rounded-xl w-full max-w-4xl flex flex-col" style={{ maxHeight: "95vh", boxShadow: "0 24px 48px rgba(15,23,42,.35)" }} onClick={(e) => e.stopPropagation()}>
-      <div className="px-6 py-3 border-b border-slate-200 flex items-center justify-between print:hidden">
-        <div><h3 className="font-syne" style={{ fontSize: 15, fontWeight: 700 }}>{draft ? "Invoice Preview" : "Invoice " + inquiry.invoiceNo}</h3><p className="font-dm" style={{ fontSize: 11, color: "#64748B" }}>{draft ? "Review before sending to client" : "Shared invoice document"}{inquiry.quotationDoc?.revisionDisplayReference && ` · Quotation ${inquiry.quotationDoc.revisionDisplayReference}`}</p></div>
-        <div className="flex items-center gap-2">{!draft && <><button onClick={() => window.print()} className="px-3 py-1.5 rounded-md border border-slate-300 font-dm" style={{ fontSize: 12, fontWeight: 700 }}><Printer size={13} className="inline mr-1" />Print</button><button onClick={() => window.print()} className="px-3 py-1.5 rounded-md text-white font-dm" style={{ backgroundColor: "#1A2B4A", fontSize: 12, fontWeight: 700 }}><Download size={13} className="inline mr-1" />Download PDF</button></>}<button disabled={busy} onClick={close} aria-label="Close"><X size={18} /></button></div>
+  const included = [
+    packaging?.includeInUnit && "Packaging",
+    shipping?.includeInUnit && "Freight",
+    vat?.applyVat && ["Exclusive", "Inclusive"].includes(vat.vatType) && "Applicable VAT",
+  ].filter(Boolean);
+
+  return <div className="invoice-print-root fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-3 sm:p-4" onClick={onClose}>
+    <div role="dialog" aria-modal="true" aria-label={`Invoice ${inquiry.invoiceNo ?? ""}`} className="invoice-dialog flex max-h-[95vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white shadow-xl" onClick={event => event.stopPropagation()}>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 print:hidden">
+        <h3 className="font-syne font-bold">Invoice {inquiry.invoiceNo}</h3>
+        <div className="flex items-center gap-3">
+          <button type="button" onClick={() => window.print()} className="rounded border border-slate-300 px-3 py-1.5 text-sm font-semibold"><Printer size={14} className="mr-1 inline" /> Print / Save PDF</button>
+          <button type="button" onClick={onClose} aria-label="Close"><X size={18} /></button>
+        </div>
       </div>
-      <div className="overflow-auto p-8" style={{ backgroundColor: "#F4F6F9" }}>
-        <div className="bg-white mx-auto p-8" style={{ maxWidth: 820, border: "1px solid #E2E8F0" }}>
-          <div className="flex justify-between pb-5 border-b-2 border-slate-900"><div><div className="font-syne" style={{ fontSize: 18, fontWeight: 800 }}>ENTER-FIL INDUSTRIAL PRODUCTS</div><div className="font-dm mt-1" style={{ fontSize: 11, color: "#64748B" }}>Company address unavailable from the Client API</div></div><div className="text-right"><div className="font-syne" style={{ fontSize: 30, fontWeight: 800 }}>INVOICE</div><div className="font-dm mt-2" style={{ fontSize: 11 }}><b>{draft ? "DRAFT - Number assigned upon issuance" : inquiry.invoiceNo}</b><br />Date: {formatWorkflowDate(inquiry.invoiceDate)}<br />Issued: {formatWorkflowTimestamp(inquiry.invoiceIssuedAt)}</div></div></div>
-          <div className="grid grid-cols-2 gap-4 py-5 border-b border-slate-200 font-dm" style={{ fontSize: 12 }}><div><b>Client</b><br />{inquiry.clientName}<br />Attn: {inquiry.contactPerson}</div><div><b>PO No.</b><br />{poNumberForDisplay(inquiry) ?? inquiry.code}<br />{inquiry.quotationDoc?.quotationNo && <><b>Quotation:</b> {inquiry.quotationDoc.quotationNo}<br /></>}<b>Payment Terms:</b> {inquiry.quotationDoc?.termsOfPayment ?? inquiry.paymentTerms}<br /><b>Place of Delivery:</b> {inquiry.quotationDoc?.placeOfDelivery ?? "—"}</div></div>
-          <table className="w-full mt-5" style={{ borderCollapse: "collapse" }}><thead><tr style={{ backgroundColor: "#1A2B4A" }}>{["ITEM / PRODUCT", "DESCRIPTION / SPECIFICATION", "QTY", "UNIT PRICE", "AMOUNT"].map((h) => <th key={h} className="text-white font-dm px-3 py-2 text-left" style={{ fontSize: 10 }}>{h}</th>)}</tr></thead><tbody>{!items.length && <tr><td colSpan={5} className="px-3 py-4 text-sm text-slate-500">Invoice line allocation is unavailable.</td></tr>}{items.map((item, i) => <tr key={i} className="border-b border-slate-200"><td className="px-3 py-3 font-dm" style={{ fontSize: 12, fontWeight: 700 }}>{item.description}</td><td className="px-3 py-3 font-dm" style={{ fontSize: 11, color: "#475569" }}>{item.subDescription || "—"}</td><td className="px-3 py-3 font-mono-jb" style={{ fontSize: 12 }}>{item.qty}</td><td className="px-3 py-3 font-mono-jb" style={{ fontSize: 12 }}>{money(item.unitPrice, 4)}</td><td className="px-3 py-3 font-mono-jb" style={{ fontSize: 12, fontWeight: 700 }}>{money(item.lineTotal ?? item.unitPrice * item.qty)}</td></tr>)}</tbody></table>
-          <div className="flex justify-end mt-5"><div className="w-64 font-dm" style={{ fontSize: 12 }}><div className="flex justify-between py-1"><span>SUBTOTAL</span><b>{money(inquiry.quotationDoc?.subtotal ?? total)}</b></div>{inquiry.quotationDoc?.packaging && (
-    <div className="flex justify-between py-1 gap-2">
-      <span>Packaging{inquiry.quotationDoc.packaging.includeInUnit ? " (included)" : ""}</span>
-      <b>{money(inquiry.quotationDoc.packaging.qty * inquiry.quotationDoc.packaging.unitPrice)}</b>
-    </div>
-  )}
-  {inquiry.quotationDoc?.shipping && (
-    <div className="flex justify-between py-1 gap-2">
-      <span>Shipping{inquiry.quotationDoc.shipping.includeInUnit ? " (included)" : ""}</span>
-      <b>{money(inquiry.quotationDoc.shipping.amount)}</b>
-    </div>
-  )}
-  {Number(inquiry.quotationDoc?.pricingSummary?.discountAmount ?? 0) > 0 && (
-    <div className="flex justify-between py-1">
-      <span>Discount</span>
-      <b>-{money(Number(inquiry.quotationDoc?.pricingSummary?.discountAmount))}</b>
-    </div>
-  )}
-  {Number(inquiry.quotationDoc?.pricingSummary?.vatAmount ?? 0) > 0 && (
-    <div className="flex justify-between py-1">
-      <span>VAT</span>
-      <b>{money(Number(inquiry.quotationDoc?.pricingSummary?.vatAmount))}</b>
-    </div>
-  )}
-  <div className="flex justify-between py-2 mt-1 text-white px-3 rounded" style={{ backgroundColor: "#1A2B4A", fontSize: 15 }}><span>TOTAL</span><b>{money(total)}</b></div></div></div>
-          <div className="mt-6 rounded-lg p-4" style={{ backgroundColor: "#EFF6FF", border: "1.5px solid #BFDBFE" }}>
-            <div className="font-dm" style={{ fontSize: 11, fontWeight: 800, color: "#1E40AF" }}>PAYMENT REQUIRED</div>
-            <div className="grid grid-cols-2 gap-1 mt-2 font-dm" style={{ fontSize: 12 }}>
-              <b>{paymentLabel}</b><b>{money(paymentAmount)}</b>
-  {draft && <>
-    <span>OUTSTANDING BALANCE</span><b>{money(total)}</b>
-    <span>PROJECTED AFTER VERIFIED DOWNPAYMENT</span>
-    <b>{money(total - paymentAmount)}</b>
-  </>}
-              {percent > 0 && <><span>INVOICE TOTAL</span><b>{money(total)}</b></>}
-              {!draft && paymentType === "DOWNPAYMENT" && <><span>OUTSTANDING BALANCE</span><b>{money(state.remainingInvoiceBalance)}</b><span>PROJECTED AFTER VERIFIED DOWNPAYMENT</span><b>{money(state.remainingInvoiceBalance - state.remainingDownpayment)}</b></>}
-              {!draft && paymentType === "BALANCE_PAYMENT" && <><span>PREVIOUSLY VERIFIED</span><b>{money(state.totalVerifiedPayments)}</b></>}
-              {!draft && state.state === "FULLY_PAID" && <><span>REMAINING BALANCE</span><b>{money(0)}</b></>}
+      <div className="invoice-scroll min-h-0 overflow-auto bg-slate-100 p-2 sm:p-6 print:p-0">
+        <div className="invoice-paper mx-auto max-w-[820px] border border-slate-200 bg-white p-4 sm:p-8">
+          <header className="flex flex-wrap justify-between gap-4 border-b-2 border-slate-900 pb-4">
+            <CompanyDocumentIdentity />
+            <div className="text-right">
+              <h4 className="font-syne text-xl font-extrabold">INVOICE</h4>
+              <b>{inquiry.invoiceNo}</b>
+              <p className="text-xs">{formatWorkflowDate(inquiry.invoiceDate)}</p>
+            </div>
+          </header>
+          <div className="grid gap-3 border-b border-slate-200 py-4 text-sm sm:grid-cols-2">
+            <div><b>Client</b><p>{inquiry.clientName}</p>{inquiry.contactPerson && <p>Attn: {inquiry.contactPerson}</p>}</div>
+            <div>
+              <p><b>Purchase Order</b> {invoice?.purchaseOrderReference ?? "Reference unavailable"}</p>
+              {quotationReference && <p><b>Quotation</b> {quotationReference}</p>}
+              <p><b>Payment Terms</b> {invoice?.paymentTermLabel || inquiry.paymentTerms}</p>
+              {quote?.placeOfDelivery && <p><b>Place of Delivery</b> {quote.placeOfDelivery}</p>}
             </div>
           </div>
-          <div className="mt-4 rounded-lg p-4" style={{ backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0" }}>
-            <div className="font-dm mb-3" style={{ fontSize: 11, fontWeight: 800, color: "#0F172A", letterSpacing: 0.4 }}>PAYMENT INFORMATION</div>
-            {settings.paymentMethods.length > 0 ? (
-              <div className="flex flex-col gap-3">
-                {settings.paymentMethods.map((method) => (
-                  <div key={method.id} className="rounded-md bg-white px-3 py-2" style={{ border: "1px solid #E2E8F0" }}>
-                    <div className="font-dm" style={{ fontSize: 12, fontWeight: 700, color: "#1A2B4A" }}>{method.label}</div>
-                    <div className="font-dm mt-1" style={{ fontSize: 11, color: "#475569", whiteSpace: "pre-line" }}>{method.details}</div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="font-dm grid grid-cols-2 gap-2" style={{ fontSize: 12, color: "#475569" }}>
-                <span>Bank</span><b>{settings.bankDetails.bankName}</b>
-                <span>Account Name</span><b>{settings.bankDetails.accountName}</b>
-                <span>Account Number</span><b>{settings.bankDetails.accountNumber}</b>
-              </div>
-            )}
+          <table className="mt-4 w-full border-collapse text-left text-xs">
+            <thead className="bg-[#1A2B4A] text-white"><tr>
+              {["Product", "Qty", "Unit price", "Amount"].map(label => <th key={label} className="p-2">{label}</th>)}
+            </tr></thead>
+            <tbody>
+              {!items.length && <tr><td colSpan={4} className="p-3 text-slate-600">Invoice line allocation is unavailable.</td></tr>}
+              {items.map(item => <tr key={item.no} className="border-b border-slate-200 align-top">
+                <td className="break-words p-2"><b>{item.description}</b>{item.subDescription && <div className="text-slate-600">{item.subDescription}</div>}</td>
+                <td className="p-2">{item.qty}</td>
+                <td className="p-2">{quotationMoney(item.recordedUnitPrice ?? item.unitPrice, 4)}</td>
+                <td className="p-2 font-semibold">{quotationMoney(item.recordedLineTotal ?? item.lineTotal)}</td>
+              </tr>)}
+            </tbody>
+          </table>
+          <div className="ml-auto mt-4 max-w-sm text-sm">
+            {totals.map(row => <div key={row.label} className="flex justify-between gap-2 py-1"><span>{row.label}</span><b>{row.amount}</b></div>)}
+            {included.length > 0 && <p className="py-1 text-xs text-slate-600">Already included in the product subtotal: {included.join(", ")}.</p>}
+            {vat && <p className="py-1 text-xs text-slate-600">{quotationVatLabel(vat)}</p>}
+            <div className="mt-2 flex justify-between rounded bg-[#1A2B4A] p-2 font-bold text-white"><span>Total</span><span>{formatInvoiceCents(summary.total)}</span></div>
           </div>
-          <div className="grid grid-cols-2 gap-4 mt-5 font-dm" style={{ fontSize: 12 }}><span>Due date</span><b>{inquiry.paymentCycleStartedAt ? inquiry.invoiceDueDate ?? "—" : "—"}</b><span>Invoice status</span><b>{draft ? "Draft - Sales review" : invoiceAvailable(inquiry) ? "Issued — available to client" : "Unavailable"}</b></div>
+          <section className="mt-5 rounded border border-slate-200 p-3 text-sm" aria-label="Payment summary">
+            <dl className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1">
+              <dt>Invoice total</dt><dd>{formatInvoiceCents(summary.total)}</dd>
+              <dt>Required downpayment{quote?.downpaymentPercent ? ` · ${quote.downpaymentPercent}%` : ""}</dt><dd>{formatInvoiceCents(summary.required)}</dd>
+              <dt>Verified payments</dt><dd>{formatInvoiceCents(summary.verified)}</dd>
+              <dt className="font-bold">Outstanding balance</dt><dd className="font-bold">{formatInvoiceCents(summary.outstandingBalance)}</dd>
+              <dt>Projected balance after downpayment verification</dt><dd>{formatInvoiceCents(summary.afterDeposit)}</dd>
+              <dt>Balance due date</dt>
+              <dd>{invoice?.paymentCycleStartedAt ? formatWorkflowDate(invoice.dueOn, "Due date unavailable") : "Pending signed delivery receipt"}</dd>
+            </dl>
+          </section>
+          <section className="mt-4 rounded border border-slate-200 p-3 text-sm" aria-label="Payment instructions">
+            <h5 className="mb-2 font-semibold">Payment instructions</h5>
+            {settings.paymentMethods.length > 0
+              ? settings.paymentMethods.map(method => <div key={method.id} className="mb-2">
+                <b>{method.label}</b><p className="whitespace-pre-line break-words">{method.details}</p>
+              </div>)
+              : <p>Confirmed payment instructions are unavailable. Contact Accounting.</p>}
+          </section>
         </div>
       </div>
-      {draft && (
-        <div className="px-6 py-4 border-t border-slate-200 print:hidden">
-          {error && (
-            <p role="alert" className="mb-3 text-sm text-red-700">
-              {error}
-            </p>
-          )}
-          <div className="flex justify-end gap-2">
-            <button type="button"
-              disabled={busy}
-              onClick={close}
-              className="px-4 py-2 rounded-md font-dm text-sm text-slate-600">
-              Cancel
-            </button>
-            <button type="button"
-              disabled={busy}
-              onClick={onSend}
-              className="px-4 py-2 rounded-md text-white font-dm text-sm font-bold bg-[#C8102E] disabled:opacity-40">
-              {busy ? "Processing..." : unconfirmed
-                ? "CHECK INVOICE STATUS"
-                : "SEND INVOICE TO CLIENT"}
-            </button>
-          </div>
-        </div>
-      )}
     </div>
+    <style>{`@media print {
+      body * { visibility: hidden; }
+      .invoice-print-root, .invoice-print-root * { visibility: visible; }
+      .invoice-print-root { display: block !important; position: absolute !important; inset: 0 auto auto 0 !important; width: 100%; padding: 0 !important; background: white !important; }
+      .invoice-dialog, .invoice-scroll { display: block !important; overflow: visible !important; max-height: none !important; box-shadow: none !important; background: white !important; }
+      .invoice-paper { border: 0 !important; }
+      .invoice-paper tr { break-inside: avoid; }
+    }`}</style>
   </div>;
 }

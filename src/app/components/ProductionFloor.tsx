@@ -63,7 +63,7 @@ interface Job {
   qty: number;
   due: string;
   clientDeliveryDate?: string;
-  deliveryMethod?: Inquiry["deliveryMethod"];
+  deliveryMethod?: string | null;
   badge: BadgeKind;
   stageIndex: number;
   joCompleted: boolean;
@@ -221,7 +221,7 @@ function getJOTemplateData(job: Job): JOTemplateData {
     preparedBy: "Tricia (Management)",
     sketch: job.sketch,
     dueDate: job.clientDeliveryDate,
-    deliveryMethod: job.deliveryMethod,
+    deliveryMethod: job.deliveryMethod as Inquiry["deliveryMethod"],
     productionDueDate: job.due === "—" ? undefined : job.due,
   };
 }
@@ -264,6 +264,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
     id: record.id, jo: record.reference, po: record.purchaseOrderReference ?? "Unavailable",
     client: record.clientName, product: record.productSummary ?? record.filterName ?? record.filterTypeCode ?? "Unavailable",
     qty: record.quantity, due: formatProductionDueDate(record.productionDueDate ?? undefined),
+    deliveryMethod: record.deliveryMethodLabel,
     badge: badgeForStage(record.currentStageCursor ?? -1, record.paused === true), stageIndex: record.currentStageCursor ?? -1,
     joCompleted: ["ready_for_dispatch", "dispatched", "delivered", "paid", "overdue"].includes(record.status),
     paused: record.paused === true, specs: [`Inquiry: ${record.inquiryReference}`, ...productionSpecifications(record)], stageHistory: [], activityLog: [], record,
@@ -671,7 +672,10 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
             const pct = Math.round((Math.max(0, Math.min(job.stageIndex, STAGES.length)) / STAGES.length) * 100);
             const stageNum = Math.min(job.stageIndex + 1, STAGES.length);
             const b = badgeStyle[job.badge];
-            const cardBadge = job.stageIndex < 0 && !completed ? { bg: "#F1F5F9", fg: "#64748B", label: "Stage unavailable" } : job.record?.status === "cancelled" ? { bg: "#F1F5F9", fg: "#64748B", label: "Cancelled" } : completed ? { bg: "#DCFCE7", fg: "#15803D", label: "Completed" } : b;
+            const cardBadge = job.stageIndex < 0 && !completed ? { bg: "#F1F5F9", fg: "#64748B", label: "Stage unavailable" } : job.record?.status === "cancelled" ? { bg: "#F1F5F9", fg: "#64748B", label: "Cancelled" } : completed ? { bg: "#DCFCE7", fg: "#15803D", label: "Completed" } : job.record ? {
+              ...b,
+              label: allStagesCompleted ? "Stages complete" : job.record.currentStageLabel ?? "Stage unavailable"
+            } : b;
 
             return (
               <article
@@ -700,7 +704,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
                 <div className="px-4 py-3 border-b border-slate-200/70 sm:px-5" style={{ backgroundColor: "#1A2B4A", color: "white" }}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <span data-card-ref className="font-mono-jb tracking-wide flex-1" style={{ fontSize: 18, fontWeight: 600, color: "white" }}>{job.jo}</span>
-                    <span className="font-dm shrink-0 px-2.5 py-1 rounded-full" style={{ fontSize: 13, fontWeight: 600, backgroundColor: cardBadge.bg, color: cardBadge.fg }}>{cardBadge.label}</span>
+                    <span className="font-dm max-w-full break-words px-2.5 py-1 rounded-full" style={{ fontSize: 13, fontWeight: 600, backgroundColor: cardBadge.bg, color: cardBadge.fg }}>{cardBadge.label}</span>
                   </div>
                   <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <span className="font-syne min-w-0" style={{ fontSize: 15, fontWeight: 700, color: "white", letterSpacing: 0.5 }}>{job.client}</span>
@@ -737,7 +741,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
                     <div className="flex flex-wrap items-center gap-2 font-dm" style={{ fontSize: 14, color: "#475569" }}>
                       <Clock size={14} />
                       <span>Production due: {job.due}</span>
-                      <span className="ml-2">Final delivery: {job.deliveryMethod ?? "—"}</span>
+                      <span className="ml-2">Final delivery method: {job.deliveryMethod ?? "Not specified"}</span>
                     </div>
                     <div className="flex items-center gap-1">
                       {job.paused && (
@@ -842,7 +846,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
                     <div className="font-mono-jb break-all" style={{ fontSize: 22, fontWeight: 600 }}>{j.jo}</div>
                     <div className="font-syne mt-1" style={{ fontSize: 16, fontWeight: 700, letterSpacing: 0.5 }}>{j.client}</div>
                     <div className="font-dm mt-0.5 text-white/70" style={{ fontSize: 15 }}>{j.product} · Qty {j.qty}</div>
-                    <div className="font-dm mt-0.5 text-white/70" style={{ fontSize: 16 }}>Final delivery: {j.deliveryMethod ?? "—"}</div>
+                    <div className="font-dm mt-0.5 text-white/70" style={{ fontSize: 16 }}>Final delivery method: {j.deliveryMethod ?? "Not specified"}</div>
                   </div>
                   <button onClick={closeDetail} aria-label="Close" className="h-10 w-10 shrink-0 rounded-lg border border-white/20 hover:bg-white/15 flex items-center justify-center focus-visible:ring-2 focus-visible:ring-white"><X size={20} aria-hidden /></button>
                 </div>

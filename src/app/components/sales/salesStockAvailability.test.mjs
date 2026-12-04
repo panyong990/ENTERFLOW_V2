@@ -26,5 +26,6 @@ test('Sales detail exposes authenticated purchase-order review actions without d
   assert.match(actionsSource, /APPROVE PO/);
   assert.match(actionsSource, /REJECT PO/);
   assert.match(actionsSource, /processSalesPurchaseOrder/);
-  assert.match(actionsSource, /No inventory or Job Order is created by this action/);
+  assert.match(actionsSource, /purchaseOrderId: reviewedPOId/);
+  assert.match(actionsSource, /decision === "rejected" && !reason\.trim\(\)/);
 });

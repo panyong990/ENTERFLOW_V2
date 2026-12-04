@@ -13,6 +13,13 @@ export function purchaseOrderReferenceSql(column = 'p.po_id') {
   return `CONCAT('PO-',LPAD(CAST(${column} AS CHAR),GREATEST(3,CHAR_LENGTH(CAST(${column} AS CHAR))),'0'))`;
 }
 
+export function businessPurchaseOrderReferenceSql(inquiryColumn = 'q.inquiry_id') {
+  if (!/^[a-z_]+\.[a-z_]+$/u.test(inquiryColumn)) throw new Error('Invalid inquiry column');
+  return `(SELECT ${purchaseOrderReferenceSql('first_po.po_id')}
+    FROM purchase_order first_po JOIN quotation first_q ON first_q.quotation_id=first_po.quotation_id
+    WHERE first_q.inquiry_id=${inquiryColumn} ORDER BY first_po.po_id LIMIT 1)`;
+}
+
 export function publicPurchaseOrder(row) {
   return { ...row, legacyReference: row.legacyReference ?? row.reference, reference: purchaseOrderReference(row.id) };
 }
@@ -28,8 +35,8 @@ export async function presentPurchaseOrderReferences(connection, records, fields
   for (let offset = 0; offset < tokens.length; offset += 100) {
     const batch = tokens.slice(offset, offset + 100);
     const [rows] = await connection.execute(
-      `SELECT CAST(po_id AS CHAR) id,po_no legacyReference FROM purchase_order WHERE po_no IN (${batch.map(() => '?').join(',')})`, batch);
-    for (const row of rows) references.set(row.legacyReference.toLowerCase(), purchaseOrderReference(row.id));
+      `SELECT CAST(p.po_id AS CHAR) id,p.po_no legacyReference,${businessPurchaseOrderReferenceSql()} businessReference FROM purchase_order p JOIN quotation q ON q.quotation_id=p.quotation_id WHERE p.po_no IN (${batch.map(() => '?').join(',')})`, batch);
+    for (const row of rows) references.set(row.legacyReference.toLowerCase(), row.businessReference ?? purchaseOrderReference(row.id));
   }
   return records.map(record => ({ ...record, ...Object.fromEntries(fields.filter(field => typeof record[field] === 'string')
     .map(field => [field, record[field].replace(legacyToken, token => references.get(token.toLowerCase()) ?? token)])) }));

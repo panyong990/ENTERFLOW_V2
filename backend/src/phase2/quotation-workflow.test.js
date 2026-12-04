@@ -4,6 +4,7 @@ import { fixture, actor, result } from '../../test/phase2-service-fixture.mjs';
 import { createSalesOrdersService, createClientPortalService } from './workflows.js';
 import { createPhase2Reads } from './reads.js';
 import { decimal, format, rounded } from './core.js';
+import { validatePhase2Quotation } from '../validation/phase2-quotation.validation.js';
 
 // An explicitly offline database double. It does not prove MySQL persistence.
 function workflow(options = {}) {
@@ -26,7 +27,7 @@ function workflow(options = {}) {
         displayReference, revisionDisplayReference: `${displayReference}-R${String(quote.revisionNumber).padStart(2, '0')}`
       }));
     }
-    if (sql.includes('FROM inquiry_item WHERE')) return [{inquiry_item_id:'11',line_no:1,quantity:3,filter_name:'Filter'}];
+    if (sql.includes('FROM inquiry_item WHERE')) return [{inquiry_item_id:'11',line_no:1,quantity:options.quantity ?? 3,filter_name:'Filter'}];
     if (sql.includes('FROM inquiry_item ii')) return [{id:'11',quantity:3,filterName:'Filter'}];
     if (sql.includes('FROM unit_of_measure')) return [{uom_id:'1'}];
     if (sql.includes('FROM raw_material m JOIN material_category')) return [{materialId:'71',materialName:'Carton',referenceUnitPrice:'5.0000',categoryName:'packaging'}];
@@ -38,15 +39,19 @@ function workflow(options = {}) {
     }
     if (sql.startsWith('UPDATE quotation SET is_current')) { quotes.find(q=>q.id===p[0]).isCurrent=0; return {affectedRows:1}; }
     if (sql.startsWith('UPDATE quotation SET status=?')) {
-      const q=quotes.find(q=>q.id===(p.length===4?p[3]:p[1]));
+      const q=quotes.find(q=>q.id===(p.length===5?p[4]:p[1]));
       q.status=p[0];
-      if(p.length===4)q.sentAt=p[0]==='sent'?'2026-11-25T01:00:00Z':null;
+      if (p.length === 5) {
+        q.sentAt = new Date().toISOString();
+        q.issuedOn = p[2];
+        q.validUntil = p[3];
+      }
       return {affectedRows:1};
     }
     if (sql.startsWith('UPDATE cost_estimate ce')) return {affectedRows:1};
     if (sql.includes('FROM quotation WHERE quotation_id=')) {
       const q=quotes.find(q=>q.id===p[0]);
-      return q?[{...q,is_current:q.isCurrent,revision_no:q.revisionNumber,quotation_no:q.reference,valid_until:q.validUntil,downpayment_percent:q.downpaymentPercent,downpayment_amount:q.downpaymentAmount,total_amount:q.totalAmount}]:[];
+      return q?[{...q,is_current:q.isCurrent,revision_no:q.revisionNumber,quotation_no:q.reference,quotation_date:q.issuedOn,valid_until:q.validUntil,downpayment_percent:q.downpaymentPercent,downpayment_amount:q.downpaymentAmount,total_amount:q.totalAmount}]:[];
     }
     if (sql.includes('FROM quotation WHERE inquiry_id=')) {
       let found=quotes;
@@ -64,8 +69,13 @@ function workflow(options = {}) {
     if (sql.startsWith('INSERT INTO quotation_addon')) {
       const id=String(++serial);addons.push({id,quotationId:p[0],kind:p[1],materialId:p[2],label:p[3],quantity:p[4],unitPrice:p[5],includeInUnitPrice:p[6]});return {affectedRows:1,insertId:id};
     }
+    if (sql.includes('line_total AS amount FROM quotation_addon WHERE')) return addons
+      .filter(addon => addon.quotationId === p[0] && addon.kind === 'shipping')
+      .map(addon => ({label:addon.label, amount:addon.unitPrice}));
     if (sql.includes('FROM quotation_addon WHERE')) return addons.filter(q=>q.quotationId===p[0]).map(q=>({...q}));
     if (sql.startsWith('INSERT INTO audit_event')) {audits.push({action:p[1],subjectId:p[3],after:p[5]});return {affectedRows:1,insertId:String(++serial)};}
+    if (sql.startsWith('SELECT rr.request_id FROM quotation_revision_request rr') && sql.includes('WHERE rr.quotation_id='))
+      return requests.filter(r => r.quotationId === p[0] && (r.status === 'pending' || r.status === 'approved' && !audits.some(e => e.subjectId === r.id && e.action === 'quotation.revision_fulfilled')));
     if (sql.startsWith('SELECT rr.request_id')) return requests.filter(r=>r.status==='approved' && !audits.some(e=>e.subjectId===r.id && e.action==='quotation.revision_fulfilled')).map(r=>({requestId:r.id,quotationId:r.quotationId})).slice(-1);
     if (sql.startsWith('SELECT CAST(rr.request_id')) return requests.map(r=>({...r,revisionNumber:quotes.find(q=>q.id===r.quotationId).revisionNumber,fulfilled:audits.some(e=>e.subjectId===r.id && e.action==='quotation.revision_fulfilled')}));
     if (sql.includes("subject_type='quotation_revision_request'") && sql.includes('FROM audit_event') && sql.includes('WHERE ae.subject_type')) {
@@ -87,7 +97,7 @@ function workflow(options = {}) {
     if (sql.startsWith('INSERT INTO purchase_order')) {const id=String(++serial);pos.push({id,po_id:id,reference:p[0],quotation_id:p[1],acceptedQuotationId:p[1],receivedAt:'2026-11-25',delivery_method_id:p[4],deliveryMethodId:p[4],deliveryMethodLabel:'Lalamove'});return {affectedRows:1,insertId:id};}
     if (sql.includes('FROM purchase_order p JOIN quotation')) return pos.map(po=>{
       const q=quotes.find(q=>q.id===po.acceptedQuotationId);
-      return {...po,quoteStatus:q.status,documentStatus:'available',downpayment_percent:q.downpaymentPercent,downpayment_amount:q.downpaymentAmount,total_amount:q.totalAmount};
+      return {...po,quoteStatus:q.status,quotationPaymentTermCode:q.paymentTermCode,documentStatus:'available',downpayment_percent:q.downpaymentPercent,downpayment_amount:q.downpaymentAmount,total_amount:q.totalAmount};
     });
     if (sql.startsWith('INSERT INTO cost_estimate') || sql.startsWith('INSERT INTO notification')) return {affectedRows:1,insertId:String(++serial)};
     if (sql.startsWith('UPDATE inquiry')) {s.inquiry.status=sql.includes("'po'")?'po':'quotation';return {affectedRows:1};}
@@ -270,25 +280,109 @@ test('order detail reports the failing related read without hiding it or leaking
 });
 
 
-test('free delivery survives draft, sent revision, client read and accepted PO inheritance', async () => {
+test('Client detail retains successful collections and flags only the failed read', async () => {
+  const log = [];
+  const h = workflow({ errorAt: /FROM purchase_order p JOIN quotation q ON q.quotation_id=p.quotation_id LEFT JOIN document/,
+    logger: { error: (...args) => log.push(args) } });
+  result(await h.sales.createQuotation('19', body, actor('sales')));
+  const detail = result(await createPhase2Reads({ db: h.db, clientId: '29', logger: { error: (...args) => log.push(args) } }).detail('19'));
+  assert.deepEqual(detail.unavailableSections, ['purchaseOrder']);
+  assert.equal(detail.purchaseOrder, undefined);
+  assert.equal(detail.quotations.length, 1);
+  assert.equal(detail.quotations[0].costing, undefined);
+  assert.doesNotMatch(JSON.stringify(detail), /SYNTHETIC_PRIVATE_SQL_PASSWORD|SELECT CAST/);
+  assert.ok(log.length > 0);
+});
+
+test('configured delivery without freight can be drafted and both send paths enforce the recorded freight rule', async () => {
   const h = workflow();
   const free = {...body, packaging: null, shipping: null, status: 'draft'};
   const draft = result(await h.sales.createQuotation('19', free, actor('sales')));
   assert.equal(draft.deliveryMethodId, '82');
   assert.equal(h.addons.length, 0);
   assert.equal(JSON.parse(h.audits[0].after).deliveryMethodLabel, 'Lalamove');
-  const sent = result(await h.sales.createQuotation('19', {...free, status:'sent', baseQuotationId:draft.id}, actor('sales')));
-  h.as('client');
-  const visible = result(await h.client.quotations('29','19'));
-  assert.equal(visible[0].deliveryMethodLabel, 'Lalamove');
-  result(await h.client.decideQuotation('29','9','19',sent.id,{decision:'accepted'}));
-  const po = result(await h.client.submitPurchaseOrder('29','9','19',{quotationId:sent.id, documentId:'99'}));
-  assert.equal(po.acceptedQuotationId, sent.id);
-  assert.equal(po.deliveryMethodId, '82');
-  assert.equal(po.deliveryMethodLabel, 'Lalamove');
-  const inserted = h.calls.find(call => call.sql.startsWith('INSERT INTO purchase_order'));
-  assert.equal(inserted.params[4], '82');
+  result(await h.sales.createQuotation('19', {...free, status:'sent', baseQuotationId:draft.id}, actor('sales')), 'VALIDATION_ERROR');
+  result(await h.sales.approveQuotation('19', draft.id, actor('sales'), {send:true}), 'VALIDATION_ERROR');
+  assert.equal(h.quotes.length, 1);
+  assert.equal(h.quotes[0].status, 'draft');
 });
+
+test('issuance rebases estimated dates and a timely accepted quote can reach PO after expiry', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-04T15:59:59Z') });
+  const h = workflow();
+  const input = { ...body, status: 'draft', validityDays: 3, issuedOn: '2026-12-04', validUntil: '2026-12-07' };
+  const draft = result(await h.sales.createQuotation('19', input, actor('sales')));
+  assert.equal(h.quotes[0].validUntil, '2026-12-07');
+  h.as('client');
+  assert.deepEqual(result(await h.client.quotations('29', '19')), []);
+  h.as('sales');
+  t.mock.timers.setTime(Date.parse('2026-12-04T16:00:00Z'));
+  result(await h.sales.approveQuotation('19', draft.id, actor('sales'), { send: true }));
+  assert.equal(h.quotes[0].issuedOn, '2026-12-05');
+  assert.equal(h.quotes[0].validUntil, '2026-12-08');
+  h.as('client');
+  t.mock.timers.setTime(Date.parse('2026-12-08T15:59:59Z'));
+  result(await h.client.decideQuotation('29', '9', '19', draft.id, { decision: 'accepted' }));
+  t.mock.timers.setTime(Date.parse('2026-12-08T16:00:00Z'));
+  const po = result(await h.client.submitPurchaseOrder('29', '9', '19', { quotationId: draft.id, documentId: '99' }));
+  assert.equal(po.acceptedQuotationId, draft.id);
+  assert.equal(h.quotes[0].validUntil, '2026-12-08');
+});
+
+test('legacy direct send rejects an elapsed date and duration-based issuance calculates fresh dates', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-04T16:00:00Z') });
+  const h = workflow();
+  const input = { ...body, issuedOn: '2026-12-01', validUntil: '2026-12-04' };
+  result(await h.sales.createQuotation('19', input, actor('sales')), 'QUOTATION_NOT_ELIGIBLE');
+  assert.equal(h.quotes.length, 0);
+  result(await h.sales.createQuotation('19', { ...input, validityDays: 3 }, actor('sales')));
+  assert.equal(h.quotes[0].issuedOn, '2026-12-05');
+  assert.equal(h.quotes[0].validUntil, '2026-12-08');
+});
+
+test('fixed validity rejects duration overrides, rebases older drafts and preserves earlier issued dates', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-22T18:00:00Z') });
+  const legacy = { ...body, status: 'draft', issuedOn: '2026-12-22', validUntil: '2027-01-21' };
+  const altered = { ...legacy, validityDays: 14, validUntil: '2027-01-05' };
+  const validation = validatePhase2Quotation(altered);
+  assert.equal(validation.success, false);
+  assert.match(validation.errors.validityDays, /fixed at 3 calendar days/);
+  const h = workflow();
+  result(await h.sales.createQuotation('19', altered, actor('sales')), 'VALIDATION_ERROR');
+  const draft = result(await h.sales.createQuotation('19', legacy, actor('sales')));
+  assert.equal(h.quotes[0].validUntil, '2026-12-25');
+
+  h.quotes[0].validUntil = legacy.validUntil;
+  result(await h.sales.approveQuotation('19', draft.id, actor('sales'), { send: true }));
+  assert.equal(h.quotes[0].issuedOn, '2026-12-23');
+  assert.equal(h.quotes[0].validUntil, '2026-12-26');
+
+  const priorIssuedValidity = '2027-01-06';
+  h.quotes[0].validUntil = priorIssuedValidity;
+  result(await h.sales.approveQuotation('19', draft.id, actor('sales'), { send: false }));
+  result(await h.sales.approveQuotation('19', draft.id, actor('sales'), { send: true }), 'QUOTATION_NOT_ELIGIBLE');
+  assert.equal(h.quotes[0].validUntil, priorIssuedValidity);
+});
+
+for (const [percent, payment, balance] of [[50, '212301.52', '212301.52'], [20, '84920.61', '339682.43']]) {
+  test(`quotation stores four-place prices and rounds ${percent}% downpayment on centavo totals`, async () => {
+    const h = workflow({ quantity: 10 });
+    const input = {
+      ...body, discountPercent: 0, downpaymentPercent: percent,
+      packaging: { materialId: '71', quantity: '3.6', includeInUnitPrice: true },
+      shipping: { label: 'Lalamove', amount: '30.00', includeInUnitPrice: false },
+      costing: [{ orderItemId: '11', uomId: '1', laborCost: '380', markupPercent: '30',
+        description: 'Saved authored product description', materials: [{ rawMaterialId: '61', qtyPerFilter: '2877.9', uomId: '1' }] }]
+    };
+    result(await h.sales.createQuotation('19', input, actor('sales')));
+    assert.equal(h.lines[0].description, input.costing[0].description);
+    assert.equal(h.lines[0].unitPrice, '42457.3040');
+    assert.equal(h.lines[0].lineTotal, '424573.04');
+    assert.equal(h.quotes[0].totalAmount, '424603.04');
+    assert.equal(h.quotes[0].downpaymentAmount, payment);
+    assert.equal(format(decimal(h.quotes[0].totalAmount, 2) - decimal(payment, 2), 2), balance);
+  });
+}
 
 test('send rejects missing and unknown delivery IDs and mismatched shipping labels without writes', async () => {
   for (const change of [{deliveryMethodId:undefined}, {deliveryMethodId:'999'}, {shipping:{...body.shipping,label:'AP Cargo'}}]) {

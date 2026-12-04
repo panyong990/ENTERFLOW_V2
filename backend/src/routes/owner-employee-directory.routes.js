@@ -11,10 +11,22 @@ import { createSalesDashboardService } from '../services/sales-dashboard.service
 import { createSalesDashboardController } from '../controllers/sales-dashboard.controller.js';
 import { createOwnerClientsService } from '../services/owner-clients.service.js';
 import { createOwnerClientsController } from '../controllers/owner-clients.controller.js';
+import { createOwnerAnalyticsService } from '../phase2/owner-analytics.js';
+import { createOwnerAnalyticsDetailsService } from '../phase2/owner-analytics-details.js';
+import { createOwnerAnalyticsTrendsService } from '../phase2/owner-analytics-trends.js';
+import { createOwnerAnalyticsDepartmentsService } from '../phase2/owner-analytics-departments.js';
+import { createOwnerPaymentsService } from '../phase2/owner-analytics-payments.js';
+import { createOwnerRevenueService } from '../phase2/owner-analytics-revenue.js';
 
 export function createOwnerEmployeeDirectoryRouter({
   service = createOwnerEmployeeDirectoryService({ db: pool }),
   dashboardService = createSalesDashboardService({ db: pool }),
+  analyticsService = createOwnerAnalyticsService({ db: pool }),
+  analyticsDetailsService = createOwnerAnalyticsDetailsService({ db: pool }),
+  analyticsTrendsService = createOwnerAnalyticsTrendsService({ db: pool }),
+  analyticsDepartmentsService = createOwnerAnalyticsDepartmentsService({ db: pool }),
+  analyticsPaymentsService = createOwnerPaymentsService({ db: pool }),
+  analyticsRevenueService = createOwnerRevenueService({ db: pool }),
   clientsService = createOwnerClientsService({ db: pool }),
   validateSessionService = validateSession,
   updateSessionActivityService = updateSessionActivity,
@@ -32,6 +44,54 @@ export function createOwnerEmployeeDirectoryRouter({
     return next();
   });
   router.get('/dashboard', permission('inquiries', 'read'), permission('quotations', 'read'), permission('orders', 'read'), permission('clients', 'read'), permission('reports', 'read'), dashboardController);
+  router.get('/analytics/overview',
+    permission('reports', 'read'),
+    permission('orders', 'read'),
+    permission('production', 'read'),
+    permission('inventory', 'read'),
+    permission('deliveries', 'read'),
+    permission('payments', 'read'),
+    createOwnerClientsController(req =>
+      analyticsService.overview(req.query)));
+  router.get('/analytics/details',
+    permission('reports', 'read'),
+    permission('orders', 'read'),
+    permission('production', 'read'),
+    permission('inventory', 'read'),
+    permission('deliveries', 'read'),
+    permission('payments', 'read'),
+    createOwnerClientsController(req =>
+      analyticsDetailsService.details(req.query)));
+  router.get('/analytics/trends',
+    permission('reports', 'read'),
+    permission('orders', 'read'),
+    permission('production', 'read'),
+    permission('inventory', 'read'),
+    permission('deliveries', 'read'),
+    permission('payments', 'read'),
+    createOwnerClientsController(req =>
+      analyticsTrendsService.trends(req.query)));
+  router.get('/analytics/departments',
+    permission('reports', 'read'),
+    permission('inquiries', 'read'),
+    permission('quotations', 'read'),
+    permission('inventory', 'read'),
+    createOwnerClientsController(req =>
+      analyticsDepartmentsService.summary(req.query)));
+  router.get('/analytics/payments',
+    permission('reports', 'read'),
+    permission('orders', 'read'),
+    permission('clients', 'read'),
+    permission('payments', 'read'),
+    createOwnerClientsController(req =>
+      analyticsPaymentsService.report(req.query)));
+  router.get('/analytics/revenue',
+    permission('reports', 'read'),
+    permission('orders', 'read'),
+    permission('clients', 'read'),
+    permission('payments', 'read'),
+    createOwnerClientsController(req =>
+      analyticsRevenueService.report(req.query)));
   router.get('/employees', controller);
   const clientReads = [permission('clients', 'read'), permission('orders', 'read'), permission('production', 'read')];
   router.get('/clients', ...clientReads, createOwnerClientsController(req => clientsService.list(req.query)));

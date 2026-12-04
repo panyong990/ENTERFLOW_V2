@@ -13,6 +13,10 @@ const detail = row => ({ ...row,
   payments:row.stageCode==='po'?[1,2].map(i=>({id:String(500+i),invoiceId:String(400+i),verifiedAmount:'30.0000',verificationStatus:'verified',submittedAmount:'35.0000',paymentType:'DOWNPAYMENT'})):[],
   shipments:[], requests:row.stageCode==='quotation'?[{id:'601',kind:'quotation_revision',reason:'Synthetic revision request',status:'pending'}]:[],
 });
+const quotationInventory = { materials: [{
+  id: '61', name: 'Synthetic quotation media', category: 'filter_media', unit: 'kg', uomId: '2',
+  referenceUnitPrice: '10.0000', qtyInStock: '100.0000', quantityStatus: 'verified'
+}], finishedGoods: [] };
 
 async function setup(page, options={}) {
   const mutations=[], unexpected=[], errors=[];
@@ -31,6 +35,10 @@ async function setup(page, options={}) {
     if(options.sketchReview && (path==='/api/inventory' || path.endsWith('/stock-availability'))) return route.fulfill({status:503,json:{success:false,message:'Synthetic adjacent inventory panel unavailable'}});
     if(path.endsWith('/sketches')) data=[{id:'301',originalFilename:'drawing.pdf',mimeType:'application/pdf',sizeBytes:100}];
     else if(path==='/api/inventory') data=options.inventory??{materials:[],finishedGoods:[]};
+    else if(path==='/api/phase2/reference-data' && options.inventory === quotationInventory) data={
+      units: [{id:'1',name:'pc',abbreviation:'pc'},{id:'2',name:'kg',abbreviation:'kg'}],
+      deliveryMethods: [{id:'82',name:'Lalamove'}]
+    };
     else if(path.endsWith('/stock-availability')) data={orderId:path.split('/')[4],overallStatus:'unmapped',assessments:[],unmappedItems:[],checkedAt:'2026-11-18T00:00:00Z',stockChanged:false};
     else if(path==='/api/stock-requests') data=options.stockRequests??[];
     else if(path==='/api/auth/me') data={userId:'9001',roleCode:options.role||'sales',accountType:'employee',displayName:'Synthetic Employee'};
@@ -97,6 +105,40 @@ test('restored quotation uses the original inquiry cards and numbered workflow',
 
 });
 
+for (const width of [1440, 390]) {
+  test(`Batch A Sales validity and inquiry footer at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.clock.setFixedTime(new Date('2026-12-04T00:00:00Z'));
+    const h = await setup(page, { savedQuotations: [] });
+    await page.route('**/api/phase2/reference-data', route => route.fulfill({ json: {
+      success: true, data: { units: [{ id: '1', abbreviation: 'pc', name: 'pc' }], deliveryMethods: [] },
+    } }));
+    if (width < 600) await page.getByRole('button', { name: 'Open navigation' }).click();
+    await pipeline(page);
+    await expect(page.getByRole('button', { name: 'Refresh Sales records' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'REVIEW & SEND QUOTATION', exact: true }).first().click();
+    const dialog = page.getByRole('dialog', { name: /Review & Send Quotation/ });
+    await expect(dialog.getByText('0.00001 micron').first()).toBeVisible();
+    await expect(dialog.getByText('Stock availability', { exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Start Quotation' }).click();
+    await expect(dialog.getByLabel('Labor cost per unit')).toBeVisible();
+    await dialog.getByRole('tab', { name: '3 · Quotation', exact: true }).click();
+    await expect(dialog.getByLabel('Terms of Payment')).toHaveValue('30-Day Terms');
+    await expect(dialog.locator('output[aria-label="Validity duration"]')).toHaveText('3 calendar days');
+    await expect(dialog.getByRole('combobox', { name: 'Validity duration' })).toHaveCount(0);
+    await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 7, 2026');
+    await expect(dialog.locator('output[aria-label="Valid Until"]')).toHaveCount(1);
+    await page.clock.setFixedTime(new Date('2026-12-04T00:01:00Z'));
+    const listRefresh = page.waitForResponse(response => new URL(response.url()).pathname === '/api/sales/orders');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await listRefresh;
+    await expect(dialog.getByLabel('Validity duration')).toHaveText('3 calendar days');
+    await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 7, 2026');
+    expect(h.mutations).toEqual([]);
+    expect(h.errors).toEqual([]);
+  });
+}
+
 test('restored quotation submits per-product inputs through the authenticated adapter and preserves server errors',async({page})=>{
   await setup(page);
   const submissions=[];
@@ -149,8 +191,13 @@ test('quotation retains unapplied costing across products and prevents saving st
 });
 
 test('quotation reloads saved draft inputs and sends a new revision with preserved terms', async ({page}) => {
+  await page.clock.setFixedTime(new Date('2026-12-04T00:00:00Z'));
   const saved={id:'105',reference:'SYN-SAVED',revisionNumber:5,status:'draft',issuedOn:'2026-11-18',validUntil:'2027-12-18',paymentTermCode:'NET15',timeOfDelivery:'Custom saved delivery',placeOfDelivery:'Saved site',note:'Saved note',noteHighlighted:true,downpaymentPercent:'50',addons:[],costing:detail(rows[0]).items.map((item,index)=>({orderItemId:item.id,laborCost:String(10+index),markupPercent:'25',discountPercent:'5',vatType:'Inclusive',vatRate:'12',includeLabor:true,applyMarkup:true,applyVat:true}))};
-  await setup(page,{savedQuotations:[saved]});
+  for (const row of saved.costing) {
+    Object.assign(row, { unitPrice:'50.0000', materials:[{rawMaterialId:'61',qtyPerFilter:1,uomId:'2'}] });
+  }
+  saved.addons.push({kind:'shipping',label:'Lalamove',quantity:'1',unitPrice:'30.00',includeInUnitPrice:false});
+  await setup(page,{savedQuotations:[saved],inventory:quotationInventory});
   const submissions=[];
   await page.route('**/api/sales/orders/*/quotations',async route=>{
     if(route.request().method()!=='POST') return route.fallback();
@@ -168,7 +215,8 @@ test('quotation reloads saved draft inputs and sends a new revision with preserv
   await dialog.getByRole('tab',{name:'3 · Quotation',exact:true}).click();
   await expect(dialog.getByLabel('Quotation note')).toHaveValue('Saved note');
   await expect(dialog.getByLabel('Time of Delivery',{exact:true})).toHaveValue('Custom saved delivery');
-  await expect(dialog.getByLabel('Validity')).toHaveValue('2027-12-18');
+  await expect(dialog.getByLabel('Validity duration')).toHaveText('3 calendar days');
+  await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 7, 2026');
   await expect(dialog.getByLabel('Terms of Payment')).toHaveValue('15-Day Terms');
   await dialog.getByLabel('Terms of Payment').selectOption('30-Day Terms');
   await dialog.getByRole('button',{name:/Send to Client/}).click();
@@ -217,8 +265,9 @@ for (const mode of ['save draft', 'existing draft', 'saved charges', 'legacy dow
 });
 
 test('quotation draft can be saved, reopened, saved again and sent with the current revision base', async ({page}) => {
+  await page.clock.setFixedTime(new Date('2026-12-04T00:00:00Z'));
   const history=[], submissions=[];
-  const state=await setup(page,{savedQuotations:history});
+  const state=await setup(page,{savedQuotations:history,inventory:quotationInventory});
   await page.route('**/api/sales/orders/*/quotations',async route=>{
     if(route.request().method()!=='POST') return route.fallback();
     const input=route.request().postDataJSON();
@@ -235,12 +284,14 @@ test('quotation draft can be saved, reopened, saved again and sent with the curr
       for(const product of [1,2]) {
         await dialog.getByRole('tab',{name:/2 · Cost/}).click();
         await dialog.getByRole('button',{name:new RegExp('^#'+product+' ')}).click();
+        await dialog.getByRole('button',{name:'Filter Media',exact:true}).click();
+        await dialog.locator('input[step="0.001"]').fill('1');
         await dialog.getByLabel('Labor cost per unit',{exact:true}).fill(String(product*10));
         await dialog.getByRole('button',{name:/Apply to Quotation/}).click();
       }
       await dialog.getByLabel('Place of Delivery',{exact:true}).fill('Synthetic saved site');
       await dialog.getByLabel('Time of Delivery',{exact:true}).selectOption('1 week');
-      await dialog.getByLabel('Validity').fill('2027-12-18');
+      await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 7, 2026');
     } else {
       await dialog.getByRole('tab',{name:/2 · Cost/}).click();
       await expect(dialog.getByLabel('Labor cost per unit',{exact:true})).toHaveValue('10');
@@ -249,12 +300,17 @@ test('quotation draft can be saved, reopened, saved again and sent with the curr
       await expect(dialog.getByLabel('Place of Delivery',{exact:true})).toHaveValue('Synthetic saved site');
     }
     await dialog.getByLabel('Quotation note').fill(`Saved revision ${index+1}`);
+    if (status === 'sent') {
+      await dialog.getByRole('button', {name:/Add shipping/}).click();
+      await dialog.getByText('Delivery Method (required)', {exact:true}).locator('..').locator('select').selectOption('Lalamove');
+      await dialog.getByText('Amount (₱) (required)', {exact:true}).locator('..').locator('input').fill('30');
+    }
     await dialog.getByRole('button',{name:status==='draft'?'Save draft':/Send to Client/,exact:status==='draft'}).click();
     await expect(dialog).toHaveCount(0);
   }
   expect(submissions.map(row=>row.baseQuotationId)).toEqual([null,'101','102']);
   expect(submissions.map(row=>row.status)).toEqual(['draft','draft','sent']);
-  expect(submissions[2]).toMatchObject({validUntil:'2027-12-18',note:'Saved revision 3',downpaymentPercent:20,costing:[{orderItemId:rows[0].id+'1',laborCost:10,markupPercent:30},{orderItemId:rows[0].id+'2',laborCost:20,markupPercent:30}]});
+  expect(submissions[2]).toMatchObject({validityDays:3,validUntil:'2026-12-07',note:'Saved revision 3',downpaymentPercent:20,costing:[{orderItemId:rows[0].id+'1',laborCost:10,markupPercent:30},{orderItemId:rows[0].id+'2',laborCost:20,markupPercent:30}]});
   await pristine(page,state);
 });
 

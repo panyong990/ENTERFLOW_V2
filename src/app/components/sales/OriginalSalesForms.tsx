@@ -1,3 +1,4 @@
+import { formatWorkflowDate } from '../../workflowTimestamps.mjs';
 import { formatWorkflowTimestamp } from "../../workflowTimestamps.mjs";
 import { Fragment, useEffect, useState } from "react";
 import { ArrowRight, FileText, X, Calculator, ChevronDown, ChevronUp, Info, Upload, Paperclip, Trash2, Factory, CheckCircle2, Maximize2, RotateCcw, AlertTriangle, Eye } from "lucide-react";
@@ -172,7 +173,7 @@ export function ReviewQuotationModal({ inquiry, onClose, onSubmit }: { inquiry: 
   );
 }
 
-export function InquiryDetailsTab({ inquiry, isNew, onStart }: { inquiry: Inquiry; isNew: boolean; onStart: () => void }) {
+export function InquiryDetailsTab({ inquiry, isNew, onStart, productDetails }: { inquiry: Inquiry; isNew: boolean; onStart?: () => void; productDetails?: React.ReactNode }) {
   const totalQty = inquiry.products.reduce((s, p) => s + p.qty, 0);
   const [expandedSketches, setExpandedSketches] = useState<Record<string, boolean>>({});
 
@@ -205,10 +206,11 @@ export function InquiryDetailsTab({ inquiry, isNew, onStart }: { inquiry: Inquir
           <div className="font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>📋 Client Submission</div>
           <span className="font-mono-jb" style={{ fontSize: 11, color: "#64748B" }}>{inquiry.code} · submitted {inquiry.submittedDate}</span>
         </div>
-        <div className="grid grid-cols-4 gap-4 p-5">
+        <div className="grid grid-cols-2 gap-4 p-5 sm:grid-cols-3">
           <DetailField label="Company">{inquiry.clientName}</DetailField>
           <DetailField label="Contact Person">{inquiry.contactPerson}</DetailField>
-          <DetailField label="Payment Terms">{inquiry.paymentTerms}</DetailField>
+          <DetailField label="Requested Payment Terms">{inquiry.paymentTerms}</DetailField>
+          <DetailField label="Requested Delivery">{formatWorkflowDate(inquiry.dueDate, inquiry.dueDate || "Unavailable")}</DetailField>
           <DetailField label="Total Qty">{totalQty} pcs across {inquiry.products.length} product{inquiry.products.length === 1 ? "" : "s"}</DetailField>
         </div>
         {inquiry.generalNotes && (
@@ -222,7 +224,7 @@ export function InquiryDetailsTab({ inquiry, isNew, onStart }: { inquiry: Inquir
       </div>
 
       {/* Product specs table */}
-      <div className="rounded-xl border border-slate-200 overflow-hidden" style={{ backgroundColor: "white" }}>
+      {productDetails ?? <div className="rounded-xl border border-slate-200 overflow-hidden" style={{ backgroundColor: "white" }}>
         <div className="px-5 py-3 border-b border-slate-200" style={{ backgroundColor: "#F8FAFC" }}>
           <div className="font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>Product Specifications · {inquiry.products.length} item{inquiry.products.length === 1 ? "" : "s"}</div>
         </div>
@@ -301,9 +303,9 @@ export function InquiryDetailsTab({ inquiry, isNew, onStart }: { inquiry: Inquir
             })}
           </tbody>
         </table>
-      </div>
+      </div>}
 
-      <div className="flex justify-end pt-2">
+      {onStart && <div className="flex justify-end pt-2">
         <button
           onClick={onStart}
           className="font-dm px-4 py-2.5 rounded-md text-white hover:opacity-90 flex items-center gap-2"
@@ -311,7 +313,7 @@ export function InquiryDetailsTab({ inquiry, isNew, onStart }: { inquiry: Inquir
         >
           📋 START QUOTATION <ArrowRight size={14} strokeWidth={2.5} />
         </button>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -652,7 +654,21 @@ function SecurePOPreview({ path, label }: { path: string; label: string }) {
 /* ---- Generate JO confirmation w/ final specs + physical document uploads ---- */
 interface UploadedDoc { id: string; name: string; size: number; ts: string; label?: string }
 
-export function GenerateJOModal(props: { inquiry: Inquiry; onClose: () => void; onConfirm: (data: FinalizeJOData | FinalizeJOData[]) => void; real?: { footer: React.ReactNode; quotationTimeframe?: string; quotationMethod?: string; onDeliveryMethodChange?: (method: string) => void; verifiedAt?: string; onFinalItemsChange?: (items: Record<string, string>[]) => void; onSketchFilesChange?: (files: { inquiryItemId: string; file: File }[]) => void; onOtherFilesChange?: (files: { documentName: string; file: File }[]) => void; busy?: boolean; onChecksChange?: (checks: { poVerified: boolean; specsVerified: boolean; termsVerified: boolean }) => void } }) {
+export interface RealJobOrderFormOptions {
+  footer: React.ReactNode;
+  quotationTimeframe?: string;
+  quotationMethod?: string;
+  quotationPaymentTerms?: string;
+  onDeliveryMethodChange?: (method: string) => void;
+  verifiedAt?: string;
+  onFinalItemsChange?: (items: Record<string, string>[]) => void;
+  onSketchFilesChange?: (files: { inquiryItemId: string; file: File }[]) => void;
+  onOtherFilesChange?: (files: { documentName: string; file: File }[]) => void;
+  busy?: boolean;
+  onChecksChange?: (checks: { poVerified: boolean; specsVerified: boolean; termsVerified: boolean }) => void;
+}
+
+export function GenerateJOModal(props: { inquiry: Inquiry; onClose: () => void; onConfirm: (data: FinalizeJOData | FinalizeJOData[]) => void; real?: RealJobOrderFormOptions }) {
   const session = useSession();
   if (session.mode === "real") return <GenerateJOForm {...props} generateJONumber={() => "Assigned by server"} />;
   return <DemoGenerateJOModal {...props} />;
@@ -663,7 +679,7 @@ function DemoGenerateJOModal(props: { inquiry: Inquiry; onClose: () => void; onC
 }
 function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }: {
   generateJONumber: () => string;
-  real?: { footer: React.ReactNode; quotationTimeframe?: string; quotationMethod?: string; onDeliveryMethodChange?: (method: string) => void; verifiedAt?: string; onFinalItemsChange?: (items: Record<string, string>[]) => void; onSketchFilesChange?: (files: { inquiryItemId: string; file: File }[]) => void; onOtherFilesChange?: (files: { documentName: string; file: File }[]) => void; busy?: boolean; onChecksChange?: (checks: { poVerified: boolean; specsVerified: boolean; termsVerified: boolean }) => void };
+  real?: RealJobOrderFormOptions;
   inquiry: Inquiry;
   onClose: () => void;
   onConfirm: (data: FinalizeJOData | FinalizeJOData[]) => void;
@@ -827,8 +843,7 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
     }));
   }, [publishFinalItems, productIds, productSpecs, enterFilPNs]);
 
-  /* Payment terms (set by Enter-Fil during quotation, can be edited here after negotiation) */
-  const [paymentTerms, setPaymentTerms] = useState<"15-Day Terms" | "30-Day Terms">(inquiry.paymentTerms);
+  const paymentTerms = real ? real.quotationPaymentTerms : inquiry.quotationDoc?.termsOfPayment;
   /* Delivery method (Enter-Fil's final say) */
   const [deliveryMethod, setDeliveryMethod] = useState<NonNullable<Inquiry["deliveryMethod"]>>(() => {
     if (real) return (real.quotationMethod ?? "") as NonNullable<Inquiry["deliveryMethod"]>;
@@ -1145,17 +1160,14 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
       <div className="rounded-lg border border-slate-200 p-5 mb-5" style={{ backgroundColor: "#FAFBFC" }}>
         <div className="font-syne mb-3" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>Payment Terms &amp; Delivery</div>
         <div className="font-dm mb-3" style={{ fontSize: 12, color: "#64748B" }}>
-          Set by Enter-Fil during quotation. Editable here after negotiation.
+          Payment terms come from the accepted quotation. The final delivery method can be selected here.
         </div>
         <div className="grid grid-cols-2 gap-4">
-          <Field label="Payment Terms (Enter-Fil's decision)">
-            <select disabled={Boolean(real)} value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value as any)} className="form-input">
-              <option value="15-Day Terms">15-Day Terms · post-delivery</option>
-              <option value="30-Day Terms">30-Day Terms · post-delivery</option>
-            </select>
+          <Field label="Payment Terms">
+            <output aria-label="Payment Terms" className="form-input block bg-slate-50">{paymentTerms ? `${paymentTerms} · post-delivery` : "Accepted quotation payment terms unavailable"}</output>
           </Field>
           <Field label="Delivery Method (Enter-Fil's final say)">
-            <select value={deliveryMethod} onChange={(e) => setDeliveryMethod(e.target.value as NonNullable<Inquiry["deliveryMethod"]>)} className="form-input">
+            <select aria-label="Delivery Method" value={deliveryMethod} onChange={(e) => setDeliveryMethod(e.target.value as NonNullable<Inquiry["deliveryMethod"]>)} className="form-input">
               <option value="" disabled>Select a delivery method</option>
               <option value="Company Vehicle">Company Vehicle — Batangas / Laguna / nearby</option>
               <option value="Lalamove">Lalamove — local, urgent</option>

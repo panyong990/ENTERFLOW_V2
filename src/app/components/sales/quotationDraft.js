@@ -35,23 +35,21 @@ export function restoreQuotationInputs(quotations, items) {
       amount: Number(shippingAddon.quantity) * Number(shippingAddon.unitPrice),
       includeInUnit: Boolean(Number(shippingAddon.includeInUnitPrice)),
     } : undefined,
-    quotationNo: latest.reference, revisionDisplayReference: latest.revisionDisplayReference, date: latest.issuedOn ?? '', validUntil: latest.validUntil ?? '',
-    lineItems: items.map((item, index) => ({
-      no: index + 1, qty: item.quantity, unit: 'pcs',
-      description: item.filterName || item.filterTypeCode || 'Unspecified filter type',
-      unitPrice: (() => {
-        const savedLine = latest.lines?.find(
-          line => String(line.orderItemId) === String(item.id)
-        );
-        const savedCost = latest.costing?.find(
-          cost => String(cost.orderItemId) === String(item.id)
-        );
-        const raw = savedLine?.unitPrice ?? savedCost?.calculatedUnitPrice;
-        if (raw === null || raw === undefined || raw === '') return Number.NaN;
-        const price = Number(raw);
-        return Number.isFinite(price) && price >= 0 ? price : Number.NaN;
-      })(),
-    })),
+    quotationNo: latest.displayReference || latest.reference, displayReference: latest.displayReference, revisionDisplayReference: latest.revisionDisplayReference, date: latest.issuedOn ?? '', validUntil: latest.validUntil ?? '',
+    lineItems: items.map((item, index) => {
+      const savedLine = latest.lines?.find(line => String(line.orderItemId) === String(item.id));
+      const savedCost = latest.costing?.find(cost => String(cost.orderItemId) === String(item.id));
+      const includesAddons = Number(packagingAddon?.includeInUnitPrice) || Number(shippingAddon?.includeInUnitPrice);
+      const raw = savedCost?.unitPrice ?? savedCost?.calculatedUnitPrice ?? (includesAddons ? undefined : savedLine?.unitPrice);
+      const price = raw == null || raw === '' ? Number.NaN : Number(raw);
+      const dimensions = [item.od1 && `OD ${item.od1} mm`, item.id1 && `ID ${item.id1} mm`, item.height && `H ${item.height} mm`];
+      return {
+        no: index + 1, qty: item.quantity, unit: savedLine?.unitLabel || 'pcs',
+        description: savedLine?.description || item.filterName || item.filterTypeCode || 'Unspecified filter type',
+        subDescription: savedLine?.subDescription ?? dimensions.filter(Boolean).join(' × '),
+        unitPrice: Number.isFinite(price) && price >= 0 ? price : Number.NaN,
+      };
+    }),
     note: latest.note ?? '', noteHighlighted: latest.noteHighlighted,
     termsOfPayment: latest.paymentTermCode === 'NET15' ? '15-Day Terms' : '30-Day Terms',
     timeOfDelivery: latest.timeOfDelivery ?? '', placeOfDelivery: latest.placeOfDelivery ?? '',

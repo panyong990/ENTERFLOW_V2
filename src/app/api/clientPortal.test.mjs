@@ -101,6 +101,7 @@ function poSubmission(quotations) {
   dataModule.require = request => {
     if (request === 'react') return { createContext: () => ({}), useMemo: factory => factory() };
     if (request === 'sonner') return { toast: {} };
+    if (request === '../../api/client') return { ApiError: class extends Error {} };
     if (request === '../../api/referenceData') return { getReferenceData: () => { throw Error('Reference data is unused in this fixture'); } };
     if (request === '../../api/clientPortal') return { clientPortalApi: {
       uploadPurchaseOrderDocument: (...args) => { const result = api.uploadPurchaseOrderDocument(...args); requests.push(result); return result; },
@@ -110,7 +111,7 @@ function poSubmission(quotations) {
     return require(request);
   };
   dataModule._compile(transformSync(dataSource, { loader: 'tsx', format: 'cjs' }).code, 'clientData.fixture.cjs');
-  const orders = dataModule.exports.useOrderAdapter({ profile: null, bundles: [{ order: { id: '19' }, quotations }], refresh: () => refreshes.push(true) });
+  const orders = dataModule.exports.useOrderAdapter({ profile: null, bundles: [{ order: { id: '19' }, quotations }], refreshOrder: async id => refreshes.push(id) });
   const portal = readFileSync(new URL('../components/ClientPortal.tsx', import.meta.url), 'utf8');
   const tree = parse(portal, { sourceType: 'module', plugins: ['typescript', 'jsx'] });
   let callback;
@@ -144,7 +145,7 @@ test('PO modal callback preserves the selected File through the data layer into 
   assert.ok(body.get('document') instanceof Blob);
   assert.equal(body.get('document').name, file.name);
   assert.equal(await body.get('document').text(), await file.text());
-  assert.equal(flow.refreshes.length, 1);
+  assert.deepEqual(flow.refreshes, ['19']);
   assert.deepEqual(flow.closed, [null]);
   assert.deepEqual(flow.messages, ['Purchase Order submitted']);
 });

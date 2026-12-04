@@ -3,6 +3,9 @@ import { test, expect } from '@playwright/test';
 const profile = { id: '90071992547409931', companyName: 'Synthetic Client', contactPerson: 'Test Contact', industry: 'Synthetic industry', phone: '555-0100', email: 'fixture@example.invalid', addressLine1: 'Test address', postalCode: '1000', active: true };
 const order = { id: '90071992547409932', reference: 'TEST-ORDER', stageLabel: 'Quotation Sent', paymentTermLabel: '30-Day Terms', submittedAt: '2026-11-17T00:00:00Z', itemCount: 1, items: [{ id: '90071992547409933', specificationId: '90071992547409934', lineNumber: 1, quantity: 20, filterTypeCode: 'AIRFIL', filterName: 'Test Filter', od1: '100', media: 'Test media' }] };
 const quotations = [1, 2].map(revisionNumber => ({ id: String(100 + revisionNumber), reference: `TEST-QUOTE-${revisionNumber}`, revisionNumber, status: revisionNumber === 1 ? 'superseded' : 'sent', totalAmount: '1234.56', downpaymentPercent: '30', downpaymentAmount: '370.37', lines: [{ id: String(200 + revisionNumber), lineNumber: 1, description: 'Test Filter', quantity: 20, unitPrice: '61.72', unitLabel: 'pcs' }] }));
+const jobOrders = [1, 2].map(i => ({ id: String(400+i), reference: `TEST-JOB-${i}`, quantity: i*10, status: 'In production', productionStageLabel: 'Cutting', productionDueDate: '2026-12-01', completed: false }));
+const deliveries = [1, 2].map(i => ({ id: String(500+i), jobOrderId: String(400+i), deliveryMethodLabel: 'Company Vehicle', status: 'In transit', trackingReference: `TRACK-${i}` }));
+const payments = [{ id: '601', invoiceId: '301', paymentType: 'DOWNPAYMENT', submittedAmount: '370.37', verifiedAmount: '370.37', verificationStatus: 'verified', paidOn: '2026-11-17', submittedAt: '2026-11-17T00:00:00Z' }];
 const invoices = [1, 2].map(i => ({ id: String(300 + i), reference: `TEST-INVOICE-${i}`, amount: '1234.56', requiredDownpayment: '370.37', issuedOn: '2026-11-17', sentAt: '2026-11-17T00:00:00Z', paymentTermLabel: '30-Day Terms', dueOn: '2026-12-17' }));
 async function setup(page, options = {}) {
   const mutations = [], errors = [], inquiryRequests = [];
@@ -33,14 +36,15 @@ async function setup(page, options = {}) {
     else if (path === '/api/client/orders') {
       if (options.failure) return route.fulfill({status: 503, json: {success:false, message:'Synthetic order outage'}});
       data = { items: options.empty ? [] : [order], total: options.empty ? 0 : 1, page: 1, pageSize: 100 };
-    } else if (path === '/api/client/notifications') data = { items: [{id:'41', category:'sales', title:'Synthetic update', message:'Test notification', orderId:order.id, createdAt:'2026-11-17T00:00:00Z', isRead:false}], total:1, page:1, pageSize:100 };
+    } else if (path === `/api/client/orders/${committedInquiry?.id}`) data = { ...committedInquiry, stageLabel: 'Inquiry', items: [], purchaseOrder: null, quotations: [], jobOrders: [], deliveries: [], invoices: [], payments: [] };
+    else if (path === '/api/client/notifications') data = { items: [{id:'41', category:'sales', title:'Synthetic update', message:'Test notification', orderId:order.id, createdAt:'2026-11-17T00:00:00Z', isRead:false}], total:1, page:1, pageSize:100 };
     else if (path.endsWith('/quotations')) data = quotations;
     else if (path.endsWith('/purchase-order')) data = null;
     else if (path.endsWith('/job-orders')) data = { jobOrders: [1, 2].map(i => ({id: String(400+i), reference:`TEST-JOB-${i}`, quantity: i*10, status:'In production', productionStageLabel:'Cutting', productionDueDate:'2026-12-01', completed:false})) };
     else if (path.endsWith('/delivery')) data = { shipments: [1, 2].map(i => ({id:String(500+i), jobOrderId:String(400+i), deliveryMethodLabel:'Company Vehicle', status:'In transit', trackingReference:`TRACK-${i}`})) };
     else if (path.endsWith('/invoices')) data = invoices;
     else if (path.endsWith('/payments')) data = [{id:'601', invoiceId:'301', paymentType:'DOWNPAYMENT', submittedAmount:'370.37', verifiedAmount:'370.37', verificationStatus:'verified', paidOn:'2026-11-17', submittedAt:'2026-11-17T00:00:00Z'}];
-    else if (path === `/api/client/orders/${order.id}`) data = order;
+    else if (path === `/api/client/orders/${order.id}`) data = { ...order, quotations, purchaseOrder: null, jobOrders, deliveries, invoices, payments };
     else return route.fulfill({status:404, json:{success:false,message:`Unexpected API ${path}`}});
     return route.fulfill({json:{success:true,data}});
   });
@@ -79,7 +83,7 @@ test('original Client tabs, related collections, settings drafts and notificatio
 
 test('verified empty and failed reads are distinct; empty portal still opens the Wizard', async ({page}) => {
   await setup(page,{empty:true});
-  await expect(page.getByText(/No orders returned/).first()).toBeVisible();
+  await expect(page.getByText(/No active orders yet/).first()).toBeVisible();
   await page.getByRole('button',{name:/Create Order/}).click();
   await page.getByRole('button',{name:/New Order/}).click();
   await expect(page.getByRole('heading',{name:'New Order Inquiry'})).toBeVisible();
@@ -87,8 +91,8 @@ test('verified empty and failed reads are distinct; empty portal still opens the
 
 test('backend failure is visible without claiming a verified empty result', async ({page}) => {
   await setup(page,{failure:true});
-  await expect(page.getByRole('alert').filter({hasText:'Synthetic order outage'})).toBeVisible();
-  await expect(page.getByText(/No orders returned/)).toHaveCount(0);
+  await expect(page.getByRole('alert').filter({hasText:'Orders could not be updated'})).toBeVisible();
+  await expect(page.getByText(/No active orders yet/)).toHaveCount(0);
 });
 
 async function wizard(page) {

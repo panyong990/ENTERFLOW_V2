@@ -18,6 +18,17 @@ test('deadline retains Main next-business-day rule and final-method transit dedu
   assert.equal(calculateProductionDeadline('999999999999 weeks', 'AP Cargo', friday), undefined);
 });
 
+test('current deadline calculation reproduces the reported calendar-to-working-day extension', () => {
+  const reportedAnchor = new Date(2026, 11, 4);
+  const result = calculateProductionDeadline('3–4 weeks', 'AP Cargo', reportedAnchor);
+  assert.deepEqual(result, {
+    quotationCalendarDays: 28, maximumTransitCalendarDays: 5, productionCalendarDays: 23,
+    productionDueDate: '2027-01-06'
+  });
+  assert.equal(calculateProductionDeadline('1 week', 'Client Pick-up', new Date(2026, 11, 31)).productionDueDate, '2027-01-11');
+  assert.equal(calculateProductionDeadline('5 calendar days', 'AP Cargo', reportedAnchor), undefined);
+});
+
 test('ambiguous or missing historical quotation method fails closed', async () => {
   for (const found of [[], [{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}, {deliveryMethodId:'83',deliveryMethodLabel:'AP Cargo'}]]) {
     const c={execute:async sql=>[sql.includes('FROM audit_event') ? [] : found]};
@@ -44,7 +55,7 @@ function joFixture() {
   let serial=100;
   const h=fixture({handler(sql,p) {
     if(sql.includes('FROM user_account u JOIN role r') && !sql.includes('FOR SHARE')) return [];
-    if(sql.includes('FROM purchase_order p JOIN quotation')) return [{po_id:'20',quotation_id:'25',delivery_method_id:'82',payment_terms:'NET15',time_of_delivery:'14 days',downpayment_percent:20,downpayment_amount:'20.00',total_amount:'100.00'}];
+    if(sql.includes('FROM purchase_order p JOIN quotation')) return [{po_id:'20',quotation_id:'25',delivery_method_id:'82',payment_terms:'NET30',quotationPaymentTermCode:'NET15',time_of_delivery:'14 days',downpayment_percent:20,downpayment_amount:'20.00',total_amount:'100.00'}];
     if(sql.includes("action='purchase_order.validated'")) return [{audit_event_id:'30'}];
     if(sql.includes('FROM sales_invoice')) return [{invoice_id:'31'}];
     if(sql.includes('SUM(amount)')) return [{amount:'20.00'}];
@@ -115,6 +126,9 @@ test('JO persists final method separately from accepted quote and validates calc
   const bad=joFixture();
   result(await bad.sales.createJobOrders('19',actor('sales'),{...body,productionDueDate:'2000-01-01'}),'PRODUCTION_DEADLINE_INVALID');
   assert.equal(bad.calls.some(c=>c.sql.startsWith('INSERT INTO job_order')),false);
+  const override = joFixture();
+  result(await override.sales.createJobOrders('19', actor('sales'), { ...body, paymentTermCode: 'NET30' }), 'VALIDATION_ERROR');
+  assert.equal(override.calls.some(c=>c.sql.startsWith('INSERT INTO job_order')),false);
   const good=joFixture();
   const saved=result(await good.sales.createJobOrders('19',actor('sales'),body,{
     sketchFiles:[{
@@ -125,6 +139,7 @@ test('JO persists final method separately from accepted quote and validates calc
     }]
   }));
   const insert=good.calls.find(c=>c.sql.startsWith('INSERT INTO job_order('));
+  assert.equal(insert.params[3],'NET15');
   assert.equal(insert.params[4],'83');
   assert.equal(insert.params[2],due);
   assert.equal(saved.jobOrders[0].deliveryMethodLabel,'AP Cargo');

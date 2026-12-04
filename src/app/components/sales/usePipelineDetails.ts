@@ -1,50 +1,65 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError } from "../../api/client";
 import { getSalesOrder, mapSalesOrder } from "../../api/salesOrders.js";
 import type { SalesOrderDetail, SalesOrderRow } from "../useSalesOrders";
 
-// Fetch the current result only, with bounded concurrency and cancellation.
-// Keep the row and its detail together so a filter/refresh never exposes stale data.
+type PendingRead = { controller: AbortController; promise: Promise<void> };
+type Details = { records: Record<string, SalesOrderDetail>; errors: Record<string, string>; loading: boolean };
+
 export function usePipelineDetails(rows: SalesOrderRow[] | undefined, enabled: boolean) {
-  const [state, setState] = useState<{ rows?: SalesOrderRow[]; records: Record<string, SalesOrderDetail>; errors: Record<string, string>; loading: boolean }>({ records: {}, errors: {}, loading: false });
-  const sequence = useRef(0);
+  const [state, setState] = useState<Details>({ records: {}, errors: {}, loading: false });
+  const pending = useRef(new Map<string, PendingRead>());
+  const readOrder = useCallback((id: string, invalidate = false) => {
+    const prior = pending.current.get(id);
+    if (prior && !invalidate) return prior.promise;
+    prior?.controller.abort();
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    const promise = getSalesOrder(id, signal)
+      .then(result => {
+        const detail = mapSalesOrder(result) as SalesOrderDetail;
+        if (detail.id !== id || !Array.isArray(detail.items)) throw new Error("Invalid order details");
+        if (signal.aborted) return;
+        setState(current => {
+          if (signal.aborted) return current;
+          const errors = { ...current.errors };
+          delete errors[id];
+          return { ...current, errors, records: { ...current.records, [id]: detail } };
+        });
+      })
+      .catch(cause => {
+        if (signal.aborted) return;
+        const requestId = cause instanceof ApiError ? cause.requestId : undefined;
+        const message = requestId ? `Order details could not be updated. Request ${requestId}.` : "Order details could not be updated.";
+        setState(current => signal.aborted ? current : { ...current, errors: { ...current.errors, [id]: message } });
+      })
+      .finally(() => {
+        if (pending.current.get(id)?.controller === controller) pending.current.delete(id);
+      });
+    pending.current.set(id, { controller, promise });
+    return promise;
+  }, []);
+
   useEffect(() => {
-    const token = ++sequence.current, controller = new AbortController();
-    if (!enabled || !rows) return;
-    setState({ rows, records: {}, errors: {}, loading: rows.length > 0 });
+    if (!rows || !enabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setState(current => ({ ...current, loading: rows.length > 0 }));
     let next = 0;
     const worker = async () => {
-      while (next < rows.length && !controller.signal.aborted) {
-        const row = rows[next++];
-        try {
-          const data = mapSalesOrder(await getSalesOrder(row.id, controller.signal)) as SalesOrderDetail;
-
-          if (String(row.id) === "15" && !controller.signal.aborted) {
-            const { readyForJobOrder, pipelineColumn } = await import("./pipelineModel.mjs");
-
-            console.log("[INQ-015 Diagnostic]", {
-              ready: readyForJobOrder(data),
-              column: pipelineColumn(row, data),
-              rowPurchaseOrderId: row.purchaseOrderId,
-              detailPurchaseOrderId: data.purchaseOrderId,
-              stage: data.stageCode,
-              purchaseOrders: data.purchaseOrders,
-              quotations: data.quotations,
-              invoices: data.invoices,
-              payments: data.payments,
-              jobOrders: data.jobOrders
-            });
-          }
-          if (sequence.current === token && !controller.signal.aborted) setState(current => ({ ...current, records: { ...current.records, [row.id]: data } }));
-        } catch (cause) {
-          if (!controller.signal.aborted) console.error("[Sales pipeline] Failed to load order", row.id, cause);
-          if (sequence.current === token && !controller.signal.aborted) setState(current => ({ ...current, errors: { ...current.errors, [row.id]: cause instanceof Error ? cause.message : "Order detail unavailable" } }));
-        }
-      }
+      while (next < rows.length && !signal.aborted) await readOrder(rows[next++].id);
     };
     void Promise.all(Array.from({ length: Math.min(4, rows.length) }, worker)).then(() => {
-      if (sequence.current === token && !controller.signal.aborted) setState(current => ({ ...current, loading: false }));
+      if (!signal.aborted) setState(current => ({ ...current, loading: false }));
     });
-    return () => { ++sequence.current; controller.abort(); };
-  }, [rows, enabled]);
-  return state.rows === rows && enabled ? state : { records: {}, errors: {}, loading: enabled };
+    return () => controller.abort();
+  }, [rows, enabled, readOrder]);
+
+  useEffect(() => () => {
+    for (const read of pending.current.values()) read.controller.abort();
+    pending.current.clear();
+  }, []);
+
+  return { ...state, refreshOrder: (id: string) => readOrder(id, true) };
 }

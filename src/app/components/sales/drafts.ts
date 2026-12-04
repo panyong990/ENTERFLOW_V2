@@ -8,6 +8,13 @@ export function pendingIntegration(operation: string) {
   window.dispatchEvent(new CustomEvent("enterflow:sales-pending", { detail: message }));
 }
 
+export function templateFields(value: unknown): Record<string, unknown> {
+  if (typeof value === "string") {
+    try { value = JSON.parse(value); } catch { return {}; }
+  }
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
 // A one-way presentation adapter for the original forms. Returned business
 // documents remain separate, with their original decimal strings and IDs.
 export function inquiryDraft(order: SalesOrderDetail): Inquiry {
@@ -15,13 +22,18 @@ export function inquiryDraft(order: SalesOrderDetail): Inquiry {
   return {
     id: order.id, code: order.reference, legacyReference: order.legacyReference, clientName: order.companyName,
     contactPerson: order.contactPerson || "Unavailable", generalNotes: order.generalNotes || undefined,
-    paymentTerms: order.paymentTermLabel as Inquiry["paymentTerms"],
+    paymentTerms: order.paymentTermCode === 'NET30' || order.paymentTermCode !== 'NET15' && order.paymentTermLabel === '30-Day Terms' ? '30-Day Terms' : '15-Day Terms',
     stage: order.stageCode as Inquiry["stage"], submittedDate: order.submittedAt,
     poNumber: po?.businessReference ?? po?.reference ?? order.businessPurchaseOrderReference ?? order.purchaseOrderReference ?? undefined,
     poSubmissionReference: po?.reference,
     poLegacyReference: po?.legacyReference ?? order.legacyPurchaseOrderReference ?? undefined,
     urgent: order.urgent, dueDate: order.requestedDeliveryDate || undefined,
     deliveryMethod: order.deliveryMethodLabel as Inquiry["deliveryMethod"] || undefined,
-    products: order.items.map(item => ({ ...item, id: String(item.id), type: item.filterTypeCode || "Unspecified filter type", filterName: item.filterName || undefined, qty: item.quantity, oem: item.oemPartNumber || undefined })) as Inquiry["products"],
+    products: order.items.map(item => {
+      const template = templateFields(item.templateSpecifications);
+      return { ...item, id: String(item.id), type: item.filterTypeCode || "Unspecified filter type",
+        filterName: item.filterName || undefined, qty: Number(item.quantity),
+        oem: item.oemPartNumber || template.oem, notes: item.notes || template.notes };
+    }) as Inquiry["products"],
   };
 }

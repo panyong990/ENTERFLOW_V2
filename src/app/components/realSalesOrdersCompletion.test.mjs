@@ -11,11 +11,11 @@ test("Real Sales uses the original pipeline and archive sections with authentica
     assert.ok(screen.includes(label), label);
   }
   assert.match(screen, /useOriginalSalesAdapter/);
-  assert.match(screen, /live\.error/);
-  assert.match(screen, /live\.refresh/);
+  assert.match(screen, /Retry Sales records/);
+  assert.match(screen, /Retry affected orders/);
   assert.match(adapter, /fulfillmentCompletedAt/);
   assert.match(adapter, /listSalesOrders/);
-  assert.match(screen, /Client inquiries are loaded from authenticated Sales records/);
+  assert.match(adapter, /addEventListener\('focus', update\)/);
   assert.doesNotMatch(screen, /authenticated Sales API returned no inquiries or orders/);
 });
 
@@ -39,12 +39,12 @@ test("Authenticated Sales detail flow retains loading, error, document, delivery
   }
 });
 
-test("Real Sales records have human-readable status filters and an explicit refresh control", () => {
+test("Real Sales records have human-readable filters and a retry control after failures", () => {
   const source = read("SalesOrders.tsx");
   assert.match(source, /label: "All Statuses"/);
-  assert.match(source, /aria-label="Refresh Sales records"/);
+  assert.match(source, /Retry Sales records/);
   assert.match(source, /onClick=\{live\.refresh\}/);
-  assert.match(source, /disabled=\{live\.loading\}/);
+  assert.doesNotMatch(source, /aria-label="Refresh Sales records"/);
 });
 
 test("Real Sales dashboard uses the established summary adapter without Demo dashboard refresh controls", () => {
@@ -63,11 +63,17 @@ test("Sales search and status filters are scoped to the active pipeline", () => 
   assert.match(source, /SalesWorkspaceRecords/);
 });
 
-test("Sales stock requests remain explicit integration-pending instead of fabricating success", () => {
+test("Sales stock requests require verified shortages and confirmed submission", () => {
   const source = read("sales/RealSalesStockRequests.tsx");
-  assert.match(source, /createStockRequest/);
-  assert.match(source, /stockRequestReady/);
-  assert.match(source, /No authenticated materials are available/);
-  assert.match(source, /Inventory was not reserved or deducted/);
+  assert.match(source, /getSalesStockAvailability/);
+  assert.match(source, /requirementsAvailable !== true/);
+  assert.match(source, /quantityStatus !== "verified"/);
+  assert.match(source, /!assessmentReady/);
+  assert.match(source, /shortages.length === 0/);
+  assert.match(source, /existingRequest/);
+  assert.match(source, /lock.current/);
+  assert.match(source, /await createStockRequest/);
   assert.match(source, /Submission could not be confirmed/);
+  assert.match(source, /setUncertain/);
+  assert.ok(source.indexOf("await createStockRequest") < source.indexOf('setSuccess("Stock Request submitted to Warehouse.")'));
 });

@@ -25,11 +25,11 @@ test("Client business data has no Demo persistence and all unsupported commands 
 
 test("Real Client Orders keeps the target layout and separates unavailable, empty, and filtered states", () => {
   for (const marker of ["My Orders", "Create Order", "View Transaction History", "Search My Orders", "Filter My Orders by status", "Sort My Orders by submission date"]) assert.match(portal, new RegExp(marker));
-  assert.match(portal, /aria-label="Refresh My Orders"/);
+  assert.doesNotMatch(portal, /aria-label="Refresh My Orders"/);
+  assert.match(data, /refreshOnReturn/);
   assert.match(portal, /onClick=\{refresh\}/);
-  assert.match(portal, /disabled=\{loading\}/);
   assert.match(portal, /Loading authenticated orders/);
-  assert.match(portal, /Unable to load authenticated orders/);
+  assert.match(data, /Orders could not be updated/);
   assert.match(portal, /No active orders yet/);
   assert.match(portal, /No orders match your search or status filter/);
   assert.doesNotMatch(portal, /Refresh records/);
@@ -48,7 +48,8 @@ test("Client inquiry form validates API limits and keeps sketch retries within u
 
 test("Real Client Portal keeps populated sections while making unsupported writes explicit", () => {
   for (const marker of ["Order Status Tracker", "Delivery &amp; Tracking", "My Invoices", "Company Settings", "Transaction History"]) assert.match(portal, new RegExp(marker));
-  for (const marker of ["Internal reference assigned after upload", "Drop your PO here or click to browse", "Sales will review the uploaded PO document", "Payment methods and bank instructions are unavailable", "Profile details are read-only in Real Mode", "Change password", "Signed Delivery Receipt submission is unavailable."]) assert.match(portal, new RegExp(marker));
+  for (const marker of ["Resubmit Purchase Order", "Drop your PO here or click to browse", "Sales will review the uploaded PO document", "Payment methods are unavailable", "Profile details are read-only in Real Mode", "Change password", "Upload and submit the signed Delivery Receipt"]) assert.match(portal, new RegExp(marker));
+  assert.doesNotMatch(portal, /Internal reference assigned after upload/);
   assert.match(portal, /changeClientPassword\(currentPwd, newPwd\)/);
   assert.match(portal, /Submit Inquiry/);
   assert.doesNotMatch(portal, /Order creation and reorder submission are unavailable/);
@@ -77,7 +78,7 @@ test("Real Client quotation projection exposes public status and never exposes c
   assert.doesNotMatch(adapters, /rawMaterial|laborCost|markupPercent|quantityPerFilter|wastePercent/);
   assert.match(portal, /Quotation status/);
   assert.match(portal, /No sent quotation is available for this order/);
-  assert.match(portal, /Internal costing is unavailable from the Client API/);
+  assert.doesNotMatch(portal, /Internal costing is unavailable from the Client API/);
 });
 
 test("Client can request one revision only from the active sent quotation and sees refreshed pending state", () => {

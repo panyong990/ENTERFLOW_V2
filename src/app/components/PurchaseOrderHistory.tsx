@@ -39,8 +39,8 @@ export function PurchaseOrderHistory({ purchaseOrder, scope, compact = false, co
   const submissions = compact ? numbered.sort((left, right) => right.number - left.number) : numbered;
   if (archivedAccess && !submissions.some(({ submission }) => submission.id !== purchaseOrder.id)) return null;
   const visibleSubmissions = archivedAccess ? submissions.filter(({ submission }) => submission.id !== purchaseOrder.id) : submissions;
-  const reference = purchaseOrder.businessReference || purchaseOrder.reference;
-  const title = <>{archivedAccess ? 'View earlier PO submissions' : 'PO submission history'}{!compact && ` · ${reference}`}</>;
+  const reference = purchaseOrder.businessReference ?? (recorded.length ? recorded[0].businessReference ?? recorded[0].reference : purchaseOrder.reference);
+  const title = <>{archivedAccess ? 'View earlier PO submissions' : 'PO submission history'}</>;
   const sectionClass = 'mt-3 rounded-lg border border-slate-200 p-3 text-xs';
   const history = <>
     {submissions.length === 0 && <p className="mt-2 text-slate-500">No submission history is available.</p>}
@@ -51,7 +51,7 @@ export function PurchaseOrderHistory({ purchaseOrder, scope, compact = false, co
             ? [{ status: submission.status!, reason: submission.decisionReason ?? null, decidedAt: submission.decidedAt ?? null }] : [];
         const submitted = formatWorkflowTimestamp(submission.submittedAt);
         const summary = <>
-          <b>{(compact ? submission.reference : reference) || reference} · Submission {number}</b>
+          <b>{reference} · Submission {number}</b>
           <span className={submission.status === 'rejected' ? 'ml-2 font-semibold text-red-700' : submission.status === 'validated' ? 'ml-2 font-semibold text-green-700' : 'ml-2 text-slate-600'}>{purchaseOrderStatusLabel(submission.status)}</span>
           {submission.id === purchaseOrder.id && <span className="ml-2 text-slate-600">Latest</span>}
           {compact && <span className="mt-1 block text-slate-500">Submitted: {submitted}</span>}
@@ -73,12 +73,11 @@ export function PurchaseOrderHistory({ purchaseOrder, scope, compact = false, co
             if (!compact && !canOpen) return null;
             return <div key={file.id || index} className="mt-2">
               {canOpen
-                ? <a className="block font-semibold text-blue-700 underline" target="_blank" rel="noreferrer"
+                ? <a className="block break-all font-semibold text-blue-700 underline" target="_blank" rel="noreferrer"
                     href={`/api/documents/${scope}/purchase-order-files/${encodeURIComponent(file.id)}?purchaseOrderId=${encodeURIComponent(submission.id)}`}>View / Download {file.originalFilename || 'submitted PO'}</a>
                 : <p>{file.originalFilename || 'Submitted PO'} · Preview unavailable</p>}
               {canOpen && onPreview && <button type="button" className="font-semibold text-blue-700 underline"
                 onClick={() => onPreview(submission, file)}>Preview upload</button>}
-              {compact && <p className="text-slate-500">{[file.mimeType, file.sizeBytes != null ? `${file.sizeBytes} bytes` : null, file.state].filter(Boolean).join(' · ')}</p>}
               <p className="text-slate-500">Uploaded: {formatWorkflowTimestamp(purchaseOrderFileUploadedAt(submission, file))}</p>
             </div>;
           })}

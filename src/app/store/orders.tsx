@@ -7,6 +7,7 @@ import { calculateProductionDeadline } from "./productionDeadline";
 
 /* Quotation document — what the client sees */
 export interface QuotationLineItem {
+  lineTotal?: number;
   no: number;
   qty: number;
   unit: string;             // "pcs"
@@ -44,6 +45,7 @@ export interface QuotationDoc {
   deliveryMethod?: string;
   deliveryMethodId?: string;
   revisionDisplayReference?: string;
+  displayReference?: string;
   quotationNo: string;       // "Q-2026-001"
   date: string;              // "Apr 26, 2026"
   validUntil: string;        // "May 26, 2026"

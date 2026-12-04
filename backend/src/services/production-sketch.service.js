@@ -1,3 +1,4 @@
+import { logisticsHandoffPredicate } from '../phase2/logistics.js';
 import {
   ok, fail, read, rows, one, id
 } from '../phase2/core.js';
@@ -49,7 +50,42 @@ function available(row) {
   );
 }
 
-export function createProductionSketchService({ db, storage }) {
+export function createProductionSketchService({ db, storage, inventoryRole = null }) {
+  if (inventoryRole !== null &&
+      !['warehouse','operations'].includes(inventoryRole)) {
+    throw new Error('Invalid inventory document scope');
+  }
+
+  const allowed = actor => inventoryRole === null
+    ? authorized(actor)
+    : actor?.accountType === 'employee' &&
+      actor.roleCode === inventoryRole && id(actor.userId);
+
+  const inventoryEligibility = inventoryRole === null ? '' : `
+    AND j.completed_at IS NOT NULL
+    AND j.status IN ('ready_for_dispatch','delivered')
+    AND EXISTS (
+      SELECT 1
+      FROM job_order_item active_item
+      WHERE active_item.jo_id=j.jo_id
+        AND active_item.quantity > COALESCE((
+          SELECT SUM(di.quantity)
+          FROM delivery_item di
+          JOIN delivery d ON d.delivery_id=di.delivery_id
+          WHERE di.jo_item_id=active_item.jo_item_id
+            AND d.jo_id=j.jo_id
+            AND d.status IN ('delivered','picked_up')
+            AND ${logisticsHandoffPredicate}
+        ),0)
+    )
+    AND EXISTS (
+      SELECT 1 FROM purchase_order p
+      JOIN quotation q ON q.quotation_id=p.quotation_id
+      JOIN inquiry i ON i.inquiry_id=q.inquiry_id
+      WHERE p.po_id=j.po_id
+      AND i.status NOT IN ('rejected','archived','cancelled')
+    )
+  `;
   const objects = storage ?? {
     get(args) {
       return args.bucketName === 'local'
@@ -60,14 +96,15 @@ export function createProductionSketchService({ db, storage }) {
 
   return {
     async list(actor, jobOrderId) {
-      if (!authorized(actor)) return fail('FORBIDDEN');
+      if (!allowed(actor)) return fail('FORBIDDEN');
       if (!validId(jobOrderId)) return fail('VALIDATION_ERROR');
 
       return read(db, async c => {
         const job = await one(c, `
           SELECT CAST(jo_id AS CHAR) id
-          FROM job_order
-          WHERE jo_id=? AND archived_at IS NULL
+          FROM job_order j
+          WHERE j.jo_id=? AND j.archived_at IS NULL
+          ${inventoryEligibility}
         `, [jobOrderId]);
 
         if (!job) return fail('NOT_FOUND');
@@ -82,6 +119,7 @@ export function createProductionSketchService({ db, storage }) {
                  doc.size_bytes sizeBytes,
                  doc.storage_status storageStatus
           ${allocation}
+          ${inventoryEligibility}
           ORDER BY ji.line_no, ji.jo_item_id
         `, [jobOrderId]);
 
@@ -103,7 +141,7 @@ export function createProductionSketchService({ db, storage }) {
     },
 
     async retrieve(actor, jobOrderId, itemId, fileId) {
-      if (!authorized(actor)) return fail('FORBIDDEN');
+      if (!allowed(actor)) return fail('FORBIDDEN');
 
       if (![jobOrderId, itemId, fileId].every(validId)) {
         return fail('VALIDATION_ERROR');
@@ -120,6 +158,7 @@ export function createProductionSketchService({ db, storage }) {
                  doc.storage_key objectKey,
                  doc.object_generation generation
           ${allocation}
+            ${inventoryEligibility}
             AND ji.jo_item_id=?
             AND doc.document_id=?
             AND doc.storage_status='available'

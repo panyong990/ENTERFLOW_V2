@@ -4,6 +4,7 @@ import { useOrders } from "../store/orders";
 import { useSession } from "../store/session";
 import { NotificationBell } from "./NotificationBell";
 import { buildWaybillHistory, inquiryToDispatchRow } from "./waybillData";
+import { RealWaybillMonitoring } from './operations/RealWaybillMonitoring';
 
 type Tab = "ready" | "history";
 type DateFilter = "today" | "7days" | "30days" | "custom" | "all";
@@ -34,6 +35,11 @@ function isWithinDateFilter(value: string, filter: DateFilter, dateFrom: string,
 }
 
 export function WaybillMonitoring() {
+  const {mode}=useSession();
+  return mode==='real'?<RealWaybillMonitoring/>:<DemoWaybillMonitoring/>;
+}
+
+function DemoWaybillMonitoring() {
   const { inquiriesByStage } = useOrders();
   const { mode } = useSession();
   const realMode = mode === "real";

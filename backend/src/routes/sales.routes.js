@@ -44,7 +44,7 @@ export function createSalesRouter({
     updateSessionActivity: updateSessionActivityService
   }));
   // Deliberately narrow exception to the existing Sales-only operational router.
-  router.get('/inquiry-rejections', createRoleMiddleware(['sales','owner','operations']),
+  router.get('/inquiry-rejections', createRoleMiddleware(['sales','owner']),
     (req,res,next) => req.auth.accountType === 'employee' ? next() : res.status(403).json({success:false,message:'Employee access is required.'}),
     permission('orders','read'), createSalesOrdersController({service:ordersService})('rejectionHistory'));
   router.use((request, response, next) => {

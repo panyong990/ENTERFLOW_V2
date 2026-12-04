@@ -2,7 +2,7 @@ export const allowedFor = {
   /* Owner sees high-level dashboards, client management, and a read-only workforce directory. */
   owner: ["analytics", "clients", "users", "notifications", "settings"],
   /* Operations Manager: full operational access — analytics and user management are owner-only */
-  operations: ["inquiry-rejections", "dashboard", "sales", "production", "inventory", "waybill", "logistics", "clients", "notifications", "settings"],
+  operations: ["dashboard", "sales", "production", "inventory", "waybill", "logistics", "notifications", "settings"],
   sales: ["dashboard", "sales", "clients", "notifications"],
   accounting: ["dashboard", "sales", "delivery-receipts", "accounting", "notifications"],
   production: ["dashboard", "production", "notifications"],
@@ -26,6 +26,7 @@ export const landingFor = {
 };
 
 export function resolveWorkspaceRoute(role, route) {
+  if (role === "operations" && ["clients", "inquiry-rejections"].includes(route)) return landingFor.operations;
   return role === "owner" && route === "inquiry-rejections" ? landingFor.owner : route;
 }
 
@@ -39,8 +40,8 @@ export function isAllowedWorkspaceRoute(role, route) {
 export function hasMatchingDatabaseModules(role, moduleCodes) {
   const routes = allowedFor[role];
   if (!routes) return false;
-  // Rejection history is a narrow orders:read view, not a separate module grant.
-  const expected = routes.filter(code => !(role === "operations" && code === "inquiry-rejections"));
+  // Compare approved workspace routes without modifying either input.
+  const expected = [...routes];
   // Preserve the existing database-only Logistics subroute exception.
   const actual = moduleCodes.filter(code => code !== "logistics-active-jobs");
   return expected.sort().join("|") === actual.sort().join("|");

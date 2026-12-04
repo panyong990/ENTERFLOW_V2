@@ -40,7 +40,7 @@ function harness(options = {}) {
 
           assert.match(query,/archived_at IS NULL/);
 
-          if (query.includes('FROM job_order WHERE')) {
+          if (query.includes('FROM job_order WHERE') || query.includes('FROM job_order j WHERE')) {
             return [params[0] === '501' ? [{id:'501'}] : []];
           }
 

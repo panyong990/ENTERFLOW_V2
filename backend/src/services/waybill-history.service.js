@@ -9,6 +9,13 @@ const allowedQueryKeys = new Set([
   'q', 'from', 'to', 'page', 'pageSize'
 ]);
 
+// Shared persisted processing evidence; one first successful scan per waybill.
+export const firstWaybillVerificationJoin = `JOIN audit_event a
+  ON a.audit_event_id=(SELECT first_scan.audit_event_id FROM audit_event first_scan
+    WHERE first_scan.subject_type='waybill' AND first_scan.subject_id=w.waybill_id
+      AND first_scan.action='waybill.scan_verified'
+    ORDER BY first_scan.occurred_at ASC, first_scan.audit_event_id ASC LIMIT 1)`;
+
 function utcBoundary(value) {
   requireThat(
     typeof value === 'string' &&
@@ -121,17 +128,7 @@ export function createWaybillHistoryService({ db }) {
           FROM ${deliveryFrom}
           JOIN waybill w
             ON w.delivery_id=d.delivery_id
-          JOIN audit_event a
-            ON a.audit_event_id=(
-              SELECT first_scan.audit_event_id
-              FROM audit_event first_scan
-              WHERE first_scan.subject_type='waybill'
-                AND first_scan.subject_id=w.waybill_id
-                AND first_scan.action='waybill.scan_verified'
-              ORDER BY first_scan.occurred_at ASC,
-                       first_scan.audit_event_id ASC
-              LIMIT 1
-            )
+          ${firstWaybillVerificationJoin}
           LEFT JOIN user_account u
             ON u.user_id=a.actor_user_id
           WHERE ${where.length ? where.join(' AND ') : '1=1'}

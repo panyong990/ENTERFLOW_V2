@@ -1,3 +1,10 @@
+import { createProductionSketchService } from '../services/production-sketch.service.js';
+import { createOperationsFinishedGoodsDetailService } from '../services/operations-finished-goods-detail.service.js';
+import { createOperationsFinishedGoodsService } from '../services/operations-finished-goods.service.js';
+import { createWarehouseMaterialHistoryService } from '../services/warehouse-material-history.service.js';
+import { readOperationsProductionSummary } from '../phase2/production-dashboard.js';
+import { createOperationsOrdersService } from '../services/operations-orders.service.js';
+import { createOperationsDashboardService } from '../services/operations-dashboard.service.js';
 import { createShipmentReadService } from '../phase2/logistics.js';
 import { Router, json } from 'express';
 import { pool } from '../config/database.js';
@@ -70,6 +77,99 @@ export function createPhase2OperationsRouter({
       return respondPhase2(res,failure(error));
     }
   };
+  const operationsDashboard = createOperationsDashboardService({db});
+  const operationsOrders = createOperationsOrdersService({db});
+
+  const operationsFinishedGoodsDetail =
+    createOperationsFinishedGoodsDetailService({db});
+
+  const warehouseFinishedGoodsDetail =
+    createOperationsFinishedGoodsDetailService({
+      db,
+      accessRole: 'warehouse'
+    });
+
+  router.get(
+    '/warehouse/inventory/finished-goods/detail/:source/:id',
+    role(['warehouse']),
+    permission('inventory', 'read'),
+    action(req => warehouseFinishedGoodsDetail.detail(
+      req.auth,
+      req.params.source,
+      req.params.id,
+      req.query
+    ))
+  );
+
+  router.get(
+    '/operations/inventory/finished-goods/:source/:id',
+    role(['operations']),
+    permission('inventory', 'read'),
+    action(req => operationsFinishedGoodsDetail.detail(
+      req.auth,
+      req.params.source,
+      req.params.id,
+      req.query
+    ))
+  );
+
+  const operationsFinishedGoods =
+    createOperationsFinishedGoodsService({db});
+
+  const warehouseFinishedGoodsActivity =
+    createOperationsFinishedGoodsService({
+      db,
+      accessRole: 'warehouse'
+    });
+
+  router.get(
+    '/warehouse/inventory/finished-goods/activity',
+    role(['warehouse']),
+    permission('inventory', 'read'),
+    action(req => warehouseFinishedGoodsActivity.list(
+      req.auth, req.query
+    ))
+  );
+
+  router.get(
+    '/operations/inventory/finished-goods',
+    role(['operations']),
+    permission('inventory', 'read'),
+    action(req => operationsFinishedGoods.list(
+      req.auth, req.query
+    ))
+  );
+
+  router.get(
+    '/operations/orders/summary',
+    role(['operations']),
+    permission('orders','read'),
+    action(req => operationsOrders.summary(req.auth))
+  );
+
+  router.get(
+    '/operations/orders/:id',
+    role(['operations']),
+    permission('orders','read'),
+    action(req => operationsOrders.detail(
+      req.auth, req.params.id
+    ))
+  );
+
+  router.get(
+    '/operations/orders',
+    role(['operations']),
+    permission('orders','read'),
+    action(req => operationsOrders.list(req.auth, req.query))
+  );
+
+  router.get(
+    '/operations/dashboard',
+    role(['operations']),
+    permission('reports','read'),
+    action(req => operationsDashboard.getDashboard(req.auth))
+  );
+
   const warehouseShortages = createWarehouseShortageService({db});
   router.get('/warehouse/shortages', role(['warehouse']), permission('inventory','read'), action(req => warehouseShortages.list(req.auth)));
   router.post('/warehouse/job-orders/:id/shortages/:reportId/supply', role(['warehouse']), permission('inventory','update'), origin, json({limit:'4kb'}), action(req => warehouseShortages.supply(req.auth,req.params.id,req.params.reportId,req.body)));
@@ -99,6 +199,156 @@ export function createPhase2OperationsRouter({
   router.post('/sales/orders/:id/quotations/:quotationId/approval', role(['sales']), permission('quotations', 'approve'), origin, json({
     limit: '4kb'
   }), action(req => sales.approveQuotation(req.params.id, req.params.quotationId, req.auth, req.body)));
+
+
+  // Explicit document field allowlist.
+  // Do not expose production events or internal workflow data.
+  const inventoryDocumentFields = [
+    'id','reference','clientName','filterName',
+    'filterTypeCode','quantity','jobDate','createdAt',
+    'createdBy','purchaseOrderReference',
+    'productionDueDate','rush','itemCode','enterFilPN',
+    'preparedByName','requestedDeliveryDate','deliveryMethodLabel'
+  ];
+
+  const inventorySpecificationFields = [
+    'od1','od2','id1','id2','height','overallHeight',
+    'length','width','thickness','depth','pocketCount',
+    'diameter','clothCuttingWidth','clothCuttingLength',
+    'springPlateCenterToCenter','springPlateWidth',
+    'springPlateLength','padOd','padId','media',
+    'innerCore','outerCore','oring','gasket','endCap',
+    'oemPartNumber','brand','filtrationRating',
+    'others','notes'
+  ];
+
+  const inventoryPick = (record, fields) =>
+    Object.fromEntries(
+      fields.filter(key =>
+        Object.prototype.hasOwnProperty.call(record,key)
+      ).map(key => [key,record[key]])
+    );
+
+  const inventoryDocumentProjection = record => ({
+    ...inventoryPick(record, [
+      ...inventoryDocumentFields,
+      ...inventorySpecificationFields
+    ]),
+    trace: inventoryPick(record.trace ?? {}, [
+      'createdBy','purchaseOrderReference'
+    ]),
+    items: record.items.map(item =>
+      inventoryPick(item, [
+        'id','itemName','quantity','itemCode','enterFilPN',
+        ...inventorySpecificationFields
+      ])
+    )
+  });
+
+  // Read-only completed JO documents for inventory workspaces.
+  for (const inventoryRole of ['warehouse','operations']) {
+    const inventorySketches = createProductionSketchService({
+      db, storage, inventoryRole
+    });
+
+    const base = '/' + inventoryRole +
+      '/inventory/job-orders/:id';
+
+    const employeeOnly = (req,res,next) =>
+      req.auth?.accountType === 'employee'
+        ? next()
+        : res.status(403).json({success:false,code:'FORBIDDEN'});
+
+    const documentFailure = (res,result) => {
+      const status = {
+        FORBIDDEN:403,
+        VALIDATION_ERROR:400,
+        NOT_FOUND:404
+      }[result?.code] ?? 503;
+
+      return res.status(status).json({
+        success:false,
+        code:result?.code ?? 'SERVICE_UNAVAILABLE',
+        message:'Inventory document unavailable.'
+      });
+    };
+
+    router.get(base,
+      employeeOnly,
+      role([inventoryRole]),
+      permission('inventory','read'),
+      action(async req => {
+        const eligible = await inventorySketches.list(
+          req.auth,req.params.id
+        );
+
+        if (!eligible.success) return eligible;
+
+        const result = await production.detail(req.params.id);
+
+        if (!result.success) return result;
+
+        const record = result.data;
+
+        if (!record ||
+            String(record.id) !== String(req.params.id) ||
+            !Array.isArray(record.items)) {
+          return {
+            success:false,
+            code:'SERVICE_UNAVAILABLE'
+          };
+        }
+
+        return {
+          success:true,
+          data:inventoryDocumentProjection(record)
+        };
+      })
+    );
+
+    router.get(base + '/sketches',
+      employeeOnly,
+      role([inventoryRole]),
+      permission('inventory','read'),
+      action(req => inventorySketches.list(
+        req.auth,req.params.id
+      ))
+    );
+
+    router.get(base + '/items/:itemId/sketches/:fileId',
+      employeeOnly,
+      role([inventoryRole]),
+      permission('inventory','read'),
+      async (req,res) => {
+        try {
+          const result = await inventorySketches.retrieve(
+            req.auth,req.params.id,
+            req.params.itemId,req.params.fileId
+          );
+
+          if (!result.success) {
+            return documentFailure(res,result);
+          }
+
+          const file = result.data;
+          const filename = file.originalFilename
+            .replace(/[^a-zA-Z0-9._-]/g,'_');
+
+          res.set('Cache-Control','no-store');
+          res.set('X-Content-Type-Options','nosniff');
+          res.set('Content-Security-Policy',"sandbox; default-src 'none'");
+          res.set('Content-Type',file.mimeType);
+          res.set('Content-Disposition',
+            'inline; filename="' + filename + '"');
+
+          return res.status(200).send(file.buffer);
+        } catch {
+          return documentFailure(res);
+        }
+      }
+    );
+  }
+
   router.post('/production/job-orders/:id/stages', role(['production', 'admin']), permission('production', 'update'), origin, json({
     limit: '8kb'
   }), action(req => production.stage(req.auth, req.params.id, req.body)));
@@ -344,6 +594,30 @@ export function createPhase2OperationsRouter({
       message: 'Invalid request body.'
     });
   });
+  router.get(
+    '/operations/production/summary',
+    role(['operations']),
+    permission('production','read'),
+    action(() => readOperationsProductionSummary(db))
+  );
+
+  const operationsMaterialHistory =
+    createWarehouseMaterialHistoryService({
+      db,
+      accessRole: 'operations'
+    });
+
+  router.get(
+    '/operations/inventory/materials/:id/history',
+    role(['operations']),
+    permission('inventory', 'read'),
+    action(req => operationsMaterialHistory.list(
+      req.auth,
+      req.params.id,
+      req.query
+    ))
+  );
+
   return router;
 }
 export default createPhase2OperationsRouter();

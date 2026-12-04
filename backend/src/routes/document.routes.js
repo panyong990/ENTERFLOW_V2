@@ -93,6 +93,33 @@ export function createDocumentRouter({ logger = console, service = createDocumen
   router.get('/client/payment-files/:fileId', clientRole, permission('payments', 'read'), async (req, res) => { try { return fileResponse(res, await service.retrieveFile({ fileId: req.params.fileId, paymentId: req.query.paymentId, actor: req.auth })); } catch { return respond(res, { code: 'NOT_FOUND' }); } });
 
   router.get('/sales/purchase-order-files/:fileId', salesRole, permission('orders', 'read'), async (req, res) => { try { return fileResponse(res, await service.retrieveFile({ fileId: req.params.fileId, purchaseOrderId: req.query.purchaseOrderId, actor: req.auth })); } catch { return respond(res, { code: 'NOT_FOUND' }); } });
+  router.get(
+    '/operations/orders/:orderId/purchase-orders/:purchaseOrderId/files/:fileId',
+    createRoleMiddleware(['operations']),
+    permission('orders', 'read'),
+    async (req, res) => {
+      if (
+        req.auth.accountType !== 'employee' ||
+        req.auth.roleCode !== 'operations'
+      ) {
+        return respond(res, { code: 'FORBIDDEN' });
+      }
+
+      try {
+        const result = await service.retrieveFile({
+          fileId: req.params.fileId,
+          purchaseOrderId: req.params.purchaseOrderId,
+          operationsInquiryId: req.params.orderId,
+          actor: req.auth
+        });
+
+        return fileResponse(res, result);
+      } catch {
+        return respond(res, { code: 'NOT_FOUND' });
+      }
+    }
+  );
+
   router.get('/accounting/payment-proof-queue', accountingRole, permission('payments', 'read'), async (req, res) => { try { return respond(res, await service.paymentQueue(req.query)); } catch { return respond(res, { code: 'SERVICE_UNAVAILABLE' }); } });
   router.get('/accounting/payment-files/:fileId', accountingRole, permission('payments', 'read'), async (req, res) => { try { return fileResponse(res, await service.retrieveFile({ fileId: req.params.fileId, paymentId: req.query.paymentId, actor: req.auth })); } catch { return respond(res, { code: 'NOT_FOUND' }); } });
   router.post('/accounting/payments/:id/verify', accountingRole, permission('payments', 'verify'), createOriginMiddleware({ appOrigin }), async (req, res) => { try { return respond(res, await service.reviewPayment({ paymentId: req.params.id, actorId: req.auth.userId, decision: 'verified', context: { requestId: req.requestId } })); } catch { return respond(res, { code: 'SERVICE_UNAVAILABLE' }); } });

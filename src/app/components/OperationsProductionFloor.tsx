@@ -1,6 +1,8 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getOperationsProductionSummary } from "../api/productionJobOrders.js";
+import { startProductionAutoRefresh } from "./productionAutoRefresh.js";
 import { useProductionJobOrders } from "./useProductionJobOrders";
-import { formatProductionEventTime, latestProductionStageEvent, productionSpecifications, ProductionDetailStatus, ProductionEventHistory, ProductionJobOrderDocument } from "./productionJobOrderPresentation";
+import { formatProductionEventTime, latestProductionStageEvent, productionSpecifications, ProductionDetailStatus, ProductionJobOrderDocument } from "./productionJobOrderPresentation";
 import {
   AlertTriangle, CheckCircle2, ChevronDown, Circle, ClipboardList,
   Clock3, Eye, Factory, FileText, Filter, PackageCheck, Search, X,
@@ -140,6 +142,93 @@ function jobOrderDocument(inquiry: MonitoringInquiry): JOTemplateData {
   };
 }
 
+interface OperationsProductionSummary {
+  activeJobs: number;
+  inProgress: number;
+  overdue: number;
+  completedJobs: number;
+}
+
+function useOperationsProductionSummary(enabled: boolean) {
+  const [data, setData] = useState<OperationsProductionSummary | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(enabled);
+  const [version, setVersion] = useState(0);
+
+  const retry = useCallback(() => {
+    setError("");
+    setLoading(true);
+    setVersion(value => value + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) {
+      setData(null);
+      setError("");
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let pending = false;
+
+    async function load(background = false) {
+      if (pending || controller.signal.aborted) return;
+
+      pending = true;
+
+      if (!background) {
+        setLoading(true);
+        setError("");
+      }
+
+      try {
+        const result = await getOperationsProductionSummary(
+          controller.signal
+        );
+
+        if (!controller.signal.aborted) {
+          setData(result as OperationsProductionSummary);
+          setError("");
+        }
+      } catch (cause) {
+        if (!controller.signal.aborted) {
+          setData(null);
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "Unable to load production metrics."
+          );
+        }
+      } finally {
+        pending = false;
+
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void load();
+
+    const stop = startProductionAutoRefresh(
+      () => void load(true)
+    );
+
+    return () => {
+      controller.abort();
+      stop?.();
+    };
+  }, [enabled, version]);
+
+  return {
+    data: enabled ? data : null,
+    error,
+    loading,
+    retry
+  };
+}
+
 export function OperationsProductionFloor() {
   const { mode } = useSession();
   const realMode = mode === "real";
@@ -150,16 +239,26 @@ export function OperationsProductionFloor() {
   const [draftFilters, setDraftFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [documentId, setDocumentId] = useState<string | null>(null);
-  const remote = useProductionJobOrders({ q: search, status: "all" }, documentId ?? selectedId, realMode);
+  const autoRefresh = useRef(false);
+  const remote = useProductionJobOrders(
+    { q: search, status: "all" },
+    documentId ?? selectedId,
+    realMode,
+    autoRefresh
+  );
+  const summary = useOperationsProductionSummary(realMode);
   const selectedDetail = remote.detail?.id === selectedId && !remote.detailLoading && !remote.detailError ? remote.detail : null;
   // Only the fields consumed by this read-only monitoring view are projected.
-  // Missing delivery dates and financial fields are intentionally absent.
+  // Delivery fields use persisted records; financial fields remain excluded.
   const records = useMemo<MonitoringInquiry[]>(() => realMode ? remote.items.map(item => {
     const record = selectedDetail?.id === item.id ? selectedDetail : item;
     return ({
     id: record.id, code: record.inquiryReference, joNumber: record.reference, clientName: record.clientName,
     stage: record.status, currentStage: record.currentStageCursor, paused: record.paused,
-    productionDueDate: record.productionDueDate ?? undefined, poNumber: record.purchaseOrderReference ?? undefined,
+    productionDueDate: record.productionDueDate ?? undefined,
+    dueDate: record.requestedDeliveryDate ?? undefined,
+    deliveryMethod: record.deliveryMethodLabel ?? undefined,
+    poNumber: record.purchaseOrderReference ?? undefined,
     products: [{ id: record.orderItemId, type: record.filterTypeCode ?? '', filterName: record.filterName ?? '', qty: record.quantity, oem: record.oemPartNumber == null ? undefined : String(record.oemPartNumber) }],
   }); }) : completedJOs, [realMode, remote.items, selectedDetail, completedJOs]);
 
@@ -251,18 +350,38 @@ export function OperationsProductionFloor() {
         </p>
       </header>
 
-      {realMode && <div role="status" className="border-b border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-950 sm:px-7 lg:px-9">
-        Job Orders are loaded from the authenticated Production API. Company-wide KPI definitions remain unavailable.
-        {!remote.loading && !remote.error && remote.total > remote.items.length && <span> Showing {remote.items.length} of {remote.total} matching Job Orders; filters apply to loaded records.</span>}
-        <button onClick={remote.refresh} disabled={remote.loading} className="ml-3 rounded border px-3 py-1">Refresh</button>
-      </div>}
+      {realMode && summary.loading && !summary.data && (
+        <p role="status" className="px-5 pt-3 text-xs text-slate-500 sm:px-7 lg:px-9">
+          Loading production metrics...
+        </p>
+      )}
+
+      {realMode && summary.error && (
+        <div role="alert" className="mx-5 mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 sm:mx-7 lg:mx-9">
+          {summary.error}
+          <button
+            type="button"
+            onClick={summary.retry}
+            className="ml-3 rounded border border-red-200 px-3 py-1"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {realMode && !remote.loading && !remote.error && remote.total > remote.items.length && (
+        <p className="px-5 pt-3 text-xs text-slate-500 sm:px-7 lg:px-9">
+          Showing {remote.items.length} of {remote.total} matching Job Orders.
+          List filters apply to loaded records; KPI totals cover all eligible Job Orders.
+        </p>
+      )}
 
       <div className="px-5 py-6 sm:px-7 lg:px-9">
         <section aria-label="Production job order metrics" className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <MetricCard label="Active Job Orders" value={realMode ? "—" : activeCount} icon={Factory} accent="#1A2B4A" />
-          <MetricCard label="In Progress" value={realMode ? "—" : inProgressCount} icon={Clock3} accent="#2563EB" />
-          <MetricCard label="Overdue Jobs" value={realMode ? "—" : overdueCount} icon={AlertTriangle} accent="#C8102E" />
-          <MetricCard label="Completed Jobs" value={realMode ? "—" : completedCount} icon={PackageCheck} accent="#16A34A" />
+          <MetricCard label="Active Job Orders" value={realMode ? summary.data?.activeJobs ?? "—" : activeCount} icon={Factory} accent="#1A2B4A" />
+          <MetricCard label="In Progress" value={realMode ? summary.data?.inProgress ?? "—" : inProgressCount} icon={Clock3} accent="#2563EB" />
+          <MetricCard label="Overdue Jobs" value={realMode ? summary.data?.overdue ?? "—" : overdueCount} icon={AlertTriangle} accent="#C8102E" />
+          <MetricCard label="Completed Jobs" value={realMode ? summary.data?.completedJobs ?? "—" : completedCount} icon={PackageCheck} accent="#16A34A" />
         </section>
 
         <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -481,7 +600,261 @@ export function OperationsProductionFloor() {
                 </div>
               </section>
 
-              <section>
+              {realMode ? (
+                <section key={`production-timeline-${selectedJob.inquiry.id}`}>
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-syne text-sm font-bold text-slate-900">
+                      Production Progress
+                    </h2>
+                    <span className="font-dm text-xs font-semibold text-slate-600">
+                      {selectedDetail?.productionEvents == null
+                        ? "Progress unavailable"
+                        : `${PRODUCTION_STAGES.filter((_, index) =>
+                            latestProductionStageEvent(selectedDetail, index)?.action === "done"
+                          ).length} of ${PRODUCTION_STAGES.length} completed`}
+                    </span>
+                  </div>
+
+                  {selectedDetail?.productionEvents != null && (
+                    <div
+                      className="mb-3 h-2 overflow-hidden rounded-full bg-slate-200"
+                      role="progressbar"
+                      aria-label="Recorded production stage completion"
+                      aria-valuemin={0}
+                      aria-valuemax={PRODUCTION_STAGES.length}
+                      aria-valuenow={PRODUCTION_STAGES.filter((_, index) =>
+                        latestProductionStageEvent(selectedDetail, index)?.action === "done"
+                      ).length}
+                    >
+                      <div
+                        className="h-full rounded-full bg-green-600 transition-all"
+                        style={{
+                          width: `${PRODUCTION_STAGES.filter((_, index) =>
+                            latestProductionStageEvent(selectedDetail, index)?.action === "done"
+                          ).length / PRODUCTION_STAGES.length * 100}%`
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  <p className="font-dm mb-3 text-xs text-slate-500">
+                    Expand a stage to view its recorded activity.
+                  </p>
+
+                  {selectedDetail?.productionEvents == null ? (
+                    <p className="font-dm text-sm text-slate-500">
+                      Production history unavailable.
+                    </p>
+                  ) : (
+                    <>
+                      <ol className="space-y-2">
+                        {PRODUCTION_STAGES.map((stage, index) => {
+                          const events = selectedDetail.productionEvents!.filter(
+                            event => event.stagePosition === index
+                          );
+
+                          const completion = latestProductionStageEvent(
+                            selectedDetail, index
+                          );
+
+                          const latest = events[0];
+                          const done = completion?.action === "done";
+                          const reverted = completion?.action === "reverted";
+
+                          const current =
+                            !done &&
+                            !selectedJob.completed &&
+                            selectedJob.inquiry.stage !== "cancelled" &&
+                            index === selectedJob.stageIndex;
+
+                          const stageRow = selectedDetail.stages?.find(
+                            row => row.position === index
+                          );
+
+                          const status = done
+                            ? "Completed"
+                            : reverted
+                              ? "Reverted"
+                              : current
+                                ? stageRow?.status === "in_progress"
+                                  ? "In Progress"
+                                  : "Current"
+                                : stageRow?.status === "pending"
+                                  ? "Pending"
+                                  : "Not recorded";
+
+                          return (
+                            <li
+                              key={stage}
+                              className="overflow-hidden rounded-lg border border-slate-200 bg-white"
+                            >
+                              <details className="group">
+                                <summary className="flex cursor-pointer list-none items-start gap-3 px-3 py-3 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 [&::-webkit-details-marker]:hidden">
+                                  <span className="mt-0.5 shrink-0" aria-hidden>
+                                    {done ? (
+                                      <CheckCircle2 size={17} className="text-green-600" />
+                                    ) : current ? (
+                                      <span className="block h-[17px] w-[17px] rounded-full border-[5px] border-blue-500 bg-white" />
+                                    ) : (
+                                      <Circle size={17} className="text-slate-300" />
+                                    )}
+                                  </span>
+
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <p className="font-dm text-sm font-semibold text-slate-800">
+                                        {index + 1}. {stage}
+                                      </p>
+
+                                      <span className={`font-dm text-[11px] font-semibold uppercase ${
+                                        done
+                                          ? "text-green-700"
+                                          : reverted
+                                            ? "text-amber-700"
+                                            : current
+                                              ? "text-blue-700"
+                                              : "text-slate-500"
+                                      }`}>
+                                        {status}
+                                      </span>
+                                    </div>
+
+                                    {(completion ?? latest) && (
+                                      <p className="font-dm mt-1 text-xs text-slate-500">
+                                        {formatProductionEventTime(
+                                          (completion ?? latest)?.occurredAt
+                                        )}
+                                      </p>
+                                    )}
+
+                                    <p className="font-dm mt-1 text-xs text-slate-400">
+                                      {events.length} recorded {events.length === 1 ? "event" : "events"}
+                                    </p>
+                                  </div>
+
+                                  <svg
+                                    viewBox="0 0 24 24"
+                                    width="17"
+                                    height="17"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    aria-hidden="true"
+                                    className="mt-1 shrink-0 text-slate-400 transition-transform group-open:rotate-180"
+                                  >
+                                    <path d="m6 9 6 6 6-6" />
+                                  </svg>
+                                </summary>
+
+                                <div className="border-t border-slate-100 bg-slate-50 px-4 py-3">
+                                  <h3 className="font-dm mb-3 text-xs font-semibold text-slate-700">
+                                    Stage History
+                                  </h3>
+
+                                  {events.length ? (
+                                    <ol className="ml-1 space-y-4 border-l border-slate-200 pl-4">
+                                      {[...events].reverse().map(event => (
+                                        <li key={event.id} className="relative font-dm">
+                                          <span
+                                            aria-hidden
+                                            className={`absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full ring-4 ring-slate-50 ${
+                                              event.action === "done"
+                                                ? "bg-green-600"
+                                                : event.action === "reverted"
+                                                  ? "bg-amber-500"
+                                                  : "bg-blue-500"
+                                            }`}
+                                          />
+
+                                          <p className="text-sm font-semibold text-slate-800">
+                                            {event.action === "done"
+                                              ? "Stage completed"
+                                              : event.action === "started"
+                                                ? "Stage started"
+                                                : event.action === "reverted"
+                                                  ? "Stage reverted"
+                                                  : event.action === "paused"
+                                                    ? "Production paused"
+                                                    : event.action === "resumed"
+                                                      ? "Production resumed"
+                                                      : event.action.replace(/_/g, " ")}
+                                          </p>
+
+                                          <p className="mt-1 text-xs text-slate-600">
+                                            {event.performedByName?.trim() || "Operator name unavailable"}
+                                          </p>
+
+                                          <p className="mt-0.5 text-xs text-slate-500">
+                                            {formatProductionEventTime(event.occurredAt)}
+                                          </p>
+
+                                          {event.reason && (
+                                            <p className="mt-2 break-words rounded-md border border-slate-200 bg-white p-2 text-xs text-slate-700">
+                                              {event.action === "done" ? "Notes" : "Reason"}: {event.reason}
+                                            </p>
+                                          )}
+                                        </li>
+                                      ))}
+                                    </ol>
+                                  ) : (
+                                    <p className="font-dm text-xs text-slate-500">
+                                      No activity recorded for this stage.
+                                    </p>
+                                  )}
+                                </div>
+                              </details>
+                            </li>
+                          );
+                        })}
+                      </ol>
+
+                      {(() => {
+                        const unmatched = selectedDetail.productionEvents!.filter(
+                          event =>
+                            event.stagePosition == null ||
+                            !Number.isInteger(event.stagePosition) ||
+                            event.stagePosition < 0 ||
+                            event.stagePosition >= PRODUCTION_STAGES.length
+                        );
+
+                        if (!unmatched.length) return null;
+
+                        return (
+                          <details className="mt-3 rounded-lg border border-slate-200 bg-white">
+                            <summary className="cursor-pointer px-3 py-3 font-dm text-sm font-semibold text-slate-700">
+                              General Production Events ({unmatched.length})
+                            </summary>
+
+                            <ol className="space-y-3 border-t border-slate-100 p-3">
+                              {[...unmatched].reverse().map(event => (
+                                <li key={event.id} className="font-dm text-sm">
+                                  <p className="font-semibold text-slate-800">
+                                    {event.stageLabel ?? "Job Order"} - {event.action.replace(/_/g, " ")}
+                                  </p>
+                                  <p className="text-xs text-slate-600">
+                                    {event.performedByName?.trim() || "Operator name unavailable"}
+                                  </p>
+                                  <p className="text-xs text-slate-500">
+                                    {formatProductionEventTime(event.occurredAt)}
+                                  </p>
+                                  {event.reason && (
+                                    <p className="mt-1 break-words text-xs text-slate-600">
+                                      Reason: {event.reason}
+                                    </p>
+                                  )}
+                                </li>
+                              ))}
+                            </ol>
+                          </details>
+                        );
+                      })()}
+                    </>
+                  )}
+                </section>
+              ) : (
+<section>
                 <h2 className="font-syne mb-1 text-sm font-bold text-slate-900">Production Stage Tracker</h2>
                 <p className="font-dm mb-3 text-xs text-slate-500">Nine production stages. Completion dates, operators, and notes are shown only when stored on the job order.</p>
                 <ol className="space-y-2">
@@ -518,8 +891,7 @@ export function OperationsProductionFloor() {
                   })}
                 </ol>
               </section>
-
-              {realMode && selectedDetail && <ProductionEventHistory detail={selectedDetail} />}
+              )}
 
               <section className="rounded-lg border border-slate-200 bg-slate-50 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">

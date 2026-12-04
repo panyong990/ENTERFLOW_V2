@@ -106,7 +106,8 @@ export function productionDocumentData(
     }
   }
 
-  const preparer = record.createdBy ?? record.trace?.createdBy;
+  const preparer = typeof record.preparedByName === "string"
+    ? record.preparedByName.trim() : "";
 
   const savedQuantity = Number(item?.quantity ?? record.quantity);
 
@@ -124,12 +125,11 @@ export function productionDocumentData(
       ? "Unavailable" : String(source.itemCode),
     enterFilPN: source.enterFilPN == null
       ? "Unavailable" : String(source.enterFilPN),
-    preparedBy: preparer
-      ? `User ID: ${preparer}` : "Unavailable",
+    preparedBy: preparer || "Unavailable",
     poRef: record.trace?.purchaseOrderReference ??
       record.purchaseOrderReference ?? "Unavailable",
-    dueDate: "Unavailable",
-    deliveryMethod: "Unavailable",
+    dueDate: formatDate(record.requestedDeliveryDate),
+    deliveryMethod: record.deliveryMethodLabel || "Unavailable",
     productionDueDate: formatDate(record.productionDueDate),
     urgent: [true,1,"1"].includes(record.rush as any),
     specs
@@ -137,10 +137,11 @@ export function productionDocumentData(
 }
 
 function RecordedJobOrderTemplate({
-  detail, onClose
+  detail, onClose, inventoryScope
 }: {
   detail: ProductionJobOrder;
   onClose: () => void;
+  inventoryScope?: "warehouse" | "operations";
 }) {
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
 
@@ -205,6 +206,8 @@ function RecordedJobOrderTemplate({
         key={`${detail.id}:${item.id}`}
         jobOrderId={detail.id}
         itemId={item.id}
+        inventoryScope={inventoryScope}
+        embedded={Boolean(inventoryScope)}
       />
     ) : (
       <p className="font-dm text-sm text-slate-500">
@@ -215,8 +218,8 @@ function RecordedJobOrderTemplate({
 }
 
 
-export function ProductionJobOrderDocument({ selectedId, detail, loading, error, retry, onClose }: { selectedId: string; detail: ProductionJobOrder | null; loading: boolean; error: string; retry: () => void; onClose: () => void }) {
-  if (!loading && !error && detail?.id === selectedId) return <RecordedJobOrderTemplate key={selectedId} detail={detail} onClose={onClose} />;
+export function ProductionJobOrderDocument({ selectedId, detail, loading, error, retry, onClose, inventoryScope }: { inventoryScope?: "warehouse" | "operations"; selectedId: string; detail: ProductionJobOrder | null; loading: boolean; error: string; retry: () => void; onClose: () => void }) {
+  if (!loading && !error && detail?.id === selectedId) return <RecordedJobOrderTemplate key={selectedId} detail={detail} onClose={onClose} inventoryScope={inventoryScope} />;
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/50 p-4" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label="Job Order Document" className="w-full max-w-lg rounded-xl bg-white p-6" onClick={event => event.stopPropagation()}>

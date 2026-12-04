@@ -1,3 +1,4 @@
+import { useOperationsDashboard } from './operations/useOperationsDashboard';
 import { useProductionDashboard, RealProductionOverview } from "./RealProductionDashboardOverview";
 import { WarehouseReference } from "./WarehouseReference";
 import { useEffect as useWarehouseEffect } from "react";
@@ -973,7 +974,10 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
   const { mode } = useSession();
   const realMode = mode === "real";
   const accountingDashboard = useAccountingDashboard(realMode && role === 'accounting');
-  const production = useProductionJobOrders({ q: '', status: 'all' }, null, realMode && role === 'operations');
+  const operationsDashboard = useOperationsDashboard(realMode && role === 'operations');
+  const production = useProductionJobOrders({ q: '', status: 'all' }, null, false);
+  const operationsMetrics = operationsDashboard.data?.metrics;
+  const operationsInventory = operationsDashboard.data?.inventory;
   const productionDashboard = useProductionDashboard(realMode && role === 'production');
   const summary = useSalesWorkspaceData<SalesDashboardData>(role === 'owner' ? '/api/owner/dashboard' : '/api/sales/dashboard', realMode && (role === 'sales' || role === 'owner'));
   const pending = useSalesOrders(realMode && role === 'sales', { q: '', status: 'open', stage: 'inquiry', sort: 'submitted-desc', page: 1, pageSize: 4 });
@@ -1183,7 +1187,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
       </header>
 
       <div className={role === "production" ? "px-4 sm:px-8 py-5 sm:py-8" : "px-8 py-8"} style={role === "production" ? undefined : { paddingLeft: 32, paddingRight: 32 }}>
-        {realMode && role !== "production" && role !== "accounting" && role !== "logistics" && <div role="status" className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Supported records are loaded from the role's authenticated APIs. Dashboard metrics without an approved aggregate remain unavailable.</div>}
+        {realMode && role !== "production" && role !== "accounting" && role !== "logistics" && role !== "operations" && <div role="status" className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Supported records are loaded from the role's authenticated APIs. Dashboard metrics without an approved aggregate remain unavailable.</div>}
         {realMode && role === 'accounting' && <AccountingDashboardStatus state={accountingDashboard} />}
         {realMode && (role === 'sales' || role === 'owner') && <div className="mb-4 text-sm text-slate-600">{summary.loading ? <p role="status">Loading dashboard…</p> : summary.error ? <p role="alert">{summary.error}</p> : null}<button onClick={summary.refresh} disabled={summary.loading} className="rounded border bg-white px-3 py-2 text-xs font-semibold">{summary.error ? 'Retry dashboard' : 'Refresh dashboard'}</button></div>}
         {import.meta.env.DEV && isAcc && !realMode && (
@@ -1222,10 +1226,10 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
           )}
           {role === "operations" && (
             <>
-              <KPICard label="Active Orders" value={String(operationsActiveOrders.length)} delta="open operational pipeline" showTrend={false} icon={ShoppingCart} accent="#C8102E" />
-              <KPICard label={realMode ? "Production Job Orders" : "Active Production Jobs"} liveValue={realMode && !production.loading && !production.error ? String(production.total) : undefined} value={String(operationsProductionJobs.length)} delta="Authenticated Production API" showTrend={false} icon={Factory} accent="#1A2B4A" />
-              <KPICard label="Inventory Alerts" value={String(inventoryAlertCount)} delta="Low-stock and out-of-stock items" showTrend={false} icon={AlertTriangle} accent="#D97706" />
-              <KPICard label="Active Deliveries" value={String(operationsDeliveries.length)} delta="Ready with waybill or dispatched" showTrend={false} icon={Truck} accent="#16A34A" />
+              <KPICard label="Active Orders" value={String(operationsActiveOrders.length)} liveValue={operationsMetrics ? String(operationsMetrics.activeOrders) : undefined} delta="Open operational pipeline" showTrend={false} icon={ShoppingCart} accent="#C8102E" />
+              <KPICard label={realMode ? "Production Job Orders" : "Active Production Jobs"} liveValue={operationsMetrics ? String(operationsMetrics.productionJobs) : undefined} value={String(operationsProductionJobs.length)} delta={realMode ? "Prepared and in-production jobs" : "Authenticated Production API"} showTrend={false} icon={Factory} accent="#1A2B4A" />
+              <KPICard label="Inventory Alerts" value={String(inventoryAlertCount)} liveValue={operationsMetrics ? String(operationsMetrics.inventoryAlerts) : undefined} delta={realMode && operationsInventory && !operationsInventory.complete ? `${operationsInventory.unverifiedItems} items unverified` : "Low-stock and out-of-stock items"} showTrend={false} icon={AlertTriangle} accent="#D97706" />
+              <KPICard label="Active Deliveries" value={String(operationsDeliveries.length)} liveValue={operationsMetrics ? String(operationsMetrics.activeDeliveries) : undefined} delta={realMode ? "Handed off, pending or in transit" : "Ready with waybill or dispatched"} showTrend={false} icon={Truck} accent="#16A34A" />
             </>
           )}
           {role === "sales" && (
@@ -1281,13 +1285,39 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
             </button>
           </div>
         )}
-        {realMode && role === 'operations' && <div className="mb-4 text-sm text-slate-600">{production.loading ? <p role="status">Loading Production records…</p> : production.error ? <p role="alert">{production.error}</p> : null}<button onClick={production.refresh} disabled={production.loading} className="rounded border bg-white px-3 py-2 text-xs font-semibold">{production.error ? 'Retry Production records' : 'Refresh Production records'}</button></div>}
+        {realMode && role === 'operations' && (
+          <>
+            {operationsDashboard.loading && (
+              <p role="status" className="mb-4 text-sm text-slate-500">
+                Loading Operations dashboard...
+              </p>
+            )}
+            {operationsDashboard.error && (
+              <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                Operations dashboard could not be loaded.
+                <button onClick={operationsDashboard.refresh} className="ml-3 rounded border bg-white px-3 py-2 text-xs font-semibold">
+                  Retry
+                </button>
+              </div>
+            )}
+            {operationsDashboard.data && !operationsDashboard.data.issues.openComplete && (
+              <p role="status" className="mb-4 text-sm text-amber-800">
+                Open issue coverage is incomplete. Only verified issues are shown.
+              </p>
+            )}
+          </>
+        )}
         {role === "operations" && (
           <div className="mb-8">
+            {realMode && operationsDashboard.data && !operationsDashboard.data.issues.resolvedComplete && (
+              <p role="status" className="mb-3 text-xs text-slate-500">
+                Recently Resolved shows verified events from the last seven days. Historical inventory and delivery resolution coverage is incomplete.
+              </p>
+            )}
             <OperationsBottlenecks
-              openIssues={operationsIssues.open}
-              resolvedIssues={operationsIssues.resolved}
-              unavailable={realMode}
+              openIssues={realMode ? (operationsDashboard.data?.issues.open ?? []) as OperationalIssue[] : operationsIssues.open}
+              resolvedIssues={realMode ? (operationsDashboard.data?.issues.resolved ?? []) as OperationalIssue[] : operationsIssues.resolved}
+              unavailable={realMode && !operationsDashboard.data}
               onNavigate={onNavigate}
             />
           </div>

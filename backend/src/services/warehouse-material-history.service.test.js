@@ -29,7 +29,7 @@ const opening = {
 function setup({
   exists = true,
   movements = [opening],
-  fail = false
+  fail = false, accessRole = "warehouse"
 } = {}) {
   const calls = [];
 
@@ -57,6 +57,7 @@ function setup({
   }
 
   const service = createWarehouseMaterialHistoryService({
+    accessRole,
     db: {
       async getConnection() {
         calls.push({ operation: 'connect' });
@@ -173,4 +174,74 @@ test('database failures are not returned as empty history', async () => {
   assert.equal(result.success, false);
   assert.ok(calls.some(c => c.operation === 'rollback'));
   assert.ok(calls.some(c => c.operation === 'release'));
+});
+
+test('Operations history permits only Operations employees', async () => {
+  const { service, calls } = setup({
+    accessRole: 'operations'
+  });
+
+  for (const roleCode of [
+    'warehouse', 'sales', 'admin',
+    'accounting', 'production', 'logistics', 'owner'
+  ]) {
+    const result = await service.list({
+      ...warehouse,
+      roleCode
+    }, '1');
+
+    assert.equal(result.code, 'FORBIDDEN');
+  }
+
+  const client = await service.list({
+    ...warehouse,
+    accountType: 'client',
+    roleCode: 'operations'
+  }, '1');
+
+  assert.equal(client.code, 'FORBIDDEN');
+  assert.equal(calls.length, 0);
+
+  const result = await service.list({
+    ...warehouse,
+    roleCode: 'operations'
+  }, '1');
+
+  assert.equal(result.success, true);
+  assert.deepEqual(result.data.items, [opening]);
+
+  assert.ok(calls.some(c => c.operation === 'rollback'));
+  assert.ok(calls.some(c => c.operation === 'release'));
+
+  assert.equal(calls.some(c =>
+    /^\s*(INSERT|UPDATE|DELETE|ALTER|DROP)\b/i.test(c.sql || '')
+  ), false);
+});
+
+test('Operations history rejects invalid IDs and missing materials', async () => {
+  const { service, calls } = setup({
+    accessRole: 'operations',
+    exists: false
+  });
+
+  const actor = {
+    ...warehouse,
+    roleCode: 'operations'
+  };
+
+  assert.equal(
+    (await service.list(actor, '0')).code,
+    'VALIDATION_ERROR'
+  );
+
+  assert.equal(calls.length, 0);
+
+  assert.equal(
+    (await service.list(actor, '1')).code,
+    'NOT_FOUND'
+  );
+
+  assert.equal(calls.some(c =>
+    c.sql?.includes('FROM stock_movement')
+  ), false);
 });

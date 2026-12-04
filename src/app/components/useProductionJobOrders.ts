@@ -19,7 +19,11 @@ export interface ProductionJobOrder {
   createdBy?: string | null;
   id: string; reference: string; orderId: string; clientId: string; clientName: string; inquiryReference: string;
   orderItemId: string; specificationId: string; filterTypeCode: string | null; filterName: string | null;
-  quantity: number; productionDueDate: string | null; createdAt: string | null; status: string; currentStageCursor: number | null;
+  quantity: number; productionDueDate: string | null;
+  preparedByName?: string | null;
+  requestedDeliveryDate?: string | null;
+  deliveryMethodId?: string | null;
+  deliveryMethodLabel?: string | null; createdAt: string | null; status: string; currentStageCursor: number | null;
   currentStageLabel: string | null; paused: boolean | null; pauseReason: string | null; acceptedQuotationId: string | null;
   purchaseOrderId: string | null; purchaseOrderReference: string | null; poDocumentAvailable: boolean;
   stageCoverage?: string;
@@ -32,7 +36,7 @@ export interface ProductionJobOrder {
     status: "pending" | "in_progress" | "completed";
     active: number;
   }[];
-  productionEvents?: { id: string; stagePosition: number | null; stageLabel: string | null; action: string; reason: string | null; performedBy: string | null; occurredAt: string | null }[];
+  productionEvents?: { id: string; stagePosition: number | null; stageLabel: string | null; action: string; reason: string | null; performedBy: string | null; performedByName?: string | null; stageId?: string | null; recordedAction?: string; occurredAt: string | null }[];
   trace?: { acceptedQuotationReference: string | null; purchaseOrderReference: string | null; poDocumentAvailable: boolean; createdBy?: string | null; createdAt?: string | null };
   [key: string]: unknown;
 }

@@ -16,6 +16,9 @@ const FROM = `job_order j JOIN purchase_order p ON p.po_id=j.po_id
   JOIN quotation q ON q.quotation_id=p.quotation_id
   JOIN inquiry i ON i.inquiry_id=q.inquiry_id
   JOIN client cl ON cl.client_id=i.client_id
+  LEFT JOIN delivery_method dm
+    ON dm.delivery_method_id=j.delivery_method_id
+  LEFT JOIN user_account preparer ON preparer.user_id=j.prepared_by_user_id
   LEFT JOIN document d ON d.document_id=p.po_document_id`;
 
 const HEADER = `
@@ -37,9 +40,13 @@ const HEADER = `
   j.created_at createdAt,
   DATE_FORMAT(j.jo_date,'%Y-%m-%d') jobDate,
   DATE_FORMAT(j.due_date,'%Y-%m-%d') productionDueDate,
+  DATE_FORMAT(i.required_by_date,'%Y-%m-%d') requestedDeliveryDate,
+  CAST(j.delivery_method_id AS CHAR) deliveryMethodId,
+  dm.method_name deliveryMethodLabel,
   j.completed_at completedAt,
   j.payment_terms paymentTermCode,
   CAST(j.prepared_by_user_id AS CHAR) createdBy,
+  NULLIF(TRIM(preparer.full_name), '') preparedByName,
   j.po_verified poVerified,
   j.specs_verified specsVerified,
   j.terms_verified termsVerified,
@@ -184,8 +191,11 @@ export function createProductionReadMethods(db) {
           CAST(e.jo_stage_id AS CHAR) stageId,
           ps.stage_name stageLabel,ps.stage_order-1 stagePosition,
           e.action,e.reason,e.occurred_at occurredAt,
-          CAST(e.performed_by_user_id AS CHAR) performedBy
+          CAST(e.performed_by_user_id AS CHAR) performedBy,
+          NULLIF(TRIM(operator.full_name), '') performedByName
         FROM production_stage_event e
+        LEFT JOIN user_account operator
+          ON operator.user_id=e.performed_by_user_id
         JOIN job_order_stage js ON js.jo_stage_id=e.jo_stage_id
         JOIN production_stage ps ON ps.stage_id=js.stage_id
         WHERE js.jo_id=?
@@ -239,6 +249,9 @@ export function createProductionReadMethods(db) {
       return ok({
         ...(items.length === 1 ? items[0] : {}),
         ...result,
+        preparedByName: job.preparedByName ?? null,
+        requestedDeliveryDate: job.requestedDeliveryDate ?? null,
+        deliveryMethodLabel: job.deliveryMethodLabel ?? null,
         orderItemId: items.length === 1 ? items[0].id : null,
         items,events,productionEvents: events,plans,shortages,
         paymentTermLabel: {

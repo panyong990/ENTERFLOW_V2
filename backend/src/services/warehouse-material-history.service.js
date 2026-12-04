@@ -7,12 +7,12 @@ const validId = value =>
   /^[1-9]\d{0,19}$/.test(value) &&
   BigInt(value) <= 18446744073709551615n;
 
-export function createWarehouseMaterialHistoryService({ db }) {
+export function createWarehouseMaterialHistoryService({ db, accessRole = "warehouse" }) {
   return {
     async list(actor, materialId, query = {}) {
       if (
         actor?.accountType !== 'employee' ||
-        actor.roleCode !== 'warehouse'
+        actor.roleCode !== accessRole || !['warehouse', 'operations'].includes(accessRole)
       ) {
         return { success: false, code: 'FORBIDDEN' };
       }

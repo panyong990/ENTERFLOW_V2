@@ -1,4 +1,5 @@
 import { SecureDocumentPreview } from "./SecureDocumentPreview";
+import { RealOperationsLogistics } from './operations/RealOperationsLogistics';
 import { RealLogisticsActiveJobs } from './logistics/RealLogisticsActiveJobs';
 import { isCompletedLogisticsShipment, isActiveLogisticsShipment } from './logistics/shipmentClassification.mjs';
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -2384,6 +2385,11 @@ function OperationsMetric({
 }
 
 export function OperationsLogistics() {
+  const {mode}=useSession();
+  return mode==='real'?<RealOperationsLogistics Metric={OperationsMetric}/>:<DemoOperationsLogistics/>;
+}
+
+function DemoOperationsLogistics() {
   const { mode } = useSession();
   const realMode = mode === "real";
   const [openId, setOpenId] = useState<string | null>(null);

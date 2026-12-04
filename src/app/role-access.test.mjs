@@ -3,13 +3,19 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { allowedFor, hasMatchingDatabaseModules, isAllowedWorkspaceRoute, landingFor, resolveWorkspaceRoute } from "./role-access.js";
 
-test("Operations rejection history is a frontend route, not an expected database module", () => {
+test("Operations cannot access client management or rejection history", () => {
   for (const role of ["operations"]) {
-    const databaseModules = allowedFor[role].filter(code => code !== "inquiry-rejections").reverse();
+    const databaseModules = [...allowedFor[role]].reverse();
     const routesBefore = [...allowedFor[role]];
     const modulesBefore = [...databaseModules];
     assert.equal(hasMatchingDatabaseModules(role, databaseModules), true);
-    assert.equal(isAllowedWorkspaceRoute(role, "inquiry-rejections"), true);
+    assert.equal(isAllowedWorkspaceRoute(role, "inquiry-rejections"), false);
+    assert.equal(isAllowedWorkspaceRoute(role, "clients"), false);
+    assert.equal(resolveWorkspaceRoute(role, "clients"), "dashboard");
+    assert.equal(hasMatchingDatabaseModules(role, [...databaseModules, "clients"]), false);
+    for (const route of ["dashboard", "sales", "production", "inventory", "waybill", "logistics", "notifications", "settings"]) {
+      assert.equal(isAllowedWorkspaceRoute(role, route), true);
+    }
     assert.deepEqual(allowedFor[role], routesBefore);
     assert.deepEqual(databaseModules, modulesBefore);
     for (const missing of databaseModules) {
@@ -25,7 +31,7 @@ test("Owner restores MAIN navigation and stale rejection links resolve to Analyt
   assert.deepEqual(allowedFor.owner, ["analytics", "clients", "users", "notifications", "settings"]);
   assert.equal(isAllowedWorkspaceRoute("owner", "inquiry-rejections"), false);
   assert.equal(resolveWorkspaceRoute("owner", "inquiry-rejections"), "analytics");
-  assert.equal(resolveWorkspaceRoute("operations", "inquiry-rejections"), "inquiry-rejections");
+  assert.equal(resolveWorkspaceRoute("operations", "inquiry-rejections"), "dashboard");
   for (const route of allowedFor.owner) {
     assert.equal(resolveWorkspaceRoute("owner", route), route);
     assert.equal(isAllowedWorkspaceRoute("owner", route), true);

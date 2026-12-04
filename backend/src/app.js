@@ -17,6 +17,8 @@ import stockRequestsRoutes from './routes/stock-requests.routes.js';
 import inventoryRoutes from './routes/inventory.routes.js';
 import documentRoutes from './routes/document.routes.js';
 import accountingRoutes from './routes/accounting.routes.js';
+import operationsWaybillsRoutes from './routes/operations-waybills.routes.js';
+import operationsLogisticsRoutes from './routes/operations-logistics.routes.js';
 import warehouseRoutes from './routes/warehouse.routes.js';
 import logisticsRoutes from './routes/logistics.routes.js';
 import phase2OperationsRoutes from './routes/phase2-operations.routes.js';
@@ -45,6 +47,8 @@ export function createApp({
   app.use('/api/inventory', inventoryRoutes);
   app.use('/api/documents', documentRoutes);
   app.use('/api/accounting', accountingRoutes);
+  app.use('/api/operations/waybills', operationsWaybillsRoutes);
+  app.use('/api/operations/logistics', operationsLogisticsRoutes);
   app.use('/api/warehouse', warehouseRoutes);
   app.use('/api/logistics', logisticsRoutes);
   app.use('/api/phase2',phase2OperationsRoutes);

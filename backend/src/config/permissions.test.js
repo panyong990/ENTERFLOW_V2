@@ -1,4 +1,4 @@
-﻿
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -178,7 +178,7 @@ test('accounting can view orders, deliveries, and reports', () => {
 // OPERATIONS
 
 test('operations can view operational records and reports', () => {
-  assert.equal(hasPermission('operations', 'clients', 'read'), true);
+  assert.equal(hasPermission('operations', 'clients', 'read'), false);
   assert.equal(hasPermission('operations', 'orders', 'read'), true);
   assert.equal(hasPermission('operations', 'production', 'read'), true);
   assert.equal(hasPermission('operations', 'inventory', 'read'), true);

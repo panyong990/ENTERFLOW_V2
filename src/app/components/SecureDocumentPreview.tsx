@@ -2,10 +2,14 @@ import { useEffect, useState } from "react";
 
 export function SecureDocumentPreview({
   path,
-  label
+  label,
+  viewOnly = false,
+  onError
 }: {
   path: string;
   label: string;
+  viewOnly?: boolean;
+  onError?: () => void;
 }) {
   const [preview, setPreview] = useState<{
     url: string;
@@ -13,6 +17,7 @@ export function SecureDocumentPreview({
   } | null>(null);
 
   const [error, setError] = useState("");
+  useEffect(() => { if (error) onError?.(); }, [error, onError]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -91,12 +96,12 @@ export function SecureDocumentPreview({
   }
 
   return (
-    <div className="p-4">
+    <div className={viewOnly ? "p-0" : "p-4"}>
       {preview.mimeType === "application/pdf" ? (
         <iframe
-          src={preview.url}
+          src={viewOnly ? preview.url + "#toolbar=0&navpanes=0&view=Fit" : preview.url}
           title={label}
-          className="w-full h-[65vh] rounded-lg border border-slate-200"
+          className={viewOnly ? "w-full h-[76vh] border-0 bg-white" : "w-full h-[65vh] rounded-lg border border-slate-200"}
         />
       ) : (
         <div className="flex items-center justify-center rounded-lg bg-slate-100 p-3">
@@ -109,13 +114,15 @@ export function SecureDocumentPreview({
         </div>
       )}
 
-      <a
-        href={preview.url}
-        download={label}
-        className="mt-3 inline-block font-dm text-sm font-semibold text-blue-700 underline"
-      >
-        Download document
-      </a>
+      {!viewOnly && (
+        <a
+          href={preview.url}
+          download={label}
+          className="mt-3 inline-block font-dm text-sm font-semibold text-blue-700 underline"
+        >
+          Download document
+        </a>
+      )}
     </div>
   );
 }

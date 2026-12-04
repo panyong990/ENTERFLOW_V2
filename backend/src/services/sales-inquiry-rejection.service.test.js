@@ -126,6 +126,13 @@ test('HTTP rejects absent session, wrong origin, malformed JSON and forged field
     const response=await h.request('/orders/91/rejection',{method:'POST',headers,body:typeof body==='string'?body:JSON.stringify(body)});assert.equal(response.status,status);
   }assert.equal(h.state.audits.length,0);
 });
-for(const role of ['owner','operations'])test(`${role} can read only the rejection surface, not other Sales endpoints`,async t=>{
+for(const role of ['owner'])test(`${role} can read only the rejection surface, not other Sales endpoints`,async t=>{
   const h=await http(t,{role});assert.equal((await h.request('/inquiry-rejections')).status,200);assert.equal((await h.request('/orders')).status,403);assert.equal(h.state.audits.length,0);
+});
+
+test('Operations is denied rejection history and Sales-only endpoints', async t => {
+  const h = await http(t, {role:'operations'});
+  assert.equal((await h.request('/inquiry-rejections')).status, 403);
+  assert.equal((await h.request('/orders')).status, 403);
+  assert.equal(h.state.audits.length, 0);
 });

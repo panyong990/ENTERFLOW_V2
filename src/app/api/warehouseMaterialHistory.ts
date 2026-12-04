@@ -33,10 +33,11 @@ const quantity = (value: unknown): value is string =>
 const nullableText = (value: unknown) =>
   value === null || typeof value === "string";
 
-export async function getWarehouseMaterialHistory(
+async function getMaterialHistory(
   materialId: string,
   page: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  scope: "warehouse" | "operations" = "warehouse"
 ) {
   if (
     !/^[1-9]\d{0,19}$/.test(materialId) ||
@@ -49,7 +50,9 @@ export async function getWarehouseMaterialHistory(
   }
 
   const result = await api<MaterialHistoryResponse>(
-    `/api/warehouse/materials/${encodeURIComponent(materialId)}/history?page=${page}`,
+    `${scope === "operations"
+      ? "/api/phase2/operations/inventory"
+      : "/api/warehouse"}/materials/${encodeURIComponent(materialId)}/history?page=${page}`,
     { signal }
   );
 
@@ -89,4 +92,20 @@ export async function getWarehouseMaterialHistory(
   }
 
   return result;
+}
+
+export function getWarehouseMaterialHistory(
+  materialId: string,
+  page: number,
+  signal?: AbortSignal
+) {
+  return getMaterialHistory(materialId, page, signal, "warehouse");
+}
+
+export function getOperationsMaterialHistory(
+  materialId: string,
+  page: number,
+  signal?: AbortSignal
+) {
+  return getMaterialHistory(materialId, page, signal, "operations");
 }

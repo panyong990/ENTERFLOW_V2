@@ -1,3 +1,7 @@
+import {
+  getOperationsMaterialHistory,
+  type MaterialHistoryResponse
+} from "../api/warehouseMaterialHistory";
 import { WarehouseReference } from "./WarehouseReference";
 import { RealWarehouseMaterialHistory } from "./RealWarehouseMaterialHistory";
 import { useState, useMemo, useEffect, useLayoutEffect, useRef } from "react";
@@ -72,6 +76,7 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
       inStock: statuses.filter((status) => status === "in-stock").length,
       lowStock: statuses.filter((status) => status === "low-stock").length,
       outOfStock: statuses.filter((status) => status === "out-of-stock").length,
+      unavailable: statuses.filter((status) => status === "unavailable").length,
     };
   }, [rawMaterials, fg]);
 
@@ -118,6 +123,24 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
   };
 
   const activeFilterCount = Number(Boolean(categoryFilter)) + Number(Boolean(statusFilter));
+
+  useEffect(() => {
+    if (!realMode || !isOperationsReadOnly) return;
+
+    const revalidate = () => {
+      if (document.visibilityState === "visible") {
+        refreshInventory();
+      }
+    };
+
+    window.addEventListener("focus", revalidate);
+    document.addEventListener("visibilitychange", revalidate);
+
+    return () => {
+      window.removeEventListener("focus", revalidate);
+      document.removeEventListener("visibilitychange", revalidate);
+    };
+  }, [realMode, isOperationsReadOnly, refreshInventory]);
 
   const toggleCat = (c: PartCategory | "uncategorized") => {
     setCollapsedCats((prev) => {
@@ -304,7 +327,7 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
       <nav className="bg-white border-b border-slate-200/70 px-8 flex gap-1">
         {([
           { id: "raw" as const,      label: "Raw Materials",  count: rawMaterials.length },
-          { id: "finished" as const, label: "Finished Goods", count: fg.length },
+          { id: "finished" as const, label: "Finished Goods", count: realMode ? null : fg.length },
         ]).map((t) => {
           const active = tab === t.id;
           return (
@@ -320,7 +343,7 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
               }}
             >
               {t.label}
-              <span className="font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 10, fontWeight: 700, backgroundColor: active ? "#FEE2E2" : "#F1F5F9", color: active ? "#C8102E" : "#64748B" }}>{t.count}</span>
+              {t.count !== null && (<span className="font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 10, fontWeight: 700, backgroundColor: active ? "#FEE2E2" : "#F1F5F9", color: active ? "#C8102E" : "#64748B" }}>{t.count}</span>)}
             </button>
           );
         })}
@@ -329,10 +352,15 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
       <div className="px-8 py-8 flex flex-col gap-6">
         {readOnly && role !== "warehouse" && (
           <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4" aria-label="Inventory summary">
-            <InventoryMetric label="Total Inventory Items" value={realMode ? "—" : inventorySummary.total} icon={<Boxes size={18} />} accent="#1A2B4A" />
-            <InventoryMetric label="In Stock" value={realMode ? "—" : inventorySummary.inStock} icon={<CheckCircle2 size={18} />} accent="#15803D" />
-            <InventoryMetric label="Low Stock" value={realMode ? "—" : inventorySummary.lowStock} icon={<AlertTriangle size={18} />} accent="#C2410C" />
-            <InventoryMetric label="Out of Stock" value={realMode ? "—" : inventorySummary.outOfStock} icon={<CircleX size={18} />} accent="#991B1B" />
+            <InventoryMetric label="Total Inventory Items" value={realMode && (inventoryLoading || inventoryError || !isOperationsReadOnly) ? "—" : inventorySummary.total} icon={<Boxes size={18} />} accent="#1A2B4A" />
+            <InventoryMetric label="In Stock" value={realMode && (inventoryLoading || inventoryError || !isOperationsReadOnly) ? "—" : inventorySummary.inStock} icon={<CheckCircle2 size={18} />} accent="#15803D" />
+            <InventoryMetric label="Low Stock" value={realMode && (inventoryLoading || inventoryError || !isOperationsReadOnly) ? "—" : inventorySummary.lowStock} icon={<AlertTriangle size={18} />} accent="#C2410C" />
+            <InventoryMetric label="Out of Stock" value={realMode && (inventoryLoading || inventoryError || !isOperationsReadOnly) ? "—" : inventorySummary.outOfStock} icon={<CircleX size={18} />} accent="#991B1B" />
+            {realMode && isOperationsReadOnly && !inventoryLoading && !inventoryError && inventorySummary.unavailable > 0 && (
+              <p className="col-span-full font-dm text-xs text-slate-500">
+                {inventorySummary.unavailable} inventory item(s) have unverified stock information and are excluded from the confirmed stock-status counts.
+              </p>
+            )}
           </section>
         )}
 
@@ -470,7 +498,7 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
                               <td className="px-4 py-3 font-dm" style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>
                                 {m.name}
                                 {(m.itemCode || m.catalogCode) && <div className="font-mono-jb mt-0.5" style={{ fontSize: 10, color: "#64748B" }}>{role === "warehouse" ? <WarehouseReference value={m.itemCode ?? m.catalogCode}/> : m.itemCode ?? m.catalogCode}</div>}
-                                {realMode && <div className="font-dm mt-0.5" style={{ fontSize: 10, color: "#64748B" }}>{m.source === "database" ? "Authenticated material" : "Catalog reference"}</div>}
+                                {realMode && (!isOperationsReadOnly || m.source !== "database") && <div className="font-dm mt-0.5" style={{ fontSize: 10, color: "#64748B" }}>{m.source === "database" ? "Authenticated material" : "Catalog reference"}</div>}
                                 {m.supplier && <div className="font-dm" style={{ fontSize: 10, color: "#94A3B8", marginTop: 1 }}>{m.supplier}</div>}
                               </td>
                               {realMode ? (
@@ -558,6 +586,7 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
         <InventoryDetailsDrawer
           realMode={realMode}
           selection={selectedItem}
+          operationsHistory={realMode && isOperationsReadOnly}
           onClose={() => setSelectedItem(null)}
           relatedJobs={selectedItem.kind === "raw"
             ? Array.from(new Set(selectedItem.item.history.flatMap((entry) => {
@@ -588,9 +617,10 @@ type InventorySelection =
   | { kind: "raw"; item: RawMaterial }
   | { kind: "finished"; item: FinishedGood };
 
-function InventoryDetailsDrawer({ selection, onClose, relatedJobs, realMode }: {
+function InventoryDetailsDrawer({ selection, onClose, relatedJobs, realMode , operationsHistory }: {
   realMode?: boolean;
   selection: InventorySelection;
+  operationsHistory?: boolean;
   onClose: () => void;
   relatedJobs: string[];
 }) {
@@ -686,7 +716,13 @@ function InventoryDetailsDrawer({ selection, onClose, relatedJobs, realMode }: {
             </section>
           )}
 
-          <section className="mt-5">
+          {operationsHistory && selection.kind === "raw" && selection.item.source === "database" ? (
+            <OperationsMaterialHistory
+              key={selection.item.id}
+              materialId={selection.item.id}
+            />
+          ) : (
+            <section className="mt-5">
             <h3 className="font-syne mb-2" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>Recent stock movements</h3>
             {movements.length === 0 ? (
               <p className="rounded-lg bg-slate-50 px-3 py-4 text-center font-dm" style={{ fontSize: 12, color: "#94A3B8" }}>{realMode ? "Stock movement history is not supplied by the inventory API." : "No stock movements recorded."}</p>
@@ -714,6 +750,7 @@ function InventoryDetailsDrawer({ selection, onClose, relatedJobs, realMode }: {
               </div>
             )}
           </section>
+          )}
 
           {relatedJobs.length > 0 && (
             <section className="mt-5">
@@ -1152,5 +1189,177 @@ function HistoryDrawer({ m, onClose }: { m: RawMaterial; onClose: () => void }) 
         </div>
       </div>
     </div>
+  );
+}
+
+function OperationsMaterialHistory({
+  materialId
+}: {
+  materialId: string;
+}) {
+  const [page, setPage] = useState(1);
+  const [retry, setRetry] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const [result, setResult] = useState<MaterialHistoryResponse | null>(null);
+  const [loadedKey, setLoadedKey] = useState("");
+  const [error, setError] = useState(false);
+
+  const requestKey = `${materialId}:${page}:${retry}`;
+  const pending = loadedKey !== requestKey;
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    setResult(null);
+    setError(false);
+
+    getOperationsMaterialHistory(
+      materialId,
+      page,
+      controller.signal
+    ).then(data => {
+      if (!controller.signal.aborted) {
+        setResult(data);
+        setLoadedKey(requestKey);
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) {
+        setError(true);
+        setLoadedKey(requestKey);
+      }
+    });
+
+    return () => controller.abort();
+  }, [materialId, page, requestKey]);
+
+  const items = pending || error
+    ? []
+    : result?.items ?? [];
+
+  return (
+    <section className="mt-5">
+      <h3 className="font-syne mb-2 text-sm font-bold text-slate-900">
+        Recent stock movements
+      </h3>
+
+      {pending ? (
+        <p role="status" className="rounded-lg bg-slate-50 p-4 text-center text-xs text-slate-500">
+          Loading stock movements...
+        </p>
+      ) : error ? (
+        <div role="alert" className="rounded-lg bg-slate-50 p-4 text-center text-xs text-slate-600">
+          <p>Stock movement history is unavailable.</p>
+          <button
+            type="button"
+            onClick={() => setRetry(value => value + 1)}
+            className="mt-2 rounded-md border border-slate-300 px-3 py-2"
+          >
+            Retry history
+          </button>
+        </div>
+      ) : items.length === 0 ? (
+        <p className="rounded-lg bg-slate-50 p-4 text-center text-xs text-slate-500">
+          No stock movements recorded.
+        </p>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {(expanded ? items : items.slice(0, 5)).map(entry => (
+            <article
+              key={entry.id}
+              className="rounded-lg border border-slate-200 p-3"
+            >
+              <p className="font-dm text-[11px] text-slate-500">
+                {new Date(entry.date).toLocaleString()}
+              </p>
+
+              <p className="font-dm mt-1 text-xs font-bold text-slate-800">
+                {entry.employee || "Employee name unavailable"}
+              </p>
+
+              <p
+                className="font-mono-jb mt-2 text-xs font-semibold"
+                style={{
+                  color: entry.change === null || Number(entry.change) === 0
+                    ? "#475569"
+                    : Number(entry.change) > 0
+                      ? "#15803D"
+                      : "#C8102E"
+                }}
+              >
+                {entry.oldQty ?? "Unverified"}
+                {" \u2192 "}
+                {entry.newQty} {entry.unit}
+
+                {entry.change !== null && (
+                  <span className="ml-2 font-normal text-slate-500">
+                    ({Number(entry.change) > 0 ? "+" : ""}
+                    {entry.change})
+                  </span>
+                )}
+              </p>
+
+              {entry.quantityStatusBefore !== "verified" && (
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Previous stock was not verified.
+                </p>
+              )}
+
+              <p className="font-dm mt-2 text-xs text-slate-600">
+                {entry.reason}
+              </p>
+
+              {entry.jobOrder && (
+                <p className="font-mono-jb mt-1 text-[11px] text-slate-600">
+                  Job Order: {entry.jobOrder}
+                </p>
+              )}
+
+              {entry.reference && entry.reference !== entry.jobOrder && (
+                <p className="font-mono-jb mt-1 text-[11px] text-slate-600">
+                  Ref: {entry.reference}
+                </p>
+              )}
+            </article>
+          ))}
+
+          {(items.length > 5 || result?.hasMore || expanded) && (
+            <button
+              type="button"
+              className="rounded-md border border-slate-200 p-2 text-xs font-semibold text-slate-600"
+              onClick={() => {
+                if (expanded) setPage(1);
+                setExpanded(value => !value);
+              }}
+            >
+              {expanded ? "Show recent movements" : "View all stock movements"}
+            </button>
+          )}
+        </div>
+      )}
+
+      {expanded && (
+        <div className="mt-3 flex items-center justify-between gap-2 text-xs">
+          <button
+            type="button"
+            disabled={pending || page === 1}
+            onClick={() => setPage(value => value - 1)}
+            className="rounded-md border px-3 py-2 disabled:opacity-40"
+          >
+            Previous
+          </button>
+
+          <span>Page {page}</span>
+
+          <button
+            type="button"
+            disabled={pending || error || !result?.hasMore || page >= 10000}
+            onClick={() => setPage(value => value + 1)}
+            className="rounded-md border px-3 py-2 disabled:opacity-40"
+          >
+            Next
+          </button>
+        </div>
+      )}
+    </section>
   );
 }

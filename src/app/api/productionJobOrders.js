@@ -141,3 +141,26 @@ export function productionStageAction(record, position, action, role, readOnly) 
 
   return null;
 }
+
+export async function getOperationsProductionSummary(signal) {
+  const data = await api(
+    '/api/phase2/operations/production/summary',
+    { signal }
+  );
+
+  const result = {};
+
+  for (const key of [
+    'activeJobs', 'inProgress', 'overdue', 'completedJobs'
+  ]) {
+    const value = data?.[key];
+
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new Error('Invalid production summary response.');
+    }
+
+    result[key] = value;
+  }
+
+  return result;
+}

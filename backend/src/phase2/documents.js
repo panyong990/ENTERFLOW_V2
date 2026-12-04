@@ -3,6 +3,7 @@ import { generateDeliveryReceiptPdf } from './delivery-receipt-pdf.js';
 import { generateOfficialReceiptPdf } from './official-receipt-pdf.js';
 import { inquiryFor } from './core.js';
 import { deliveryFrom, deliveryColumns } from './reads.js';
+import { logisticsHandoffPredicate } from './logistics.js';
 import { quotationDeliveryMethod } from './delivery-method.js';
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -28,7 +29,8 @@ export function createDocumentWorkflowsService({
   db,
   storage,
   bucketName = process.env.GCS_BUCKET,
-  logger = console
+  logger = console,
+  operationsDeliveryRead = false
 } = {}) {
   const storageDriver = process.env.DOCUMENT_STORAGE_DRIVER || 'local';
 
@@ -1078,7 +1080,8 @@ export function createDocumentWorkflowsService({
       fileId,
       actor,
       paymentId,
-      purchaseOrderId
+      purchaseOrderId,
+      operationsInquiryId
     }) => read(db, async c => {
       requireThat(
         id(fileId) && Boolean(paymentId) !== Boolean(purchaseOrderId)
@@ -1086,10 +1089,30 @@ export function createDocumentWorkflowsService({
 
       requireThat(id(paymentId ?? purchaseOrderId));
 
+      const operationsAccess = operationsInquiryId !== undefined;
+
+      if (operationsAccess) {
+        requireThat(
+          actor?.accountType === 'employee' &&
+          actor?.roleCode === 'operations',
+          'FORBIDDEN'
+        );
+
+        requireThat(
+          id(operationsInquiryId) &&
+          id(purchaseOrderId) &&
+          !paymentId
+        );
+      }
+
       const a = await authorize(
         c,
         actor,
-        paymentId ? ['client', 'accounting'] : ['client', 'sales']
+        operationsAccess
+          ? ['operations']
+          : paymentId
+            ? ['client', 'accounting']
+            : ['client', 'sales']
       );
 
       const join = paymentId
@@ -1098,11 +1121,12 @@ export function createDocumentWorkflowsService({
 
       const doc = await one(
         c,
-        `SELECT d.file_name originalFilename,d.mime_type mimeType,d.storage_bucket bucketName,d.storage_key objectKey,d.object_generation generation FROM document d ${join} JOIN quotation q ON q.quotation_id=p.quotation_id JOIN inquiry i ON i.inquiry_id=q.inquiry_id WHERE d.document_id=? AND ${paymentId ? 'r.receipt_id' : 'p.po_id'}=? AND d.storage_status='available'${a.accountType === 'client' ? ' AND i.client_id=?' : ''}`,
+        `SELECT d.file_name originalFilename,d.mime_type mimeType,d.storage_bucket bucketName,d.storage_key objectKey,d.object_generation generation FROM document d ${join} JOIN quotation q ON q.quotation_id=p.quotation_id JOIN inquiry i ON i.inquiry_id=q.inquiry_id WHERE d.document_id=? AND ${paymentId ? 'r.receipt_id' : 'p.po_id'}=? AND d.storage_status='available'${a.accountType === 'client' ? ' AND i.client_id=?' : ''}${operationsAccess ? " AND i.inquiry_id=? AND i.status NOT IN ('rejected','archived')" : ''}`,
         [
           fileId,
           paymentId ?? purchaseOrderId,
-          ...(a.accountType === 'client' ? [a.clientId] : [])
+          ...(a.accountType === 'client' ? [a.clientId] : []),
+          ...(operationsAccess ? [operationsInquiryId] : [])
         ]
       );
 
@@ -1281,12 +1305,16 @@ export function createDocumentWorkflowsService({
     const a = await authorize(
       c,
       actor,
-      ['client', 'accounting', 'logistics']
+      ['client', 'accounting', 'logistics', ...(operationsDeliveryRead ? ['operations'] : [])]
     );
+
+    const operationsScope = a.roleCode === 'operations'
+      ? ` AND dx.status IN ('pending','in_transit','delivered','picked_up') AND ${logisticsHandoffPredicate.replace(/\bd\./g,'dx.')} AND (dr.document_id=d.document_id OR (sr.document_id=d.document_id AND sr.received_at IS NOT NULL))`
+      : '';
 
     const record = await one(
       c,
-      `SELECT d.file_name originalFilename,d.mime_type mimeType,d.storage_bucket bucketName,d.storage_key objectKey,d.object_generation generation FROM document d JOIN delivery_receipt dr ON 1=1 LEFT JOIN signed_delivery_receipt sr ON sr.delivery_receipt_id=dr.delivery_receipt_id JOIN delivery dx ON dx.delivery_id=dr.delivery_id JOIN job_order j ON j.jo_id=dx.jo_id JOIN purchase_order p ON p.po_id=j.po_id JOIN quotation q ON q.quotation_id=p.quotation_id JOIN inquiry i ON i.inquiry_id=q.inquiry_id WHERE d.document_id=? AND dx.delivery_id=? AND (dr.document_id=d.document_id OR sr.document_id=d.document_id) AND d.storage_status='available'${a.accountType === 'client' ? " AND i.client_id=? AND EXISTS(SELECT 1 FROM audit_event sent WHERE sent.subject_type='delivery' AND sent.subject_id=dx.delivery_id AND sent.action='delivery.sent_to_client')" : ''}${a.roleCode === 'logistics' ? " AND EXISTS(SELECT 1 FROM audit_event ae WHERE ae.subject_type='delivery' AND ae.subject_id=dx.delivery_id AND ae.action='delivery.handed_off')" : ''}`,
+      `SELECT d.file_name originalFilename,d.mime_type mimeType,d.storage_bucket bucketName,d.storage_key objectKey,d.object_generation generation FROM document d JOIN delivery_receipt dr ON 1=1 LEFT JOIN signed_delivery_receipt sr ON sr.delivery_receipt_id=dr.delivery_receipt_id JOIN delivery dx ON dx.delivery_id=dr.delivery_id JOIN job_order j ON j.jo_id=dx.jo_id JOIN purchase_order p ON p.po_id=j.po_id JOIN quotation q ON q.quotation_id=p.quotation_id JOIN inquiry i ON i.inquiry_id=q.inquiry_id WHERE d.document_id=? AND dx.delivery_id=? AND (dr.document_id=d.document_id OR sr.document_id=d.document_id) AND d.storage_status='available'${a.accountType === 'client' ? " AND i.client_id=? AND EXISTS(SELECT 1 FROM audit_event sent WHERE sent.subject_type='delivery' AND sent.subject_id=dx.delivery_id AND sent.action='delivery.sent_to_client')" : ''}${a.roleCode === 'logistics' ? " AND EXISTS(SELECT 1 FROM audit_event ae WHERE ae.subject_type='delivery' AND ae.subject_id=dx.delivery_id AND ae.action='delivery.handed_off')" : ''}${operationsScope}`,
       [
         fileId,
         deliveryId,

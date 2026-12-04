@@ -109,3 +109,49 @@ export function readProductionDashboard(db) {
     });
   });
 }
+
+export function readOperationsProductionSummary(db) {
+  return read(db, async c => {
+    const records = await rows(c, `
+      SELECT
+        COUNT(CASE
+          WHEN status IN ('prepared','in_production')
+          THEN 1 END) activeJobs,
+        COUNT(CASE
+          WHEN status='in_production'
+          THEN 1 END) inProgress,
+        COUNT(CASE
+          WHEN status IN ('prepared','in_production')
+            AND due_date < DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR)
+          THEN 1 END) overdue,
+        COUNT(CASE
+          WHEN status <> 'cancelled'
+            AND completed_at IS NOT NULL
+            AND completed_at <= UTC_TIMESTAMP(3)
+          THEN 1 END) completedJobs
+      FROM job_order
+      WHERE archived_at IS NULL
+    `);
+
+    if (records.length !== 1) {
+      throw new Error('Missing Operations production aggregate');
+    }
+
+    const result = {};
+
+    for (const key of [
+      'activeJobs', 'inProgress', 'overdue', 'completedJobs'
+    ]) {
+      const value = Number(records[0][key]);
+
+      if (records[0][key] == null ||
+          !Number.isSafeInteger(value) || value < 0) {
+        throw new Error('Invalid Operations production aggregate');
+      }
+
+      result[key] = value;
+    }
+
+    return ok(result);
+  });
+}

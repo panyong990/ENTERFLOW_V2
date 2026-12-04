@@ -85,7 +85,6 @@ const PERMISSIONS = Object.freeze({
 
   operations: {
     notifications: ['read', 'update'],
-    clients: ['read'],
     orders: ['read'],
     production: ['read'],
     inventory: ['read'],

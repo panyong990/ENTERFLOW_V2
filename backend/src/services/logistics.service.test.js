@@ -13,6 +13,7 @@ function harness({ shipments = [], shipment = null, waybills = [], receipts = []
       if (sql.includes('WHERE d.delivery_id=?')) return [shipment ? [shipment] : []];
       if (sql.includes('FROM waybill WHERE')) return [waybills];
       if (sql.includes('FROM delivery_receipt WHERE')) return [receipts];
+      if (sql.includes('FROM delivery_item di JOIN delivery d')) return [[]];
       throw new Error(`Unexpected SQL: ${sql}`);
     },
     release() {}

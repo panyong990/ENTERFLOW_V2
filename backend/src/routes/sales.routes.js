@@ -1,5 +1,7 @@
 import { createDocumentUploadMiddleware } from '../middleware/document-upload.middleware.js';
 import { Router, json } from 'express';
+import { createFinishedGoodsReadService } from '../services/finished-goods-read.service.js';
+import { createSalesTopClientsService } from '../services/sales-top-clients.service.js';
 import { createOriginMiddleware } from '../middleware/origin.middleware.js';
 import { pool } from '../config/database.js';
 import { hasPermission } from '../config/permissions.js';
@@ -18,6 +20,11 @@ import { createSalesNotificationsController } from '../controllers/sales-notific
 
 export function createSalesRouter({
   service = createSalesClientsService({ db: pool }),
+  topClientsService = createSalesTopClientsService({ db: pool }),
+  finishedGoodsService = createFinishedGoodsReadService({
+    db: pool,
+    audience: 'sales'
+  }),
   ordersService = createSalesOrdersService({ db: pool }),
   dashboardService = createSalesDashboardService({ db: pool }),
   notificationsService = createSalesNotificationsService({ db: pool }),
@@ -45,6 +52,56 @@ export function createSalesRouter({
       return response.status(403).json({ success: false, message: 'Employee access is required.' });
     }
     return requireSalesRole(request, response, next);
+  });
+  router.get(
+    '/finished-goods',
+    permission('orders', 'read'),
+    permission('inventory', 'read'),
+    async (request, response) => {
+      try {
+        const result = await finishedGoodsService.listFinishedGoods(
+          request.auth,
+          request.query
+        );
+
+        if (result.success) {
+          return response.json({
+            success: true,
+            data: result.data
+          });
+        }
+
+        const status = {
+          VALIDATION_ERROR: 400,
+          FORBIDDEN: 403
+        }[result.code] ?? 503;
+
+        return response.status(status).json({
+          success: false,
+          code: status === 503
+            ? 'SERVICE_UNAVAILABLE'
+            : result.code,
+          message: 'Finished goods activity could not be loaded.'
+        });
+      } catch {
+        return response.status(503).json({
+          success: false,
+          code: 'SERVICE_UNAVAILABLE',
+          message: 'Finished goods activity is temporarily unavailable.'
+        });
+      }
+    }
+  );
+
+  router.get('/top-clients', permission('clients', 'read'), permission('orders', 'read'), permission('invoices', 'read'), async (request, response) => {
+    try {
+      const result = await topClientsService.list(request.auth, request.query);
+      if (result.success) return response.json({ success: true, data: result.data });
+      const status = { FORBIDDEN: 403, VALIDATION_ERROR: 400 }[result.code] ?? 503;
+      return response.status(status).json({ success: false, code: status === 503 ? 'SERVICE_UNAVAILABLE' : result.code, message: 'Client ranking could not be loaded.' });
+    } catch {
+      return response.status(503).json({ success: false, code: 'SERVICE_UNAVAILABLE', message: 'Client ranking is temporarily unavailable.' });
+    }
   });
   router.get('/clients', permission('clients', 'read'), createSalesClientsController({ service })('list'));
   router.post('/orders/:id/rejection', permission('inquiries','update'), permission('orders','update'),

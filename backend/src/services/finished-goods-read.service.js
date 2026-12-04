@@ -1,6 +1,7 @@
 import { ok, failure, rows } from '../phase2/core.js';
 import { readWarehouseSnapshot } from './warehouse-read-snapshot.js';
 import { resolveFinishedGoodsOEM } from './finished-goods-oem.js';
+import { includeCompletedSalesGoods } from './sales-finished-goods-activity.js';
 
 import {
   buildOrderHistory,
@@ -110,7 +111,8 @@ export function assembleOrderHistory(records) {
 
 export async function loadFinishedGoodsActivity(
   connection,
-  queryRows = rows
+  queryRows = rows,
+  { manilaDates = false } = {}
 ) {
   const items = await queryRows(connection, `
     SELECT
@@ -141,7 +143,7 @@ export async function loadFinishedGoodsActivity(
       i.inquiry_no AS orderCode,
       CAST(i.client_id AS CHAR) AS clientId,
       i.status,
-      DATE_FORMAT(i.created_at, '%Y-%m-%d') AS submittedDate,
+      DATE_FORMAT(${manilaDates ? 'i.created_at + INTERVAL 8 HOUR' : 'i.created_at'}, '%Y-%m-%d') AS submittedDate,
       CAST(ii.inquiry_item_id AS CHAR) AS lineId,
       ii.oem_reference AS oem,
       ii.template_specifications AS specifications,
@@ -204,12 +206,18 @@ export function buildFinishedGoodsResponse(data, filters) {
   };
 }
 
-export function createFinishedGoodsReadService({ db }) {
+export function createFinishedGoodsReadService({
+  db,
+  audience = 'warehouse'
+}) {
+  if (!['warehouse', 'sales'].includes(audience)) {
+    throw new Error('Invalid finished goods audience');
+  }
   return {
     async listFinishedGoods(actor, query = {}) {
       if (
         actor?.accountType !== 'employee' ||
-        actor.roleCode !== 'warehouse'
+        actor.roleCode !== audience
       ) {
         return {
           success: false,
@@ -230,8 +238,28 @@ export function createFinishedGoodsReadService({ db }) {
         return await readWarehouseSnapshot(
           db,
           async connection => {
-            const data = await loadFinishedGoodsActivity(connection);
-            return ok(buildFinishedGoodsResponse(data, filters));
+            let data = await loadFinishedGoodsActivity(connection, rows, { manilaDates: audience === 'sales' });
+            if (audience === 'sales') data = await includeCompletedSalesGoods(connection, data);
+            const result = buildFinishedGoodsResponse(data, filters);
+
+            if (audience === 'sales') {
+              result.items = result.items.map(row => ({
+                ...row,
+                item: {
+                  id: row.item.originalId,
+                  source: row.item.source,
+                  itemCode: row.item.itemCode || null,
+                  enterFilPN: row.item.enterFilPN,
+                  itemName: row.item.itemName,
+                  clientId: row.item.clientId,
+                  client: row.item.client,
+                  filterTypeId: row.item.filterTypeId,
+                  filterTypeLabel: row.item.filterTypeLabel
+                }
+              }));
+            }
+
+            return ok(result);
           }
         );
       } catch (error) {

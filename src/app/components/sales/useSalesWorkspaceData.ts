@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 
 export interface SalesDashboardData {
+  activePurchaseOrders?: number;
+  currentMonthVerifiedRevenue?: string;
+  weeklyOrders?: { date: string; orders: number }[];
+  productionStages?: { status: string; total: number }[];
   pendingInquiries: number; quotationsSent: number; purchaseOrdersReceived: number;
   verifiedRevenue: string; monthlyVerifiedRevenue: { month: string; amount: string }[];
 }

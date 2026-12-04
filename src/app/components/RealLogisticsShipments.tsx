@@ -44,12 +44,13 @@ export function shipmentDate(shipment: LogisticsShipment, history = false): stri
   return (history ? shipment.deliveredAt : shipment.deliveryReceiptSentToLogisticsAt) ?? undefined;
 }
 
-export function shipmentStatus(shipment: LogisticsShipment): { label: string; tone: string } {
+export function shipmentStatus(shipment: Pick<LogisticsShipment, 'status'>): { label: string; tone: string } {
   switch (shipment.status) {
     case "delivered": return { label: "DELIVERED", tone: "bg-green-50 text-green-800 ring-green-200" };
     case "in_transit": return { label: "IN TRANSIT", tone: "bg-blue-50 text-blue-800 ring-blue-200" };
     case "picked_up": return { label: "PICKED UP", tone: "bg-blue-50 text-blue-800 ring-blue-200" };
     case "pending": return { label: "PENDING", tone: "bg-amber-50 text-amber-800 ring-amber-200" };
+    case "cancelled": return { label: "CANCELLED", tone: "bg-slate-100 text-slate-700 ring-slate-200" };
     default: return { label: shipment.status || "Unavailable", tone: "bg-slate-100 text-slate-700 ring-slate-200" };
   }
 }

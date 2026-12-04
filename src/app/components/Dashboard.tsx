@@ -9,9 +9,11 @@ import {
 } from "../api/warehouseDashboard";
 import { useMemo, useState } from "react";
 import { useProductionJobOrders } from "./useProductionJobOrders";
-import { useSalesOrders } from "./useSalesOrders";
+import { useSalesOrders, useSalesOrderDetail } from "./useSalesOrders";
 import { useSalesWorkspaceData, type SalesDashboardData } from "./sales/useSalesWorkspaceData";
-import { useRealLogisticsShipments, shipmentStatus } from "./RealLogisticsShipments";
+import { shipmentStatus } from "./RealLogisticsShipments";
+import { useLogisticsDashboard } from './logistics/useLogisticsDashboard';
+import { LogisticsDashboardStatus, LogisticsJobRows, logisticsStateMessage } from './logistics/LogisticsDashboardSections';
 import { ShoppingCart, Factory, AlertTriangle, DollarSign, Search, Sparkles, Inbox, ArrowRight, CheckCircle2, Truck, Boxes, Clock3, ArrowUpRight } from "lucide-react";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -24,8 +26,107 @@ import { PRODUCTION_STAGES, stageLabel, useOrders, type Inquiry } from "../store
 import { getFinishedGoodStockStatus, getRawMaterialStockStatus, useMaterials, type FinishedGood, type RawMaterial } from "../store/materials";
 import { buildOrderHistory, getFinishedGoodOrderActivity } from "../store/recurringOrders";
 import { FinishedGoodsOrderActivity } from "./FinishedGoodsOrderActivity";
+import { FinishedGoodsOrderActivity as SalesFinishedGoodsOrderActivity } from "./sales/FinishedGoodsOrderActivity";
+import { TopClientsTable } from "./sales/TopClientsTable";
+import { useAccountingDashboard } from "./accounting/useAccountingDashboard";
+import { AccountingDashboardMetrics, AccountingDashboardStatus, AccountingUpcomingDueDates, AccountingPartialPayments } from "./accounting/AccountingDashboardSections";
 import type { Role } from "./Login";
 import { useSession } from "../store/session";
+
+
+
+function buildLiveRevenueTrend(
+  records: SalesDashboardData["monthlyVerifiedRevenue"] | undefined,
+  now = Date.now()
+) {
+  if (!records) return [];
+
+  const manilaNow = new Date(now + 8 * 60 * 60 * 1000);
+
+  const amounts = new Map(
+    records
+      .filter(record =>
+        /^\d{4}-\d{2}$/.test(record.month) &&
+        Number.isFinite(Number(record.amount))
+      )
+      .map(record => [record.month, record.amount])
+  );
+
+  return Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(Date.UTC(
+      manilaNow.getUTCFullYear(),
+      manilaNow.getUTCMonth() - 5 + index,
+      1
+    ));
+
+    const key = date.toISOString().slice(0, 7);
+    const amount = amounts.get(key) ?? "0.00";
+
+    return {
+      m: date.toLocaleDateString("en-US", {
+        month: "short",
+        timeZone: "UTC"
+      }),
+      v: Number(amount),
+      exactAmount: amount
+    };
+  });
+}
+
+function buildLiveWeeklyOrders(
+  records: SalesDashboardData["weeklyOrders"]
+) {
+  if (!records) return [];
+
+  const manilaNow = new Date(Date.now() + 8 * 60 * 60 * 1000);
+  const today = new Date(Date.UTC(
+    manilaNow.getUTCFullYear(),
+    manilaNow.getUTCMonth(),
+    manilaNow.getUTCDate()
+  ));
+
+  const monday = new Date(today);
+  monday.setUTCDate(
+    today.getUTCDate() - ((today.getUTCDay() + 6) % 7)
+  );
+
+  const counts = new Map(
+    records.map(record => [record.date, Number(record.orders)])
+  );
+
+  return ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    .map((day, index) => {
+      const date = new Date(monday);
+      date.setUTCDate(monday.getUTCDate() + index);
+
+      const key = date.toISOString().slice(0, 10);
+
+      return {
+        day,
+        orders: date > today ? null : counts.get(key) ?? 0
+      };
+    });
+}
+
+function buildLiveProductionStages(
+  records: SalesDashboardData["productionStages"]
+) {
+  if (!records) return [];
+
+  const definitions = [
+    { status: "prepared", name: "Prepared", color: "#1A2B4A" },
+    { status: "in_production", name: "In Production", color: "#C8102E" },
+    { status: "ready_for_dispatch", name: "Ready for Dispatch", color: "#16A34A" }
+  ];
+
+  return definitions.map(stage => ({
+    name: stage.name,
+    color: stage.color,
+    value: Number(
+      records.find(record => record.status === stage.status)?.total ?? 0
+    )
+  })).filter(stage => stage.value > 0);
+}
 
 const weekly = import.meta.env.DEV ? [
   { day: "Mon", orders: 14 },
@@ -872,15 +973,95 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
   const isAcc = role === "accounting";
   const { mode } = useSession();
   const realMode = mode === "real";
+  const accountingDashboard = useAccountingDashboard(realMode && role === 'accounting');
   const production = useProductionJobOrders({ q: '', status: 'all' }, null, realMode && role === 'operations');
   const productionDashboard = useProductionDashboard(realMode && role === 'production');
   const activeProductionDeadlines = useProductionCalendarRecords("deadlines", { enabled: realMode && role === "production" });
   const summary = useSalesWorkspaceData<SalesDashboardData>(role === 'owner' ? '/api/owner/dashboard' : '/api/sales/dashboard', realMode && (role === 'sales' || role === 'owner'));
   const pending = useSalesOrders(realMode && role === 'sales', { q: '', status: 'open', stage: 'inquiry', sort: 'submitted-desc', page: 1, pageSize: 4 });
-  const shipments = useRealLogisticsShipments(realMode && role === 'logistics');
+  const logisticsDashboard = useLogisticsDashboard(realMode && role === 'logistics');
   const { inquiries, completedJOs } = useOrders();
   const { rawMaterials, finishedGoods } = useMaterials();
-  const pendingInquiries = realMode ? (pending.data?.items ?? []).map(row => ({ id: row.id, code: row.reference, clientName: row.companyName, urgent: row.urgent, submittedDate: row.submittedAt, products: [] as {type:string}[] })) : inquiries.filter(i => i.stage === "inquiry");
+
+  const pendingRows =
+    realMode && role === "sales" &&
+    !pending.loading && !pending.error
+      ? (pending.data?.items ?? []).slice(0, 4)
+      : [];
+
+  const pendingDetailEnabled = realMode && role === "sales";
+
+  const pendingDetail1 = useSalesOrderDetail(
+    pendingDetailEnabled,
+    pendingRows[0] ? String(pendingRows[0].id) : null
+  );
+
+  const pendingDetail2 = useSalesOrderDetail(
+    pendingDetailEnabled,
+    pendingRows[1] ? String(pendingRows[1].id) : null
+  );
+
+  const pendingDetail3 = useSalesOrderDetail(
+    pendingDetailEnabled,
+    pendingRows[2] ? String(pendingRows[2].id) : null
+  );
+
+  const pendingDetail4 = useSalesOrderDetail(
+    pendingDetailEnabled,
+    pendingRows[3] ? String(pendingRows[3].id) : null
+  );
+
+  const pendingDetails = [
+    pendingDetail1,
+    pendingDetail2,
+    pendingDetail3,
+    pendingDetail4
+  ];
+
+  const pendingInquiries = realMode
+    ? pendingRows.map((row, index) => {
+        const detail = pendingDetails[index];
+
+        const matchingDetail =
+          detail.data &&
+          String(detail.data.id) === String(row.id)
+            ? detail.data
+            : null;
+
+        const products =
+          detail.error
+            ? [{ type: "Product details unavailable" }]
+            : detail.loading || !matchingDetail
+              ? [{ type: "Loading product..." }]
+              : (matchingDetail.items ?? []).map(item => ({
+                  type: item.filterName?.trim() ||
+                    item.filterTypeCode?.trim() ||
+                    "Product details unavailable"
+                }));
+
+        const submitted = row.submittedAt
+          ? new Date(row.submittedAt)
+          : null;
+
+        return {
+          id: row.id,
+          code: row.reference,
+          clientName: row.companyName,
+          urgent: row.urgent,
+          submittedDate:
+            submitted && !Number.isNaN(submitted.getTime())
+              ? submitted.toLocaleDateString("en-PH", {
+                  month: "short",
+                  day: "numeric",
+                  year: "numeric",
+                  timeZone: "Asia/Manila"
+                })
+              : "Date unavailable",
+          products
+        };
+      })
+    : inquiries.filter(i => i.stage === "inquiry");
+
   const meta = dashboardTitle[role] ?? { title: "Dashboard", subtitle: "Real-time overview" };
 
   /* DERIVED KPIs — single source of truth across the entire system */
@@ -961,9 +1142,13 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
       counts[method] = (counts[method] ?? 0) + 1;
       return counts;
     }, {});
-  const deliveryOverviewRows = realMode ? shipments.rows.filter(row => row.status !== 'delivered').map(row => ({
-    id: row.id, jo: row.jobOrderReference, client: row.companyName, item: 'Unavailable', quantity: '—',
-    method: row.deliveryMethodLabel ?? '—', label: shipmentStatus(row).label,
+  const liveLogisticsMetric = (key: 'activeDeliveries' | 'inTransit' | 'delivered' | 'activeJobs') => !realMode ? undefined :
+    logisticsDashboard.data?.metrics[key] ?? (logisticsDashboard.loading ? 'Loading...' : 'Unavailable');
+  const displayedLogisticsMethods = realMode ? logisticsDashboard.data?.deliveryMethods ?? [] :
+    Object.entries(logisticsDeliveryMethods).map(([label, count]) => ({ id: label, label, count: String(count) }));
+  const deliveryOverviewRows = realMode ? (logisticsDashboard.data?.activeDeliveries ?? []).map(row => ({
+    id: row.id, jo: row.jobReference, client: row.client, item: row.itemSummary ?? 'Unavailable', quantity: row.quantity ?? '—',
+    method: row.method, label: shipmentStatus(row).label,
   })) : logisticsActiveDeliveries.map(inquiry => ({
     id: inquiry.id, jo: inquiry.joNumber ?? `JO-${inquiry.code}`, client: inquiry.clientName,
     item: inquiry.products[0]?.filterName ?? inquiry.products[0]?.type ?? '—',
@@ -1000,7 +1185,8 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
       </header>
 
       <div className={role === "production" ? "px-4 sm:px-8 py-5 sm:py-8" : "px-8 py-8"} style={role === "production" ? undefined : { paddingLeft: 32, paddingRight: 32 }}>
-        {realMode && role !== "production" && <div role="status" className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Supported records are loaded from the role's authenticated APIs. Dashboard metrics without an approved aggregate remain unavailable.</div>}
+        {realMode && role !== "production" && role !== "accounting" && role !== "logistics" && <div role="status" className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Supported records are loaded from the role's authenticated APIs. Dashboard metrics without an approved aggregate remain unavailable.</div>}
+        {realMode && role === 'accounting' && <AccountingDashboardStatus state={accountingDashboard} />}
         {realMode && (role === 'sales' || role === 'owner') && <div className="mb-4 text-sm text-slate-600">{summary.loading ? <p role="status">Loading dashboard…</p> : summary.error ? <p role="alert">{summary.error}</p> : null}<button onClick={summary.refresh} disabled={summary.loading} className="rounded border bg-white px-3 py-2 text-xs font-semibold">{summary.error ? 'Retry dashboard' : 'Refresh dashboard'}</button></div>}
         {import.meta.env.DEV && isAcc && !realMode && (
           <div
@@ -1046,14 +1232,14 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
           )}
           {role === "sales" && (
             <>
-              <KPICard label="Pending Inquiries" value={String(pendingInquiries.length)} liveValue={summary.data ? String(summary.data.pendingInquiries) : undefined} delta="awaiting review" trend="up" icon={Inbox} accent="#C8102E" />
-              <KPICard label="Quotations Sent" value={String(quotationsSent)} liveValue={summary.data ? String(summary.data.quotationsSent) : undefined} delta="awaiting PO" trend="up" icon={ShoppingCart} accent="#1A2B4A" />
-              <KPICard label="POs Received" value={String(posReceived)} liveValue={summary.data ? String(summary.data.purchaseOrdersReceived) : undefined} delta={realMode ? 'PO records received; Job Order prerequisites still apply' : 'ready for JO'} trend="up" icon={Factory} accent="#C9A84C" />
-              <KPICard label={realMode ? 'Verified Revenue' : 'Monthly Revenue'} value={formatPeso(revenueTotal)} liveValue={summary.data ? `₱${summary.data.verifiedRevenue}` : undefined} delta={realMode ? 'all-time verified payments' : 'paid orders'} trend="up" icon={DollarSign} accent="#16A34A" />
+              <KPICard label="Pending Inquiries" value={String(pendingInquiries.length)} liveValue={summary.data ? String(summary.data.pendingInquiries) : undefined} delta="awaiting review" trend="up" showTrend={!realMode} icon={Inbox} accent="#C8102E" />
+              <KPICard label="Quotations Sent" value={String(quotationsSent)} liveValue={summary.data ? String(summary.data.quotationsSent) : undefined} delta="awaiting PO" trend="up" showTrend={!realMode} icon={ShoppingCart} accent="#1A2B4A" />
+              <KPICard label={realMode ? "Active POs" : "POs Received"} value={String(posReceived)} liveValue={summary.data?.activePurchaseOrders != null ? String(summary.data.activePurchaseOrders) : undefined} delta={realMode ? 'Orders currently at PO stage' : 'ready for JO'} trend="up" showTrend={!realMode} icon={Factory} accent="#C9A84C" />
+              <KPICard label={realMode ? 'Monthly Verified Revenue' : 'Monthly Revenue'} value={formatPeso(revenueTotal)} liveValue={summary.data?.currentMonthVerifiedRevenue != null ? formatPeso(Number(summary.data.currentMonthVerifiedRevenue)) : undefined} delta={realMode ? 'Approved payments this month' : 'paid orders'} trend="up" showTrend={!realMode} icon={DollarSign} accent="#16A34A" />
             </>
           )}
           {role === "accounting" && (
-            <>
+            realMode ? <AccountingDashboardMetrics state={accountingDashboard} /> : <>
               <KPICard label="Total Receivables"   value={formatPeso(totalReceivables)}   delta="open balance"           trend="down" icon={DollarSign}      accent="#C8102E" />
               <KPICard label="Collected This Month" value={formatPeso(collectedThisMonth)} delta={`${paidInquiries.length} paid`} trend="up"   icon={DollarSign}      accent="#16A34A" />
               <KPICard label="Overdue Amount"      value={formatPeso(overdueAmount)}      delta={`${overdueInvoices.length} invoices`} trend="down" icon={AlertTriangle} accent="#D97706" />
@@ -1070,10 +1256,10 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
           )}
           {role === "logistics" && (
             <>
-              <KPICard label="Active Deliveries" value={String(logisticsActiveDeliveries.length)} delta="Ready or dispatched" showTrend={false} icon={Truck} accent="#C8102E" />
-              <KPICard label="In Transit" value={String(logisticsInTransit)} delta="Dispatched" showTrend={false} icon={Truck} accent="#1A2B4A" />
-              <KPICard label="Delivered" value={String(logisticsDelivered)} delta="Delivery history" showTrend={false} icon={CheckCircle2} accent="#16A34A" />
-              <KPICard label="Active Jobs" value={String(logisticsActiveJobs.length)} delta="Read-only monitoring" showTrend={false} icon={Factory} accent="#64748B" />
+              <KPICard label="Active Deliveries" value={String(logisticsActiveDeliveries.length)} liveValue={liveLogisticsMetric('activeDeliveries')} delta="Ready or dispatched" showTrend={false} icon={Truck} accent="#C8102E" />
+              <KPICard label="In Transit" value={String(logisticsInTransit)} liveValue={liveLogisticsMetric('inTransit')} delta="Dispatched" showTrend={false} icon={Truck} accent="#1A2B4A" />
+              <KPICard label="Delivered" value={String(logisticsDelivered)} liveValue={liveLogisticsMetric('delivered')} delta="Delivery history" showTrend={false} icon={CheckCircle2} accent="#16A34A" />
+              <KPICard label={realMode ? "Upcoming Fulfillment" : "Active Jobs"} value={String(logisticsActiveJobs.length)} liveValue={liveLogisticsMetric('activeJobs')} delta={realMode ? "Production and Warehouse" : "Read-only monitoring"} showTrend={false} icon={Factory} accent="#64748B" />
             </>
           )}
         </div>
@@ -1167,7 +1353,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
         <div className="grid grid-cols-12 gap-6 mb-8">
           <Card title="Weekly Orders" className="relative col-span-5">
             <ResponsiveContainer width="100%" height={240}>
-              <BarChart data={realMode ? [] : weekly} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+              <BarChart data={realMode ? (role === "sales" && !summary.loading && !summary.error ? buildLiveWeeklyOrders(summary.data?.weeklyOrders) : []) : weekly} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                 <XAxis dataKey="day" tick={{ fontSize: 11, fill: "#64748B", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif" }} axisLine={false} tickLine={false} />
                 <YAxis tick={{ fontSize: 11, fill: "#64748B", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif" }} axisLine={false} tickLine={false} />
@@ -1175,12 +1361,23 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                 <Bar dataKey="orders" fill="#C8102E" radius={[6, 6, 0, 0]} barSize={28} />
               </BarChart>
             </ResponsiveContainer>
-            {realMode && <p className="absolute inset-x-0 top-1/2 text-center text-xs text-slate-500">Real orders API is not connected.</p>}
+            {realMode && (
+      role !== "sales" || summary.loading || summary.error ||
+      !summary.data?.weeklyOrders
+    ) && (
+      <p className="absolute inset-x-0 top-1/2 text-center text-xs text-slate-500">
+        {role !== "sales"
+          ? "Real orders API is not connected."
+          : summary.loading
+            ? "Loading weekly orders..."
+            : "Weekly order data unavailable."}
+      </p>
+    )}
           </Card>
 
-          <Card title={realMode ? 'Verified Revenue · Server Months' : 'Revenue Trend · 6 months'} className="relative col-span-4">
+          <Card title={realMode && role === "sales" ? "Verified Revenue - 6 months" : (realMode ? 'Verified Revenue · Server Months' : 'Revenue Trend · 6 months')} className="relative col-span-4">
             <ResponsiveContainer width="100%" height={240}>
-              <LineChart data={realMode ? (summary.data?.monthlyVerifiedRevenue ?? []).filter(record => Number.isFinite(Number(record.amount))).map(record => ({ m: record.month, v: Number(record.amount), exactAmount: record.amount })) : revenueTrend} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+              <LineChart data={realMode && role === "sales" ? (!summary.loading && !summary.error ? buildLiveRevenueTrend(summary.data?.monthlyVerifiedRevenue) : []) : (realMode ? (summary.data?.monthlyVerifiedRevenue ?? []).filter(record => Number.isFinite(Number(record.amount))).map(record => ({ m: record.month, v: Number(record.amount), exactAmount: record.amount })) : revenueTrend)} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                 <XAxis dataKey="m" tick={{ fontSize: 11, fill: "#64748B", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif" }} axisLine={false} tickLine={false} />
                 <YAxis tick={{ fontSize: 11, fill: "#64748B", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif" }} axisLine={false} tickLine={false} />
@@ -1188,14 +1385,29 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                 <Line type="monotone" dataKey="v" stroke="#1A2B4A" strokeWidth={2.5} dot={{ r: 4, fill: "#C8102E", strokeWidth: 0 }} activeDot={{ r: 6 }} />
               </LineChart>
             </ResponsiveContainer>
-            {realMode && !summary.loading && !summary.error && summary.data?.monthlyVerifiedRevenue.length === 0 && <p className="absolute inset-x-0 top-1/2 text-center text-xs text-slate-500">No verified monthly payments returned.</p>}
+            {realMode && role === "sales" ? (
+      (summary.loading || summary.error ||
+        !summary.data?.monthlyVerifiedRevenue) && (
+        <p className="absolute inset-x-0 top-1/2 text-center text-xs text-slate-500">
+          {summary.loading
+            ? "Loading revenue..."
+            : "Revenue data unavailable."}
+        </p>
+      )
+    ) : (
+      realMode && !summary.loading && !summary.error &&
+      summary.data?.monthlyVerifiedRevenue.length === 0 &&
+      <p className="absolute inset-x-0 top-1/2 text-center text-xs text-slate-500">
+        No verified monthly payments returned.
+      </p>
+    )}
           </Card>
 
           <Card title="Production Stages" className="relative col-span-3">
             <ResponsiveContainer width="100%" height={240}>
               <PieChart>
-                <Pie data={realMode ? [] : stages} dataKey="value" innerRadius={48} outerRadius={72} paddingAngle={2}>
-                  {(realMode ? [] : stages).map((s) => <Cell key={s.name} fill={s.color} />)}
+                <Pie data={realMode ? (role === "sales" && !summary.loading && !summary.error ? buildLiveProductionStages(summary.data?.productionStages) : []) : stages} dataKey="value" innerRadius={48} outerRadius={72} paddingAngle={2}>
+                  {(realMode ? (role === "sales" && !summary.loading && !summary.error ? buildLiveProductionStages(summary.data?.productionStages) : []) : stages).map((s) => <Cell key={s.name} fill={s.color} />)}
                 </Pie>
                 <Legend
                   verticalAlign="bottom"
@@ -1205,7 +1417,21 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                 <Tooltip contentStyle={{ borderRadius: 8, border: "1px solid #E2E8F0", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif", fontSize: 12 }} />
               </PieChart>
             </ResponsiveContainer>
-            {realMode && <p className="absolute inset-x-0 top-1/2 text-center text-xs text-slate-500">Real production API is not connected.</p>}
+            {realMode && (
+      role !== "sales" || summary.loading || summary.error ||
+      !summary.data?.productionStages ||
+      buildLiveProductionStages(summary.data.productionStages).length === 0
+    ) && (
+      <p className="absolute inset-x-0 top-1/2 text-center text-xs text-slate-500">
+        {role !== "sales"
+          ? "Real production API is not connected."
+          : summary.loading
+            ? "Loading production stages..."
+            : summary.error || !summary.data?.productionStages
+              ? "Production data unavailable."
+              : "No active production jobs."}
+      </p>
+    )}
           </Card>
         </div>
         )}
@@ -1239,7 +1465,11 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                   >
                     <span className="font-mono-jb" style={{ fontSize: 11, fontWeight: 700, color: "#1A2B4A" }}>{inq.code}</span>
                     {inq.urgent && <span className="font-dm px-1.5 py-0.5 rounded-full" style={{ fontSize: 9, fontWeight: 800, backgroundColor: "#FEE2E2", color: "#C8102E" }}>RUSH</span>}
-                    <span className="font-dm flex-1 truncate" style={{ fontSize: 12, color: "#0F172A" }}>{inq.clientName} · {inq.products[0]?.type}</span>
+                    <span className="font-dm flex-1 truncate" style={{ fontSize: 12, color: "#0F172A" }}>{inq.clientName} · {inq.products[0]?.type ||
+      (realMode ? "Product details unavailable" : "")}
+     {realMode && role === "sales" && inq.products.length > 1
+       ? " +" + (inq.products.length - 1) + " more"
+       : ""}</span>
                     <span className="font-dm" style={{ fontSize: 11, color: "#94A3B8" }}>{inq.submittedDate}</span>
                   </button>
                 ))}
@@ -1251,7 +1481,11 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
               </div>
             </Card>
 
-            <FinishedGoodsOrderActivity className="col-span-7" />
+            {role === "sales" ? (
+              <SalesFinishedGoodsOrderActivity className="col-span-7" />
+            ) : (
+              <FinishedGoodsOrderActivity className="col-span-7" />
+            )}
           </div>
         )}
 
@@ -1292,7 +1526,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
             <Card title="Top Clients by Volume" className="col-span-12"
               action={<span className="font-dm px-2 py-1 rounded-full" style={{ fontSize: 11, fontWeight: 600, backgroundColor: "#FEE2E2", color: "#991B1B" }}>Last 12 months</span>}
             >
-              <table className="w-full">
+              {realMode ? <TopClientsTable /> : <table className="w-full">
                 <thead style={{ backgroundColor: "#F4F6F9" }}>
                   <tr>
                     {["Rank", "Client", "Total Orders", "Revenue", "Last Order", "Status"].map((h) => (
@@ -1311,9 +1545,8 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                       <td className="px-4 py-3"><span className="font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 11, fontWeight: 600, backgroundColor: r.status === "Active" ? "#DCFCE7" : r.status === "New Inquiry" ? "#FEF3C7" : "#E2E8F0", color: r.status === "Active" ? "#15803D" : r.status === "New Inquiry" ? "#92400E" : "#64748B" }}>{r.status}</span></td>
                     </tr>
                   ))}
-                  {realMode && <tr><td colSpan={6} className="border-t border-slate-200/70 px-4 py-8 text-center text-sm text-slate-500">Client analytics API is not connected. No live ranking is available.</td></tr>}
                 </tbody>
-              </table>
+              </table>}
             </Card>
           </div>
         )}
@@ -1325,7 +1558,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
               action={<span className="font-dm px-2 py-1 rounded-full" style={{ fontSize: 11, fontWeight: 600, backgroundColor: "#FEF3C7", color: "#92400E" }}>Auto-flag overdue</span>}
             >
               <div className="flex flex-col gap-2">
-                {(realMode ? [] : demoDueDates).map((r) => (
+                {realMode ? <AccountingUpcomingDueDates state={accountingDashboard} /> : demoDueDates.map((r) => (
                   <div key={r.inv} className="flex items-center gap-3 px-3 py-2.5 rounded-md border border-slate-200">
                     <div className="flex-1">
                       <div className="font-mono-jb" style={{ fontSize: 12, fontWeight: 700, color: "#1A2B4A" }}>{r.inv}</div>
@@ -1337,12 +1570,11 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                     </div>
                   </div>
                 ))}
-                {realMode && <p className="py-4 text-center text-sm text-slate-500">Invoice read API is not connected. No live due-date data is available.</p>}
               </div>
             </Card>
             <Card title="Partial Payments In Progress" className="col-span-5">
               <div className="flex flex-col gap-3">
-                {(realMode ? [] : demoPartialPayments).map((p) => {
+                {realMode ? <AccountingPartialPayments state={accountingDashboard} /> : demoPartialPayments.map((p) => {
                   const pct = (p.paid / p.total) * 100;
                   return (
                     <div key={p.inv} className="rounded-lg border border-slate-200 p-3">
@@ -1361,7 +1593,6 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                     </div>
                   );
                 })}
-                {realMode && <p className="py-4 text-center text-sm text-slate-500">Payment read API is not connected. No live payment data is available.</p>}
               </div>
             </Card>
           </div>
@@ -1371,7 +1602,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
         {role === "logistics" && (
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 mb-8">
             <Card title="Active Deliveries" className="xl:col-span-7">
-              {realMode && <div className="mb-3 font-dm text-xs text-slate-500">{shipments.loading ? <p role="status">Loading shipment handoffs…</p> : shipments.error ? <p role="alert">{shipments.error}</p> : <p>Returned shipment records; item/quantity data are not supplied.</p>}<button onClick={shipments.refresh} disabled={shipments.loading} className="mt-2 rounded border px-2 py-1">{shipments.error ? 'Retry shipments' : 'Refresh shipments'}</button></div>}
+              {realMode && <LogisticsDashboardStatus state={logisticsDashboard} />}
               <table className="w-full">
                 <thead style={{ backgroundColor: "#F4F6F9" }}>
                   <tr>
@@ -1391,16 +1622,17 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                       <td className="px-3 py-2"><span className="font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 10, fontWeight: 600, backgroundColor: "#E2E8F0", color: "#475569" }}>{row.label}</span></td>
                     </tr>
                   ))}
-                  {deliveryOverviewRows.length === 0 && (!realMode || (!shipments.loading && !shipments.error)) && (
-                    <tr><td colSpan={6} className="px-3 py-6 text-center font-dm" style={{ fontSize: 12, color: "#94A3B8" }}>{realMode ? 'Open Logistics for authenticated shipment handoff records.' : 'No active deliveries.'}</td></tr>
+                  {deliveryOverviewRows.length === 0 && (
+                    <tr><td colSpan={6} className="px-3 py-6 text-center font-dm" style={{ fontSize: 12, color: "#94A3B8" }}>{realMode ? logisticsStateMessage(logisticsDashboard, 'No active deliveries.') : 'No active deliveries.'}</td></tr>
                   )}
                 </tbody>
               </table>
+              {realMode && logisticsDashboard.data && BigInt(logisticsDashboard.data.metrics.activeDeliveries) > BigInt(deliveryOverviewRows.length) && <p className="mt-3 text-xs text-slate-500">Showing {deliveryOverviewRows.length} of {logisticsDashboard.data.metrics.activeDeliveries} active deliveries.</p>}
             </Card>
             <Card title="Delivery Method Breakdown" className="xl:col-span-5">
               <div className="flex flex-col gap-2">
-                {Object.entries(logisticsDeliveryMethods).map(([method, count]) => (
-                  <div key={method} className="flex items-center gap-3 px-3 py-2 rounded-md border border-slate-200">
+                {displayedLogisticsMethods.map(({ id, label: method, count }) => (
+                  <div key={id} className="flex items-center gap-3 px-3 py-2 rounded-md border border-slate-200">
                     <div className="w-2 h-8 rounded-sm" style={{ backgroundColor: "#1A2B4A" }} />
                     <div className="flex-1">
                       <div className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#0F172A" }}>{method}</div>
@@ -1408,8 +1640,8 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                     <div className="font-dm" style={{ fontSize: 16, fontWeight: 600, color: "#1A2B4A" }}>{count}</div>
                   </div>
                 ))}
-                {Object.keys(logisticsDeliveryMethods).length === 0 && (
-                  <p className="font-dm py-4 text-center" style={{ fontSize: 12, color: "#94A3B8" }}>{realMode ? 'Delivery-method aggregates are unavailable from the supported APIs.' : 'No delivery method data yet.'}</p>
+                {displayedLogisticsMethods.length === 0 && (
+                  <p className="font-dm py-4 text-center" style={{ fontSize: 12, color: "#94A3B8" }}>{realMode ? logisticsStateMessage(logisticsDashboard, 'No delivery method data yet.') : 'No delivery method data yet.'}</p>
                 )}
               </div>
             </Card>
@@ -1461,7 +1693,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
         {role !== "operations" && role !== "sales" && role !== "accounting" && role !== "production" && (
         <div className="grid grid-cols-12 gap-6">
           <Card
-            title="Active Jobs"
+            title={realMode && role === "logistics" ? "Upcoming Fulfillment" : "Active Jobs"}
             className={role === "logistics" ? "col-span-12" : "col-span-8"}
             action={
               <button onClick={() => onNavigate?.(role === "logistics" ? "logistics-active-jobs" : "production")} className="font-dm px-3 py-1.5 rounded-md hover:bg-slate-50" style={{ fontSize: 12, fontWeight: 600, color: "#C8102E" }}>
@@ -1473,7 +1705,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
               <table className="w-full">
                 <thead style={{ backgroundColor: "#F4F6F9" }}>
                   <tr>
-                    {["JO Code", "Client", "Item", "Stage", "Due"].map((h) => (
+                    {["JO Code", "Client", "Item", realMode && role === "logistics" ? "Status" : "Stage", "Due"].map((h) => (
                       <th key={h} className="font-dm text-left px-4 py-3" style={{ fontSize: 11, fontWeight: 600, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>
                         {h}
                       </th>
@@ -1481,7 +1713,8 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                   </tr>
                 </thead>
                 <tbody>
-                  {(role === "logistics" ? logisticsActiveJobs.map((inquiry) => ({
+                  {realMode && role === 'logistics' && <LogisticsJobRows items={logisticsDashboard.data?.activeJobs ?? []} />}
+                  {!(realMode && role === 'logistics') && (role === "logistics" ? logisticsActiveJobs.map((inquiry) => ({
                     jo: inquiry.joNumber ?? `JO-${inquiry.code}`,
                     client: inquiry.clientName,
                     item: inquiry.products[0]?.filterName ?? inquiry.products[0]?.type ?? "—",
@@ -1499,10 +1732,11 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
                       <td className="px-4 py-3 font-dm" style={{ fontSize: 13, color: "#475569" }}>{j.due}</td>
                     </tr>
                   ))}
-                  {realMode && <tr><td colSpan={5} className="px-4 py-6 text-center font-dm text-xs text-slate-500">{role === 'operations' || role === 'production' ? 'Open Production Floor for authenticated Job Order records.' : 'Job Order monitoring is unavailable from this role’s supported APIs.'}</td></tr>}
+                  {realMode && (role !== 'logistics' || !logisticsDashboard.data?.activeJobs.length) && <tr><td colSpan={5} className="px-4 py-6 text-center font-dm text-xs text-slate-500">{role === 'logistics' ? logisticsStateMessage(logisticsDashboard, 'No upcoming fulfillment records.') : role === 'operations' || role === 'production' ? 'Open Production Floor for authenticated Job Order records.' : 'Job Order monitoring is unavailable from this role’s supported APIs.'}</td></tr>}
                 </tbody>
               </table>
             </div>
+            {realMode && role === 'logistics' && logisticsDashboard.data && BigInt(logisticsDashboard.data.metrics.activeJobs) > BigInt(logisticsDashboard.data.activeJobs.length) && <p className="mt-3 text-xs text-slate-500">Showing {logisticsDashboard.data.activeJobs.length} of {logisticsDashboard.data.metrics.activeJobs} upcoming job orders. Use View all for the full list.</p>}
           </Card>
 
           {role !== "logistics" && role !== "production" && <div className="col-span-4 bg-white rounded-xl border border-slate-200/60 overflow-hidden" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>

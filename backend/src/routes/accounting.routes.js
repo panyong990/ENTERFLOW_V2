@@ -7,9 +7,11 @@ import { createRoleMiddleware } from '../middleware/role.middleware.js';
 import { validateSession, updateSessionActivity } from '../services/session.service.js';
 import { createAccountingService } from '../services/accounting.service.js';
 import { createAccountingController } from '../controllers/accounting.controller.js';
+import { createAccountingDashboardService } from '../services/accounting-dashboard.service.js';
 
 export function createAccountingRouter({
   service = createAccountingService({ db: pool }),
+  dashboardService = createAccountingDashboardService({ db: pool }),
   validateSessionService = validateSession,
   updateSessionActivityService = updateSessionActivity,
   permissionChecker = hasPermission
@@ -23,6 +25,17 @@ export function createAccountingRouter({
   router.use(createAuthenticationMiddleware({ validateSession: validateSessionService, updateSessionActivity: updateSessionActivityService }));
   router.use(createRoleMiddleware(['accounting']));
   const controller = createAccountingController({ service });
+
+  router.get('/dashboard', permission('invoices', 'read'), permission('payments', 'read'), async (request, response) => {
+    try {
+      const result = await dashboardService.dashboard(request.auth, request.query);
+      if (result.success) return response.json({ success: true, data: result.data });
+      const status = { FORBIDDEN: 403, VALIDATION_ERROR: 400 }[result.code] ?? 503;
+      return response.status(status).json({ success: false, code: status === 503 ? 'SERVICE_UNAVAILABLE' : result.code, message: 'Finance dashboard could not be loaded.' });
+    } catch {
+      return response.status(503).json({ success: false, code: 'SERVICE_UNAVAILABLE', message: 'Finance dashboard is temporarily unavailable.' });
+    }
+  });
 
   router.get('/invoices', permission('invoices', 'read'), controller.listInvoices);
   router.get('/invoices/:id', permission('invoices', 'read'), controller.getInvoice);

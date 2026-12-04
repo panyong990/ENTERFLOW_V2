@@ -3,6 +3,7 @@ import { ok, read, rows, one, id, text, object, requireThat, paging, transaction
 import { deliveryFrom, deliveryColumns } from './reads.js';
 import { ensureWaybill, recordWaybillPrint, makeShortWaybillReference } from './waybillGeneration.js';
 const handoff = "EXISTS(SELECT 1 FROM audit_event ae WHERE ae.subject_type='delivery' AND ae.subject_id=d.delivery_id AND ae.action='delivery.handed_off') AND EXISTS(SELECT 1 FROM waybill hw WHERE hw.delivery_id=d.delivery_id AND hw.printed_at IS NOT NULL) AND EXISTS(SELECT 1 FROM delivery_receipt hdr JOIN document hd ON hd.document_id=hdr.document_id AND hd.storage_status='available' WHERE hdr.delivery_id=d.delivery_id)";
+export { handoff as logisticsHandoffPredicate };
 export function createShipmentReadService({
   db,
   roleCode,

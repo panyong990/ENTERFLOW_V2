@@ -1,4 +1,6 @@
 import { SecureDocumentPreview } from "./SecureDocumentPreview";
+import { RealLogisticsActiveJobs } from './logistics/RealLogisticsActiveJobs';
+import { isCompletedLogisticsShipment, isActiveLogisticsShipment } from './logistics/shipmentClassification.mjs';
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -133,7 +135,7 @@ function isDemoLogisticsRecord(inquiry: LogisticsRecord): inquiry is Inquiry & {
 }
 
 function isDelivered(inquiry: LogisticsRecord): boolean {
-  if (!isDemoLogisticsRecord(inquiry)) return inquiry.shipment.status === "delivered";
+  if (!isDemoLogisticsRecord(inquiry)) return isCompletedLogisticsShipment(inquiry.shipment);
   return (
     hasValidSignedDeliveryReceipt(inquiry) ||
     inquiry.stage === "delivered" ||
@@ -1302,7 +1304,12 @@ function DeliveryDetailModal({
   );
 }
 
-export function LogisticsActiveJobs({
+export function LogisticsActiveJobs({ onBack }: { onBack: () => void }) {
+  const { mode } = useSession();
+  return mode === 'real' ? <RealLogisticsActiveJobs onBack={onBack} /> : <DemoLogisticsActiveJobs onBack={onBack} />;
+}
+
+function DemoLogisticsActiveJobs({
   onBack,
 }: {
   onBack: () => void;
@@ -1619,7 +1626,7 @@ function LogisticsPage() {
   const activeInquiries = useMemo(
     () =>
       deliveryInquiries.filter(
-        (inquiry) => !isDelivered(inquiry),
+        (inquiry) => !isDelivered(inquiry) && (!inquiry.shipment || isActiveLogisticsShipment(inquiry.shipment)),
       ),
     [deliveryInquiries],
   );

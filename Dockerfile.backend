@@ -9,6 +9,12 @@ RUN npm ci --omit=dev \
 
 COPY backend/src ./backend/src
 
+# Reports reuse the CEO dashboards' pure schedule, stock and timeliness models.
+COPY src/app/components/ownerProductionSchedule.mjs \
+     src/app/components/ownerInventoryOverview.mjs \
+     src/app/components/ownerProductionTimeliness.mjs \
+     src/app/components/productionCalendarModel.mjs ./src/app/components/
+
 RUN groupadd --system --gid 10001 enterflow \
   && useradd --system --uid 10001 --gid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin enterflow \
   && chown -R enterflow:enterflow /app

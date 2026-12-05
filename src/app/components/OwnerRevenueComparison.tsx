@@ -660,16 +660,11 @@ export function OwnerRevenueComparison({
 
             {(current.base.partial ||
               current.target.partial) && (
-              <p>
-                * Partial reporting period.
-              </p>
+              <></>
             )}
 
             {!current.equalDuration && (
-              <p>
-                The periods have different durations.
-                Select Equal Period for a fairer comparison.
-              </p>
+              <></>
             )}
 
             {mode==="same_elapsed_period" && (

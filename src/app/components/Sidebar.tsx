@@ -1,10 +1,23 @@
 import { useSession } from "../store/session";
 import { useState } from "react";
+import type { OwnerAnalyticsNavigation, ViewKey } from "./AnalyticsFullView";
+import { DollarSign, FileText } from "lucide-react";
 import { Sheet,SheetContent,SheetTitle,SheetTrigger } from "./ui/sheet";
 import { CalendarDays, Menu, LayoutDashboard, ShoppingCart, Factory, ScanLine, Truck, Calculator, LogOut, Building2, Settings as SettingsIcon, Boxes, BarChart3, ClipboardList, Receipt, UserRoundCog, ShieldCheck, Users } from "lucide-react";
 import type { Role } from "./Login";
 import { roleMetas } from "./Login";
 import { allowedFor } from "../role-access";
+
+const ownerAnalyticsItems = [
+  { id: "all", label: "All Analytics", icon: LayoutDashboard },
+  { id: "revenue", label: "Revenue", icon: DollarSign },
+  { id: "sales", label: "Sales", icon: ShoppingCart },
+  { id: "production", label: "Production", icon: Factory },
+  { id: "inventory", label: "Inventory", icon: Boxes },
+  { id: "logistics", label: "Logistics", icon: Truck },
+  { id: "payments", label: "Payments", icon: Calculator },
+  { id: "reports", label: "Reports", icon: FileText },
+];
 
 const navItems = [
   { id: "inquiry-rejections", label: "Rejected Inquiries", icon: ClipboardList },
@@ -39,6 +52,7 @@ export const roleSidebar: Record<Exclude<Role, "client">, { user: string; title:
 };
 
 interface SidebarProps {
+  ownerAnalytics?: OwnerAnalyticsNavigation;
   active?: string;
   onNavigate?: (id: string) => void;
   onLogout?: () => void;
@@ -48,10 +62,11 @@ interface SidebarProps {
   userName?: string;
 }
 
-function SidebarContent({ active = "dashboard", onNavigate, onLogout, role, badges = {}, unreadNotif = 0, userName }: SidebarProps) {
+function SidebarContent({ active = "dashboard", onNavigate, onLogout, role, badges = {}, unreadNotif = 0, userName, ownerAnalytics }: SidebarProps) {
   const {mode}=useSession();
   const allowed = allowedFor[role];
-  const visible = navItems.filter((n) => (allowed.includes(n.id) || (role === "production" && mode === "real" && n.id === "production-calendar")) && (n.id!=='inquiry-rejections'||mode==='real') && !(role === "accounting" && n.id === "sales"));
+  const useOwnerAnalytics = role === "owner" && Boolean(ownerAnalytics);
+  const visible = useOwnerAnalytics ? ownerAnalyticsItems : navItems.filter((n) => (allowed.includes(n.id) || (role === "production" && mode === "real" && n.id === "production-calendar")) && (n.id!=='inquiry-rejections'||mode==='real') && !(role === "accounting" && n.id === "sales") && !(role === "owner" && ["clients","users","settings"].includes(n.id)));
   const meta = roleMetas[role];
   const sb = { ...roleSidebar[role], user: userName ?? roleSidebar[role].user };
   const initials = sb.user.split(" ").map(s => s[0]).slice(0, 2).join("");
@@ -75,12 +90,17 @@ function SidebarContent({ active = "dashboard", onNavigate, onLogout, role, badg
       <nav className="flex-1 py-4 flex flex-col gap-1 overflow-auto" aria-label="Sections">
         {visible.map((item) => {
           const Icon = item.icon;
-          const isActive = active === item.id;
+          const isActive = useOwnerAnalytics
+            ? active === "analytics" && ownerAnalytics?.view === item.id
+            : active === item.id;
           const badge = badges[item.id] ?? 0;
           return (
             <button
               key={item.id}
-              onClick={() => onNavigate?.(item.id)}
+              onClick={() => {
+                if (useOwnerAnalytics) ownerAnalytics?.onSelect(item.id as ViewKey);
+                else onNavigate?.(item.id);
+              }}
               aria-current={isActive ? "page" : undefined}
               className="relative flex items-center gap-3 px-6 py-3 text-left transition-colors hover:bg-white/5"
               style={{
@@ -108,7 +128,7 @@ function SidebarContent({ active = "dashboard", onNavigate, onLogout, role, badg
         })}
       </nav>
 
-      {(role === "owner" || role === "operations") && (
+      {role === "operations" && (
         <button
           onClick={() => onNavigate?.("settings")}
           aria-current={active === "settings" ? "page" : undefined}
@@ -172,5 +192,8 @@ function SidebarContent({ active = "dashboard", onNavigate, onLogout, role, badg
 export function Sidebar(props:SidebarProps) {
  const [open,setOpen]=useState(false);
  return <><div className="hidden md:flex"><SidebarContent {...props} /></div><div className="md:hidden shrink-0 w-12 bg-[#1A2B4A] pt-3 text-white">
- <Sheet open={open} onOpenChange={setOpen}><SheetTrigger className="w-12 h-10" aria-label="Open navigation"><Menu size={20} className="mx-auto" /></SheetTrigger><SheetContent side="left" className="w-[240px] p-0 gap-0 border-0 [&>button]:text-white"><SheetTitle className="sr-only">{roleSidebar[props.role].title} navigation</SheetTitle><SidebarContent {...props} onNavigate={id=>{props.onNavigate?.(id);setOpen(false);}} /></SheetContent></Sheet></div></>;
+ <Sheet open={open} onOpenChange={setOpen}><SheetTrigger className="w-12 h-10" aria-label="Open navigation"><Menu size={20} className="mx-auto" /></SheetTrigger><SheetContent side="left" className="w-[240px] p-0 gap-0 border-0 [&>button]:text-white"><SheetTitle className="sr-only">{roleSidebar[props.role].title} navigation</SheetTitle><SidebarContent {...props} ownerAnalytics={props.ownerAnalytics ? {
+  ...props.ownerAnalytics,
+  onSelect: view => {props.ownerAnalytics?.onSelect(view);setOpen(false);}
+} : undefined} onNavigate={id=>{props.onNavigate?.(id);setOpen(false);}} /></SheetContent></Sheet></div></>;
 }

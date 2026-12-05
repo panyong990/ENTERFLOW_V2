@@ -248,6 +248,58 @@ export function buildOwnerRevenueReport({
 
   const monthlyCount = monthlyInvoices.length;
 
+  // Daily invoiced sales within the selected reporting month.
+  // Use the same verified invoices as the monthly KPI.
+
+  const dayMs = 86400000;
+  const phtOffset = 8 * 60 * 60 * 1000;
+
+  const phtDate = timestamp =>
+    new Date(timestamp + phtOffset)
+      .toISOString().slice(0, 10);
+
+  const dailyBuckets = new Map();
+
+  for (
+    let start = period.start;
+    start < period.end;
+    start += dayMs
+  ) {
+    const end = Math.min(start + dayMs, period.end);
+    const date = phtDate(start);
+
+    dailyBuckets.set(date, {
+      date,
+      invoicedSales: 0n,
+      invoiceCount: 0,
+      partial: end < start + dayMs
+    });
+  }
+
+  for (const invoice of monthlyInvoices) {
+    const date = phtDate(Date.parse(invoice.issuedAt));
+    const bucket = dailyBuckets.get(date);
+
+    requireValid(bucket, 'Invoice outside daily reporting scope');
+
+    bucket.invoicedSales += cents(invoice.billed);
+    bucket.invoiceCount++;
+  }
+
+  const dailySeries = [...dailyBuckets.values()].map(row => ({
+    ...row,
+    invoicedSales: money(row.invoicedSales)
+  }));
+
+  requireValid(
+    sum(dailySeries, 'invoicedSales') === monthlyTotal &&
+    dailySeries.reduce(
+      (total, row) => total + row.invoiceCount, 0
+    ) === monthlyCount,
+    'Daily Revenue reconciliation failed'
+  );
+
+
   const currentMetrics = metrics(
     period.start,period.end
   );
@@ -525,6 +577,7 @@ export function buildOwnerRevenueReport({
 
     months:query.months,
     series,
+    dailySeries,
     comparison,
     customComparison,
     clientContribution,

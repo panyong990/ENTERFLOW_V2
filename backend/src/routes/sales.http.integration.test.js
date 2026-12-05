@@ -5,7 +5,7 @@ import { createSalesRouter } from './sales.routes.js';
 
 const token = 'a'.repeat(64);
 
-async function harness(t, { role = 'sales', accountType = 'employee', allowed = true, quotationAllowed = true, quotationCreateAllowed = true, ordersUpdateAllowed = true, inquiriesUpdateAllowed = true, dashboardAllowed = true, notificationsAllowed = true, inventoryAllowed = true, service, ordersService, dashboardService, notificationsService } = {}) {
+async function harness(t, { role = 'sales', accountType = 'employee', allowed = true, quotationAllowed = true, quotationCreateAllowed = true, ordersUpdateAllowed = true, inquiriesUpdateAllowed = true, dashboardAllowed = true, notificationsAllowed = true, inventoryAllowed = true, service, ordersService, dashboardService, notificationsService, productionCalendarService } = {}) {
   const calls = [];
   const router = createSalesRouter({
     service: service ?? {
@@ -30,6 +30,11 @@ async function harness(t, { role = 'sales', accountType = 'employee', allowed = 
     },
     notificationsService: notificationsService ?? {
       async list(userId, query) { calls.push(['notifications', userId, query]); return { success: true, data: { items: [], total: 0, page: 1, pageSize: 25 } }; }
+    },
+    productionCalendarService: productionCalendarService ?? {
+      async list(query) { calls.push(['production-calendar', query]); return { success: true, data: {
+        items: [{ id: '90071992547409931', reference: 'JO-31', clientName: 'Example Co', firstItemName: 'Panel filter', itemCount: 1, productSummary: 'Panel filter', status: 'in_production', productionDueDate: '2026-12-12', completedAt: null, paused: false, currentStageLabel: 'Assembling', pauseReason: 'private', stages: [{ label: 'private' }] }], total: 1, page: Number(query.page), pageSize: Number(query.pageSize)
+      } }; }
     },
     validateSessionService: async value => value === token ? {
       userId: '71', sessionId: 'session-internal', active: 1,
@@ -200,6 +205,28 @@ test('Sales job-order and delivery routes require orders:read and preserve compa
   assert.equal((await h.request('/orders/9007199254740993/job-orders')).status, 200);
   assert.equal((await h.request('/orders/9007199254740993/delivery')).status, 200);
   assert.deepEqual(h.calls.slice(0, 2), [['job-orders', '9007199254740993'], ['delivery', '9007199254740993']]);
+});
+
+test('Sales calendar is an authenticated bounded read with a narrow Job Order projection', async t => {
+  const unauthenticated = await harness(t);
+  assert.equal((await unauthenticated.request('/production-calendar?dueFrom=2026-12-01&dueTo=2026-12-31', false)).status, 401);
+  const denied = await harness(t, { allowed: false });
+  assert.equal((await denied.request('/production-calendar?dueFrom=2026-12-01&dueTo=2026-12-31')).status, 403);
+  assert.equal(denied.calls.length, 0);
+  const wrongRole = await harness(t, { role: 'operations' });
+  assert.equal((await wrongRole.request('/production-calendar?dueFrom=2026-12-01&dueTo=2026-12-31')).status, 403);
+  const h = await harness(t);
+  const response = await h.request('/production-calendar?dueFrom=2026-12-01&dueTo=2026-12-31');
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.data.items[0].id, '90071992547409931');
+  assert.equal(body.data.items[0].productionDueDate, '2026-12-12');
+  assert.equal(body.data.items[0].currentStageLabel, 'Assembling');
+  assert.equal('pauseReason' in body.data.items[0], false);
+  assert.equal('stages' in body.data.items[0], false);
+  assert.deepEqual({ ...h.calls[0][1] }, { status: 'all', dueFrom: '2026-12-01', dueTo: '2026-12-31', page: '1', pageSize: '100' });
+  assert.equal((await h.request('/production-calendar?dueFrom=2026-02-30&dueTo=2026-12-31')).status, 400);
+  assert.equal((await h.request('/production-calendar?dueFrom=2026-01-01&dueTo=2026-03-31')).status, 400);
 });
 
 test('Sales stock availability is authenticated, read-only, and inventory-permissioned', async t => {

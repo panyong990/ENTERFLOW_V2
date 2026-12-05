@@ -14,6 +14,7 @@ import { FILTER_TYPES as FILTER_TYPES_CATALOG, DIMENSION_LABELS as DIMENSION_LAB
 import { loadProductSketchAttachment, type ProductSketchAttachment } from "../../store/attachments";
 import { EngineerSketches } from "../EngineerSketches";
 import { ModalShell } from "./QuotationModalShell";
+import { SalesProductionCalendarMini } from "../SalesProductionCalendarMini";
 const peso = (n: number) => `₱${n.toLocaleString("en-PH")}`;
 interface OtherMat { id: string; name: string }
 interface MatPlan {
@@ -1225,6 +1226,7 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
             Deadline unavailable: a valid quotation timeframe and supported final JO delivery method with a valid transit estimate are required. No deadline will be saved until the configuration is corrected.
           </p>
         )}
+        {real && <SalesProductionCalendarMini dueDate={productionDeadline?.productionDueDate} />}
       </div>
 
       {/* ── Other Documents (optional) ── */}

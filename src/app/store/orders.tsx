@@ -42,6 +42,7 @@ export interface WarehouseStockResponseSnapshot {
 }
 
 export interface QuotationDoc {
+  validityDays?: number;
   deliveryMethod?: string;
   deliveryMethodId?: string;
   revisionDisplayReference?: string;

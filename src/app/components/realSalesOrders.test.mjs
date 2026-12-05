@@ -33,7 +33,9 @@ test('Original Sales history separates pending cancellation, cancelled, rejected
   assert.match(screen, /"Cancellation Requests"/);
   assert.match(screen, /"Cancelled"/);
   assert.match(screen, /"Completed"/);
-  assert.match(adapter, /archivedInquiries: records\.filter\(record => record\.archived\)/);
+  assert.match(adapter, /if \(record\.archived\) return "archive"/);
+  assert.match(adapter, /archivedInquiries: records\.filter\(record => salesHistoryBucket\(record\) === "archive"\)/);
+  assert.match(adapter, /completedJOs: records\.filter\(record => salesHistoryBucket\(record\) === "completed"\)/);
   assert.match(adapter, /completedJOs: records\.filter/);
 });
 
@@ -64,7 +66,8 @@ test('Authenticated Sales details load only returned product specifications', ()
 });
 
 test('Sales order detail shows verified payment records without fabricating balances or receipts', () => {
-  assert.match(details, /<PaymentSection payments=\{detail\.payments\} \/>/);
+  assert.match(details, /<PaymentSection payments=\{Array\.isArray\(detail\.payments\) \? detail\.payments\.filter\(Boolean\) : \[\]\} invoices=\{records\(detail\.invoices\)\} \/>/);
+  assert.match(details, /const verifiedTotal = sumVerifiedPaymentAmounts\(payments\)/);
   assert.match(details, /Verified payments total/);
   assert.match(details, /No payment records are available for this order/);
   assert.match(details, /verification status “verified” and a verified amount/);
@@ -83,7 +86,7 @@ test('Sales order detail reads actual Job Orders and production events without i
 
 test('Sales list and detail requests cancel stale reads and expose retry paths', () => {
   assert.match(adapter, /new AbortController\(\)/);
-  assert.match(adapter, /return \(\) => controller\.abort\(\)/);
+  assert.match(adapter, /return\s*\(\)\s*=>\s*(?:\{[^}]*?controller\.abort\(\)|controller\.abort\(\))/);
   assert.match(details, /onClick=\{retry\}/);
   assert.match(actions, /remote\.retry/);
   assert.match(orderHook, /new AbortController\(\)/);

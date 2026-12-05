@@ -69,7 +69,7 @@ test('Drawer includes operational references, allocated lines and history withou
 });
 test('Waybill opens immediately in separate full-size modal and closing preserves drawer',async t=>{
   let release;const gate=new Promise(r=>{release=r;});const page=await open(t,async r=>{if(new URL(r.request().url()).pathname.endsWith('/waybill')){await gate;return send(r,stored);}return normal(r);});const d=await drawer(page);await d.getByRole('button',{name:'View waybill',exact:true}).click();const m=page.getByRole('dialog',{name:'Waybill document',exact:true});
-  try{await m.getByText('Loading waybill document...',{exact:true}).waitFor();assert.equal(await d.count(),1);assert.match(await m.getAttribute('class'),/h-\[92vh\].*w-\[96vw\]/);}finally{release();}
+  try{await m.getByText('Loading waybill document...',{exact:true}).waitFor();assert.equal(await d.count(),1);const bounds=await m.boundingBox();assert.ok(bounds);assert.ok(Math.abs(bounds.width-1100)<=2);assert.ok(Math.abs(bounds.height-920)<=2);assert.ok(bounds.x>=16&&bounds.y>=16);}finally{release();}
   await m.locator('#waybill-preview-document').waitFor();assert.match(await m.textContent(),/Stored address/);await m.getByLabel('Close document modal').click();await m.waitFor({state:'detached'});assert.equal(await d.isVisible(),true);
 });
 test('DR and signed DR use authenticated single-click previews with one file GET each',async t=>{

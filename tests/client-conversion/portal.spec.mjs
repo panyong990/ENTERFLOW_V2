@@ -4,15 +4,17 @@ const profile = { id: '90071992547409931', companyName: 'Synthetic Client', cont
 const order = { id: '90071992547409932', reference: 'TEST-ORDER', stageLabel: 'Quotation Sent', paymentTermLabel: '30-Day Terms', submittedAt: '2026-11-17T00:00:00Z', itemCount: 1, items: [{ id: '90071992547409933', specificationId: '90071992547409934', lineNumber: 1, quantity: 20, filterTypeCode: 'AIRFIL', filterName: 'Test Filter', od1: '100', media: 'Test media' }] };
 const quotations = [1, 2].map(revisionNumber => ({ id: String(100 + revisionNumber), reference: `TEST-QUOTE-${revisionNumber}`, revisionNumber, status: revisionNumber === 1 ? 'superseded' : 'sent', totalAmount: '1234.56', downpaymentPercent: '30', downpaymentAmount: '370.37', lines: [{ id: String(200 + revisionNumber), lineNumber: 1, description: 'Test Filter', quantity: 20, unitPrice: '61.72', unitLabel: 'pcs' }] }));
 const jobOrders = [1, 2].map(i => ({ id: String(400+i), reference: `TEST-JOB-${i}`, quantity: i*10, status: 'In production', productionStageLabel: 'Cutting', productionDueDate: '2026-12-01', completed: false }));
-const deliveries = [1, 2].map(i => ({ id: String(500+i), jobOrderId: String(400+i), deliveryMethodLabel: 'Company Vehicle', status: 'In transit', trackingReference: `TRACK-${i}` }));
+const deliveries = [1, 2].map(i => ({ id: String(500+i), jobOrderId: String(400+i), deliveryMethodLabel: 'Company Vehicle', status: 'In transit', statusCode: 'in_transit', trackingReference: `TRACK-${i}`, clientReceiptDocumentId: `${700+i}`, clientReceiptReference: `DR-${i}`, clientReceiptSentAt: '2026-11-17T00:00:00Z' }));
 const payments = [{ id: '601', invoiceId: '301', paymentType: 'DOWNPAYMENT', submittedAmount: '370.37', verifiedAmount: '370.37', verificationStatus: 'verified', paidOn: '2026-11-17', submittedAt: '2026-11-17T00:00:00Z' }];
 const invoices = [1, 2].map(i => ({ id: String(300 + i), reference: `TEST-INVOICE-${i}`, amount: '1234.56', requiredDownpayment: '370.37', issuedOn: '2026-11-17', sentAt: '2026-11-17T00:00:00Z', paymentTermLabel: '30-Day Terms', dueOn: '2026-12-17' }));
 async function setup(page, options = {}) {
-  const mutations = [], errors = [], inquiryRequests = [];
+  const mutations = [], reads = [], errors = [], inquiryRequests = [];
   let committedInquiry = null;
+  let notificationRead = false;
   page.on('pageerror', error => errors.push(error.message));
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const request = route.request(), path = new URL(request.url()).pathname;
+    if (request.method() === 'GET') reads.push(path);
     if (request.method() !== 'GET') {
       mutations.push(path);
       if (path === '/api/documents/client/inquiries' || path === '/api/client/orders') {
@@ -22,7 +24,10 @@ async function setup(page, options = {}) {
         if (options.inquiryBehavior === 'uncertain') return route.fulfill({ status: 503, json: { success: false, code: 'SUBMISSION_UNCONFIRMED', message: 'Submission could not be confirmed.' } });
         return route.fulfill({ status: 201, json: { success: true, data: committedInquiry } });
       }
-      if (/\/notifications\/\d+\/read$/.test(path)) return route.fulfill({ json: options.markReadFails ? {success: false, message: 'Synthetic mark-read failure'} : { success: true, data: {isRead: true} }, status: options.markReadFails ? 503 : 200 });
+      if (/\/notifications\/\d+\/read$/.test(path)) {
+        if (!options.markReadFails) notificationRead = true;
+        return route.fulfill({ json: options.markReadFails ? {success: false, message: 'Synthetic notification update forbidden'} : { success: true, data: {notificationId:'41',isRead: true} }, status: options.markReadFails ? 403 : 200 });
+      }
       return route.fulfill({status: 500, json: {success: false, message: 'Unexpected mutation'}});
     }
     let data;
@@ -37,14 +42,17 @@ async function setup(page, options = {}) {
       if (options.failure) return route.fulfill({status: 503, json: {success:false, message:'Synthetic order outage'}});
       data = { items: options.empty ? [] : [order], total: options.empty ? 0 : 1, page: 1, pageSize: 100 };
     } else if (path === `/api/client/orders/${committedInquiry?.id}`) data = { ...committedInquiry, stageLabel: 'Inquiry', items: [], purchaseOrder: null, quotations: [], jobOrders: [], deliveries: [], invoices: [], payments: [] };
-    else if (path === '/api/client/notifications') data = { items: [{id:'41', category:'sales', title:'Synthetic update', message:'Test notification', orderId:order.id, createdAt:'2026-11-17T00:00:00Z', isRead:false}], total:1, page:1, pageSize:100 };
-    else if (path.endsWith('/quotations')) data = quotations;
+    else if (path === '/api/client/notifications') data = { items: [{id:'41', category:options.notificationCategory ?? 'sales', title:'Synthetic update', message:'Test notification', orderId:order.id, createdAt:'2026-11-17T00:00:00Z', isRead:notificationRead}], total:1, page:1, pageSize:100 };
+    else if (path.endsWith('/quotations')) data = options.quotationAccepted ? quotations.map(quote => ({...quote, status:'accepted'})) : quotations;
     else if (path.endsWith('/purchase-order')) data = null;
     else if (path.endsWith('/job-orders')) data = { jobOrders: [1, 2].map(i => ({id: String(400+i), reference:`TEST-JOB-${i}`, quantity: i*10, status:'In production', productionStageLabel:'Cutting', productionDueDate:'2026-12-01', completed:false})) };
-    else if (path.endsWith('/delivery')) data = { shipments: [1, 2].map(i => ({id:String(500+i), jobOrderId:String(400+i), deliveryMethodLabel:'Company Vehicle', status:'In transit', trackingReference:`TRACK-${i}`})) };
+    else if (path.endsWith('/delivery')) data = { shipments: [1, 2].map(i => ({id:String(500+i), jobOrderId:String(400+i), deliveryMethodLabel:'Company Vehicle', status:'In transit', statusCode:options.dispatched ? 'in_transit' : 'ready_for_dispatch', trackingReference:`TRACK-${i}`, clientReceiptDocumentId:`${700+i}`, clientReceiptReference:`DR-${i}`, clientReceiptSentAt:'2026-11-17T00:00:00Z'})) };
     else if (path.endsWith('/invoices')) data = invoices;
     else if (path.endsWith('/payments')) data = [{id:'601', invoiceId:'301', paymentType:'DOWNPAYMENT', submittedAmount:'370.37', verifiedAmount:'370.37', verificationStatus:'verified', paidOn:'2026-11-17', submittedAt:'2026-11-17T00:00:00Z'}];
-    else if (path === `/api/client/orders/${order.id}`) data = { ...order, quotations, purchaseOrder: null, jobOrders, deliveries, invoices, payments };
+    else if (path === `/api/client/orders/${order.id}`) {
+      if (options.missingTarget) return route.fulfill({ status: 404, json: { success: false, message: 'Synthetic target order unavailable' } });
+      data = { ...order, quotations: options.quotationAccepted ? quotations.map(quote => ({...quote, status:'accepted'})) : quotations, purchaseOrder: null, jobOrders, deliveries: options.dispatched ? deliveries : deliveries.map(delivery => ({...delivery, statusCode:'ready_for_dispatch'})), invoices, payments };
+    }
     else return route.fulfill({status:404, json:{success:false,message:`Unexpected API ${path}`}});
     return route.fulfill({json:{success:true,data}});
   });
@@ -52,31 +60,34 @@ async function setup(page, options = {}) {
   if(options.unauthorized) return {mutations,errors};
   await expect(page.getByText('Synthetic Client', {exact:true}).first()).toBeVisible().catch(async cause => { console.log({ errors, body: await page.locator('body').innerText() }); throw cause; });
   await expect(page.getByText(/Loading authenticated Client records/)).not.toBeVisible();
-  return { mutations, errors, inquiryRequests };
+  return { mutations, reads, errors, inquiryRequests };
 }
 
 test('original Client tabs, related collections, settings drafts and notification confirmation', async ({page}) => {
-  const { mutations, errors } = await setup(page);
+  const { mutations, errors } = await setup(page, { dispatched: true });
   for (const tab of ['Orders','Status','Logistics','Accounting','Settings']) await expect(page.getByRole('button',{name:tab,exact:true})).toBeVisible();
   await expect(page.getByText('TEST-ORDER', {exact:true}).first()).toBeVisible();
+  await expandOrder(page, order.reference);
   await page.getByRole('button',{name:'VIEW INVOICE',exact:true}).nth(1).click();
   await expect(page.getByRole('heading',{name:'Invoice TEST-INVOICE-2',exact:true})).toBeVisible();
-  await expect(page.getByText('Invoice line allocation is not available from the Client API.')).toBeVisible();
+  await expect(page.getByText('Invoice line allocation is unavailable.')).toBeVisible();
   await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:'Status',exact:true}).click();
   await expect(page.getByText(/TEST-JOB-1/).first()).toBeVisible();
   await expect(page.getByText(/TEST-JOB-2/).first()).toBeVisible();
   await page.getByRole('button',{name:'Logistics',exact:true}).click();
-  await page.getByText('TEST-ORDER · Related records and availability').click();
+  await page.getByRole('button', { name: /TEST-JOB-1/ }).first().click();
+  await expect(page.getByText('TEST-ORDER', { exact: true }).first()).toBeVisible();
   await expect(page.getByText(/TRACK-1/).first()).toBeVisible();
+  await page.getByRole('button', { name: /TEST-JOB-2/ }).first().click();
   await expect(page.getByText(/TRACK-2/).first()).toBeVisible();
   await page.getByRole('button',{name:'Accounting',exact:true}).click();
   await expect(page.getByText('TEST-INVOICE-1',{exact:true}).first()).toBeVisible();
   await expect(page.getByText('TEST-INVOICE-2',{exact:true}).first()).toBeVisible();
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await expect(page.locator('input').filter({hasNot: page.locator('[type=password]')}).first()).toHaveValue('Synthetic Client');
-  await page.getByRole('button',{name:/Save/}).click();
-  await expect(page.getByText(/This feature is not yet connected/).last()).toBeVisible();
+  await expect(page.getByRole('button',{name:/Save Settings/})).toBeDisabled();
+  await expect(page.getByRole('status').filter({hasText:'Profile details are read-only in Real Mode'})).toBeVisible();
   expect(mutations).toEqual([]);
   expect(errors).toEqual([]);
 });
@@ -104,6 +115,12 @@ async function wizard(page) {
 async function fillInquiry(page, withSketch = true) {
   await wizard(page);
   await fillProduct(page, withSketch);
+}
+async function expandOrder(page, reference) {
+  const card = page.getByText(reference, { exact: true }).first().locator('xpath=ancestor::article[1]');
+  await expect(card).toBeVisible();
+  const toggle = card.getByRole('button').first();
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
 }
 async function fillProduct(page, withSketch = true, name = 'Synthetic filter', filename = 'drawing.pdf') {
   await page.getByPlaceholder('Full name').fill('Synthetic Contact');
@@ -187,6 +204,7 @@ test('reopening after reload resolves the retained submission without a duplicat
 
 test('owning Client sees an authenticated per-item sketch link on expansion', async ({page}) => {
   const h = await setup(page);
+  await expandOrder(page, order.reference);
   await page.getByText('Engineer sketch · Test Filter',{exact:true}).click();
   const link = page.getByRole('link',{name:'View engineer sketch: drawing.pdf'});
   await expect(link).toBeVisible();
@@ -243,7 +261,8 @@ test('five Wizard steps, quantity validation, sketch, requested date, multiple p
 });
 
 test('original quotation and PO dialogs remain usable without submitting business records', async ({page}) => {
-  const {errors,mutations} = await setup(page);
+  const {errors,mutations} = await setup(page,{quotationAccepted:true});
+  await expandOrder(page, order.reference);
   await page.getByRole('button',{name:/View.*Quotation|Full Quotation/i}).first().click();
   await expect(page.getByText('Quotation Preview',{exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
@@ -253,16 +272,16 @@ test('original quotation and PO dialogs remain usable without submitting busines
   await expect(page.getByRole('heading',{name:'Upload Purchase Order'})).toBeVisible();
   await page.locator('input[type=file]').setInputFiles({name:'draft-po.pdf',mimeType:'application/pdf',buffer:Buffer.from('synthetic draft')});
   await page.getByRole('button',{name:/REVIEW PURCHASE ORDER/}).click();
-  await page.getByRole('button',{name:/Confirm|Submit/i}).last().click();
-  await expect(page.getByText(/This feature is not yet connected/).last()).toBeVisible();
+  await expect(page.getByText(/draft-po\.pdf will be sent to Sales for review/)).toBeVisible();
+  await page.getByRole('button',{name:'CANCEL',exact:true}).click();
   expect(mutations).toEqual([]); expect(errors).toEqual([]);
 });
 
-test('notification read state changes only after a successful API response', async ({page}) => {
+test('Client notifications remain read-only when backend update permission is absent', async ({page}) => {
   const {mutations,errors} = await setup(page,{markReadFails:true});
   await page.getByRole('button',{name:/Notifications \(1 unread\)/}).click();
   await page.getByRole('button',{name:/Synthetic update/}).click();
-  await expect(page.getByText('Synthetic mark-read failure')).toBeVisible();
+  await expect(page.getByText('Synthetic notification update forbidden')).toBeVisible();
   await expect(page.getByRole('button',{name:/Notifications \(1 unread\)/})).toBeVisible();
   expect(mutations).toEqual(['/api/client/notifications/41/read']); expect(errors).toEqual([]);
 });
@@ -287,29 +306,72 @@ test('Client layout retains navigation at mobile width', async ({page}) => {
   expect(errors).toEqual([]);
 });
 
-test('signed receipt and payment drafts retain their forms without backend mutations', async ({page}) => {
+for (const width of [390, 320]) {
+  test(`Client Settings avoids document-level horizontal overflow at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const { errors } = await setup(page);
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const dimensions = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
+    expect(dimensions.document).toBeLessThanOrEqual(dimensions.viewport);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('pre-dispatch signed receipt submission remains unavailable', async ({page}) => {
   const {mutations,errors} = await setup(page);
   await page.getByRole('button',{name:'Logistics',exact:true}).click();
   await page.getByRole('button',{name:/TEST-JOB-1/}).first().click();
-  await page.locator('input[type=file]').first().setInputFiles({name:'signed-draft.pdf',mimeType:'application/pdf',buffer:Buffer.from('synthetic signed draft')});
-  await expect(page.getByText('Unsaved signed DR draft - not uploaded')).toBeVisible();
-  await page.getByRole('button',{name:'SUBMIT SIGNED DR',exact:true}).click();
-  await page.getByRole('button',{name:'CONFIRM / SUBMIT SIGNED DR',exact:true}).click();
-  await expect(page.getByText(/This feature is not yet connected/).last()).toBeVisible();
-  await page.getByRole('button',{name:'CANCEL',exact:true}).click();
-  await page.getByRole('button',{name:'Accounting',exact:true}).click();
-  await page.getByRole('button',{name:'Prepare unsaved payment draft'}).first().click();
-  await expect(page.getByPlaceholder(/BDO-2026-04100/).first()).toBeVisible();
-  await page.getByPlaceholder(/BDO-2026-04100/).first().fill('Unsaved reference');
+  await expect(page.getByText('Signed receipt submission becomes available after dispatch.')).toBeVisible();
+  await expect(page.locator('input[type=file]')).toHaveCount(0);
+  await page.getByRole('button',{name:'Orders',exact:true}).click();
+  await expect(page.getByText('TEST-ORDER', { exact: true }).first()).toBeVisible();
   expect(mutations).toEqual([]); expect(errors).toEqual([]);
 });
 
-test('confirmed notification update changes the unread count', async ({page}) => {
-  const {mutations,errors} = await setup(page);
+test('dispatched delivery exposes a local signed receipt draft without writing it', async ({page}) => {
+  const {mutations,errors} = await setup(page,{dispatched:true});
+  await page.getByRole('button',{name:'Logistics',exact:true}).click();
+  await page.getByRole('button',{name:/TEST-JOB-1/}).first().click();
+  await page.locator('input[type=file]').first().setInputFiles({name:'signed-draft.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7\nsynthetic signed draft')});
+  await expect(page.getByText('Signed DR uploaded — pending submission')).toBeVisible();
+  await page.getByRole('button',{name:'SUBMIT SIGNED DR',exact:true}).click();
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await page.getByRole('button',{name:'CANCEL',exact:true}).click();
+  expect(mutations).toEqual([]); expect(errors).toEqual([]);
+});
+
+test('explicit production notification navigation opens Status and expands its scoped order', async ({page}) => {
+  const {mutations,errors} = await setup(page,{notificationCategory:'production'});
   await page.getByRole('button',{name:/Notifications \(1 unread\)/}).click();
   await page.getByRole('button',{name:/Synthetic update/}).click();
-  await expect(page.getByRole('button',{name:'Notifications (0 unread)',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Order Status Tracker',exact:true})).toBeVisible();
+  await expect(page.getByText('TEST-ORDER',{exact:true}).first()).toBeVisible();
+  await expect(page.getByText(/TEST-JOB-1/).first()).toBeVisible();
+  await expect(page.getByRole('button',{name:/Notifications \(0 unread\)/})).toBeVisible();
   expect(mutations).toEqual(['/api/client/notifications/41/read']); expect(errors).toEqual([]);
+});
+
+test('Sales notification waits for its scoped order detail before opening Orders', async ({page}) => {
+  const { reads, mutations, errors } = await setup(page, { empty: true });
+  await page.getByRole('button', { name: /Notifications \(1 unread\)/ }).click();
+  await page.getByRole('button', { name: /Synthetic update/ }).click();
+  const target = page.getByText('TEST-ORDER', { exact: true }).first().locator('xpath=ancestor::article[1]');
+  await expect(target).toBeVisible();
+  await expect(target.getByRole('button').first()).toHaveAttribute('aria-expanded', 'true');
+  expect(reads.filter(path => path === `/api/client/orders/${order.id}`)).toHaveLength(1);
+  await expect(page.getByRole('button', { name: /Notifications \(0 unread\)/ })).toBeVisible();
+  expect(mutations).toEqual(['/api/client/notifications/41/read']);
+  expect(errors).toEqual([]);
+});
+
+test('missing notification target clears after one unavailable scoped order read', async ({page}) => {
+  const { reads, errors } = await setup(page, { empty: true, missingTarget: true });
+  await page.getByRole('button', { name: /Notifications \(1 unread\)/ }).click();
+  await page.getByRole('button', { name: /Synthetic update/ }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Some order details could not be updated' })).toBeVisible();
+  await expect(page.getByRole('article')).toHaveCount(0);
+  expect(reads.filter(path => path === `/api/client/orders/${order.id}`)).toHaveLength(1);
+  expect(errors).toEqual([]);
 });
 
 test('unauthorized Client reads return to the existing login', async ({page}) => {
@@ -372,36 +434,27 @@ for (const width of [1440, 1024, 768, 390, 320]) {
       expect(await panel.getAttribute('aria-labelledby')).toBe(await trigger.getAttribute('id'));
       await expect(settings.locator('h2 button[aria-expanded=true]')).toHaveCount(1);
       if (name === 'Delivery Preferences') {
-        await expect(panel.getByRole('radio')).toHaveCount(5);
-        await panel.getByRole('radio', { name: /Client Pick-up/ }).check();
-        await panel.getByPlaceholder('Full name').fill('Local pickup draft');
-        await panel.getByPlaceholder('+63...').fill('555-0123');
+        await expect(panel.getByRole('status')).toHaveText('Preferred delivery settings are unavailable for this account.');
+        await expect(panel.getByRole('radio')).toHaveCount(0);
       }
       if (name === 'Notification Preferences') {
-        await expect(panel.getByRole('checkbox')).toHaveCount(8);
-        await panel.getByRole('checkbox').first().uncheck();
-        await panel.getByRole('button').click();
+        await expect(panel.getByRole('status')).toHaveText('Notification preferences are unavailable for this account.');
+        await expect(panel.getByRole('checkbox')).toHaveCount(0);
       }
       if (name === 'Change Password') {
         await panel.getByRole('button', { name: 'Change password', exact: true }).click();
         await panel.locator('input[type=password]').nth(0).fill('Synthetic current');
         await panel.locator('input[type=password]').nth(1).fill('Synthetic new password');
         await panel.locator('input[type=password]').nth(2).fill('Synthetic new password');
-        await expect(panel.getByRole('button', { name: 'Password change unavailable', exact: true })).toBeDisabled();
+        await expect(panel.getByRole('button', { name: 'Update Password', exact: true })).toBeEnabled();
       }
       await checkSettingsBounds(page, settings, width);
     }
-    await accordionButton(settings, 'Delivery Preferences').click();
-    await expect(settings.getByPlaceholder('Full name')).toHaveValue('Local pickup draft');
-    await expect(settings.getByPlaceholder('+63...')).toHaveValue('555-0123');
-    await expect(settings.getByRole('radio', { name: /Client Pick-up/ })).toBeChecked();
-    await accordionButton(settings, 'Notification Preferences').click();
-    await expect(settings.getByRole('checkbox').first()).not.toBeChecked();
-    await expect(accordionPanel(settings, 'Notification Preferences').getByRole('button')).toHaveCSS('background-color', 'rgb(203, 213, 225)');
     await accordionButton(settings, 'Change Password').click();
     await expect(settings.locator('input[type=password]').first()).toHaveValue('Synthetic current');
     await expect(settings.locator('input[type=password]').nth(1)).toHaveValue('Synthetic new password');
     await expect(settings.locator('input[type=password]').nth(2)).toHaveValue('Synthetic new password');
+    await accordionButton(settings, 'Change Password').click();
     await accordionPanel(settings, 'Change Password').getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(settings.locator('input[type=password]')).toHaveCount(0);
     await expect(settings.getByRole('button', { name: /Save Settings/ })).toBeDisabled();
@@ -411,33 +464,15 @@ for (const width of [1440, 1024, 768, 390, 320]) {
   });
 }
 
-test('Company Settings accordion preserves Demo profile edits and password validation', async ({ page }) => {
-  const requests = [];
-  await page.route(url => url.pathname.startsWith('/api/'), route => {
-    requests.push(route.request().method());
-    return route.fulfill({ status: 401, json: { success: false, message: 'Synthetic unauthenticated session' } });
-  });
+test('Login keeps real Client access and registration without a public Demo bypass', async ({ page }) => {
+  await page.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ status: 401, json: { success: false, message: 'Synthetic unauthenticated session' } }));
   await page.goto('/');
+  await page.getByRole('button', { name: /Employee\? Access staff sign in/ }).click();
+  await expect(page.getByRole('button', { name: /Client\? Access your portal/ })).toBeVisible();
   await page.getByRole('button', { name: /Client\? Access your portal/ }).click();
-  await page.getByRole('button', { name: /Enter Demo Client Portal/ }).click();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  const settings = page.getByRole('heading', { name: 'Company Settings', exact: true }).locator('..');
-  const company = accordionPanel(settings, 'Company Information');
-  await company.locator('input').first().fill('Unsaved synthetic company');
-  await accordionButton(settings, 'Contact Person').click();
-  await accordionButton(settings, 'Company Information').click();
-  await expect(company.locator('input').first()).toHaveValue('Unsaved synthetic company');
-  await expect(settings.getByRole('button', { name: /Save Settings/ })).toBeEnabled();
-  await accordionButton(settings, 'Change Password').click();
-  const password = accordionPanel(settings, 'Change Password');
-  await password.getByRole('button', { name: 'Change password', exact: true }).click();
-  await password.getByRole('button', { name: 'Update Password', exact: true }).click();
-  await expect(page.getByText('Current password is required', { exact: true })).toBeVisible();
-  await password.locator('input').first().fill('Synthetic current');
-  await password.getByRole('button', { name: 'Update Password', exact: true }).click();
-  await expect(page.getByText('New password must be at least 8 characters', { exact: true })).toBeVisible();
-  await password.locator('input').nth(1).fill('Synthetic new password');
-  await password.getByRole('button', { name: 'Update Password', exact: true }).click();
-  await expect(page.getByText('Passwords do not match', { exact: true })).toBeVisible();
-  expect(requests.every(method => method === 'GET')).toBe(true);
+  await expect(page.getByRole('button', { name: /Enter Demo Client Portal/ })).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Email or username' })).toBeVisible();
+  await page.getByRole('button', { name: /New client\? Apply for portal access/ }).click();
+  await expect(page.getByRole('button', { name: 'Submit registration', exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Enter Demo Client Portal/ })).toHaveCount(0);
 });

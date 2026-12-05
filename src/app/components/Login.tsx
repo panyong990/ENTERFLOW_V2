@@ -381,19 +381,16 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
             </button>
           </form>
 
-          {import.meta.env.DEV && !isRegistering && <div className="mt-5 border-t border-slate-200 pt-5">
-            <div className="font-dm mb-2" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Demo Client Access</div>
-            <button type="button" disabled={busy} onClick={() => quickLogin(clientAccounts[0])}
-              className="font-dm w-full rounded-md border border-slate-200 px-3 py-2.5 text-left hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-              style={{ fontSize: 12, fontWeight: 600, color: "#0F172A" }}>
-              Enter Demo Client Portal <span className="float-right" style={{ color: "#64748B", fontWeight: 400 }}>{clientAccounts[0].name}</span>
-            </button>
-          </div>}
-
             <div className="mt-4 text-center">
               <button type="button" onClick={() => { setIsRegistering((value) => !value); setEmail(""); setPassword(""); setError(""); setFieldErrors({}); setSuccessNotice(""); }}
                 className="font-dm hover:underline" style={{ fontSize: 12, color: "#C8102E" }}>
                 {isRegistering ? "Already have an account? Sign in" : "New client? Apply for portal access"}
+              </button>
+            </div>
+
+            <div className="mt-3 text-center">
+              <button type="button" onClick={() => switchPage("staff")} className="font-dm hover:underline" style={{ fontSize: 12, color: "#64748B" }}>
+                Employee? Access staff sign in
               </button>
             </div>
 

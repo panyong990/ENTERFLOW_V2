@@ -40,6 +40,7 @@ export function originalSalesInquiry(row: SalesOrderRow, detail?: SalesOrderDeta
 
 export function salesHistoryBucket(record: Inquiry) {
   if (record.archived) return "archive";
+  if ((record as Inquiry & { salesRecord?: { latestQuotationStatus?: string } }).salesRecord?.latestQuotationStatus === "expired") return "completed";
   if (!record.fulfillmentCompletedAt && ["inquiry", "quotation", "po"].includes(record.stage)) return "pipeline";
   return "completed";
 }

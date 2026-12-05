@@ -10,7 +10,7 @@ import { loadNotificationPages, notificationDepartment, notificationTime, notifi
 export const unavailableMessage = 'This feature is not yet connected to the backend. Your draft has not been submitted.';
 export function unavailable(..._args: unknown[]) { toast.info(unavailableMessage); return false; }
 const blocked = (..._args: unknown[]): never => { throw new Error(unavailableMessage); };
-export type State = { profile: ClientProfile | null; bundles: OrderBundle[]; notifications: ClientNotification[]; loading: boolean; error: string; refresh: () => void; refreshOnReturn: () => void; refreshOrder: (id: string) => Promise<void>; markRead: (id: string) => Promise<void>; realMode: true;
+export type State = { profile: ClientProfile | null; bundles: OrderBundle[]; notifications: ClientNotification[]; loading: boolean; error: string; refresh: () => void; refreshOnReturn: () => void; refreshOrder: (id: string) => Promise<boolean>; markRead: (id: string) => Promise<void>; realMode: true;
   notificationLoading?: boolean; notificationError?: string; refreshNotifications?: () => void; markingNotifications?: boolean; markAllNotificationsRead?: () => Promise<void> };
 const Context = createContext<State | null>(null);
 export function useOptionalClientData() { return useContext(Context); }
@@ -69,7 +69,7 @@ export function ClientDataProvider({ children }: { children: ReactNode }) {
   const notificationSnapshot=useRef(false);
   const listRead = useRef<AbortController | null>(null);
   const listAdditions = useRef(new Set<string>());
-  const orderReads = useRef(new Map<string, { controller: AbortController; pending: Promise<void> }>());
+  const orderReads = useRef(new Map<string, { controller: AbortController; pending: Promise<boolean> }>());
   const hasSnapshot = useRef(false);
   const lastListStart = useRef(0);
   const knownNotifications = useRef<Set<string> | null>(null);
@@ -93,6 +93,7 @@ export function ClientDataProvider({ children }: { children: ReactNode }) {
     const pending = clientPortalApi.order(id, controller.signal).then(order => {
       if (order?.id !== id || !Array.isArray(order.items)) throw new Error('Invalid order response');
       update(previous => mergeOrderDetail(order, previous));
+      return true;
     }).catch(cause => {
       if (!controller.signal.aborted) reportOrderReadFailure(cause);
       update(previous => previous ? { ...previous, errors: ['order'] } : row ? {
@@ -100,6 +101,7 @@ export function ClientDataProvider({ children }: { children: ReactNode }) {
         quotations: [], purchaseOrder: null, jobOrders: [], shipments: [], invoices: [], payments: [], errors: ['order']
       } : undefined);
       if (!controller.signal.aborted && !row) setListError(PARTIAL_ORDER_ERROR);
+      return false;
     }).finally(() => {
       if (orderReads.current.get(id)?.controller === controller) orderReads.current.delete(id);
     });
@@ -160,8 +162,9 @@ export function ClientDataProvider({ children }: { children: ReactNode }) {
   }, [refresh, refreshOnReturn]);
 
   const refreshOrder = async (id: string) => {
-    await readOrder(id, undefined, true);
+    const available = await readOrder(id, undefined, true);
     setNotificationRevision(value => value + 1);
+    return available;
   };
   const error = listError || (bundles.some(bundle => bundle.errors.length) ? PARTIAL_ORDER_ERROR : '');
   useEffect(() => {
@@ -282,7 +285,7 @@ export function notificationStyle(dept: string) {
   if(dept==='warehouse')return {color:'#475569',bg:'#E2E8F0',label:'Warehouse'};
   return ({ sales: { color: '#C8102E', bg: '#FEE2E2', label: 'Sales' }, production: { color: '#1A2B4A', bg: '#DBEAFE', label: 'Production' }, logistics: { color: '#C9A84C', bg: '#FEF3C7', label: 'Logistics' }, payments: { color: '#16A34A', bg: '#DCFCE7', label: 'Payments' }, system: { color: '#475569', bg: '#E2E8F0', label: 'System' } } as Record<string, {color: string; bg: string; label: string}>)[dept] ?? { label: dept || 'System', bg: '#E2E8F0', color: '#475569' };
 }
-export function notificationDestination(n: { inquiryId?: string; dept?: string }, _role?: string) { return n.inquiryId ? 'orders' : notificationLink(n.dept,'client') ?? 'notifications'; }
+export function notificationDestination(n: { inquiryId?: string; dept?: string }, _role?: string) { return notificationLink(n.dept,'client') ?? (n.inquiryId ? 'orders' : 'notifications'); }
 export function canNavigateToNotification(role: string, route: string) { return role === 'client' && ['orders', 'status', 'logistics', 'accounting', 'settings', 'notifications'].includes(route); }
 export function isOfficialReceiptNotification(n: { title: string; body: string }) { return /official receipt/i.test(n.title + n.body); }
 export function findReceiptForNotification(..._args: unknown[]): Inquiry['officialReceipt'] | undefined { return undefined; }

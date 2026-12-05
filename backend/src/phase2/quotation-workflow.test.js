@@ -340,22 +340,29 @@ test('legacy direct send rejects an elapsed date and duration-based issuance cal
   assert.equal(h.quotes[0].validUntil, '2026-12-08');
 });
 
-test('fixed validity rejects duration overrides, rebases older drafts and preserves earlier issued dates', async t => {
+test('expired sent quotation cannot be accepted or used for a new PO', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-09T16:00:00Z') });
+  const h = workflow();
+  const quote = result(await h.sales.createQuotation('19', { ...body, status: 'sent', issuedOn: '2026-12-04', validUntil: '2026-12-07', validityDays: 3 }, actor('sales')));
+  h.quotes[0].validUntil = '2026-12-08';
+  h.as('client');
+  result(await h.client.decideQuotation('29', '9', '19', quote.id, { decision: 'accepted' }), 'QUOTATION_NOT_ELIGIBLE');
+  result(await h.client.submitPurchaseOrder('29', '9', '19', { quotationId: quote.id, documentId: '701' }), 'QUOTATION_NOT_ACCEPTED');
+  assert.equal(h.pos.length, 0);
+});
+
+test('custom validity persists, rebases draft duration on issuance and preserves issued dates', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-22T18:00:00Z') });
   const legacy = { ...body, status: 'draft', issuedOn: '2026-12-22', validUntil: '2027-01-21' };
   const altered = { ...legacy, validityDays: 14, validUntil: '2027-01-05' };
   const validation = validatePhase2Quotation(altered);
-  assert.equal(validation.success, false);
-  assert.match(validation.errors.validityDays, /fixed at 3 calendar days/);
+  assert.equal(validation.success, true);
   const h = workflow();
-  result(await h.sales.createQuotation('19', altered, actor('sales')), 'VALIDATION_ERROR');
-  const draft = result(await h.sales.createQuotation('19', legacy, actor('sales')));
-  assert.equal(h.quotes[0].validUntil, '2026-12-25');
-
-  h.quotes[0].validUntil = legacy.validUntil;
+  const draft = result(await h.sales.createQuotation('19', altered, actor('sales')));
+  assert.equal(h.quotes[0].validUntil, '2027-01-05');
   result(await h.sales.approveQuotation('19', draft.id, actor('sales'), { send: true }));
   assert.equal(h.quotes[0].issuedOn, '2026-12-23');
-  assert.equal(h.quotes[0].validUntil, '2026-12-26');
+  assert.equal(h.quotes[0].validUntil, '2027-01-06');
 
   const priorIssuedValidity = '2027-01-06';
   h.quotes[0].validUntil = priorIssuedValidity;

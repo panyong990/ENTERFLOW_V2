@@ -2,7 +2,7 @@ export const allowedFor = {
   /* Owner sees high-level dashboards, client management, and a read-only workforce directory. */
   owner: ["analytics", "clients", "users", "notifications", "settings"],
   /* Operations Manager: full operational access — analytics and user management are owner-only */
-  operations: ["dashboard", "sales", "production", "inventory", "waybill", "logistics", "notifications", "settings"],
+  operations: ["dashboard", "sales", "production", "inventory", "waybill", "logistics", "notifications"],
   sales: ["dashboard", "sales", "clients", "notifications"],
   accounting: ["dashboard", "sales", "delivery-receipts", "accounting", "notifications"],
   production: ["dashboard", "production", "notifications"],
@@ -64,7 +64,7 @@ export function roleConfigurationWarnings(roles, serverWarnings = []) {
 }
 
 export function resolveWorkspaceRoute(role, route) {
-  if (role === "operations" && ["clients", "inquiry-rejections"].includes(route)) return landingFor.operations;
+  if (role === "operations" && ["clients", "inquiry-rejections", "settings"].includes(route)) return landingFor.operations;
   return role === "owner" && route === "inquiry-rejections" ? landingFor.owner : route;
 }
 

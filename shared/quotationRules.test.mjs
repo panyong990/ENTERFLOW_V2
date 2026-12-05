@@ -7,6 +7,8 @@ test('Manila midnight advances warning and expiration without changing the saved
   assert.equal(manilaDate(new Date('2026-12-03T15:59:59Z')), '2026-12-03');
   assert.equal(manilaDate(new Date('2026-12-03T16:00:00Z')), '2026-12-04');
   assert.equal(quotationValidityDate('2026-12-29'), '2027-01-01');
+  assert.equal(quotationValidityDate('2026-12-04'), '2026-12-07');
+  assert.equal(quotationValidityDate('2026-12-04', 14), '2026-12-18');
   assert.equal(quotationValidityDate('2028-02-26'), '2028-02-29');
   assert.equal(quotationDaysBetween('2026-12-04T00:00:00.000Z', '2027-01-03T00:00:00.000Z'), 30);
   assert.equal(quotationValidityDate('2026-12-04', 3.5), undefined);

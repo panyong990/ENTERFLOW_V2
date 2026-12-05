@@ -159,12 +159,15 @@ test('authenticated Client Portal workflows, isolation, logout, and Demo Mode', 
   });
 
   await logout(page);
-  await test.step('Demo Mode remains local and isolated', async () => {
+  await test.step('Client login remains available without a public Demo bypass', async () => {
     let clientApiRequests = 0;
     await page.route('**/api/client/**', route => { clientApiRequests += 1; return route.abort(); });
-    await page.getByRole('button', { name: /Enter Demo Client Portal/i }).click();
-    await expect(page.getByText('B.E. Aerospace', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Orders', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Enter Demo Client Portal/i })).toHaveCount(0);
+    await page.getByRole('button', { name: /Employee\? Access staff sign in/ }).click();
+    await expect(page.getByRole('button', { name: /Client\? Access your portal/ })).toBeVisible();
+    await page.getByRole('button', { name: /Client\? Access your portal/ }).click();
+    await expect(page.getByRole('textbox', { name: 'Email or username' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /New client\? Apply for portal access/ })).toBeVisible();
     expect(clientApiRequests).toBe(0);
   });
 

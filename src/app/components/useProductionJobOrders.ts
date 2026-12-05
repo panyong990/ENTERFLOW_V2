@@ -1,6 +1,6 @@
 import { startProductionAutoRefresh } from "./productionAutoRefresh.js";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getProductionJobOrder, listProductionJobOrders, mapProductionJobOrder } from "../api/productionJobOrders.js";
+import { getProductionJobOrder, listProductionJobOrders, mapProductionJobOrder, validateProductionMonitoringPage } from "../api/productionJobOrders.js";
 
 export interface ProductionJobOrderItem {
   id: string;
@@ -48,13 +48,15 @@ export interface ProductionJobOrder {
 }
 
 export function useProductionJobOrders(
-  filters: { q: string; status: string },
+  filters: { q: string; status: string; page?: number; pageSize?: number; view?: 'monitoring'; stage?: string; jobStatus?: string; dueDate?: string },
   selectedId: string | null,
   enabled = true,
   autoRefresh?: { current: boolean }
 ) {
   const [items, setItems] = useState<ProductionJobOrder[]>([]);
   const [total, setTotal] = useState(0);
+  const [page,setPage]=useState(filters.page??1);
+  const [resultKey,setResultKey]=useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [detail, setDetail] = useState<ProductionJobOrder | null>(null);
@@ -112,7 +114,7 @@ export function useProductionJobOrders(
 
       try {
         const result = await listProductionJobOrders(
-          { ...filters, page: 1, pageSize: 100 },
+          { ...filters, page: filters.page??1, pageSize: filters.pageSize??100 },
           controller.signal
         );
 
@@ -120,14 +122,20 @@ export function useProductionJobOrders(
           const data = result as {
             items?: ProductionJobOrder[];
             total?: number;
+            page?:number;pageSize?:number;
           };
+
+          if(filters.view==='monitoring')validateProductionMonitoringPage(data,filters.pageSize);
 
           setItems((data.items ?? []).map(mapProductionJobOrder));
           setTotal(Number(data.total ?? 0));
+          setPage(data.page??filters.page??1);
+          setResultKey(filterKey);
           setError("");
         }
       } catch (cause) {
         if (current()) {
+          setResultKey(filterKey);
           setError(cause instanceof Error
             ? cause.message
             : "Unable to load Production Job Orders.");
@@ -224,7 +232,11 @@ export function useProductionJobOrders(
   }, [enabled, selectedId, detailVersion]);
 
   return {
-    items, total, loading, error,
+    items:enabled && (filters.view!=='monitoring'||resultKey===filterKey)?items:[],
+    total:enabled && (filters.view!=='monitoring'||resultKey===filterKey)?total:0,
+    page:resultKey===filterKey?page:filters.page??1,
+    loading:enabled && (loading || filters.view==='monitoring'&&resultKey!==filterKey),
+    error:filters.view!=='monitoring'||resultKey===filterKey?error:'',
     detail, detailLoading, detailError,
     refresh, retryDetail
   };

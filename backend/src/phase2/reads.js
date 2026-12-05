@@ -7,6 +7,7 @@ import { isGeneratedQuotationReference, presentInvoiceQuotationReferences, quota
 import { inquiryReference, inquiryReferenceSql } from './inquiry-reference.js';
 import { businessPurchaseOrderReferenceSql, purchaseOrderReference, purchaseOrderReferenceSql, publicPurchaseOrder } from './purchase-order-reference.js';
 import { validateSalesOrderListQuery } from '../validation/sales.validation.js';
+import { manilaDate, quotationDaysBetween } from '../../../shared/quotationValidity.mjs';
 export function termDisplay(row) {
   return {
     ...row,
@@ -24,7 +25,7 @@ export const inquiryColumns = `CAST(i.inquiry_id AS CHAR) id,i.inquiry_no refere
   FROM quotation q
   WHERE q.inquiry_id=i.inquiry_id
     AND q.is_current=1
-  LIMIT 1) latestQuotationStatus`;
+  LIMIT 1) latestQuotationStatus,(SELECT CAST(q.valid_until AS CHAR) FROM quotation q WHERE q.inquiry_id=i.inquiry_id AND q.is_current=1 LIMIT 1) latestQuotationValidUntil,(SELECT EXISTS(SELECT 1 FROM quotation_revision_request rr JOIN quotation rq ON rq.quotation_id=rr.quotation_id WHERE rq.inquiry_id=i.inquiry_id AND (rr.status='pending' OR rr.status='approved' AND NOT EXISTS(SELECT 1 FROM audit_event ae WHERE ae.subject_type='quotation_revision_request' AND ae.subject_id=rr.request_id AND ae.action='quotation.revision_fulfilled')))) hasBlockingRevision,(SELECT EXISTS(SELECT 1 FROM purchase_order p JOIN quotation pq ON pq.quotation_id=p.quotation_id WHERE pq.inquiry_id=i.inquiry_id) OR EXISTS(SELECT 1 FROM sales_invoice v JOIN purchase_order p ON p.po_id=v.po_id JOIN quotation pq ON pq.quotation_id=p.quotation_id WHERE pq.inquiry_id=i.inquiry_id) OR EXISTS(SELECT 1 FROM job_order j JOIN purchase_order p ON p.po_id=j.po_id JOIN quotation pq ON pq.quotation_id=p.quotation_id WHERE pq.inquiry_id=i.inquiry_id)) hasDownstream`;
 export const invoiceFrom = 'sales_invoice v JOIN purchase_order p ON p.po_id=v.po_id JOIN quotation q ON q.quotation_id=p.quotation_id JOIN inquiry i ON i.inquiry_id=q.inquiry_id';
 const dimensionText = column => `TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM CAST(ii.${column} AS CHAR)))`;
 export const quotationLineSpecifications = `NULLIF(CONCAT_WS(' · ',
@@ -114,16 +115,20 @@ export const deliveryColumns = `CAST(d.delivery_id AS CHAR) id,CAST(d.jo_id AS C
       ORDER BY sr.signed_dr_id DESC LIMIT 1
     ) clientSignedReceiptFilename`;
 const pick = (row, keys) => Object.fromEntries(keys.filter(k => Object.hasOwn(row, k)).map(k => [k, row[k]]));
-const publicInquiry = (row, client) => {
+export const publicInquiry = (row, client, businessDate = manilaDate()) => {
 const value = pick(row, [
   'id', 'reference', 'clientId', 'companyName', 'contactPerson',
   'paymentTermCode', 'requestedDeliveryDate', 'rejectionReason',
   'createdAt', 'updatedAt', 'status', 'stageLabel',
   'archiveReason', 'archiveNote', 'archivedAt', 'itemCount',
   ...(client
-    ? ['latestQuotationStatus']
-    : ['stageCode', 'generalNotes', 'verifiedPaymentAmount', 'invoiceAmount', 'latestQuotationStatus'])
+    ? ['latestQuotationStatus', 'latestQuotationValidUntil']
+    : ['stageCode', 'generalNotes', 'verifiedPaymentAmount', 'invoiceAmount', 'latestQuotationStatus', 'latestQuotationValidUntil'])
 ]);
+  const eligibleForExpiry = value.status === 'quotation' && value.latestQuotationStatus === 'sent' &&
+    quotationDaysBetween(businessDate, row.latestQuotationValidUntil) < 0 &&
+    !Number(row.hasBlockingRevision) && !Number(row.hasDownstream);
+  if (eligibleForExpiry) value.latestQuotationStatus = 'expired';
   if (value.itemCount !== undefined) value.itemCount = Number(value.itemCount);
   // Phase 2 creates the inquiry during submission and returns created_at in the submit response.
   if (row.createdAt !== undefined) value.submittedAt = row.createdAt;
@@ -235,9 +240,10 @@ export function createPhase2Reads({
             'id-desc': 'i.inquiry_id DESC'
           }[q.sort];
         const data = await rows(c, `SELECT ${inquiryColumns} FROM ${from} WHERE ${filter} ORDER BY ${sort} LIMIT ? OFFSET ?`, [...values, String(pageSize), String((page - 1) * pageSize)]);
+        const businessDate = manilaDate();
         return ok({
           items: data.map(r => ({
-            ...publicInquiry(r, clientId),
+            ...publicInquiry(r, clientId, businessDate),
             archived: ['cancelled', 'rejected', 'archived'].includes(r.status),
             ...(quotationMatch?.quotationId && quotationMatch.inquiryId === r.id ? { matchedQuotationId: quotationMatch.quotationId } : {})
           })),

@@ -4,7 +4,7 @@ import { validateJobOrderAttachments } from './job-order-attachments.js';
 import { createDocumentWorkflowsService } from './documents.js';
 import { configuredDeliveryMethod, quotationDeliveryMethod } from './delivery-method.js';
 import { quotationAddonPerUnit, quotationDownpaymentCents, quotationLineCents, quotationUnitCosts } from '../../../shared/quotationPricing.mjs';
-import { manilaDate, QUOTATION_VALIDITY_DAYS, quotationValidityDate } from '../../../shared/quotationValidity.mjs';
+import { manilaDate, QUOTATION_VALIDITY_DAYS, quotationDaysBetween, quotationValidityDate } from '../../../shared/quotationValidity.mjs';
 import { calculateProductionDeadline } from '../../../shared/productionDeadline.js';
 import { createQuotationDiagnostics } from '../controllers/service-failure-log.js';
 import { currentRequestId } from '../config/request-context.js';
@@ -534,7 +534,7 @@ export function createSalesOrdersService({
     date(body.validUntil);
     requireThat(body.validUntil >= body.issuedOn);
     requireThat(body.validityDays === undefined ||
-      (body.validityDays === QUOTATION_VALIDITY_DAYS && quotationValidityDate(body.issuedOn) === body.validUntil));
+      (Number.isSafeInteger(body.validityDays) && body.validityDays > 0 && quotationValidityDate(body.issuedOn, body.validityDays) === body.validUntil));
     if (body.status === 'sent' && body.validityDays === undefined)
       requireThat(body.validUntil >= manilaDate(), 'QUOTATION_NOT_ELIGIBLE');
     diagnostics.stage('inquiry_lock');
@@ -711,7 +711,8 @@ export function createSalesOrdersService({
       downpayment = format(quotationDownpaymentCents(total, BigInt(body.downpaymentPercent)), 2);
     diagnostics.stage('quotation_insert');
     const issuedOn = body.status === 'sent' ? manilaDate() : body.issuedOn;
-    const validUntil = quotationValidityDate(issuedOn);
+    const validityDays = body.validityDays ?? QUOTATION_VALIDITY_DAYS;
+    const validUntil = quotationValidityDate(issuedOn, validityDays);
     requireThat(validUntil && validUntil >= issuedOn, 'QUOTATION_NOT_ELIGIBLE');
     const quote = await insert(c, `INSERT INTO quotation(quotation_no,inquiry_id,revision_no,quotation_date,valid_until,terms_of_payment,time_of_delivery,place_of_delivery,vat_type,highlight_note,downpayment_percent,downpayment_amount,subtotal,addons_total,total_amount,status,prepared_by_user_id,approved_by_user_id,sent_at,highlight_tag) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,IF(?='sent',UTC_TIMESTAMP(3),NULL),?)`, [ref, inquiryId, rev, issuedOn, validUntil, body.paymentTermCode, text(body.timeOfDelivery, 255), text(body.placeOfDelivery), body.vatType, body.note ?? null, body.downpaymentPercent, downpayment, subtotalAmount, addonAmount, amount, body.status, a.userId, body.status === 'sent' ? a.userId : null,body.status,body.noteHighlighted===true?'NOTE':null]);
     for (const addon of addonRecords) {
@@ -836,8 +837,10 @@ export function createSalesOrdersService({
       'VALIDATION_ERROR'
     );
 
+    const validityDays = quotationDaysBetween(q.quotation_date, q.valid_until);
+    requireThat(Number.isSafeInteger(validityDays) && validityDays > 0, 'QUOTATION_NOT_ELIGIBLE');
     const issuedOn = manilaDate();
-    const validUntil = quotationValidityDate(issuedOn);
+    const validUntil = quotationValidityDate(issuedOn, validityDays);
     requireThat(validUntil && validUntil >= issuedOn, 'QUOTATION_NOT_ELIGIBLE');
     const status = 'sent';
     await changed(c, "UPDATE quotation SET status=?,approved_by_user_id=?,sent_at=UTC_TIMESTAMP(3),quotation_date=?,valid_until=? WHERE quotation_id=?", [status, a.userId, issuedOn, validUntil, quoteId]);

@@ -16,6 +16,12 @@ const quote = {
 };
 const emptyCollections = { purchaseOrder: null, jobOrders: [], deliveries: [], invoices: [], payments: [] };
 
+async function expandInquiry(page, reference) {
+  const article = page.getByText(reference, { exact: true }).first().locator('xpath=ancestor::article[1]');
+  const toggle = article.getByRole('button').first();
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+}
+
 for (const width of [1440, 390]) {
   test(`quotation review, targeted revision refresh and recoverable order reads at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -52,6 +58,8 @@ for (const width of [1440, 390]) {
     });
     await page.goto('/');
     await expect(page.getByRole('button', { name: 'Refresh My Orders' })).toHaveCount(0);
+    const targetOrder = page.getByText('INQ-101', { exact: true }).first().locator('xpath=ancestor::article[1]');
+    await targetOrder.getByRole('button').first().click();
     await expect(page.getByText('Expiring Soon · Valid until Dec 6, 2026')).toBeVisible();
     await expect(page.getByText('₱42,457.3040', { exact: true })).toBeVisible();
     await expect(page.getByText('₱424,573.04', { exact: true })).toBeVisible();
@@ -93,6 +101,7 @@ for (const width of [1440, 390]) {
     await page.getByLabel('Filter My Orders by status').selectOption('all');
     await returnToTab('2026-12-08T16:00:00Z');
     await expect(page.getByText('QUOTATION EXPIRED', { exact: true }).first()).toBeVisible();
+    await expandInquiry(page, 'INQ-101');
     await expect(page.getByRole('button', { name: 'ACCEPT QUOTATION', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'REQUEST QUOTATION REVISION', exact: true })).toBeVisible();
   });

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ItemCard } from './SalesDocumentSections';
-import { QUOTATION_VALIDITY_DAYS, manilaDate, quotationValidityDate } from '../../../../shared/quotationValidity.mjs';
+import { manilaDate, quotationValidityDate, quotationDaysBetween } from '../../../../shared/quotationValidity.mjs';
 import { stockAvailabilityQuantityLabel } from "../../store/inventoryModel.js";
 import { RefreshCw } from "lucide-react";
 import { saveSalesQuotationDraft, sendSalesQuotation } from "../../api/salesOrders.js";
@@ -214,7 +214,8 @@ if (!pcsUomId) {
     if (!doc.timeOfDelivery.trim()) { setError("Time of delivery is required."); return; }
     if (![20, 50].includes(doc.downpaymentPercent ?? 0)) { setError("Select the required 20% or 50% downpayment."); return; }
     const issuedOn = manilaDate();
-    const validUntil = quotationValidityDate(issuedOn);
+    const validityDays = doc.validityDays;
+    const validUntil = quotationValidityDate(issuedOn, validityDays);
     if (!validUntil) { setError("Could not calculate the quotation validity date."); return; }
     const configs = detail.items.map((_, index) => costs[index]);
     if (configs.some(config => !Number.isFinite(config.laborCost) || config.laborCost < 0 || !Number.isFinite(config.markupPct) || config.markupPct < 0)) { setError("Enter non-negative labor cost and markup."); return; }
@@ -301,7 +302,7 @@ for (let index = 0; index < detail.items.length; index++) {
     try {
       const persist = status === "draft" ? saveSalesQuotationDraft : sendSalesQuotation;
       const result = await persist(orderId, {
-        baseQuotationId: restored.latest?.id ?? null, issuedOn, validUntil, validityDays: QUOTATION_VALIDITY_DAYS,
+        baseQuotationId: restored.latest?.id ?? null, issuedOn, validUntil, validityDays,
         paymentTermCode: doc.termsOfPayment === "15-Day Terms" ? "NET15" : "NET30", timeOfDelivery: doc.timeOfDelivery, placeOfDelivery: doc.placeOfDelivery,
         deliveryMethodId: deliveryMethod?.id,
         note: doc.note || undefined, noteHighlighted: doc.noteHighlighted, downpaymentPercent: doc.downpaymentPercent,
@@ -400,7 +401,7 @@ discountPercent: config.discountPct ?? 0,
 
   setActiveTab("quote");
 }} /></div>
-    <div hidden={activeTab!=="quote"}><QuotationBuilder inquiry={inquiry} manufacturingUnitCost={Number.NaN} productsManufacturingUnitCosts={previewUnitPrices} vatType={costs[0]?.vatType ?? "Exclusive"} onSendToClient={() => {}} serverPreparation={{busy:saving,onSaveDraft:doc => void prepare("draft",doc),onSendToClient:doc => void prepare("sent",doc)}} /></div>
+    <div hidden={activeTab!=="quote"}><QuotationBuilder inquiry={inquiry} manufacturingUnitCost={Number.NaN} productsManufacturingUnitCosts={previewUnitPrices} vatType={costs[0]?.vatType ?? "Exclusive"} onSendToClient={() => {}} serverPreparation={{busy:saving,initialValidityDays:restored.latest && ["draft","approved"].includes(restored.latest.status) ? quotationDaysBetween(restored.latest.issuedOn, restored.latest.validUntil) : undefined,onSaveDraft:doc => void prepare("draft",doc),onSendToClient:doc => void prepare("sent",doc)}} /></div>
     </fieldset>
   </ModalShell>;
 }

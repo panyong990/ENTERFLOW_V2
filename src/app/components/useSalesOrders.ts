@@ -45,6 +45,7 @@ export interface SalesOrderRow {
   quotationCount: number;
   latestQuotationReference: string | null;
   latestQuotationStatus: string | null;
+  latestQuotationValidUntil?: string | null;
   latestQuotationRevision: number | null;
   purchaseOrderReference: string | null;
   purchaseOrderId?: string | null;

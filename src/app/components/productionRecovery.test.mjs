@@ -69,7 +69,7 @@ function render(name, states = [], remoteOverrides = {}, props = {}) {
     mode: "real",
     writes: [], buttons: [],
     orders: { completedJOs: [{ id: "501", clientName: "DEMO MUST NOT LEAK", products: [{ type: "DEMO PRODUCT" }] }], updateInquiry() { throw Error("Unexpected local mutation"); } },
-    remote: (...args) => { runtime.args = args; return { items: [job], total: 1, loading: false, error: "", detail, detailLoading: false, detailError: "", refresh() {}, retryDetail() {}, ...remoteOverrides }; },
+    remote: (...args) => { runtime.args = args; return { items: [job], total: 1, page:1, loading: false, error: "", detail, detailLoading: false, detailError: "", refresh() {}, retryDetail() {}, ...remoteOverrides }; },
   };
   const html = renderToStaticMarkup(React.createElement(components[name], props));
   assert.doesNotMatch(html, /DEMO MUST NOT LEAK|DEMO PRODUCT/);
@@ -77,8 +77,8 @@ function render(name, states = [], remoteOverrides = {}, props = {}) {
 }
 
 test("Operations preserves its original drawer and hydrates saved specifications and event history", () => {
-  const html = render("OperationsProductionFloor", [[4, "501"]]);
-  for (const text of ["Job Order Details", "Ordered Products", "Production Stage Tracker", "Job Order Document", "Spring plate width: 22", "Stored rework reason", "User ID: 8"]) assert.ok(html.includes(text), text);
+  const html = render("OperationsProductionFloor", [[4, "501"]], {detail:{...detail,productionEvents:detail.productionEvents.map(event=>({...event,performedByName:'Recorded operator'}))}});
+  for (const text of ["Job Order Details", "Ordered Products", "Production Progress", "Job Order Document", "Spring plate width: 22", "Stored rework reason", "Recorded operator"]) assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /Production handoff|Mae Z\.|Tricia|J\. Reyes/);
   assert.equal((html.match(/text-green-600/g) ?? []).length, 1, "only stage 0 has a stored done event that was not reverted");
   assert.match(html, /Not recorded/);
@@ -88,7 +88,7 @@ test("Operations preserves its original drawer and hydrates saved specifications
 test("Operations does not derive completion history from an advanced or completed cursor", () => {
   const completed = { ...detail, currentStageCursor: 9, status: "ready_for_dispatch", productionEvents: [] };
   const html = render("OperationsProductionFloor", [[4, "501"]], { items: [completed], detail: completed });
-  assert.match(html, /No production events recorded/);
+  assert.equal((html.match(/No activity recorded for this stage/g)??[]).length,9);
   assert.equal((html.match(/text-green-600/g) ?? []).length, 0);
   assert.doesNotMatch(html, /Completed Nov|User ID:/);
 });
@@ -184,7 +184,7 @@ test("list loading, API errors, verified empty results, and pagination limits st
     assert.match(render(name, [], { loading: true }), /Loading Job Orders/);
     assert.match(render(name, [], { error: "List API failed" }), /List API failed/);
     assert.match(render(name, [], { items: [] }), /No matching job orders/i);
-    assert.match(render(name, [], { total: 101 }), /Showing 1 of 101 matching Job Orders/);
+    assert.match(render(name, [], { total: 101 }), name==='OperationsProductionFloor'?/Showing 1–6 of 101 job orders/:/Showing 1 of 101 matching Job Orders/);
   }
 });
 
@@ -225,6 +225,7 @@ test("Real JO templates preserve each product quantity, code and specifications 
     quantity: 12,
     jobDate: "2026-11-28",
     createdBy: "8",
+    preparedByName:"Stored preparer",
     items: [first, second]
   };
 
@@ -241,7 +242,8 @@ test("Real JO templates preserve each product quantity, code and specifications 
   assert.equal(b.specs.od1,undefined);
   assert.equal(b.specs.height,"300");
   assert.equal(b.specs.media,"Media B");
-  assert.equal(b.preparedBy,"User ID: 8");
+  assert.equal(b.preparedBy,"Stored preparer");
+  assert.equal(components.productionDocumentData({...record,preparedByName:null},second).preparedBy,'Unavailable');
 
   const specs = components.productionSpecifications(record);
 
@@ -254,6 +256,7 @@ test("Multi-product document exposes a line selector and never prints the aggreg
     ...detail,
     quantity:12,
     createdBy:"8",
+    preparedByName:"Stored preparer",
     items:[
       {id:"601",lineNumber:1,itemName:"Filter A",quantity:7,itemCode:"TEST-A"},
       {id:"602",lineNumber:2,itemName:"Filter B",quantity:5,itemCode:"TEST-B"}
@@ -274,7 +277,7 @@ test("Multi-product document exposes a line selector and never prints the aggreg
   assert.match(html,/Filter B - Qty: 5/);
   assert.match(html,/TEST-A/);
   assert.doesNotMatch(html,/TEST-B/);
-  assert.match(html,/User ID: 8/);
+  assert.match(html,/Stored preparer/);
   assert.doesNotMatch(html,/Mae Z\.|Tricia/);
 });
 

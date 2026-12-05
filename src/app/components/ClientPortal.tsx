@@ -7,6 +7,7 @@ import { isConciseQuotationReference, matchesQuotationReference } from "../quota
 import { PurchaseOrderHistory, purchaseOrderStatusLabel } from "./PurchaseOrderHistory";
 import { CompanySettingsSection } from "./client/CompanySettingsSection";
 import { liveTrackerProjection, trackerProgress, trackerTone } from "./client/statusTracker";
+import { clientInvoiceActionState, clientStatusTone, latestPayment } from "./client/portalPresentation.mjs";
 import { Fragment, Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   ClipboardList, MapPin, Truck, CreditCard, Upload, CheckCircle2, Circle,
@@ -117,7 +118,7 @@ type ClientOrderStatus = {
   message: string;
 };
 
-const clientOrderStatus = (inquiry: Inquiry): ClientOrderStatus => {
+const rawClientOrderStatus = (inquiry: Inquiry): ClientOrderStatus => {
   if (inquiry.pendingCancellation) {
     return {
       id: "cancellationRequested",
@@ -299,6 +300,28 @@ if (
   };
 };
 
+const clientOrderStatus = (inquiry: Inquiry): ClientOrderStatus => {
+  const status = rawClientOrderStatus(inquiry);
+  return { ...status, ...clientStatusTone(status.id) };
+};
+
+function invoiceActionsFor(inquiry: Inquiry, invoice: Inquiry) {
+  const source = (inquiry as ClientView).source;
+  const fulfilled = Boolean(source?.order.fulfillmentCompletedAt);
+  const payment = paymentState(invoice);
+  const payments = paymentRecords(invoice);
+  const allowance = paymentSubmissionAllowance(invoice);
+  return clientInvoiceActionState({
+    state: payment.state,
+    remainingBalance: payment.remainingInvoiceBalance,
+    currentPaymentType: payment.currentPaymentType,
+    payments,
+    fulfilled,
+    canSubmitPayment: allowance.paymentType !== null,
+    officialReceiptStatus: (invoice as ClientView).sourceInvoice?.officialReceiptStatus,
+  });
+}
+
 function Shell({ active, onChange, children, clientName, onLogout }: {
   active: Tab; onChange: (t: Tab, inquiryId?: string) => void; children: React.ReactNode; clientName: string; onLogout?: () => void;
 }) {
@@ -307,16 +330,16 @@ function Shell({ active, onChange, children, clientName, onLogout }: {
       <Toaster position="bottom-right" richColors />
 
       {/* Header */}
-      <header className="bg-white border-b border-slate-200 flex items-center justify-between px-8" style={{ height: 64 }}>
-        <div className="flex items-center gap-3">
+      <header className="bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-y-2 px-4 py-3 sm:flex-nowrap sm:px-8 sm:py-0" style={{ minHeight: 64 }}>
+        <div className="flex min-w-0 items-center gap-3">
           <span aria-hidden style={{ fontSize: 22, color: "#C8102E", fontWeight: 800 }}>▲</span>
           <div>
             <div className="font-syne" style={{ fontSize: 16, fontWeight: 800, color: "#0F172A", lineHeight: 1 }}>ENTER-FIL</div>
             <div className="font-dm" style={{ fontSize: 11, color: "#64748B", letterSpacing: 0.4 }}>Industrial Products</div>
           </div>
         </div>
-        <div className="flex items-center gap-4">
-          <span className="font-dm" style={{ fontSize: 13, color: "#0F172A" }}>
+        <div className="flex max-w-full flex-wrap items-center justify-end gap-2 sm:gap-4">
+          <span className="font-dm max-w-full break-words" style={{ fontSize: 13, color: "#0F172A" }}>
             Welcome, <span style={{ fontWeight: 600 }}>{clientName}</span>
           </span>
           <NotificationBell role="client" clientName={clientName} onNavigate={(id, inquiryId) => isClientDestination(id) && onChange(id, inquiryId)} />
@@ -325,7 +348,7 @@ function Shell({ active, onChange, children, clientName, onLogout }: {
       </header>
 
       {/* Tabs */}
-      <nav className="bg-white border-b border-slate-200 px-8 flex gap-1">
+      <nav className="bg-white border-b border-slate-200 px-4 sm:px-8 flex flex-wrap gap-1">
         {tabs.map((t) => {
           const isActive = active === t.id;
           const Icon = t.icon;
@@ -333,7 +356,7 @@ function Shell({ active, onChange, children, clientName, onLogout }: {
             <button
               key={t.id}
               onClick={() => onChange(t.id)}
-              className="flex items-center gap-2 px-4 py-4 font-dm transition-colors"
+              className="flex items-center gap-2 px-3 py-4 font-dm transition-colors sm:px-4"
               style={{
                 fontSize: 13, fontWeight: 600,
                 color: isActive ? "#C8102E" : "#64748B",
@@ -396,8 +419,8 @@ const FILTRATION_RATINGS = [
   { value: "custom",     label: "Custom / Other", desc: "Specify in notes" },
 ];
 
-function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId }: { clientName: string; onSubmitted: () => void; onPayInvoice: (inquiryId: string) => void; targetInquiryId?: string }) {
-  const { realMode, loading, error, refresh } = useClientData();
+function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onTargetHandled }: { clientName: string; onSubmitted: () => void; onPayInvoice: (inquiryId: string) => void; targetInquiryId?: string; onTargetHandled?: () => void }) {
+  const { realMode, loading, error, refresh, refreshOrder } = useClientData();
   const loadProductSketchAttachment = useProductSketchLoader();
   const [reorderSource, setReorderSource] = useState<Inquiry>();
   const [reorderQuantities, setReorderQuantities] = useState<Record<string, number>>();
@@ -417,15 +440,30 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId }: {
   );
   const [orderSearch, setOrderSearch] = useState("");
   const [orderStatusFilter, setOrderStatusFilter] = useState<ClientOrderStatusId | "all">("all");
+  const requestedTargetReads = useRef(new Set<string>());
+  const [targetReadVersion, setTargetReadVersion] = useState(0);
+  const [targetReadFailed, setTargetReadFailed] = useState<string | null>(null);
   const [orderSortOrder, setOrderSortOrder] = useState<"newest" | "oldest">("newest");
   const normalizedOrderSearch = orderSearch.trim().toLowerCase();
   useEffect(() => {
     if (!targetInquiryId) return;
-    const target = byClient(clientName).find((inquiry) => inquiry.id === targetInquiryId);
-    if (!target) return;
+    const target = myOrders.find((inquiry) => inquiry.id === targetInquiryId);
+    if (!target) {
+      if (loading) return;
+      if (!requestedTargetReads.current.has(targetInquiryId)) {
+        requestedTargetReads.current.add(targetInquiryId);
+        void refreshOrder(targetInquiryId).then(available => {
+          if (!available) setTargetReadFailed(targetInquiryId);
+          setTargetReadVersion(value => value + 1);
+        });
+        return;
+      }
+      if (targetReadFailed === targetInquiryId) onTargetHandled?.();
+      return;
+    }
     setOrderSearch(target.code);
     setOrderStatusFilter("all");
-  }, [byClient, clientName, targetInquiryId]);
+  }, [byClient, clientName, loading, myOrders, onTargetHandled, refreshOrder, targetInquiryId, targetReadFailed, targetReadVersion]);
   const visibleOrders = myOrders.filter((inquiry) => {
     const matchesStatus = orderStatusFilter === "all" || clientOrderStatus(inquiry).id === orderStatusFilter;
     const searchableValues = [
@@ -627,6 +665,8 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId }: {
         <ClientOrderCard
           key={inq.id}
           inquiry={inq}
+          autoExpand={Boolean(targetInquiryId && (targetInquiryId === inq.id || ("source" in inq && (inq as ClientView).orderId === targetInquiryId)))}
+          onTargetHandled={onTargetHandled}
           onPayInvoice={(invoiceId) => onPayInvoice(invoiceId ?? inq.id)}
           onUploadPO={() => setPoForId(inq.id)}
           onCancel={(reason, termsAcknowledged) => {
@@ -1241,17 +1281,6 @@ if (missingSketchIndex !== -1) {
   const submit = async () => {
     if (!realMode) { await submitDemo(); return; }
     if (submissionStarted.current) return;
-    const missingSketchIndex = products.findIndex(
-  (product) => !sketchFiles[product.id]
-);
-
-if (missingSketchIndex !== -1) {
-  setActiveIdx(missingSketchIndex);
-  toast.error(
-    `Please attach an engineering sketch for Product ${missingSketchIndex + 1}.`
-  );
-  return;
-}
     const input: ClientInquiryInput = {
         contactPerson: contactPerson.trim(),
         paymentTermCode: paymentTerms === "30-Day Terms" ? "NET30" : "NET15",
@@ -1737,11 +1766,16 @@ function OrderReferenceHeading({ reference, documentReference }: { reference: st
   );
 }
 
-function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inquiry: Inquiry; onUploadPO: () => void; onCancel: (reason: string, termsAcknowledged: boolean) => Promise<unknown>; onPayInvoice: (invoiceId?: string) => void }) {
+function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpand = false, onTargetHandled }: { inquiry: Inquiry; onUploadPO: () => void; onCancel: (reason: string, termsAcknowledged: boolean) => Promise<unknown>; onPayInvoice: (invoiceId?: string) => void; autoExpand?: boolean; onTargetHandled?: () => void }) {
   const { realMode } = useClientData();
   const { push: pushNotif } = useNotifications();
   const { updateInquiry, decideQuotation, requestQuotationRevision } = useOrders();
-  const [open, setOpen] = useState(inquiry.stage === "quotation" || poReviewStatus(inquiry) === "Rejected");
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!autoExpand) return;
+    setOpen(true);
+    onTargetHandled?.();
+  }, [autoExpand, onTargetHandled]);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelTermsOpen, setCancelTermsOpen] = useState(false);
@@ -1780,7 +1814,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
     : invoicePayment.downpaymentStatus === "COMPLETE";
   const cancellationStage = inquiry.stage === "inquiry" || inquiry.stage === "quotation" || inquiry.stage === "po";
   const submittedPayments = paymentRecords(inquiry);
-  const latestSubmittedPayment = submittedPayments[submittedPayments.length - 1];
+  const latestSubmittedPayment = latestPayment(submittedPayments);
   const poSubmissions = realMode ? [] : inquiry.poSubmissions ?? [];
   const revisionHistory = inquiry.revisionRequests?.length ? inquiry.revisionRequests
     : inquiry.revisionNote ? [{ id: "legacy-revision", note: inquiry.revisionNote, requestedAt: "", quotationNo: inquiry.quotationDoc?.quotationNo, status: "pending" as const }]
@@ -1790,6 +1824,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
   const liveView = "source" in inquiry ? inquiry as ClientView : undefined;
   const currentQuotation = liveView?.source.quotations.find(quotation => quotation.id === liveView.quotationId);
   const status = clientOrderStatus(inquiry);
+  const primaryInvoiceActions = invoiceActionsFor(inquiry, inquiry);
   const isInvoiceSent = invoiceAvailable(inquiry) || invoiceViews.some(invoiceAvailable);
   const demoCancellationMode = !inquiry.archived && !inquiry.pendingCancellation && !hasRecordedDownpayment
     ? inquiry.stage === "inquiry" || inquiry.stage === "quotation"
@@ -1870,7 +1905,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
 
   return (
     <article className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
-      <button onClick={() => setOpen((v) => !v)} className="flex w-full flex-col items-start justify-between gap-3 px-5 py-4 hover:bg-slate-50 sm:flex-row sm:items-center">
+      <button aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex w-full flex-col items-start justify-between gap-3 px-5 py-4 hover:bg-slate-50 sm:flex-row sm:items-center">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-left">
           <OrderReferenceHeading reference={primaryOrderReference(inquiry)} documentReference={currentOrderDocumentReference(inquiry)} />
           <span className="font-dm" style={{ fontSize: 13, color: "#0F172A", fontWeight: 600 }}>{orderProductSummary(inquiry)}</span>
@@ -1912,14 +1947,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
               <div className="flex flex-wrap items-center justify-end gap-2">
                 <div className="font-syne mr-1" style={{ fontSize: 16, fontWeight: 800, color: "#0F172A" }}>{peso(invoicePayment.invoiceTotal)}</div>
                 <button onClick={() => setShowInvoice(inquiry)} className="rounded-md px-3 py-2 font-dm" style={{ backgroundColor: "#FFFFFF", border: "1px solid #86EFAC", color: "#166534", fontSize: 11, fontWeight: 800 }}>VIEW INVOICE</button>
-                {(status.id === "downpaymentVerified" || status.id === "fullPaymentVerified") && (
-                  <button onClick={onPayInvoice} className="rounded-md px-3 py-2 font-dm text-white" style={{ backgroundColor: "#1A2B4A", fontSize: 11, fontWeight: 800 }}>VIEW IN ACCOUNTING</button>
-                )}
-                {invoicePayment.currentPaymentType
-                  && status.id !== "downpaymentVerified"
-                  && status.id !== "fullPaymentVerified"
-                  && status.id !== "awaitingPaymentVerification"
-                  && <button onClick={onPayInvoice} className="rounded-md px-3 py-2 font-dm text-white" style={{ backgroundColor: "#1A2B4A", fontSize: 11, fontWeight: 800 }}>MAKE PAYMENT</button>}
+                {primaryInvoiceActions.showPaymentAction && <button onClick={onPayInvoice} className="rounded-md px-3 py-2 font-dm text-white" style={{ backgroundColor: "#1A2B4A", fontSize: 11, fontWeight: 800 }}>{primaryInvoiceActions.paymentActionLabel}</button>}
               </div>
             </section>
           )}
@@ -1928,7 +1956,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice }: { inqu
           {invoiceViews.map(invoice => <section key={invoice.id} className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div><div className="font-syne text-sm font-bold text-emerald-900">{invoice.invoiceNo}</div><div className="font-dm mt-1 text-xs text-emerald-800">Amount: {quotationMoney(invoice.sourceInvoice?.amount)} · {invoice.sourceInvoice?.paymentCycleStartedAt ? `Due ${formatWorkflowDate(invoice.sourceInvoice.dueOn)}` : 'Due date pending signed delivery receipt'}</div></div>
-              <div className="flex gap-2"><button className="rounded-md border border-emerald-200 bg-white px-3 py-2 text-xs font-bold" onClick={() => setShowInvoice(invoice)}>VIEW INVOICE</button><button className="rounded-md bg-[#1A2B4A] px-3 py-2 text-xs font-bold text-white" onClick={() => onPayInvoice(invoice.id)}>VIEW IN ACCOUNTING</button></div>
+              <div className="flex flex-wrap gap-2"><button className="rounded-md border border-emerald-200 bg-white px-3 py-2 text-xs font-bold" onClick={() => setShowInvoice(invoice)}>VIEW INVOICE</button>{invoiceActionsFor(inquiry, invoice).showPaymentAction && <button className="rounded-md bg-[#1A2B4A] px-3 py-2 text-xs font-bold text-white" onClick={() => onPayInvoice(invoice.id)}>{invoiceActionsFor(inquiry, invoice).paymentActionLabel}</button>}</div>
             </div>
           </section>)}
           {realMode && inquiry.stage === "quotation" && !inquiry.quotationDoc && (
@@ -2703,16 +2731,44 @@ function stageBadgeForClient(inq: Inquiry): { label: string; bg: string; fg: str
   }
 }
 
-function StatusTab({ clientName }: { clientName: string }) {
+function StatusTab({ clientName, targetInquiryId, onTargetHandled }: { clientName: string; targetInquiryId?: string; onTargetHandled?: () => void }) {
   const { byClient } = useOrders("status");
+  const { loading, refreshOrder } = useClientData();
   const [showJO, setShowJO] = useState<string | null>(null);
   const [searchOrders, setSearchOrders] = useState("");
   const [statusFilter, setStatusFilter] = useState<ClientOrderStatusId | "all">("all");
 
   /* DERIVED: pull this client's inquiries, exclude paid + cancelled, map to ActiveOrder timelines */
-  const myInquiries = byClient(clientName).filter(i => !i.archived && i.stage !== "paid" && clientOrderStatus(i).id !== "fullPaymentVerified");
+  const myInquiries = byClient(clientName).filter(i => !i.archived && i.stage !== "paid" && clientOrderStatus(i).id !== "fullPaymentVerified" && clientOrderStatus(i).id !== "quotationExpired");
   const activeOrders = myInquiries.map((inquiry) => ({ inquiry, order: inquiryToActiveOrder(inquiry) }));
-  const [expandedPO, setExpandedPO] = useState<string | null>(activeOrders[0]?.order.id ?? null);
+  const [expandedPO, setExpandedPO] = useState<string | null>(null);
+  const requestedTargetReads = useRef(new Set<string>());
+  const [targetReadVersion, setTargetReadVersion] = useState(0);
+  const [targetReadFailed, setTargetReadFailed] = useState<string | null>(null);
+  useEffect(() => {
+    if (!targetInquiryId) return;
+    const target = activeOrders.find(({ inquiry }) => ((inquiry as ClientView).orderId ?? inquiry.id) === targetInquiryId);
+    if (!target) {
+      if (loading) return;
+      if (!requestedTargetReads.current.has(targetInquiryId)) {
+        requestedTargetReads.current.add(targetInquiryId);
+        void refreshOrder(targetInquiryId).then(available => {
+          if (!available) setTargetReadFailed(targetInquiryId);
+          setTargetReadVersion(value => value + 1);
+        });
+        return;
+      }
+      if (targetReadFailed === targetInquiryId) onTargetHandled?.();
+      return;
+    }
+    setSearchOrders(target.inquiry.code);
+    setStatusFilter("all");
+    setExpandedPO(target.order.id);
+    onTargetHandled?.();
+  }, [activeOrders, loading, onTargetHandled, refreshOrder, targetInquiryId, targetReadFailed, targetReadVersion]);
+  useEffect(() => {
+    setExpandedPO(current => current && activeOrders.some(({ order }) => order.id === current) ? current : null);
+  }, [activeOrders]);
   const filteredOrders = activeOrders
     .filter(({ inquiry, order }) => {
       const query = searchOrders.trim().toLowerCase();
@@ -2795,13 +2851,15 @@ function StatusTab({ clientName }: { clientName: string }) {
         </div>
       ) : filteredOrders.map(({ order, inquiry }) => {
         const expanded = expandedPO === order.id;
+        const status = clientOrderStatus(inquiry);
+        const displayOrder = { ...order, badge: { label: status.label, bg: status.bg, fg: status.fg } };
         /* Section F — JO exists only once the inquiry reaches the "jo" stage or later. */
         const hasJO = "source" in inquiry ? Boolean((inquiry as ClientView).sourceJob?.id)
           : (["jo", "in_production", "quality_inspection", "ready_for_dispatch", "dispatched", "delivered", "paid", "overdue"] as const).includes(inquiry.stage as any);
         return (
           <CollapsibleStatusCard
             key={inquiry.id}
-            order={order}
+            order={displayOrder}
             expanded={expanded}
             onToggle={() => setExpandedPO(expanded ? null : order.id)}
             onViewJO={() => setShowJO(inquiry.id)}
@@ -2850,7 +2908,7 @@ function CollapsibleStatusCard({ order, expanded, onToggle, onViewJO, hasJO }: {
   return (
     <article className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
       {/* Compact header (always visible) */}
-      <button onClick={onToggle} className="flex w-full flex-col gap-3 px-6 py-4 text-left transition-colors hover:bg-slate-50 lg:flex-row lg:items-center lg:justify-between">
+      <button aria-expanded={expanded} onClick={onToggle} className="flex w-full flex-col gap-3 px-6 py-4 text-left transition-colors hover:bg-slate-50 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-start sm:gap-x-4">
           <OrderReferenceHeading reference={order.reference} documentReference={order.documentReference} />
           <div className="min-w-0 flex-1">
@@ -4888,7 +4946,14 @@ function SettingsTab({ clientName }: { clientName: string }) {
   const [zip, setZip] = useState(initialCompanySettings?.zip ?? "");
   const [contactName, setContactName] = useState(realMode ? profile?.contactPerson ?? "" : import.meta.env.DEV ? "M. Rivera" : "");
   const [phone, setPhone] = useState(realMode ? profile?.phone ?? "" : import.meta.env.DEV ? "+63 917 555 1212" : "");
-  const [email] = useState(realMode ? profile?.email ?? "" : import.meta.env.DEV ? "procurement@be-aerospace.ph" : "");
+  const [demoEmail] = useState(import.meta.env.DEV ? "procurement@be-aerospace.ph" : "");
+  const email = realMode ? profile?.email ?? "" : demoEmail;
+  const displayCompanyName = realMode ? profile?.companyName ?? "" : companyName;
+  const displayIndustry = realMode ? profile?.industry ?? "" : industry;
+  const displayAddress1 = realMode ? profile?.addressLine1 ?? "" : address1;
+  const displayAddress2 = realMode ? profile?.addressLine2 ?? "" : address2;
+  const displayCityProvince = realMode ? profile?.cityProvince ?? "" : cityProvince;
+  const displayZip = realMode ? profile?.postalCode ?? "" : zip;
   const [deliveryMethod, setDeliveryMethod] = useState<"Company Vehicle" | "Lalamove" | "AP Cargo" | "Fast Cargo" | "Client Pick-up">("Company Vehicle");
   /* Password change */
   const [currentPwd, setCurrentPwd] = useState("");
@@ -4954,7 +5019,7 @@ function SettingsTab({ clientName }: { clientName: string }) {
   return (
     <div className="mx-auto w-full min-w-0 max-w-[1000px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <h1 className="font-syne mb-4" style={{ fontSize: 28, fontWeight: 800, color: "#0F172A", lineHeight: 1.1 }}>Company Settings</h1>
-      {realMode && <div role="status" className="mb-4 font-dm text-xs text-slate-500">Profile details are read-only in Real Mode. Saving delivery and notification preferences is unavailable.</div>}
+      {realMode && <div role="status" className="mb-4 font-dm text-xs text-slate-500">Profile details are read-only in Real Mode. Delivery and notification preferences are not connected to the authenticated account.</div>}
 
       <div className="flex flex-col gap-3">
         {/* Company Info */}
@@ -4962,24 +5027,24 @@ function SettingsTab({ clientName }: { clientName: string }) {
           <div className="flex flex-col gap-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <SField label="Company Name">
-                <input value={companyName} disabled={realMode} onChange={(e) => setCompanyName(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+                <input value={displayCompanyName} disabled={realMode} onChange={(e) => setCompanyName(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </SField>
               <SField label="Industry">
-                <input value={industry} disabled={realMode} onChange={(e) => setIndustry(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+                <input value={displayIndustry} disabled={realMode} onChange={(e) => setIndustry(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </SField>
             </div>
             <SField label="Address Line 1">
-              <input value={address1} disabled={realMode} onChange={(e) => setAddress1(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              <input value={displayAddress1} disabled={realMode} onChange={(e) => setAddress1(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
             </SField>
             <SField label="Address Line 2">
-              <input value={address2} disabled={realMode} onChange={(e) => setAddress2(e.target.value)} placeholder="Apt, suite, building (optional)" className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              <input value={displayAddress2} disabled={realMode} onChange={(e) => setAddress2(e.target.value)} placeholder="Apt, suite, building (optional)" className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
             </SField>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <SField label="City / Province">
-                <input value={cityProvince} disabled={realMode} onChange={(e) => setCityProvince(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+                <input value={displayCityProvince} disabled={realMode} onChange={(e) => setCityProvince(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </SField>
               <SField label="ZIP Code">
-                <input value={zip} disabled={realMode} onChange={(e) => setZip(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+                <input value={displayZip} disabled={realMode} onChange={(e) => setZip(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </SField>
             </div>
           </div>
@@ -4989,10 +5054,10 @@ function SettingsTab({ clientName }: { clientName: string }) {
         <CompanySettingsSection id="contact" title="Contact Person" description="Primary contact and login email" expanded={openSection === "contact"} onToggle={() => toggleSection("contact")}>
           <div className="flex flex-col gap-4">
             <SField label="Full Name">
-              <input value={contactName} disabled={realMode} onChange={(e) => setContactName(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              <input value={realMode ? profile?.contactPerson ?? "" : contactName} disabled={realMode} onChange={(e) => setContactName(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
             </SField>
             <SField label="Phone">
-              <input value={phone} disabled={realMode} onChange={(e) => setPhone(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              <input value={realMode ? profile?.phone ?? "" : phone} disabled={realMode} onChange={(e) => setPhone(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
             </SField>
             <SField label="Email">
               <input value={email} disabled className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 bg-slate-50" style={{ fontSize: 13, color: "#94A3B8" }} />
@@ -5003,6 +5068,7 @@ function SettingsTab({ clientName }: { clientName: string }) {
 
         {/* Delivery Preferences */}
         <CompanySettingsSection id="delivery" title="Delivery Preferences" description="Preferred delivery method and pick-up details" expanded={openSection === "delivery"} onToggle={() => toggleSection("delivery")}>
+          {realMode ? <p role="status" className="font-dm text-xs text-slate-500">Preferred delivery settings are unavailable for this account.</p> : <>
           <div className="font-dm mb-3" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>Preferred Delivery Method <span className="text-slate-400 font-normal">(Enter-Fil has final approval)</span></div>
           <div className="flex flex-col gap-2 mb-4">
             {([
@@ -5038,10 +5104,12 @@ function SettingsTab({ clientName }: { clientName: string }) {
               </div>
             </div>
           )}
+          </>}
         </CompanySettingsSection>
 
         {/* Notification Preferences */}
         <CompanySettingsSection id="notifications" title="Notification Preferences" description="Choose how Enter-Fil reaches you with order updates" expanded={openSection === "notifications"} onToggle={() => toggleSection("notifications")}>
+          {realMode ? <p role="status" className="font-dm text-xs text-slate-500">Notification preferences are unavailable for this account.</p> : <>
 
           <div className="grid grid-cols-1 gap-3 mb-4">
             <ChannelToggle
@@ -5083,6 +5151,7 @@ function SettingsTab({ clientName }: { clientName: string }) {
           <div className="rounded-md p-3 mt-3 font-dm" style={{ fontSize: 11, color: "#1E40AF", backgroundColor: "#EFF6FF", border: "1px solid #BFDBFE" }}>
             ℹ️ Email alerts via SendGrid. You can unsubscribe anytime.
           </div>
+          </>}
         </CompanySettingsSection>
 
         {/* Change Password */}
@@ -5182,7 +5251,7 @@ function ClientPortalPages({ onLogout, clientName = "Client" }: { onLogout?: () 
   const [targetInquiryId, setTargetInquiryId] = useState<string | undefined>();
   const navigateFromNotification = (id: string, inquiryId?: string) => {
     if (!isClientDestination(id)) return;
-    setTargetInquiryId(inquiryId);
+    setTargetInquiryId(id === "orders" || id === "status" ? inquiryId : undefined);
     if ((id === "orders" || id === "status") && tab !== id) data.refreshOnReturn();
     setTab(id);
   };
@@ -5190,8 +5259,8 @@ function ClientPortalPages({ onLogout, clientName = "Client" }: { onLogout?: () 
     <Shell active={tab} onChange={navigateFromNotification} clientName={clientName} onLogout={onLogout}>
       {data.realMode && tab !== 'orders' && data.loading && <div role="status" className="px-8 py-3 font-dm text-sm">Loading orders…</div>}
       {data.realMode && tab !== 'orders' && data.error && <div role="alert" className="px-8 py-3 font-dm text-sm">{data.error}<button className="ml-3 underline" onClick={data.refresh}>Retry</button></div>}
-      {tab === "orders" && <OrdersTab clientName={clientName} targetInquiryId={targetInquiryId} onSubmitted={() => setTab("status")} onPayInvoice={(id) => { setPaymentInvoiceId(id); setTab("accounting"); }} />}
-      {tab === "status" && <StatusTab clientName={clientName} />}
+      {tab === "orders" && <OrdersTab clientName={clientName} targetInquiryId={targetInquiryId} onTargetHandled={() => setTargetInquiryId(undefined)} onSubmitted={() => setTab("status")} onPayInvoice={(id) => { setPaymentInvoiceId(id); setTab("accounting"); }} />}
+      {tab === "status" && <StatusTab clientName={clientName} targetInquiryId={targetInquiryId} onTargetHandled={() => setTargetInquiryId(undefined)} />}
       {tab === "logistics" && <LogisticsTab clientName={clientName} />}
       {tab === "accounting" && <ClientAccountingTab clientName={clientName} focusInvoiceId={paymentInvoiceId} />}
       {tab === "notifications" && (

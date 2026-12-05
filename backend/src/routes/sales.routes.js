@@ -17,6 +17,7 @@ import { createSalesDashboardService } from '../services/sales-dashboard.service
 import { createSalesDashboardController } from '../controllers/sales-dashboard.controller.js';
 import { createSalesNotificationsService } from '../services/sales-notifications.service.js';
 import { createSalesNotificationsController } from '../controllers/sales-notifications.controller.js';
+import { createProductionJobOrdersService } from '../services/production-job-orders.service.js';
 
 export function createSalesRouter({
   service = createSalesClientsService({ db: pool }),
@@ -28,6 +29,7 @@ export function createSalesRouter({
   ordersService = createSalesOrdersService({ db: pool }),
   dashboardService = createSalesDashboardService({ db: pool }),
   notificationsService = createSalesNotificationsService({ db: pool }),
+  productionCalendarService = createProductionJobOrdersService({ db: pool }),
   validateSessionService = validateSession,
   updateSessionActivityService = updateSessionActivity,
   permissionChecker = hasPermission
@@ -125,6 +127,37 @@ export function createSalesRouter({
     });
   router.get('/dashboard', permission('inquiries', 'read'), permission('quotations', 'read'), permission('orders', 'read'), permission('clients', 'read'), createSalesDashboardController({ service: dashboardService }));
   router.get('/notifications', permission('notifications', 'read'), createSalesNotificationsController({ service: notificationsService }));
+  router.get('/production-calendar', permission('orders', 'read'), async (request, response) => {
+    const { dueFrom, dueTo, page = '1', pageSize = '100' } = request.query;
+    const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+      !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+    const span = validDate(dueFrom) && validDate(dueTo)
+      ? (Date.parse(`${dueTo}T00:00:00Z`) - Date.parse(`${dueFrom}T00:00:00Z`)) / 86400000
+      : -1;
+    if (span < 0 || span > 41 || !/^[1-9]\d{0,3}$/.test(String(page)) ||
+        !/^(?:[1-9]\d?|100)$/.test(String(pageSize))) {
+      return response.status(400).json({ success: false, code: 'VALIDATION_ERROR', message: 'A valid bounded calendar date range is required.' });
+    }
+    try {
+      const result = await productionCalendarService.list({ status: 'all', dueFrom, dueTo, page, pageSize });
+      if (!result?.success) {
+        const status = result?.code === 'VALIDATION_ERROR' ? 400 : 503;
+        return response.status(status).json({ success: false, code: result?.code ?? 'SERVICE_UNAVAILABLE', message: 'Production deadlines could not be loaded.' });
+      }
+      const { items, total, page: currentPage, pageSize: size } = result.data;
+      return response.json({ success: true, data: {
+        items: items.map(job => ({
+          id: job.id, reference: job.reference, clientName: job.clientName ?? null,
+          productSummary: job.productSummary ?? null, firstItemName: job.firstItemName ?? null,
+          itemCount: job.itemCount, status: job.status,
+          productionDueDate: job.productionDueDate ?? null, completedAt: job.completedAt ?? null,
+          paused: job.paused, currentStageLabel: job.currentStageLabel ?? null
+        })), total, page: currentPage, pageSize: size
+      } });
+    } catch {
+      return response.status(503).json({ success: false, code: 'SERVICE_UNAVAILABLE', message: 'Production deadlines are temporarily unavailable.' });
+    }
+  });
   router.get('/orders', permission('orders', 'read'), createSalesOrdersController({ service: ordersService })('list'));
   router.get('/orders/:id', permission('orders', 'read'), createSalesOrdersController({ service: ordersService })('detail'));
   router.get('/orders/:id/quotations', permission('orders', 'read'), permission('quotations', 'read'), createSalesOrdersController({ service: ordersService })('quotations'));

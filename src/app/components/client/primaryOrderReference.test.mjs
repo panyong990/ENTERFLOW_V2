@@ -83,7 +83,8 @@ for (const [name, po, expected] of [
     assert(html.includes(`>${expected}</span>`));
     if (po) {
       assert(html.includes('>PO-001</span>'));
-      assert.equal(html.includes('PO: PO-001'), expanded);
+      // The current PO stays in the always-visible primary heading; expanded content omits that duplicate.
+      assert.equal(html.includes('PO: PO-001'), false);
     }
   }
   assert.equal(orders.code, 'INQ-016'); assert.equal(status.code, 'INQ-016');

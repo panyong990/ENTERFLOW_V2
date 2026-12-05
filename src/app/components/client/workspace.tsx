@@ -24,7 +24,7 @@ export interface DemoWorkspace {
 }
 const Context = createContext<DemoWorkspace | null>(null);
 export const DemoWorkspaceProvider = Context.Provider;
-const emptyRealData: State = { profile: null, bundles: [], notifications: [], loading: false, error: '', refresh: () => {}, refreshOnReturn: () => {}, refreshOrder: async () => {}, markRead: async () => {}, realMode: true };
+const emptyRealData: State = { profile: null, bundles: [], notifications: [], loading: false, error: '', refresh: () => {}, refreshOnReturn: () => {}, refreshOrder: async () => false, markRead: async () => {}, realMode: true };
 export function useClientData() {
   const real = useOptionalClientData();
   const demo = useContext(Context);

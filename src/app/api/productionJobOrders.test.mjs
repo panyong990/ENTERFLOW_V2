@@ -26,6 +26,13 @@ test('Production Job Order adapters use authenticated list/detail endpoints and 
   assert.equal(result.quantity, 10);
 });
 
+test('monitoring page validation rejects duplicate IDs and inconsistent page metadata',()=>{
+  const {validateProductionMonitoringPage}=adapter();
+  const page={items:Array.from({length:6},(_,index)=>({id:String(index+1)})),total:132,page:1,pageSize:6};
+  assert.equal(validateProductionMonitoringPage(page,6),page);
+  for(const invalid of [{...page,total:-1},{...page,page:0},{...page,pageSize:100},{...page,items:[]},{...page,items:page.items.map(()=>({id:'1'}))},{...page,items:[{id:'18446744073709551616'},...page.items.slice(1)]},{...page,page:23}])assert.throws(()=>validateProductionMonitoringPage(invalid,6),/Invalid production page/);
+});
+
 
 test('Production stage actions use authenticated phase2 mutation paths', () => {
   const {

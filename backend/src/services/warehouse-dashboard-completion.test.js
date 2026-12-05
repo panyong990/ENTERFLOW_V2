@@ -61,11 +61,13 @@ test('Order assembler recovers JSON OEM', () => {
 test('JO activity uses recorded production completion', async () => {
   const result = await loadJOHandoverActivity(
     {},
-    async (connection, sql) => {
+    async (connection, sql, params) => {
       assert.match(sql, /j\.completed_at IS NOT NULL/);
       assert.match(sql, /j\.archived_at IS NULL/);
-      assert.match(sql, /js\.marked_by_user_id/);
-      assert.match(sql, /LIMIT 6/);
+      assert.match(sql, /a\.actor_user_id/);
+      assert.match(sql, /production\.job_order_completed/);
+      assert.match(sql, /LIMIT \?/);
+      assert.deepEqual(params, [6]);
 
       return [{
         id: '1',

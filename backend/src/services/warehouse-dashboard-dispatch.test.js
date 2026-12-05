@@ -21,14 +21,15 @@ test('Dispatch eligibility follows JO status and print state', async () => {
 test('Dispatch count is calculated before preview limitation', async () => {
   const result = await loadReadyForDispatch(
     {},
-    async (connection, sql) => {
+    async (connection, sql, params) => {
       assert.match(sql, /COUNT\(\*\) OVER\(\)/);
       assert.ok(
         sql.indexOf('COUNT(*) OVER()') <
-        sql.indexOf('LIMIT 6')
+        sql.indexOf('LIMIT ?')
       );
+      assert.deepEqual(params, [5]);
 
-      return Array.from({ length: 6 }, (_, index) => ({
+      return Array.from({ length: 5 }, (_, index) => ({
         id: String(index + 1),
         total: '21',
         status: 'ready_for_dispatch',
@@ -38,7 +39,7 @@ test('Dispatch count is calculated before preview limitation', async () => {
   );
 
   assert.equal(result.total, '21');
-  assert.equal(result.items.length, 6);
+  assert.equal(result.items.length, 5);
   assert.equal('total' in result.items[0], false);
 });
 
@@ -68,10 +69,11 @@ test('Unresolved client and product quantities remain null', async () => {
 test('Waybill activity uses an explicit event allowlist', async () => {
   const result = await loadWaybillActivity(
     {},
-    async (connection, sql) => {
+    async (connection, sql, params) => {
       assert.match(sql, /waybill\.printed/);
       assert.match(sql, /waybill\.scan_verified/);
-      assert.match(sql, /LIMIT 6/);
+      assert.match(sql, /LIMIT \?/);
+      assert.deepEqual(params, [6]);
       assert.doesNotMatch(sql, /qr_identifier/);
       assert.doesNotMatch(sql, /after_value/);
 

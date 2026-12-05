@@ -18,20 +18,40 @@ export async function loadReadyForDispatch(
       FROM job_order j
       WHERE j.status = 'ready_for_dispatch'
         AND j.archived_at IS NULL
-        AND NOT EXISTS (
-          SELECT 1
-          FROM delivery d
-          JOIN waybill w
-            ON w.delivery_id = d.delivery_id
-          WHERE d.jo_id = j.jo_id
-            AND w.printed_at IS NOT NULL
+        AND (
+          NOT EXISTS (
+            SELECT 1 FROM delivery d
+            JOIN waybill w ON w.delivery_id = d.delivery_id
+            WHERE d.jo_id = j.jo_id AND d.status <> 'cancelled'
+              AND w.printed_at IS NOT NULL
+          )
+          OR EXISTS (
+            SELECT 1 FROM delivery d
+            WHERE d.jo_id = j.jo_id AND d.status = 'pending'
+              AND EXISTS (SELECT 1 FROM delivery_item di WHERE di.delivery_id = d.delivery_id)
+              AND NOT EXISTS (
+                SELECT 1 FROM waybill w
+                WHERE w.delivery_id = d.delivery_id AND w.printed_at IS NOT NULL
+              )
+          )
         )
     ),
     preview AS (
       SELECT *
       FROM eligible
       ORDER BY completed_at DESC, jo_id DESC
-      LIMIT 6
+      LIMIT ?
+    ),
+    prepared AS (
+      SELECT d.jo_id, di.jo_item_id, SUM(di.quantity) AS quantity
+      FROM preview p
+      JOIN delivery d ON d.jo_id = p.jo_id
+      JOIN delivery_item di ON di.delivery_id = d.delivery_id
+      WHERE d.status <> 'cancelled' AND EXISTS (
+        SELECT 1 FROM waybill w
+        WHERE w.delivery_id = d.delivery_id AND w.printed_at IS NOT NULL
+      )
+      GROUP BY d.jo_id, di.jo_item_id
     )
     SELECT
       CAST(p.jo_id AS CHAR) AS id,
@@ -47,10 +67,12 @@ export async function loadReadyForDispatch(
         ORDER BY first_item.line_no, first_item.jo_item_id
         LIMIT 1
       ) AS product,
-      CAST(SUM(ji.quantity) AS CHAR) AS totalQuantity
+      CAST(SUM(GREATEST(CAST(ji.quantity AS DECIMAL(30,4)) - COALESCE(prepared.quantity, 0), 0)) AS CHAR) AS totalQuantity
     FROM preview p
     LEFT JOIN job_order_item ji
       ON ji.jo_id = p.jo_id
+    LEFT JOIN prepared
+      ON prepared.jo_id = p.jo_id AND prepared.jo_item_id = ji.jo_item_id
     LEFT JOIN purchase_order po
       ON po.po_id = p.po_id
     LEFT JOIN quotation q
@@ -67,7 +89,7 @@ export async function loadReadyForDispatch(
       p.completed_at,
       p.total
     ORDER BY p.completed_at DESC, p.jo_id DESC
-  `);
+  `, [5]);
 
   return {
     total: records.length
@@ -96,7 +118,8 @@ export async function loadWaybillActivity(
       e.eventDate AS date,
       e.waybillNumber,
       e.joNumber,
-      CAST(e.actorId AS CHAR) AS actorId
+      CAST(e.actorId AS CHAR) AS actorId,
+      employee.full_name AS actorName
     FROM (
       SELECT
         w.waybill_id AS eventId,
@@ -160,20 +183,24 @@ export async function loadWaybillActivity(
             AND a.action = 'waybill.printed'
         )
     ) e
+    LEFT JOIN user_account employee
+      ON employee.user_id = e.actorId AND e.kind = 'verified'
     ORDER BY
       e.eventDate DESC,
       e.eventId DESC,
       e.kind ASC
-    LIMIT 6
-  `);
+    LIMIT ?
+  `, [6]);
 
   return records.map(record => ({
     id: `waybill-${record.kind}-${record.id}`,
     date: record.date,
+    kind: 'dispatch',
     title: EVENT_TITLES[record.kind],
     subject: record.joNumber,
     description: record.waybillNumber,
-    actorId: record.actorId
+    actorId: record.actorId,
+    actorName: record.actorName ?? null
   }));
 }
 
@@ -202,12 +229,9 @@ export function mergeRecentActivity(...groups) {
       time: timestamp(entry.date)
     }))
     .filter(({ time }) => Number.isFinite(time))
-    .sort((a, b) =>
-      b.time - a.time ||
-      String(a.entry.id).localeCompare(String(b.entry.id))
-    )
+    .sort((a, b) => b.time - a.time)
     .slice(0, 6)
-    .map(({ entry }) => entry);
+    .map(({ entry, time }) => ({ ...entry, date: new Date(time).toISOString() }));
 }
 
 export async function loadJOHandoverActivity(
@@ -227,15 +251,11 @@ export async function loadJOHandoverActivity(
         LIMIT 1
       ) AS product,
       (
-        SELECT CAST(js.marked_by_user_id AS CHAR)
-        FROM job_order_stage js
-        JOIN production_stage ps
-          ON ps.stage_id = js.stage_id
-        WHERE js.jo_id = j.jo_id
-          AND js.status = 'completed'
-          AND js.completed_at IS NOT NULL
-          AND js.completed_at <= j.completed_at
-        ORDER BY js.completed_at DESC, ps.stage_order DESC
+        SELECT CAST(a.actor_user_id AS CHAR)
+        FROM audit_event a
+        WHERE a.subject_type = 'job_order' AND a.subject_id = j.jo_id
+          AND a.action = 'production.job_order_completed'
+        ORDER BY a.occurred_at DESC, a.audit_event_id DESC
         LIMIT 1
       ) AS actorId
     FROM job_order j
@@ -243,15 +263,16 @@ export async function loadJOHandoverActivity(
       AND j.archived_at IS NULL
       AND j.status <> 'cancelled'
     ORDER BY j.completed_at DESC, j.jo_id DESC
-    LIMIT 6
-  `);
+    LIMIT ?
+  `, [6]);
 
   return records.map(record => ({
     id: `handover-${record.id}`,
     date: record.date,
+    kind: 'dispatch',
     title: 'Job order handed over to Warehouse',
     subject: record.joNumber,
-    description: record.product ?? 'Completed job order',
+    description: record.product ?? null,
     actorId: record.actorId
   }));
 }

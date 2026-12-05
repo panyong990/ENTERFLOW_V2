@@ -5,10 +5,7 @@ export interface WarehouseDashboardResponse {
 
   finishedGoods: {
     recordedItems: number;
-    totalQuantity: string | null;
-    verifiedQuantity: string;
-    unverifiedItems: number;
-    complete: boolean;
+    totalQuantity: string;
   };
 
   lowStock: {
@@ -27,10 +24,13 @@ export interface WarehouseDashboardResponse {
   }[];
 
   topClientsByOrders: {
-    clientId: string;
-    client: string;
-    totalOrders: number;
-  }[];
+    total: number;
+    items: {
+      clientId: string;
+      client: string;
+      totalOrders: number;
+    }[];
+  };
 
   readyForDispatch: {
     total: string;
@@ -50,12 +50,16 @@ export interface WarehouseDashboardResponse {
     date: string;
     title: string;
     subject: string;
+    kind: "restock" | "consumption" | "adjustment" | "dispatch";
     description?: string | null;
+    reference?: string | null;
     oldQty?: string | null;
     newQty?: string | null;
+    quantityChange?: string | null;
     reason?: string | null;
     unit?: string | null;
     actorId: string | null;
+    actorName?: string | null;
   }[];
 
   recentActivityComplete?: boolean;
@@ -99,25 +103,21 @@ export async function getWarehouseDashboard(signal?: AbortSignal) {
   const f = result?.finishedGoods;
   const l = result?.lowStock;
   const d = result?.readyForDispatch;
+  const c = result?.topClientsByOrders;
 
   if (
     !result ||
     !isCount(result.trackedRawMaterialItems) ||
     !f ||
     !isCount(f.recordedItems) ||
-    !isCount(f.unverifiedItems) ||
-    !nullableQuantity(f.totalQuantity) ||
-    !isQuantity(f.verifiedQuantity) ||
-    typeof f.complete !== "boolean" ||
-    f.complete !== (f.unverifiedItems === 0) ||
-    (f.complete ? f.totalQuantity === null : f.totalQuantity !== null) ||
+    !isQuantity(f.totalQuantity) ||
     !l ||
     !isCount(l.confirmedItems) ||
     !isCount(l.unverifiedItems) ||
     typeof l.complete !== "boolean" ||
     l.complete !== (l.unverifiedItems === 0) ||
     !Array.isArray(result.lowStockAlerts) ||
-    result.lowStockAlerts.length !== l.confirmedItems ||
+    result.lowStockAlerts.length !== Math.min(l.confirmedItems, 5) ||
     !result.lowStockAlerts.every(row =>
       row &&
       typeof row.id === "string" &&
@@ -127,9 +127,10 @@ export async function getWarehouseDashboard(signal?: AbortSignal) {
       nullableQuantity(row.minimum) &&
       ["low-stock", "out-of-stock"].includes(row.status)
     ) ||
-    !Array.isArray(result.topClientsByOrders) ||
-    result.topClientsByOrders.length > 3 ||
-    !result.topClientsByOrders.every(row =>
+    !c || !isCount(c.total) ||
+    !Array.isArray(c.items) ||
+    c.items.length !== Math.min(c.total, 5) ||
+    !c.items.every(row =>
       row &&
       typeof row.clientId === "string" &&
       typeof row.client === "string" &&
@@ -140,7 +141,7 @@ export async function getWarehouseDashboard(signal?: AbortSignal) {
     typeof d.total !== "string" ||
     !/^\d+$/.test(d.total) ||
     !Array.isArray(d.items) ||
-    d.items.length !== Math.min(Number(d.total), 6) ||
+    d.items.length !== (BigInt(d.total) > 5n ? 5 : Number(d.total)) ||
     !d.items.every(row =>
       row &&
       typeof row.id === "string" &&
@@ -158,7 +159,21 @@ export async function getWarehouseDashboard(signal?: AbortSignal) {
       typeof row.date === "string" &&
       Number.isFinite(Date.parse(row.date)) &&
       typeof row.title === "string" &&
-      typeof row.subject === "string"
+      typeof row.subject === "string" &&
+      nullableText(row.actorId) &&
+      (row.actorName === undefined || nullableText(row.actorName)) &&
+      (row.reference === undefined || nullableText(row.reference)) &&
+      (row.reason === undefined || nullableText(row.reason)) &&
+      (row.unit === undefined || nullableText(row.unit)) &&
+      (row.description === undefined || nullableText(row.description)) &&
+      ["restock", "consumption", "adjustment", "dispatch"].includes(row.kind) &&
+      (row.kind === "dispatch" || (
+        nullableQuantity(row.oldQty) &&
+        nullableQuantity(row.newQty) &&
+        (row.oldQty === null || row.newQty === null
+          ? row.quantityChange === null
+          : typeof row.quantityChange === "string" && /^-?\d+(?:\.\d+)?$/.test(row.quantityChange))
+      ))
     )
   ) {
     throw new Error("Invalid Warehouse Dashboard response.");

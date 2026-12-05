@@ -3,12 +3,14 @@ import { useProductionDashboard, RealProductionOverview, RecentlyCompletedJobOrd
 import { useProductionCalendarRecords } from "./useProductionCalendarRecords";
 import { WarehouseReference } from "./WarehouseReference";
 import { useEffect as useWarehouseEffect } from "react";
+import { ApiError } from "../api/client";
+import { formatWorkflowTimestamp } from "../workflowTimestamps.mjs";
 import {
   getWarehouseDashboard,
   warehouseQuantity,
   type WarehouseDashboardResponse
 } from "../api/warehouseDashboard";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useProductionJobOrders } from "./useProductionJobOrders";
 import { useSalesOrders, useSalesOrderDetail } from "./useSalesOrders";
 import { useSalesWorkspaceData, type SalesDashboardData } from "./sales/useSalesWorkspaceData";
@@ -544,48 +546,71 @@ function displayQuantity(quantity: number): string {
   return quantity.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
+const warehouseActivityAccent = {
+  restock: "bg-green-50 text-green-700",
+  consumption: "bg-amber-50 text-amber-800",
+  adjustment: "bg-slate-100 text-slate-600",
+  dispatch: "bg-blue-50 text-blue-800"
+};
+
+function warehouseMovementDetails(entry: WarehouseDashboardResponse["recentActivity"][number]) {
+  if (entry.kind === "dispatch") return entry.description ?? "";
+  const unit = entry.unit ? " " + entry.unit : "";
+  const quantities = entry.oldQty != null && entry.newQty != null
+    ? warehouseQuantity(entry.oldQty) + " → " + warehouseQuantity(entry.newQty) + unit
+    : entry.newQty != null ? "Recorded quantity " + warehouseQuantity(entry.newQty) + unit
+      : entry.oldQty != null ? "Previous quantity " + warehouseQuantity(entry.oldQty) + unit : null;
+  const change = entry.quantityChange;
+  const formattedChange = change == null ? null
+    : (change.startsWith("-") ? "−" : /[1-9]/.test(change) ? "+" : "") +
+      warehouseQuantity(change.replace(/^-/, ""));
+  return [quantities, formattedChange == null ? null : "Change " + formattedChange + unit, entry.reason]
+    .filter(Boolean).join(" · ");
+}
+
 function WarehouseDashboard({ onNavigate }: { onNavigate?: (id: string) => void }) {
   const { mode } = useSession();
   const realMode = mode === "real";
   const [liveData, setLiveData] = useState<WarehouseDashboardResponse | null>(null);
   const [liveLoading, setLiveLoading] = useState(true);
   const [liveError, setLiveError] = useState(false);
-  const [reload, setReload] = useState(0);
+  const activeRequest = useRef<AbortController | null>(null);
+  const refresh = () => {
+    if (activeRequest.current) return;
+    const controller = new AbortController();
+    activeRequest.current = controller;
+
+    setLiveLoading(true);
+    setLiveError(false);
+
+    getWarehouseDashboard(controller.signal)
+      .then(result => {
+        if (!controller.signal.aborted) setLiveData(result);
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && [401, 403].includes(error.status)) setLiveData(null);
+        setLiveError(true);
+      })
+      .finally(() => {
+        if (controller.signal.aborted) return;
+        activeRequest.current = null;
+        setLiveLoading(false);
+      });
+  };
 
   useWarehouseEffect(() => {
     if (!realMode) {
       setLiveData(null);
       return;
     }
-
-    const controller = new AbortController();
-
-    setLiveLoading(true);
-    setLiveError(false);
-    setLiveData(null);
-
-    getWarehouseDashboard(controller.signal)
-      .then(result => {
-        if (!controller.signal.aborted) setLiveData(result);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setLiveError(true);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLiveLoading(false);
-      });
-
-    return () => controller.abort();
-  }, [realMode, reload]);
-
-  useWarehouseEffect(() => {
-    if (!realMode) return;
-
-    const refresh = () => setReload(value => value + 1);
-
+    refresh();
     window.addEventListener("focus", refresh);
-
-    return () => window.removeEventListener("focus", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      activeRequest.current?.abort();
+      activeRequest.current = null;
+    };
   }, [realMode]);
 
   const { rawMaterials, finishedGoods } = useMaterials();
@@ -641,6 +666,7 @@ function WarehouseDashboard({ onNavigate }: { onNavigate?: (id: string) => void 
         subject: item.name,
         description: `${displayQuantity(entry.oldQty)} → ${displayQuantity(entry.newQty)} ${item.unit} · ${entry.reason}`,
         user: entry.user,
+        kind: "adjustment" as const,
       }))
     ),
     ...finishedGoods.flatMap((item) =>
@@ -651,6 +677,7 @@ function WarehouseDashboard({ onNavigate }: { onNavigate?: (id: string) => void 
         subject: item.itemName,
         description: `${displayQuantity(entry.oldQty)} → ${displayQuantity(entry.newQty)} pcs · ${entry.reason}`,
         user: entry.user,
+        kind: "adjustment" as const,
       }))
     ),
     ...completedJOs.flatMap((job) =>
@@ -661,6 +688,7 @@ function WarehouseDashboard({ onNavigate }: { onNavigate?: (id: string) => void 
         subject: `${job.joNumber ?? `JO-${job.code}`} · ${job.clientName}`,
         description: entry.note ?? "Waybill dispatch activity",
         user: undefined,
+        kind: "dispatch" as const,
       }))
     ),
     ...completedJOs
@@ -672,12 +700,13 @@ function WarehouseDashboard({ onNavigate }: { onNavigate?: (id: string) => void 
         subject: `${job.joNumber ?? `JO-${job.code}`} · ${job.clientName}`,
         description: job.products[0]?.filterName ?? job.products[0]?.type ?? "Completed job order",
         user: job.stageHistory?.[job.stageHistory.length - 1]?.completedBy,
+        kind: "dispatch" as const,
       })),
   ]
     .filter((entry) => !Number.isNaN(new Date(entry.date).getTime()))
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
     .slice(0, 6);
-  const live = realMode && !liveLoading && !liveError ? liveData : null;
+  const live = realMode ? liveData : null;
   const unavailable = realMode && !live;
 
   const unavailableMessage = liveError
@@ -689,21 +718,22 @@ function WarehouseDashboard({ onNavigate }: { onNavigate?: (id: string) => void 
         id: item.id,
         name: item.name,
         current: warehouseQuantity(item.current),
-        minimum: warehouseQuantity(item.minimum),
+        minimum: item.minimum === null ? null : warehouseQuantity(item.minimum),
         unit: item.unit,
         status: item.status === "out-of-stock"
           ? { label: "Out of Stock", bg: "#FEE2E2", fg: "#991B1B" }
           : { label: "Low Stock", bg: "#FFEDD5", fg: "#C2410C" }
       }))
-    : lowStockItems.map(item => ({
+    : lowStockItems.slice(0, 5).map(item => ({
         ...item,
         current: displayQuantity(item.current),
         minimum: displayQuantity(item.minimum)
       }));
 
   const displayedClients = realMode
-    ? live?.topClientsByOrders ?? []
+    ? live?.topClientsByOrders.items ?? []
     : topClientsByOrders;
+  const lowStockTotal = realMode ? live?.lowStock.confirmedItems ?? 0 : lowStockItems.length;
 
   const dispatchTotal = realMode
     ? live?.readyForDispatch.total ?? null
@@ -717,7 +747,7 @@ function WarehouseDashboard({ onNavigate }: { onNavigate?: (id: string) => void 
         product: job.product ?? "Not recorded",
         quantity: warehouseQuantity(job.totalQuantity)
       }))
-    : readyForDispatch.slice(0, 6).map(job => ({
+    : readyForDispatch.slice(0, 5).map(job => ({
         id: job.id,
         joNumber: job.joNumber ?? `JO-${job.code}`,
         client: job.clientName,
@@ -730,11 +760,10 @@ function WarehouseDashboard({ onNavigate }: { onNavigate?: (id: string) => void 
         id: entry.id,
         date: entry.date,
         title: entry.title,
-        subject: entry.subject,
-        description: entry.newQty != null
-          ? `${warehouseQuantity(entry.oldQty)} \u2192 ${warehouseQuantity(entry.newQty)} ${entry.unit ?? ""} \u00b7 ${entry.reason ?? "Stock observation"}`
-          : entry.description ?? "",
-        user: entry.actorId ? `Employee ID ${entry.actorId}` : undefined
+        subject: [entry.subject, entry.reference].filter(Boolean).join(" · "),
+        description: warehouseMovementDetails(entry),
+        user: entry.actorName || (entry.actorId ? "Employee ID " + entry.actorId : undefined),
+        kind: entry.kind
       }))
     : activity;
 
@@ -752,14 +781,12 @@ function WarehouseDashboard({ onNavigate }: { onNavigate?: (id: string) => void 
       label: "Finished Goods",
       value: realMode
         ? live
-          ? live.finishedGoods.complete
-            ? warehouseQuantity(live.finishedGoods.totalQuantity)
-            : `${warehouseQuantity(live.finishedGoods.verifiedQuantity)}*`
+          ? warehouseQuantity(live.finishedGoods.totalQuantity) + " pcs"
           : "\u2014"
         : displayQuantity(totalFinishedGoods),
       detail: realMode
         ? live
-          ? `${live.finishedGoods.recordedItems} recorded items \u00b7 pcs${live.finishedGoods.complete ? "" : ` \u00b7 *verified subtotal; ${live.finishedGoods.unverifiedItems} unverified`}`
+          ? `${live.finishedGoods.recordedItems.toLocaleString("en-PH")} outstanding product ${live.finishedGoods.recordedItems === 1 ? "record" : "records"}`
           : "Authenticated inventory"
         : `${finishedGoods.length} recorded items \u00b7 pcs`,
       icon: Factory,
@@ -802,19 +829,22 @@ function WarehouseDashboard({ onNavigate }: { onNavigate?: (id: string) => void 
         {realMode && (
           <div className="flex items-center gap-3 font-dm text-xs text-slate-500">
             <span role={liveError ? "alert" : "status"}>
-              {unavailable ? unavailableMessage : "Live Warehouse records"}
+              {unavailable ? unavailableMessage
+                : liveError ? "Refresh failed. Showing last confirmed Warehouse records."
+                : liveLoading ? "Refreshing Warehouse records..."
+                : "Live Warehouse records"}
             </span>
             <button
               type="button"
               disabled={liveLoading}
-              onClick={() => setReload(value => value + 1)}
+              onClick={refresh}
               className="ml-auto rounded-md border border-slate-200 bg-white px-3 py-2 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
-              {liveLoading ? "Loading..." : "Refresh Dashboard"}
+              {liveLoading ? live ? "Refreshing..." : "Loading..." : "Refresh Dashboard"}
             </button>
           </div>
         )}
-        <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4" aria-label="Warehouse summary">
+        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" aria-label="Warehouse summary">
           {metrics.map((metric) => {
             const Icon = metric.icon;
             const card = (
@@ -827,12 +857,14 @@ function WarehouseDashboard({ onNavigate }: { onNavigate?: (id: string) => void 
                 <div className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0" style={{ backgroundColor: `${metric.color}15`, color: metric.color }}><Icon size={19} /></div>
               </>
             );
-            return metric.label === "Tracked Raw Material Items" ? (
+            const inventoryRoute = metric.label === "Tracked Raw Material Items" ? "inventory"
+              : metric.label === "Finished Goods" ? "inventory-finished" : null;
+            return inventoryRoute ? (
               <button
                 key={metric.label}
                 type="button"
-                onClick={() => onNavigate?.("inventory")}
-                aria-label="Open raw materials in Inventory"
+                onClick={() => onNavigate?.(inventoryRoute)}
+                aria-label={inventoryRoute === "inventory" ? "Open raw materials in Inventory" : "Open Finished Goods Inventory"}
                 className="bg-white rounded-xl border border-slate-200/70 p-5 flex items-start justify-between gap-3 text-left cursor-pointer hover:border-slate-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500"
                 style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}
               >
@@ -846,123 +878,139 @@ function WarehouseDashboard({ onNavigate }: { onNavigate?: (id: string) => void 
           })}
         </section>
 
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-          <Card title="Low-Stock Alerts" className="xl:col-span-5">
-            {unavailable ? <p className="font-dm text-xs text-slate-500">{unavailableMessage}</p> : displayedLowStock.length ? (
-              <div className="max-h-[390px] overflow-auto flex flex-col divide-y divide-slate-100">
-                {displayedLowStock.map((item) => (
-                  <div key={item.id} className="py-3 first:pt-0 last:pb-0">
-                    <div className="flex items-start justify-between gap-3">
+        <div className="grid grid-cols-1 xl:grid-cols-2 items-start gap-6">
+          <div className="contents xl:flex xl:min-w-0 xl:flex-col xl:gap-6">
+            <Card title="Low-Stock Alerts" className="order-1 min-w-0">
+              {unavailable ? <p className="font-dm text-xs text-slate-500">{unavailableMessage}</p> : displayedLowStock.length ? (
+                <div className="max-h-[390px] overflow-auto flex flex-col divide-y divide-slate-100">
+                  {displayedLowStock.map((item) => (
+                    <div key={item.id} className="py-3 first:pt-0 last:pb-0">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="font-dm font-semibold truncate" style={{ fontSize: 13, color: "#0F172A" }}>{item.name}</div>
+                          <div className="font-dm mt-1" style={{ fontSize: 12, color: "#64748B" }}>
+                            On hand {item.current} {item.unit} · {item.minimum === null ? "Minimum unassessed" : "Minimum " + item.minimum + " " + item.unit}
+                          </div>
+                        </div>
+                        <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-1 whitespace-nowrap" style={{ backgroundColor: item.status.bg, color: item.status.fg, fontSize: 11, fontWeight: 600 }}>
+                          {item.status.label}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="py-8 text-center">
+                  <CheckCircle2 size={24} className="mx-auto" style={{ color: realMode && !live?.lowStock.complete ? "#94A3B8" : "#16A34A" }} />
+                  <p className="font-dm mt-2" style={{ fontSize: 13, fontWeight: 600, color: "#64748B" }}>{realMode && !live?.lowStock.complete ? "No confirmed low-stock items." : "No low-stock items."}</p>
+                </div>
+              )}
+              {lowStockTotal > displayedLowStock.length && (
+                <p className="mt-3 text-xs text-slate-500">Showing {displayedLowStock.length} of {lowStockTotal.toLocaleString("en-PH")} confirmed alerts.</p>
+              )}
+              {live && live.lowStock.unverifiedItems > 0 && (
+                <p className="font-dm mt-3 rounded-md bg-amber-50 p-2 text-xs text-amber-800">
+                  {live.lowStock.unverifiedItems} materials have unverified stock or threshold data.
+                </p>
+              )}
+            </Card>
+
+            <Card
+              title="Ready for Dispatch"
+              className="order-3 min-w-0"
+              action={<button type="button" onClick={() => onNavigate?.("waybill")} className="font-dm inline-flex items-center gap-1 px-3 py-2 rounded-md hover:bg-slate-50" style={{ fontSize: 12, fontWeight: 600, color: "#1A2B4A" }}>Open Waybill Scanner <ArrowUpRight size={14} /></button>}
+            >
+              {unavailable ? <p className="font-dm text-xs text-slate-500">{unavailableMessage}</p> : displayedDispatch.length ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[385px]">
+                    <thead><tr className="text-left border-b border-slate-100">
+                      {["JO Number", "Client", "Product", "Qty to prepare", "Status"].map((heading) => <th key={heading} className="font-dm py-2 px-2 first:pl-0" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>{heading}</th>)}
+                    </tr></thead>
+                    <tbody>
+                      {displayedDispatch.map((job) => (
+                        <tr key={job.id} className="border-b last:border-0 border-slate-100">
+                          <td className="font-mono-jb py-3 px-2 pl-0 whitespace-nowrap" style={{ fontSize: 11, fontWeight: 600, color: "#1A2B4A" }}><WarehouseReference value={job.joNumber}/></td>
+                          <td className="font-dm py-3 px-2" style={{ fontSize: 12, color: "#0F172A" }}>{job.client}</td>
+                          <td className="font-dm py-3 px-2" style={{ fontSize: 12, color: "#475569" }}>{job.product}</td>
+                          <td className="font-dm py-3 px-2 whitespace-nowrap" style={{ fontSize: 12, color: "#475569" }}>{job.quantity}</td>
+                          <td className="py-3 px-2"><span className="font-dm inline-flex items-center rounded-full px-2 py-1 whitespace-nowrap" style={{ backgroundColor: "#EFF6FF", color: "#1D4ED8", fontSize: 11, fontWeight: 600 }}>Ready for Dispatch</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {dispatchTotal !== null && BigInt(dispatchTotal) > BigInt(displayedDispatch.length) && <p className="font-dm mt-3 text-xs text-slate-500">Showing {displayedDispatch.length} of {warehouseQuantity(dispatchTotal)} ready job orders.</p>}
+                </div>
+              ) : (
+                <div className="py-8 text-center">
+                  <Truck size={24} className="mx-auto" style={{ color: "#94A3B8" }} />
+                  <p className="font-dm mt-2" style={{ fontSize: 13, fontWeight: 600, color: "#475569" }}>No job orders are awaiting dispatch preparation.</p>
+                </div>
+              )}
+            </Card>
+          </div>
+          <div className="contents xl:flex xl:min-w-0 xl:flex-col xl:gap-6">
+            <Card
+              title="Top Clients by Orders"
+              className="order-2 min-w-0"
+            >
+              {realMode && <p className="mb-3 text-xs text-slate-500">Distinct orders with completed production · All recorded history</p>}
+              {unavailable ? <p className="font-dm text-xs text-slate-500">{unavailableMessage}</p> : displayedClients.length ? (
+                <ol className="divide-y divide-slate-100">
+                  {displayedClients.map((client, index) => (
+                    <li key={"clientId" in client ? String(client.clientId) : client.client} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+                      <span className="font-mono-jb w-5 shrink-0 text-center" style={{ fontSize: 11, fontWeight: 600, color: "#64748B" }}>{index + 1}</span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex justify-between gap-3 text-sm font-semibold text-slate-800">
+                          <span className="min-w-0 break-words">{client.client}</span>
+                          <span className="shrink-0 tabular-nums">{client.totalOrders.toLocaleString("en-PH")}</span>
+                        </div>
+                        <div aria-hidden="true" className="mt-1.5 h-1 rounded-full bg-slate-100">
+                          <div className="h-full rounded-full bg-[#1A2B4A]" style={{ width: (client.totalOrders / displayedClients[0].totalOrders * 100) + "%" }} />
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <div className="py-5 text-center">
+                  <p className="font-dm" style={{ fontSize: 13, color: "#64748B" }}>{realMode ? "No orders with completed production recorded." : "No recurring finished-goods orders found."}</p>
+                </div>
+              )}
+              {live && live.topClientsByOrders.total > displayedClients.length && (
+                <p className="mt-3 text-xs text-slate-500">Showing {displayedClients.length} of {live.topClientsByOrders.total.toLocaleString("en-PH")} clients.</p>
+              )}
+            </Card>
+
+            <Card title="Recent Activity" className="order-4 min-w-0">
+              {live && live.recentActivityComplete !== true && (
+                <p className="font-dm mb-3 text-xs text-slate-500">
+                  Latest recorded inventory and dispatch events · Asia/Manila. Historical coverage may be incomplete.
+                </p>
+              )}
+              {unavailable ? <p className="font-dm text-xs text-slate-500">{unavailableMessage}</p> : displayedActivity.length ? (
+                <div className="flex flex-col">
+                  {displayedActivity.map((entry) => (
+                    <div key={entry.id} className="flex gap-3 py-3 first:pt-0 last:pb-0 border-b last:border-0 border-slate-100">
+                      <div className={`mt-0.5 w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${warehouseActivityAccent[entry.kind]}`}><Clock3 size={13} /></div>
                       <div className="min-w-0">
-                        <div className="font-dm font-semibold truncate" style={{ fontSize: 13, color: "#0F172A" }}>{item.name}</div>
-                        <div className="font-dm mt-1" style={{ fontSize: 12, color: "#64748B" }}>On hand {item.current} {item.unit} · Minimum {item.minimum} {item.unit}</div>
-                      </div>
-                      <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-1 whitespace-nowrap" style={{ backgroundColor: item.status.bg, color: item.status.fg, fontSize: 11, fontWeight: 600 }}>
-                        {item.status.label}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="py-8 text-center">
-                <CheckCircle2 size={24} className="mx-auto" style={{ color: realMode && !live?.lowStock.complete ? "#94A3B8" : "#16A34A" }} />
-                <p className="font-dm mt-2" style={{ fontSize: 13, fontWeight: 600, color: "#64748B" }}>{realMode && !live?.lowStock.complete ? "No confirmed low-stock items." : "No low-stock items."}</p>
-              </div>
-            )}
-            {live && live.lowStock.unverifiedItems > 0 && (
-              <p className="font-dm mt-3 rounded-md bg-amber-50 p-2 text-xs text-amber-800">
-                {live.lowStock.unverifiedItems} materials have unverified stock or threshold data.
-              </p>
-            )}
-          </Card>
-
-          <Card
-            title="Top Clients by Orders"
-            className="xl:col-span-7"
-            action={<button type="button" onClick={() => onNavigate?.("inventory-finished")} className="font-dm inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-slate-50" style={{ fontSize: 12, fontWeight: 600, color: "#1A2B4A" }}>View Inventory <ArrowRight size={13} /></button>}
-          >
-            {unavailable ? <p className="font-dm text-xs text-slate-500">{unavailableMessage}</p> : displayedClients.length ? (
-              <ol className="divide-y divide-slate-100">
-                {displayedClients.map((client, index) => (
-                  <li key={client.client} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
-                    <span className="font-mono-jb w-5 shrink-0 text-center" style={{ fontSize: 11, fontWeight: 600, color: "#64748B" }}>{index + 1}</span>
-                    <span className="font-dm min-w-0 flex-1 truncate" style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{client.client}</span>
-                    <span className="font-dm shrink-0 text-right" style={{ fontSize: 13, fontWeight: 700, color: "#1A2B4A" }}>{client.totalOrders}</span>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <div className="py-5 text-center">
-                <p className="font-dm" style={{ fontSize: 13, color: "#64748B" }}>No recurring finished-goods orders found.</p>
-              </div>
-            )}
-          </Card>
-        </div>
-
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-          <Card
-            title="Ready for Dispatch"
-            className="xl:col-span-7"
-            action={<button onClick={() => onNavigate?.("waybill")} className="font-dm inline-flex items-center gap-1 px-3 py-2 rounded-md hover:bg-slate-50" style={{ fontSize: 12, fontWeight: 600, color: "#1A2B4A" }}>View All <ArrowUpRight size={14} /></button>}
-          >
-            {unavailable ? <p className="font-dm text-xs text-slate-500">{unavailableMessage}</p> : displayedDispatch.length ? (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[520px]">
-                  <thead><tr className="text-left border-b border-slate-100">
-                    {["JO Number", "Client", "Product", "Qty", "Status"].map((heading) => <th key={heading} className="font-dm py-2 px-2 first:pl-0" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>{heading}</th>)}
-                  </tr></thead>
-                  <tbody>
-                    {displayedDispatch.map((job) => (
-                      <tr key={job.id} className="border-b last:border-0 border-slate-100">
-                        <td className="font-mono-jb py-3 px-2 pl-0 whitespace-nowrap" style={{ fontSize: 11, fontWeight: 600, color: "#1A2B4A" }}><WarehouseReference value={job.joNumber}/></td>
-                        <td className="font-dm py-3 px-2" style={{ fontSize: 12, color: "#0F172A" }}>{job.client}</td>
-                        <td className="font-dm py-3 px-2" style={{ fontSize: 12, color: "#475569" }}>{job.product}</td>
-                        <td className="font-dm py-3 px-2 whitespace-nowrap" style={{ fontSize: 12, color: "#475569" }}>{job.quantity}</td>
-                        <td className="py-3 px-2"><span className="font-dm inline-flex items-center rounded-full px-2 py-1 whitespace-nowrap" style={{ backgroundColor: "#EFF6FF", color: "#1D4ED8", fontSize: 11, fontWeight: 600 }}>Ready for Dispatch</span></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {dispatchTotal !== null && Number(dispatchTotal) > 6 && <p className="font-dm mt-3" style={{ fontSize: 11, color: "#64748B" }}>Showing 6 of {warehouseQuantity(dispatchTotal)} ready job orders.</p>}
-              </div>
-            ) : (
-              <div className="py-8 text-center">
-                <Truck size={24} className="mx-auto" style={{ color: "#94A3B8" }} />
-                <p className="font-dm mt-2" style={{ fontSize: 13, fontWeight: 600, color: "#475569" }}>No job orders are awaiting dispatch preparation.</p>
-              </div>
-            )}
-          </Card>
-
-          <Card title="Recent Activity" className="xl:col-span-5">
-            {live && live.recentActivityComplete !== true && (
-              <p className="font-dm mb-3 text-xs text-slate-500">
-                Showing recorded inventory and dispatch activity. Historical coverage may be incomplete.
-              </p>
-            )}
-            {unavailable ? <p className="font-dm text-xs text-slate-500">{unavailableMessage}</p> : displayedActivity.length ? (
-              <div className="flex flex-col">
-                {displayedActivity.map((entry) => (
-                  <div key={entry.id} className="flex gap-3 py-3 first:pt-0 last:pb-0 border-b last:border-0 border-slate-100">
-                    <div className="mt-0.5 w-7 h-7 rounded-full flex items-center justify-center shrink-0" style={{ backgroundColor: "#EFF6FF", color: "#2563EB" }}><Clock3 size={13} /></div>
-                    <div className="min-w-0">
-                      <div className="font-dm font-semibold" style={{ fontSize: 12, color: "#0F172A" }}>{entry.title}</div>
-                      <div className="font-dm mt-0.5 truncate" style={{ fontSize: 11, color: "#475569" }} title={entry.subject}><WarehouseReference value={entry.subject}/></div>
-                      <div className="font-dm mt-1" style={{ fontSize: 11, color: "#64748B" }}>{entry.description}</div>
-                      <div className="font-dm mt-1" style={{ fontSize: 10, color: "#94A3B8" }}>
-                        {new Date(entry.date).toLocaleString()} {entry.user ? `· ${entry.user}` : ""}
+                        <div className="font-dm font-semibold" style={{ fontSize: 12, color: "#0F172A" }}>{entry.title}</div>
+                        <div className="font-dm mt-0.5 truncate" style={{ fontSize: 11, color: "#475569" }} title={entry.subject}><WarehouseReference value={entry.subject}/></div>
+                        <div className="font-dm mt-1" style={{ fontSize: 11, color: "#64748B" }}>{entry.description}</div>
+                        <div className="font-dm mt-1" style={{ fontSize: 10, color: "#94A3B8" }}>
+                          {realMode ? formatWorkflowTimestamp(entry.date) : new Date(entry.date).toLocaleString()} {entry.user ? `· ${entry.user}` : ""}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="py-8 text-center">
-                <Clock3 size={23} className="mx-auto" style={{ color: "#94A3B8" }} />
-                <p className="font-dm mt-2" style={{ fontSize: 13, color: "#64748B" }}>No inventory or dispatch activity recorded yet.</p>
-              </div>
-            )}
-          </Card>
+                  ))}
+                </div>
+              ) : (
+                <div className="py-8 text-center">
+                  <Clock3 size={23} className="mx-auto" style={{ color: "#94A3B8" }} />
+                  <p className="font-dm mt-2" style={{ fontSize: 13, color: "#64748B" }}>No inventory or dispatch activity recorded yet.</p>
+                </div>
+              )}
+            </Card>
+          </div>
         </div>
       </main>
     </div>

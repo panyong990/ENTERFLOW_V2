@@ -33,3 +33,20 @@ node_modules
 
 # Machine-local shared Phase 2 launcher
 /backend/scripts/local/Start-SharedPhase2.ps1
+
+# Local integration diagnostics and temporary backups
+/Step[0-9]*.txt
+/Step[0-9]*.backup
+/Step[0-9]*_Patch.mjs
+/Step[0-9]*_Diagnostic.mjs
+/Step[0-9]*_Cleanup.mjs
+/Accounting_DB_Connection_Settings.txt
+/Accounting_*_Report.txt
+/Accounting_Live_Reconciliation_Precheck.txt
+/Logistics_*_Report.txt
+/Logistics_*_Assessment.txt
+/Operations_*_Report.txt
+/Sales_*_Report.txt
+/backend/src/**/*.bak
+/src/app/**/*.bak
+/backend/test/evidence/**/*.log

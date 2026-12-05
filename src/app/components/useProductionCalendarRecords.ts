@@ -23,7 +23,7 @@ export interface CalendarJob {
 const emptyJobs: CalendarJob[] = [];
 
 export function useProductionCalendarRecords(
-  mode: "calendar" | "deadlines", { month = "", search = "", enabled = true, poll = true } = {}
+  mode: "calendar" | "deadlines", { month = "", search = "", enabled = true, poll = true, list = listProductionJobOrders } = {}
 ) {
   const key = JSON.stringify([mode, month, search]);
   const [snapshot, setSnapshot] = useState<{ key: string; jobs: CalendarJob[] }>();
@@ -44,7 +44,7 @@ export function useProductionCalendarRecords(
       if (pending || signal.aborted) return;
       pending = true;
       try {
-        const jobs = await readProductionCalendarRecords(listProductionJobOrders, { mode, month, search }, signal);
+        const jobs = await readProductionCalendarRecords(list, { mode, month, search }, signal);
         if (signal.aborted) return;
         setSnapshot({ key, jobs });
         setFailure(undefined);
@@ -65,7 +65,7 @@ export function useProductionCalendarRecords(
       stop();
       controller.abort();
     };
-  }, [attempt, enabled, key, mode, month, search]);
+  }, [attempt, enabled, key, list, mode, month, search]);
 
   const current = enabled && snapshot?.key === key ? snapshot : undefined;
   const error = enabled && failure?.key === key ? failure.message : "";

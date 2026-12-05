@@ -2739,7 +2739,7 @@ function StatusTab({ clientName, targetInquiryId, onTargetHandled }: { clientNam
   const [statusFilter, setStatusFilter] = useState<ClientOrderStatusId | "all">("all");
 
   /* DERIVED: pull this client's inquiries, exclude paid + cancelled, map to ActiveOrder timelines */
-  const myInquiries = byClient(clientName).filter(i => !i.archived && i.stage !== "paid" && clientOrderStatus(i).id !== "fullPaymentVerified");
+  const myInquiries = byClient(clientName).filter(i => !i.archived && i.stage !== "paid" && clientOrderStatus(i).id !== "fullPaymentVerified" && clientOrderStatus(i).id !== "quotationExpired");
   const activeOrders = myInquiries.map((inquiry) => ({ inquiry, order: inquiryToActiveOrder(inquiry) }));
   const [expandedPO, setExpandedPO] = useState<string | null>(null);
   const requestedTargetReads = useRef(new Set<string>());

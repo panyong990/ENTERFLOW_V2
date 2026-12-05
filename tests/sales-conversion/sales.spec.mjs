@@ -6,10 +6,11 @@ const rows = [
   { id:'90071992547409933', reference:'SYN-READY', stageCode:'po', stageLabel:'PO Received', purchaseOrderReference:'SYN-PO' },
 ].map(row => ({ ...row, companyName:'Synthetic Sales Client', contactPerson:'Synthetic Contact', paymentTermLabel:'30-Day Terms', submittedAt:'2026-11-17T00:00:00Z', urgent:false, archivedAt:null, jobOrderCount:0, verifiedPaymentAmount:'0' }));
 const quotations = [1,2].map(i => ({ id:String(100+i), reference:`SYN-Q-${i}`, revisionNumber:i, status:i===1?'superseded':'sent', sent:true, totalAmount:'9007199254740993.1200', downpaymentPercent:'30.0000', downpaymentAmount:'30.0000', sentAt:'2026-11-17T01:00:00Z', lines:[{id:String(200+i),lineNumber:1,description:'Synthetic filter',quantity:10,unitPrice:'900719925474099.31200',unitLabel:'pcs'}], costing:[], discounts:[], addons:[], files:[] }));
-const detail = row => ({ ...row,
+const detail = (row, options={}) => ({ ...row, ...(options.readyForJO && row.stageCode==='po'?{purchaseOrderId:'301'}:{}),
   items:[1,2].map(i => ({id:`${row.id}${i}`,specificationId:`${row.id}${i}9`,lineNumber:i,quantity:10*i,filterTypeCode:i===1?'AIRFIL':'POCBAG',filterName:`Synthetic filter ${i}`,od1:'100.123456789',overallHeight:'200.00001',length:'610.12345',width:'610.12345',depth:'350.00000',pocketCount:'6',clothCuttingWidth:'79.12345',springPlateCenterToCenter:'12.12345',padOd:'19.12345',endCap:'Synthetic cap',media:'Synthetic media',brand:'Synthetic brand',filtrationRating:'0.00001 micron'})),
-  quotations, purchaseOrders:row.stageCode==='po'?[{id:'301',reference:'SYN-PO',acceptedQuotationId:'102',receivedAt:'2026-11-17T01:00:00Z',clearedAt:'2026-11-17T02:00:00Z'}]:[],
-  jobOrders:[], invoices:row.stageCode==='po'?[1,2].map(i=>({id:String(400+i),reference:`SYN-INV-${i}`,amount:'100.0000',requiredDownpayment:'30.0000',sentAt:'2026-11-17T01:00:00Z'})):[],
+  quotations:options.readyForJO?[{...quotations[1],status:'accepted',isCurrent:true,paymentTermCode:'NET30',timeOfDelivery:'14 days',deliveryMethodLabel:'AP Cargo'}]:quotations,
+  purchaseOrders:row.stageCode==='po'?[{id:'301',reference:'SYN-PO',acceptedQuotationId:'102',receivedAt:'2026-11-17T01:00:00Z',clearedAt:'2026-11-17T02:00:00Z',...(options.readyForJO?{status:'validated',paymentTermCode:'NET30',documentStatus:'available'}:{})}]:[],
+  jobOrders:[], invoices:row.stageCode==='po'?[1,2].map(i=>({id:String(400+i),reference:`SYN-INV-${i}`,amount:'100.0000',requiredDownpayment:'30.0000',sentAt:'2026-11-17T01:00:00Z',...(options.readyForJO?{orderId:row.id,purchaseOrderId:'301',quotationId:'102',status:'issued',issuedAt:'2026-11-17T01:00:00Z',verifiedDownpaymentAmount:'30.0000'}:{})})):[],
   payments:row.stageCode==='po'?[1,2].map(i=>({id:String(500+i),invoiceId:String(400+i),verifiedAmount:'30.0000',verificationStatus:'verified',submittedAmount:'35.0000',paymentType:'DOWNPAYMENT'})):[],
   shipments:[], requests:row.stageCode==='quotation'?[{id:'601',kind:'quotation_revision',reason:'Synthetic revision request',status:'pending'}]:[],
 });
@@ -19,7 +20,7 @@ const quotationInventory = { materials: [{
 }], finishedGoods: [] };
 
 async function setup(page, options={}) {
-  const mutations=[], unexpected=[], errors=[];
+  const mutations=[], unexpected=[], errors=[], calendarReads=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.addInitScript(() => {
     window.salesStorageAccess=[];
@@ -35,24 +36,37 @@ async function setup(page, options={}) {
     if(options.sketchReview && (path==='/api/inventory' || path.endsWith('/stock-availability'))) return route.fulfill({status:503,json:{success:false,message:'Synthetic adjacent inventory panel unavailable'}});
     if(path.endsWith('/sketches')) data=[{id:'301',originalFilename:'drawing.pdf',mimeType:'application/pdf',sizeBytes:100}];
     else if(path==='/api/inventory') data=options.inventory??{materials:[],finishedGoods:[]};
-    else if(path==='/api/phase2/reference-data' && options.inventory === quotationInventory) data={
-      units: [{id:'1',name:'pc',abbreviation:'pc'},{id:'2',name:'kg',abbreviation:'kg'}],
-      deliveryMethods: [{id:'82',name:'Lalamove'}]
+    else if(path==='/api/phase2/reference-data') data={
+      units: [{id:'1',name:'Piece',abbreviation:'pc'},{id:'2',name:'Kilogram',abbreviation:'kg'}],
+      deliveryMethods: [{id:'82',name:'Lalamove'},{id:'83',name:'AP Cargo'}]
     };
     else if(path.endsWith('/stock-availability')) data={orderId:path.split('/')[4],overallStatus:'unmapped',assessments:[],unmappedItems:[],checkedAt:'2026-11-18T00:00:00Z',stockChanged:false};
     else if(path==='/api/stock-requests') data=options.stockRequests??[];
     else if(path==='/api/auth/me') data={userId:'9001',roleCode:options.role||'sales',accountType:'employee',displayName:'Synthetic Employee'};
     else if(path==='/api/sales/dashboard') {if(options.dashboardFailure)return route.fulfill({status:503,json:{success:false,message:'Synthetic dashboard outage'}});data={pendingInquiries:1,quotationsSent:1,purchaseOrdersReceived:1,verifiedRevenue:'9007199254740993.1200',monthlyVerifiedRevenue:[{month:'2026-11',amount:'9007199254740993.1200'}]};}
+    else if(path==='/api/sales/top-clients') data={period:{startDate:'2026-11-01',endExclusive:'2026-12-01',timeZone:'Asia/Manila'},items:[],total:0};
+    else if(path==='/api/sales/production-calendar') {
+      calendarReads.push(Object.fromEntries(url.searchParams));
+      if(options.calendarFailure)return route.fulfill({status:503,json:{success:false,message:'Synthetic calendar outage'}});
+      const from=url.searchParams.get('dueFrom'),to=url.searchParams.get('dueTo');
+      const items=options.calendarEmpty?[]:[
+        {id:'900719925474099311',reference:'JO-CALENDAR-1',status:'prepared',productionDueDate:'2026-12-12',clientName:'Calendar Fixture Client',firstItemName:'Panel filter',itemCount:1,productSummary:'Panel filter',paused:false,currentStageLabel:null,completedAt:null},
+        {id:'900719925474099312',reference:'JO-CALENDAR-2',status:'in_production',productionDueDate:'2026-12-12',clientName:'Calendar Fixture Client',firstItemName:'Bag filter',itemCount:1,productSummary:'Bag filter',paused:false,currentStageLabel:'Assembling',completedAt:null},
+      ].filter(job=>job.productionDueDate>=from&&job.productionDueDate<=to);
+      const pageNumber=Number(url.searchParams.get('page')||1),pageSize=Number(url.searchParams.get('pageSize')||100);
+      data={items:items.slice((pageNumber-1)*pageSize,pageNumber*pageSize),total:items.length,page:pageNumber,pageSize};
+    }
+    else if(path==='/api/sales/finished-goods') data={items:[],total:0,filterOptions:{years:[],filterTypes:[]}};
     else if(path==='/api/sales/orders') {
       if(options.unauthorized)return route.fulfill({status:401,json:{success:false,message:'Synthetic expired session'}});
       if(options.failure)return route.fulfill({status:503,json:{success:false,message:'Synthetic Sales outage'}});
       const q=url.searchParams.get('q')?.toLowerCase(), stage=url.searchParams.get('stage');
-      let items=options.empty?[]:rows.filter(row=>(!q||row.reference.toLowerCase().includes(q))&&(!stage||stage==='all'||row.stageCode===stage));
+      let items=options.empty?[]:rows.filter(row=>(!q||row.reference.toLowerCase().includes(q))&&(!stage||stage==='all'||row.stageCode===stage)).map(row=>options.readyForJO&&row.stageCode==='po'?{...row,purchaseOrderId:'301'}:row);
       data={items,total:items.length,page:1,pageSize:25};
     } else if(/^\/api\/sales\/orders\/\d+$/.test(path)) {
       if(options.detailFailure)return route.fulfill({status:503,json:{success:false,message:'Synthetic detail outage'}});
       const row=rows.find(row=>path.endsWith(row.id));
-      data=detail(row||rows[0]);
+      data=detail(row||rows[0],options);
     } else if(path.endsWith('/quotations')) data=options.savedQuotations ?? (path.includes(rows[0].id) ? [] : quotations);
     else if(path.endsWith('/purchase-order')) data={id:'301',reference:'SYN-PO',received:true,cleared:true,receivedAt:'2026-11-17T01:00:00Z',clearedAt:'2026-11-17T02:00:00Z',files:[{id:'302',originalFilename:'synthetic-po.pdf',mimeType:'application/pdf',state:'available'}]};
     else if(path.endsWith('/job-orders')) data={jobOrders:[1,2].map(i=>({id:String(700+i),reference:`SYN-JOB-${i}`,quantity:i*10,currentStageCursor:1,currentStageLabel:'Cutting',status:'In production',bomLineCount:2,productionEvents:[]}))};
@@ -64,8 +78,80 @@ async function setup(page, options={}) {
     return route.fulfill({json:{success:true,data}});
   });
   await page.goto('/');
-  return {mutations,unexpected,errors};
+  return {mutations,unexpected,errors,calendarReads};
 }
+
+test('Generate JO mini calendar keeps failed reads distinct and retryable',async({page})=>{
+  await page.clock.setFixedTime(new Date('2026-12-04T00:00:00Z'));
+  const state=await setup(page,{calendarFailure:true,readyForJO:true});await pipeline(page);
+  const card=page.locator('article').filter({hasText:'SYN-READY'});
+  await card.getByRole('button',{name:'Expand order details'}).click();
+  await card.getByRole('button',{name:'GENERATE JO',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Generate Job Order',exact:true})).toBeVisible();
+  await page.getByText('View Production Calendar',{exact:true}).click();
+  await expect(page.getByText('Production deadlines unavailable.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Retry',exact:true})).toBeVisible();
+  await expect(page.getByText('No recorded Job Order deadlines for this month.',{exact:true})).toHaveCount(0);
+  expect(state.mutations).toEqual([]);
+  expect(state.errors).toEqual([]);
+});
+
+test('Generate JO mini calendar navigation and inspection never alter the calculated deadline',async({page})=>{
+  await page.clock.setFixedTime(new Date('2026-12-04T00:00:00Z'));
+  const state=await setup(page,{readyForJO:true});await pipeline(page);
+  const card=page.locator('article').filter({hasText:'SYN-READY'});
+  await card.getByRole('button',{name:'Expand order details'}).click();
+  await card.getByRole('button',{name:'GENERATE JO',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Generate Job Order',exact:true})).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  await expect(page.getByText(/Automatically calculated production deadline/)).toBeVisible();
+  const duePreview=page.locator('div.rounded-md.border.border-blue-200.bg-blue-50.p-3').filter({hasText:'Automatically calculated production deadline'}).locator('div').nth(1);
+  const calculatedDue=await duePreview.innerText();
+  await page.getByText('View Production Calendar',{exact:true}).click();
+  await expect(page.getByRole('heading',{name:/December 2026/})).toBeVisible();
+  await expect(page.getByRole('grid',{name:'Production deadline calendar'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Refresh production deadlines'})).toHaveCount(0);
+  expect(await page.getByRole('grid',{name:'Production deadline calendar'}).evaluate(element=>element.scrollWidth<=element.clientWidth+1)).toBe(true);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await page.getByText('View Production Calendar',{exact:true}).click();
+  await expect(page.getByRole('grid',{name:'Production deadline calendar'})).toHaveCount(0);
+  await page.getByText('View Production Calendar',{exact:true}).click();
+  await expect(page.getByRole('grid',{name:'Production deadline calendar'})).toBeVisible();
+  const sharedDeadline=page.getByRole('gridcell',{name:'Dec 12, 2026, 2 Job Orders'});
+  await expect(sharedDeadline.locator('span').nth(1)).toHaveText('2');
+  await sharedDeadline.click();
+  await expect(page.getByText('JO-CALENDAR-1',{exact:true})).toBeVisible();
+  await expect(page.getByText('JO-CALENDAR-2',{exact:true})).toBeVisible();
+  const readsBeforeMonthChange=state.calendarReads.length;
+  await page.getByRole('group',{name:'Mini calendar navigation'}).getByRole('button',{name:'Next month'}).click();
+  await expect(page.getByRole('heading',{name:/January 2027/})).toBeVisible();
+  await expect.poll(()=>state.calendarReads.length).toBe(readsBeforeMonthChange+1);
+  expect(state.calendarReads.at(-1).dueFrom).toBe('2027-01-01');
+  expect(await duePreview.innerText()).toBe(calculatedDue);
+  const readsBeforeToday=state.calendarReads.length;
+  await page.getByRole('group',{name:'Mini calendar navigation'}).getByRole('button',{name:'Today',exact:true}).click();
+  await expect(page.getByRole('heading',{name:/December 2026/})).toBeVisible();
+  await expect.poll(()=>state.calendarReads.length).toBe(readsBeforeToday+1);
+  expect(state.calendarReads.at(-1).dueFrom).toBe('2026-12-01');
+  expect(state.mutations).toEqual([]);
+  expect(state.unexpected).toEqual([]);
+  expect(state.errors).toEqual([]);
+});
+
+test('Generate JO mini calendar presents verified empty results separately from failures',async({page})=>{
+  await page.clock.setFixedTime(new Date('2026-12-04T00:00:00Z'));
+  const state=await setup(page,{calendarEmpty:true,readyForJO:true});await pipeline(page);
+  const card=page.locator('article').filter({hasText:'SYN-READY'});
+  await card.getByRole('button',{name:'Expand order details'}).click();
+  await card.getByRole('button',{name:'GENERATE JO',exact:true}).click();
+  await page.getByText('View Production Calendar',{exact:true}).click();
+  await expect(page.getByText('No recorded Job Order deadlines for this month.',{exact:true})).toBeVisible();
+  await expect(page.getByText(/Production deadlines unavailable/)).toHaveCount(0);
+  await expect(page.getByText(/Schedule information is unavailable/)).toHaveCount(0);
+  expect(state.mutations).toEqual([]);
+  expect(state.unexpected).toEqual([]);
+  expect(state.errors).toEqual([]);
+});
 async function pipeline(page) {
   await page.getByRole('button',{name:'Sales & Orders',exact:true}).click();
   await expect(page.getByRole('heading',{name:'NEW INQUIRY',exact:true})).toBeVisible();
@@ -124,23 +210,44 @@ for (const width of [1440, 390]) {
     await expect(dialog.getByLabel('Labor cost per unit')).toBeVisible();
     await dialog.getByRole('tab', { name: '3 · Quotation', exact: true }).click();
     await expect(dialog.getByLabel('Terms of Payment')).toHaveValue('30-Day Terms');
-    await expect(dialog.locator('output[aria-label="Validity duration"]')).toHaveText('3 calendar days');
-    await expect(dialog.getByRole('combobox', { name: 'Validity duration' })).toHaveCount(0);
+    await expect(dialog.getByRole('spinbutton', { name: 'Validity duration' })).toHaveValue('3');
     await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 7, 2026');
     await expect(dialog.locator('output[aria-label="Valid Until"]')).toHaveCount(1);
     await page.clock.setFixedTime(new Date('2026-12-04T00:01:00Z'));
     const listRefresh = page.waitForResponse(response => new URL(response.url()).pathname === '/api/sales/orders');
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await listRefresh;
-    await expect(dialog.getByLabel('Validity duration')).toHaveText('3 calendar days');
+    await expect(dialog.getByRole('spinbutton', { name: 'Validity duration' })).toHaveValue('3');
     await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 7, 2026');
     expect(h.mutations).toEqual([]);
     expect(h.errors).toEqual([]);
   });
 }
 
+test('quotation validity is editable, previews custom dates, and blocks invalid submissions', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-04T00:00:00Z'));
+  const state = await setup(page, { savedQuotations: [] });
+  await pipeline(page);
+  await page.getByRole('button', { name: 'REVIEW & SEND QUOTATION', exact: true }).first().click();
+  const dialog = page.getByRole('dialog', { name: /Review & Send Quotation/ });
+  await dialog.getByRole('button', { name: 'Start Quotation' }).click();
+  await expect(dialog.getByLabel('Labor cost per unit')).toBeVisible();
+  await dialog.getByRole('tab').filter({ hasText: 'Quotation' }).click();
+  const validity = dialog.getByRole('spinbutton', { name: 'Validity duration' });
+  await expect(validity).toHaveValue('3');
+  await validity.fill('14');
+  await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 18, 2026');
+  for (const invalid of ['', '0', '-1', '1.5']) {
+    await validity.fill(invalid);
+    await expect(dialog.getByRole('alert')).toContainText('positive whole number');
+    await dialog.getByRole('button', { name: 'Save draft', exact: true }).click();
+  }
+  expect(state.mutations).toEqual([]);
+  expect(state.errors).toEqual([]);
+});
+
 test('restored quotation submits per-product inputs through the authenticated adapter and preserves server errors',async({page})=>{
-  await setup(page);
+  await setup(page,{inventory:quotationInventory});
   const submissions=[];
   await page.route('**/api/sales/orders/*/quotations',async route=>{
     if(route.request().method()!=='POST')return route.fallback();
@@ -153,6 +260,8 @@ test('restored quotation submits per-product inputs through the authenticated ad
   for(const [index,labor,markup] of [[1,'10','25'],[2,'15','30']]){
     await page.getByRole('tab',{name:'2 · Cost & Material Estimation',exact:true}).click();
     await dialog.getByRole('button',{name:new RegExp('^#'+index+' ')}).click();
+    await dialog.getByRole('button',{name:'Filter Media',exact:true}).click();
+    await dialog.locator('input[step="0.001"]').fill('1');
     await dialog.getByLabel('Labor cost per unit',{exact:true}).fill(labor);
     await dialog.getByLabel('Markup percentage',{exact:true}).fill(markup);
     await dialog.getByRole('button',{name:'Apply to Quotation →',exact:true}).click();
@@ -160,13 +269,13 @@ test('restored quotation submits per-product inputs through the authenticated ad
   await dialog.getByLabel('Place of Delivery',{exact:true}).fill('Synthetic delivery location');
   await dialog.getByLabel('Time of Delivery',{exact:true}).selectOption({index:1});
   await dialog.getByRole('button',{name:'Save draft',exact:true}).click();
-  await expect(dialog.getByRole('alert')).toHaveText('Synthetic quotation service unavailable');
+  await expect(dialog.locator('p[role="alert"]')).toHaveText('Synthetic quotation service unavailable');
   expect(submissions).toHaveLength(1);
   expect(submissions[0].status).toBe('draft');
   expect(submissions[0].downpaymentPercent).toBe(20);
   expect(submissions[0].costing).toEqual([
-    {orderItemId:rows[0].id+'1',laborCost:10,markupPercent:25},
-    {orderItemId:rows[0].id+'2',laborCost:15,markupPercent:30}
+    {orderItemId:rows[0].id+'1',description:'Synthetic filter 1',uomId:'1',laborCost:10,markupPercent:25,materials:[{rawMaterialId:'61',qtyPerFilter:1,uomId:'2'}]},
+    {orderItemId:rows[0].id+'2',description:'Synthetic filter 2',uomId:'1',laborCost:15,markupPercent:30,materials:[{rawMaterialId:'61',qtyPerFilter:1,uomId:'2'}]}
   ]);
   await expect(dialog).toBeVisible();
 });
@@ -215,14 +324,14 @@ test('quotation reloads saved draft inputs and sends a new revision with preserv
   await dialog.getByRole('tab',{name:'3 · Quotation',exact:true}).click();
   await expect(dialog.getByLabel('Quotation note')).toHaveValue('Saved note');
   await expect(dialog.getByLabel('Time of Delivery',{exact:true})).toHaveValue('Custom saved delivery');
-  await expect(dialog.getByLabel('Validity duration')).toHaveText('3 calendar days');
-  await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 7, 2026');
+  await expect(dialog.getByRole('spinbutton', { name: 'Validity duration' })).toHaveValue('395');
+  await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Jan 3, 2028');
   await expect(dialog.getByLabel('Terms of Payment')).toHaveValue('15-Day Terms');
   await dialog.getByLabel('Terms of Payment').selectOption('30-Day Terms');
   await dialog.getByRole('button',{name:/Send to Client/}).click();
   await expect(dialog).toHaveCount(0);
   expect(submissions).toHaveLength(1);
-  expect(submissions[0]).toMatchObject({status:'sent',paymentTermCode:'NET30',timeOfDelivery:'Custom saved delivery',placeOfDelivery:'Saved site',note:'Saved note',noteHighlighted:true,downpaymentPercent:50,vatType:'Inclusive',discountPercent:5,costing:[{orderItemId:rows[0].id+'1',laborCost:10,markupPercent:25},{orderItemId:rows[0].id+'2',laborCost:11,markupPercent:25}]});
+  expect(submissions[0]).toMatchObject({status:'sent',validityDays:395,validUntil:'2028-01-03',paymentTermCode:'NET30',timeOfDelivery:'Custom saved delivery',placeOfDelivery:'Saved site',note:'Saved note',noteHighlighted:true,downpaymentPercent:50,vatType:'Inclusive',discountPercent:5,costing:[{orderItemId:rows[0].id+'1',laborCost:10,markupPercent:25},{orderItemId:rows[0].id+'2',laborCost:11,markupPercent:25}]});
 });
 
 test('quotation history failure blocks editing until a successful retry', async ({page}) => {
@@ -240,8 +349,8 @@ test('quotation history failure blocks editing until a successful retry', async 
 });
 
 for (const mode of ['save draft', 'existing draft', 'saved charges', 'legacy downpayment']) test(`quotation safeguards: ${mode}`, async ({page}) => {
-  const saved={id:'105',reference:'SYN-SAVED',revisionNumber:5,status:mode==='existing draft'?'draft':'sent',validUntil:'2027-12-18',paymentTermCode:'NET30',timeOfDelivery:'1 week',placeOfDelivery:'Saved site',downpaymentPercent:mode==='legacy downpayment'?'30':'20',addons:mode==='saved charges'?[{kind:'shipping',label:'Saved freight'}]:[],costing:detail(rows[0]).items.map(item=>({orderItemId:item.id,laborCost:'10',markupPercent:'25',discountPercent:'0',vatType:'Exclusive',vatRate:'12',includeLabor:true,applyMarkup:true,applyVat:true}))};
-  await setup(page,{savedQuotations:[saved]});
+  const saved={id:'105',reference:'SYN-SAVED',revisionNumber:5,status:mode==='existing draft'?'draft':'sent',validUntil:'2027-12-18',paymentTermCode:'NET30',deliveryMethodLabel:mode==='saved charges'?'Lalamove':null,timeOfDelivery:'1 week',placeOfDelivery:'Saved site',downpaymentPercent:mode==='legacy downpayment'?'30':'20',addons:mode==='saved charges'?[{kind:'shipping',label:'Lalamove',quantity:'1',unitPrice:'30.00',includeInUnitPrice:false}]:[],costing:detail(rows[0]).items.map(item=>({orderItemId:item.id,laborCost:'10',markupPercent:'25',discountPercent:'0',vatType:'Exclusive',vatRate:'12',includeLabor:true,applyMarkup:true,applyVat:true,materials:[{rawMaterialId:'61',qtyPerFilter:'1',uomId:'2'}]}))};
+  await setup(page,{savedQuotations:[saved],inventory:quotationInventory});
   const submissions=[];
   await page.route('**/api/sales/orders/*/quotations',async route=>{
     if(route.request().method()!=='POST') return route.fallback();
@@ -253,13 +362,13 @@ for (const mode of ['save draft', 'existing draft', 'saved charges', 'legacy dow
   const dialog=page.getByRole('dialog',{name:/Review & Send Quotation/});
   await dialog.getByRole('tab',{name:'3 · Quotation',exact:true}).click();
   await dialog.getByRole('button',{name:'Save draft',exact:true}).click();
-  if(mode==='save draft' || mode==='existing draft') {
+  if(mode==='save draft' || mode==='existing draft' || mode==='saved charges') {
     await expect(dialog).toHaveCount(0);
     expect(submissions).toHaveLength(1);
     expect(submissions[0].status).toBe('draft');
+    if(mode==='saved charges') expect(submissions[0].shipping).toEqual({label:'Lalamove',amount:30,includeInUnitPrice:false});
   } else {
-    const message=mode==='saved charges'?/saved additional charges/:/required 20% or 50%/;
-    await expect(dialog.getByRole('alert')).toHaveText(message);
+    await expect(dialog.getByRole('alert')).toHaveText(/required 20% or 50%/);
     expect(submissions).toHaveLength(0);
   }
 });
@@ -292,12 +401,16 @@ test('quotation draft can be saved, reopened, saved again and sent with the curr
       await dialog.getByLabel('Place of Delivery',{exact:true}).fill('Synthetic saved site');
       await dialog.getByLabel('Time of Delivery',{exact:true}).selectOption('1 week');
       await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 7, 2026');
+      await dialog.getByRole('spinbutton', { name: 'Validity duration' }).fill('14');
+      await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 18, 2026');
     } else {
       await dialog.getByRole('tab',{name:/2 · Cost/}).click();
       await expect(dialog.getByLabel('Labor cost per unit',{exact:true})).toHaveValue('10');
       await dialog.getByRole('tab',{name:'3 · Quotation',exact:true}).click();
       await expect(dialog.getByLabel('Quotation note')).toHaveValue(`Saved revision ${index}`);
       await expect(dialog.getByLabel('Place of Delivery',{exact:true})).toHaveValue('Synthetic saved site');
+      await expect(dialog.getByRole('spinbutton', { name: 'Validity duration' })).toHaveValue('14');
+      await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 18, 2026');
     }
     await dialog.getByLabel('Quotation note').fill(`Saved revision ${index+1}`);
     if (status === 'sent') {
@@ -310,13 +423,13 @@ test('quotation draft can be saved, reopened, saved again and sent with the curr
   }
   expect(submissions.map(row=>row.baseQuotationId)).toEqual([null,'101','102']);
   expect(submissions.map(row=>row.status)).toEqual(['draft','draft','sent']);
-  expect(submissions[2]).toMatchObject({validityDays:3,validUntil:'2026-12-07',note:'Saved revision 3',downpaymentPercent:20,costing:[{orderItemId:rows[0].id+'1',laborCost:10,markupPercent:30},{orderItemId:rows[0].id+'2',laborCost:20,markupPercent:30}]});
+  expect(submissions[2]).toMatchObject({validityDays:14,validUntil:'2026-12-18',note:'Saved revision 3',downpaymentPercent:20,costing:[{orderItemId:rows[0].id+'1',laborCost:10,markupPercent:30},{orderItemId:rows[0].id+'2',laborCost:20,markupPercent:30}]});
   await pristine(page,state);
 });
 
 test('quotation stale revision response preserves user edits and does not retry the write', async ({page}) => {
-  const saved={id:'105',reference:'SYN-SAVED',revisionNumber:5,status:'draft',validUntil:'2027-12-18',paymentTermCode:'NET30',timeOfDelivery:'1 week',placeOfDelivery:'Saved site',downpaymentPercent:'20',addons:[],costing:detail(rows[0]).items.map(item=>({orderItemId:item.id,laborCost:'10',markupPercent:'25',discountPercent:'0',vatType:'Exclusive',vatRate:'12',includeLabor:true,applyMarkup:true,applyVat:true}))};
-  await setup(page,{savedQuotations:[saved]});
+  const saved={id:'105',reference:'SYN-SAVED',revisionNumber:5,status:'draft',validUntil:'2027-12-18',paymentTermCode:'NET30',timeOfDelivery:'1 week',placeOfDelivery:'Saved site',downpaymentPercent:'20',addons:[],costing:detail(rows[0]).items.map(item=>({orderItemId:item.id,laborCost:'10',markupPercent:'25',discountPercent:'0',vatType:'Exclusive',vatRate:'12',includeLabor:true,applyMarkup:true,applyVat:true,materials:[{rawMaterialId:'61',qtyPerFilter:'1',uomId:'2'}]}))};
+  await setup(page,{savedQuotations:[saved],inventory:quotationInventory});
   const submissions=[];
   await page.route('**/api/sales/orders/*/quotations',async route=>{
     if(route.request().method()!=='POST') return route.fallback();

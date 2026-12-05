@@ -1,4 +1,4 @@
-import { QUOTATION_VALIDITY_DAYS, manilaDate, quotationValidityDate } from "../../../shared/quotationValidity.mjs";
+import { QUOTATION_VALIDITY_DAYS, manilaDate, quotationDaysBetween, quotationValidityDate } from "../../../shared/quotationValidity.mjs";
 import { quotationAddonPerUnit, quotationDecimal, quotationDownpaymentCents, quotationLineCents, quotationVatLabel, rounded } from '../../../shared/quotationPricing.mjs';
 import { formatWorkflowDate } from "../workflowTimestamps.mjs";
 import { useState, useEffect } from "react";
@@ -11,7 +11,7 @@ import { QuotationPreviewModal } from "./QuotationPreviewModal";
 import { useSession } from "../store/session";
 import { DELIVERY_TRANSIT_ESTIMATE_NOTICE, formatDeliveryTransitEstimate, getDeliveryTransitEstimate } from "../store/productionDeadline";
 
-export type ServerQuotationPreparation = { busy: boolean; onSaveDraft: (doc: QuotationDoc) => void; onSendToClient: (doc: QuotationDoc) => void };
+export type ServerQuotationPreparation = { busy: boolean; initialValidityDays?: number; onSaveDraft: (doc: QuotationDoc) => void; onSendToClient: (doc: QuotationDoc) => void };
 
 interface Props {
   serverPreparation?: ServerQuotationPreparation;
@@ -108,7 +108,9 @@ export function QuotationBuilder({ inquiry, productBoms, manufacturingUnitCost, 
   const [placeOfDelivery, setPlaceOfDelivery] = useState(inquiry.quotationDoc?.placeOfDelivery ?? (serverPreparation ? "" : clientAddress(inquiry.clientName)));
   const savedDocument = inquiry.quotationDoc;
   const issuedOn = manilaDate();
-  const validUntil = quotationValidityDate(issuedOn) ?? "";
+  const [validityDaysInput, setValidityDaysInput] = useState(() => String(savedDocument?.validityDays ?? serverPreparation?.initialValidityDays ?? (savedDocument?.date ? quotationDaysBetween(savedDocument.date, savedDocument.validUntil) : undefined) ?? QUOTATION_VALIDITY_DAYS));
+  const validityDays = /^\d+$/.test(validityDaysInput) ? Number(validityDaysInput) : NaN;
+  const validUntil = quotationValidityDate(issuedOn, validityDays) ?? "";
   const [downpaymentPercent, setDownpaymentPercent] = useState(() => {
     const existing = inquiry.quotationDoc?.downpaymentPercent ?? inquiry.downpaymentPercent;
     return serverPreparation ? existing ?? 20 : existing ?? 30;
@@ -210,6 +212,7 @@ export function QuotationBuilder({ inquiry, productBoms, manufacturingUnitCost, 
   const buildDoc = (): QuotationDoc => ({
     quotationNo: serverPreparation ? savedDocument?.displayReference || "Quotation preview" : inquiry.quotationDoc?.quotationNo ?? generateQuotationNumber(),
     date: issuedOn,
+    validityDays,
     validUntil,
     lineItems: adjustedItems.map((lineItem, productIndex) => ({
       ...lineItem,
@@ -264,16 +267,24 @@ export function QuotationBuilder({ inquiry, productBoms, manufacturingUnitCost, 
 const handlePreview = () => {
   if (serverPreparation?.busy) return;
 
+  if (!Number.isSafeInteger(validityDays) || !validUntil) { toast.error("Enter a supported positive whole number of calendar days."); return; }
+
   if (!validateBeforeSend()) return;
 
   setShowPreview(true);
 };
 
   const handleSend = () => {
+    if (!Number.isSafeInteger(validityDays) || !validUntil) { toast.error("Enter a supported positive whole number of calendar days."); return; }
     if (!validateBeforeSend()) return;
     if (serverPreparation) { serverPreparation.onSendToClient(buildDoc()); return; }
     const doc = { ...buildDoc(), sentAt: new Date().toISOString(), sentBy: session.name };
     onSendToClient(doc, grandTotal, defaultLeadDays);
+  };
+
+  const handleSaveDraft = () => {
+    if (!Number.isSafeInteger(validityDays) || !validUntil) { toast.error("Enter a supported positive whole number of calendar days."); return; }
+    serverPreparation?.onSaveDraft(buildDoc());
   };
 
   const validateBeforeSend = () => {
@@ -472,7 +483,8 @@ const handlePreview = () => {
                 <input aria-label="Place of Delivery" value={placeOfDelivery} onChange={(e) => setPlaceOfDelivery(e.target.value)} className="font-dm w-full px-2 py-1.5 rounded border border-slate-200 bg-white outline-none focus:border-slate-400" style={{ fontSize: 12 }} />
               </Field>
               <Field label="Validity Duration">
-                <output aria-label="Validity duration" className="block w-full rounded border border-slate-200 bg-slate-50 px-2 py-1.5">{QUOTATION_VALIDITY_DAYS} calendar days</output>
+                <div className="flex items-center gap-2"><input aria-label="Validity duration" type="number" min="1" step="1" inputMode="numeric" value={validityDaysInput} onChange={(event) => setValidityDaysInput(event.target.value)} className="font-dm w-24 rounded border border-slate-200 bg-white px-2 py-1.5 outline-none focus:border-slate-400" /><span className="font-dm text-xs text-slate-600">calendar days</span></div>
+                {validUntil === "" && <span role="alert" className="font-dm text-[11px] text-red-700">Enter a supported positive whole number of days.</span>}
               </Field>
               <Field label="Estimated Valid Until">
                 <output aria-label="Valid Until" className="block w-full rounded border border-slate-200 bg-slate-50 px-2 py-1.5">{formatWorkflowDate(validUntil)}</output>
@@ -580,7 +592,7 @@ const handlePreview = () => {
         <button type="button" onClick={handlePreview} className="flex items-center gap-2 px-5 py-2.5 rounded-md font-dm hover:bg-slate-50" style={{ fontSize: 13, fontWeight: 700, color: "#1A2B4A", border: "2px solid #1A2B4A", letterSpacing: 0.4 }}>
           <Eye size={14} /> Preview Quotation
         </button>
-        {serverPreparation && <button type="button" disabled={serverPreparation.busy} onClick={() => serverPreparation.onSaveDraft(buildDoc())} className="font-dm rounded-md border-2 border-[#1A2B4A] px-5 py-2.5 text-sm font-bold text-[#1A2B4A]">Save draft</button>}
+        {serverPreparation && <button type="button" disabled={serverPreparation.busy} onClick={handleSaveDraft} className="font-dm rounded-md border-2 border-[#1A2B4A] px-5 py-2.5 text-sm font-bold text-[#1A2B4A]">Save draft</button>}
         <button type="button" disabled={serverPreparation?.busy} onClick={handleSend} className="flex items-center gap-2 px-5 py-2.5 rounded-md text-white font-dm hover:opacity-90" style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700, letterSpacing: 0.4 }}>
           <Send size={14} /> Send to Client →
         </button>

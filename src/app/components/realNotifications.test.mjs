@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { notificationListState, notificationListSummary } from "../notificationModel.mjs";
 
 const read = name =>
   fs.readFileSync(new URL(`./${name}`,import.meta.url),"utf8");
@@ -19,6 +20,15 @@ test("General Notifications Center preserves its original interface", () => {
   assert.match(source,/session\.mode === "real"/);
   assert.match(source,/Real notifications are unavailable/);
   assert.match(source,/realMode && \(!available \|\| loading \|\| error\)/);
+  assert.match(source,/Reset filters/);
+  assert.match(source,/History totals cover all loaded notifications/);
+});
+
+test("notification history distinguishes empty, filtered, and visible records", () => {
+  assert.equal(notificationListState(0, 0), "empty-history");
+  assert.equal(notificationListState(37, 0), "filtered-empty");
+  assert.equal(notificationListState(37, 12), "records");
+  assert.equal(notificationListSummary(0, 37), "Showing 0 of 37 notifications");
 });
 
 test("Unsupported Real notification operations remain protected", () => {
@@ -70,4 +80,22 @@ test("Notification Bell refreshes and permits only approved Real read actions", 
   assert.match(source,/if \(!open && available && !marking\) refresh/);
   assert.match(source,/session\.mode !== 'real' \|\| canMarkRead/);
   assert.match(source,/!canMarkRead \|\| marking \|\| loading/);
+  assert.match(source,/countAvailable && unreadCount > 0/);
+  assert.match(source,/Notifications are unavailable for this role/);
+});
+
+test("Sales notifications remain route-authorized without a permanent sidebar item", async () => {
+  const sidebar = read("Sidebar.tsx");
+  const routes = await fs.promises.readFile(new URL("./notificationRoutes.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(sidebar, /role === "sales" && mode === "real"/);
+  assert.match(await fs.promises.readFile(new URL("../role-access.js", import.meta.url), "utf8"), /sales: \["dashboard", "sales", "clients", "notifications"\]/);
+  assert.match(routes, /allowedFor\[role\]\.includes\(route\)/);
+});
+
+test("Real dashboard refresh remains automatic with retry shown only after a failure", () => {
+  const dashboard = read("Dashboard.tsx");
+  assert.doesNotMatch(dashboard, /Refresh Dashboard|Refresh dashboard/);
+  assert.match(dashboard, /liveError && <button/);
+  assert.match(dashboard, /summary\.error \? <div role="alert"[\s\S]*?Retry dashboard/);
+  assert.match(dashboard, /window\.addEventListener\("focus", refresh\)/);
 });

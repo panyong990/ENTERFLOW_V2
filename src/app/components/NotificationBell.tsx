@@ -29,6 +29,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
   const notificationClient = role === "client" ? clientName ?? session.name : undefined;
   const items = unreadFor(role, notificationClient);
   const unreadCount = items.filter((notification) => !isReadFor(notification, role, notificationClient)).length;
+  const countAvailable = session.mode !== 'real' || available && !loading && !error;
   const [readFilter, setReadFilter] = useState<"all" | "unread" | "read">("all");
   const [categoryFilter, setCategoryFilter] = useState<"all" | Department>("all");
   const availableCategories = [...new Set(items.map((notification) => notification.dept))]
@@ -121,7 +122,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
         className="relative w-10 h-10 rounded-lg border border-slate-200 bg-white flex items-center justify-center hover:bg-slate-50"
       >
         <Bell size={16} aria-hidden style={{ color: "#475569" }} />
-        {unreadCount > 0 && (
+        {countAvailable && unreadCount > 0 && (
           <span
             className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center text-white font-syne"
             style={{ backgroundColor: "#C8102E", fontSize: 10, fontWeight: 800 }}
@@ -143,13 +144,13 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
               <span className="font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A", letterSpacing: 0.4 }}>
                 Notifications
               </span>
-              {unreadCount > 0 && (
+              {countAvailable && unreadCount > 0 && (
                 <span className="font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 10, fontWeight: 700, backgroundColor: "#C8102E", color: "white" }}>
                   {unreadCount} new
                 </span>
               )}
             </div>
-            {unreadCount > 0 && (
+            {countAvailable && unreadCount > 0 && (
               <button
                 disabled={session.mode === 'real' && (!canMarkRead || marking || loading || Boolean(error))}
                 title={session.mode === 'real' && !canMarkRead ? 'Mark all as read is unavailable' : undefined} onClick={() => markAllRead(role, notificationClient)}
@@ -199,7 +200,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
 
           {/* List */}
           <div className="min-h-0 flex-1 overflow-auto">
-            {session.mode === 'real' && (loading || error || !available) ? <div className="px-5 py-8 text-center font-dm text-xs text-slate-500">{loading ? 'Loading notifications…' : error || 'Notifications are unavailable for this role.'}{available && !loading && <button onClick={refresh} className="ml-2 rounded border px-2 py-1">Retry</button>}</div> : items.length === 0 ? (
+            {session.mode === 'real' && !available ? <div role="status" className="px-5 py-8 text-center font-dm text-xs text-slate-500">Notifications are unavailable for this role.</div> : session.mode === 'real' && (loading || error) ? <div className="px-5 py-8 text-center font-dm text-xs text-slate-500">{loading ? 'Loading notifications…' : error}<button onClick={refresh} className="ml-2 rounded border px-2 py-1">Retry</button></div> : items.length === 0 ? (
               <div className="px-5 py-8 text-center font-dm" style={{ fontSize: 12, color: "#94A3B8" }}>
                 No notifications for your role yet.
               </div>

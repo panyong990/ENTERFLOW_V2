@@ -1,7 +1,32 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { allowedFor, hasMatchingDatabaseModules, isAllowedWorkspaceRoute, landingFor, resolveWorkspaceRoute } from "./role-access.js";
+import { allowedFor, frontendModulesForRole, hasMatchingDatabaseModules, isAllowedWorkspaceRoute, landingFor, resolveWorkspaceRoute, roleConfigurationWarnings } from "./role-access.js";
+
+test("Admin comparison uses frontend navigation and preserves backend configuration warnings", () => {
+  const roles = [...Object.keys(allowedFor), "client"].map(code => ({
+    code,
+    label: code === "client" ? "Client" : code[0].toUpperCase() + code.slice(1),
+    permissions: { dashboard: ["read"] },
+  }));
+  assert.deepEqual(frontendModulesForRole("client"), ["client"]);
+  assert.deepEqual(frontendModulesForRole("sales"), allowedFor.sales);
+  assert.equal(frontendModulesForRole("unsupported"), null);
+  assert.deepEqual(roleConfigurationWarnings(roles), []);
+  assert.deepEqual(roleConfigurationWarnings(roles.filter(role => role.code !== "owner"), ["Missing database role: owner"]), ["Missing database role: owner"]);
+  const invalid = roleConfigurationWarnings([...roles, { code: "unexpected", label: "Unexpected", permissions: [] }]);
+  assert.ok(invalid.some(message => message.includes("No frontend navigation mapping")));
+  assert.ok(invalid.some(message => message.includes("permission metadata is invalid")));
+});
+
+test("Admin page reads backend actions while deriving module display from frontend navigation", async () => {
+  const page = await readFile(new URL("./components/RolesPermissions.tsx", import.meta.url), "utf8");
+  assert.match(page, /frontendModulesForRole\(staffRole\)/);
+  assert.match(page, /source\?\.permissions/);
+  assert.match(page, /Client uses a separate portal/);
+  assert.doesNotMatch(page, /hasMatchingDatabaseModules/);
+  assert.doesNotMatch(page, /Backend role response does not include module lists/);
+});
 
 test("Operations cannot access client management or rejection history", () => {
   for (const role of ["operations"]) {

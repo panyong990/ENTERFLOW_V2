@@ -1,4 +1,11 @@
 const departments=new Set(['sales','production','warehouse','logistics','payments','system']);
+export function notificationListState(totalCount,visibleCount) {
+  if(totalCount===0)return 'empty-history';
+  return visibleCount===0?'filtered-empty':'records';
+}
+export function notificationListSummary(visibleCount,totalCount) {
+  return `Showing ${visibleCount} of ${totalCount} notifications`;
+}
 export function notificationDepartment(type) {
   if(departments.has(type))return type;
   if(['inquiry','quotation','purchase_order','cancellation'].includes(type))return 'sales';

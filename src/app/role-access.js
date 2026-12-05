@@ -25,6 +25,44 @@ export const landingFor = {
   client: "client",
 };
 
+// Client has a separate authenticated portal rather than an employee sidebar.
+export function frontendModulesForRole(role) {
+  if (role === "client") return [landingFor.client];
+  return allowedFor[role] ? [...allowedFor[role]] : null;
+}
+
+export function roleConfigurationWarnings(roles, serverWarnings = []) {
+  const warnings = Array.isArray(serverWarnings) ? [...serverWarnings] : [];
+  if (!Array.isArray(roles)) return [...new Set([...warnings, "Backend role metadata is unavailable."])];
+
+  const expectedCodes = [...Object.keys(allowedFor), "client"];
+  const seen = new Set();
+  for (const row of roles) {
+    if (!row || typeof row.code !== "string") {
+      warnings.push("Backend returned a role without a role code.");
+      continue;
+    }
+    if (seen.has(row.code)) warnings.push(`Backend returned duplicate role: ${row.code}.`);
+    seen.add(row.code);
+
+    if (!frontendModulesForRole(row.code)) warnings.push(`No frontend navigation mapping exists for backend role: ${row.code}.`);
+    if (typeof row.label !== "string" || !row.label.trim()) warnings.push(`Backend role identity is missing a label for ${row.code}.`);
+
+    const permissions = row.permissions;
+    if (!permissions || typeof permissions !== "object" || Array.isArray(permissions) ||
+        Object.values(permissions).some(actions => !Array.isArray(actions) || actions.some(action => typeof action !== "string"))) {
+      warnings.push(`Backend permission metadata is invalid for ${row.code}.`);
+    }
+  }
+
+  for (const code of expectedCodes) {
+    if (!seen.has(code) && !warnings.some(message => message.includes(code))) {
+      warnings.push(`Frontend role has no backend role identity: ${code}.`);
+    }
+  }
+  return [...new Set(warnings)];
+}
+
 export function resolveWorkspaceRoute(role, route) {
   if (role === "operations" && ["clients", "inquiry-rejections"].includes(route)) return landingFor.operations;
   return role === "owner" && route === "inquiry-rejections" ? landingFor.owner : route;

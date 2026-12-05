@@ -14,6 +14,7 @@ import { findReceiptForNotification, isOfficialReceiptNotification } from "./dat
 import { OfficialReceiptPreviewModal } from "./OfficialReceiptPreviewModal";
 import type { Role } from "../Login";
 import { canNavigateToNotification } from "./data";
+import { notificationListState, notificationListSummary } from "../../notificationModel.mjs";
 
 interface Props {
   role?: Role;
@@ -30,6 +31,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
   const { inquiries, completedJOs, updateInquiry } = useOrders();
   const allInqs = [...inquiries, ...completedJOs];
   const items = unreadFor(role, notificationClient);
+  const resetFilters = () => { setQuery(""); setFilterDept("all"); setReadFilter("all"); };
   const [query, setQuery] = useState("");
   const [filterDept, setFilterDept] = useState<"all" | Department>("all");
   const [readFilter, setReadFilter] = useState<"all" | "unread" | "read">("all");
@@ -81,6 +83,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
 
       <div className="px-8 py-8 flex flex-col gap-5">
         {/* Stats + actions */}
+        <p className="-mb-3 font-dm text-xs text-slate-500">History totals cover all loaded notifications; filters apply to the list below.</p>
         <div className="grid grid-cols-4 gap-4">
           <div className="bg-white rounded-xl border border-slate-200/70 p-4">
             <div className="font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Total</div>
@@ -175,10 +178,17 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
 
         {/* List */}
         <div className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
-          {error ? <div role="alert" className="px-6 py-12 text-center font-dm text-sm text-slate-500">Notifications could not be loaded. <button onClick={refresh} className="underline">Retry</button></div> : loading ? <div role="status" className="px-6 py-12 text-center font-dm text-sm text-slate-500">Loading notifications…</div> : visible.length === 0 ? (
+          {!loading && !error && <div role="status" className="border-b border-slate-100 px-5 py-2 font-dm text-xs text-slate-500">{notificationListSummary(visible.length, items.length)}</div>}
+          {error ? <div role="alert" className="px-6 py-12 text-center font-dm text-sm text-slate-500">Notifications could not be loaded. <button onClick={refresh} className="underline">Retry</button></div> : loading ? <div role="status" className="px-6 py-12 text-center font-dm text-sm text-slate-500">Loading notifications…</div> : notificationListState(items.length, visible.length) === "empty-history" ? (
             <div className="px-6 py-12 text-center font-dm" style={{ fontSize: 13, color: "#94A3B8" }}>
               <Bell size={32} style={{ color: "#CBD5E1", margin: "0 auto 8px" }} />
-              No notifications match your filters.
+              No notifications have been recorded for this account yet.
+            </div>
+          ) : notificationListState(items.length, visible.length) === "filtered-empty" ? (
+            <div className="px-6 py-12 text-center font-dm" style={{ fontSize: 13, color: "#64748B" }}>
+              <Bell size={32} style={{ color: "#CBD5E1", margin: "0 auto 8px" }} />
+              <p>No notifications match the current search and filters.</p>
+              <button type="button" onClick={resetFilters} className="mt-3 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Reset filters</button>
             </div>
           ) : (
             visible.map((n) => {

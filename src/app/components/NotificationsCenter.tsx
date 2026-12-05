@@ -14,6 +14,7 @@ import { findReceiptForNotification, isOfficialReceiptNotification } from "./off
 import { OfficialReceiptPreviewModal } from "./OfficialReceiptPreviewModal";
 import type { Role } from "./Login";
 import { canNavigateToNotification } from "./notificationRoutes";
+import { notificationListState, notificationListSummary } from "../notificationModel.mjs";
 
 interface Props {
   role?: Role;
@@ -40,6 +41,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
   const unavailable = (operation: string) => {
     toast.info(`${operation} is unavailable`, { description: "No authenticated general notification API is connected; nothing was changed." });
   };
+  const resetFilters = () => { setQuery(""); setFilterDept("all"); setReadFilter("all"); };
 
   const visible = items.filter((n) => {
     const q = query.toLowerCase();
@@ -90,6 +92,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
 
       <div className="px-8 py-8 flex flex-col gap-5">
         {/* Stats + actions */}
+        <p className="-mb-3 font-dm text-xs text-slate-500">History totals cover all loaded notifications; filters apply to the list below.</p>
         <div className="grid grid-cols-4 gap-4">
           <div className="bg-white rounded-xl border border-slate-200/70 p-4">
             <div className="font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Total</div>
@@ -192,10 +195,20 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
 
         {/* List */}
         <div className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
-          {visible.length === 0 ? (
+          {!(realMode && (!available || loading && items.length === 0 || error && items.length === 0)) && <div role="status" className="border-b border-slate-100 px-5 py-2 font-dm text-xs text-slate-500">{error ? "Showing last confirmed records. " : ""}{notificationListSummary(visible.length, items.length)}</div>}
+          {realMode && !available ? <div role="status" className="px-6 py-12 text-center font-dm" style={{ fontSize: 13, color: "#94A3B8" }}>Notifications are unavailable for this role.</div>
+          : realMode && loading && items.length === 0 ? <div role="status" className="px-6 py-12 text-center font-dm" style={{ fontSize: 13, color: "#94A3B8" }}>Loading notifications…</div>
+          : realMode && error && items.length === 0 ? <div role="alert" className="px-6 py-12 text-center font-dm" style={{ fontSize: 13, color: "#94A3B8" }}>Notifications could not be loaded.</div>
+          : notificationListState(items.length, visible.length) === "empty-history" ? (
             <div className="px-6 py-12 text-center font-dm" style={{ fontSize: 13, color: "#94A3B8" }}>
               <Bell size={32} style={{ color: "#CBD5E1", margin: "0 auto 8px" }} />
-              {realMode ? loading ? 'Loading notifications…' : error ? 'Notifications could not be loaded.' : !available ? 'Real notifications are unavailable.' : 'No notifications match your filters.' : 'No notifications match your filters.'}
+              No notifications have been recorded for this account yet.
+            </div>
+          ) : notificationListState(items.length, visible.length) === "filtered-empty" ? (
+            <div className="px-6 py-12 text-center font-dm" style={{ fontSize: 13, color: "#64748B" }}>
+              <Bell size={32} style={{ color: "#CBD5E1", margin: "0 auto 8px" }} />
+              <p>No notifications match the current search and filters.</p>
+              <button type="button" onClick={resetFilters} className="mt-3 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Reset filters</button>
             </div>
           ) : (
             visible.map((n) => {

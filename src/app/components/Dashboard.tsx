@@ -834,14 +834,14 @@ function WarehouseDashboard({ onNavigate }: { onNavigate?: (id: string) => void 
                 : liveLoading ? "Refreshing Warehouse records..."
                 : "Live Warehouse records"}
             </span>
-            <button
+            {liveError && <button
               type="button"
               disabled={liveLoading}
               onClick={refresh}
               className="ml-auto rounded-md border border-slate-200 bg-white px-3 py-2 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
-              {liveLoading ? live ? "Refreshing..." : "Loading..." : "Refresh Dashboard"}
-            </button>
+              Retry
+            </button>}
           </div>
         )}
         <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" aria-label="Warehouse summary">
@@ -1239,7 +1239,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
       <div className={role === "production" ? "px-4 sm:px-8 py-5 sm:py-8" : "px-8 py-8"} style={role === "production" ? undefined : { paddingLeft: 32, paddingRight: 32 }}>
         {realMode && role !== "production" && role !== "accounting" && role !== "logistics" && role !== "operations" && <div role="status" className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Supported records are loaded from the role's authenticated APIs. Dashboard metrics without an approved aggregate remain unavailable.</div>}
         {realMode && role === 'accounting' && <AccountingDashboardStatus state={accountingDashboard} />}
-        {realMode && (role === 'sales' || role === 'owner') && <div className="mb-4 text-sm text-slate-600">{summary.loading ? <p role="status">Loading dashboard…</p> : summary.error ? <p role="alert">{summary.error}</p> : null}<button onClick={summary.refresh} disabled={summary.loading} className="rounded border bg-white px-3 py-2 text-xs font-semibold">{summary.error ? 'Retry dashboard' : 'Refresh dashboard'}</button></div>}
+        {realMode && (role === 'sales' || role === 'owner') && (summary.loading ? <p role="status" className="mb-4 text-sm text-slate-600">Loading dashboard…</p> : summary.error ? <div role="alert" className="mb-4 flex items-center gap-3 text-sm text-slate-600"><span>{summary.error}</span><button onClick={summary.refresh} disabled={summary.loading} className="rounded border bg-white px-3 py-2 text-xs font-semibold">Retry dashboard</button></div> : null)}
         {import.meta.env.DEV && isAcc && !realMode && (
           <div
             className="rounded-xl p-4 mb-6 flex items-start gap-3"

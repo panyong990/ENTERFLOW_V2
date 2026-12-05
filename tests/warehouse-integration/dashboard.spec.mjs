@@ -120,17 +120,37 @@ test("Initial load, failure, genuine empty results, and cached refresh failure a
   release();
   await expect(page.getByRole("alert")).toHaveText("Warehouse data is unavailable.");
   state.fail = false;
-  const refresh = page.getByRole("button", { name: "Refresh Dashboard" });
-  await refresh.click();
+  const refresh = page.getByRole("button", { name: "Refresh Dashboard", exact: true });
+  const retry = page.getByRole("button", { name: "Retry", exact: true });
+
+  await expect(refresh).toHaveCount(0);
+  await expect(retry).toBeVisible();
+  await retry.click();
   await expect(page.getByText("0 pcs", { exact: true })).toBeVisible();
   await expect(page.getByText("No low-stock items.")).toBeVisible();
   await expect(page.getByText("No orders with completed production recorded.")).toBeVisible();
   await expect(page.getByText("No job orders are awaiting dispatch preparation.")).toBeVisible();
   await expect(page.getByText("No inventory or dispatch activity recorded yet.")).toBeVisible();
+  await expect(refresh).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+
   state.fail = true;
-  await refresh.click();
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+
   await expect(page.getByRole("alert")).toHaveText("Refresh failed. Showing last confirmed Warehouse records.");
   await expect(page.getByText("0 pcs", { exact: true })).toBeVisible();
+  await expect(retry).toBeVisible();
+
+  state.fail = false;
+  state.data = populated;
+  await retry.click();
+
+  await expect(page.getByText("10 pcs", { exact: true })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  await expect(refresh).toHaveCount(0);
 });
 
 const sparse = {

@@ -108,7 +108,7 @@ function SidebarContent({ active = "dashboard", onNavigate, onLogout, role, badg
         })}
       </nav>
 
-      {(role === "owner" || role === "operations") && (
+      {allowed.includes("settings") && (
         <button
           onClick={() => onNavigate?.("settings")}
           aria-current={active === "settings" ? "page" : undefined}

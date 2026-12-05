@@ -57,7 +57,7 @@ function OriginalRoleScreen({ role, route, onNavigate, targetInquiryId }: { role
   if (route === "clients") return <Clients />;
   if (route === "notifications") return <NotificationsCenter />;
   if (route === "analytics") return <AnalyticsFullView />;
-  if (route === "settings") return <Settings />;
+  if (route === "settings" && role === "owner") return <Settings />;
   return <main className="flex-1 p-8" role="status">This role has no workspace for this route.</main>;
 }
 

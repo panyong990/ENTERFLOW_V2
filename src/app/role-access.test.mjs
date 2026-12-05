@@ -28,7 +28,7 @@ test("Admin page reads backend actions while deriving module display from fronte
   assert.doesNotMatch(page, /Backend role response does not include module lists/);
 });
 
-test("Operations cannot access client management or rejection history", () => {
+test("Operations cannot access client management, rejection history or Settings", () => {
   for (const role of ["operations"]) {
     const databaseModules = [...allowedFor[role]].reverse();
     const routesBefore = [...allowedFor[role]];
@@ -36,9 +36,13 @@ test("Operations cannot access client management or rejection history", () => {
     assert.equal(hasMatchingDatabaseModules(role, databaseModules), true);
     assert.equal(isAllowedWorkspaceRoute(role, "inquiry-rejections"), false);
     assert.equal(isAllowedWorkspaceRoute(role, "clients"), false);
+    assert.equal(isAllowedWorkspaceRoute(role, "settings"), false);
+    assert.equal(resolveWorkspaceRoute(role, "settings"), "dashboard");
+    assert.equal(hasMatchingDatabaseModules(role, [...databaseModules, "settings"]), false);
+    assert.equal(frontendModulesForRole(role).includes("settings"), false);
     assert.equal(resolveWorkspaceRoute(role, "clients"), "dashboard");
     assert.equal(hasMatchingDatabaseModules(role, [...databaseModules, "clients"]), false);
-    for (const route of ["dashboard", "sales", "production", "inventory", "waybill", "logistics", "notifications", "settings"]) {
+    for (const route of ["dashboard", "sales", "production", "inventory", "waybill", "logistics", "notifications"]) {
       assert.equal(isAllowedWorkspaceRoute(role, route), true);
     }
     assert.deepEqual(allowedFor[role], routesBefore);

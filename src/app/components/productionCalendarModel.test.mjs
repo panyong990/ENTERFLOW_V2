@@ -102,3 +102,60 @@ test("pagination rejects incomplete snapshots and cancels before requesting anot
   await assert.rejects(readProductionCalendarRecords(list, scope, controller.signal), { name: "AbortError" });
   assert.equal(called, 1);
 });
+
+
+test("manual stage hold is recognized by the shared calendar status",()=>{
+  const job={
+    status:"in_production",
+    productionDueDate:"2026-12-18",
+    paused:false,
+    manualHold:true
+  };
+
+  assert.equal(
+    productionStatus(job,"2026-12-05"),
+    "hold"
+  );
+
+  assert.equal(
+    productionStatus({...job,manualHold:false},"2026-12-05"),
+    "progress"
+  );
+
+  assert.equal(
+    productionStatus({...job,manualHold:false,paused:true},"2026-12-05"),
+    "hold"
+  );
+
+  assert.equal(
+    productionStatus({...job,paused:true},"2026-12-05"),
+    "hold"
+  );
+});
+
+test("manual hold does not hide overdue production",()=>{
+  assert.equal(productionStatus({
+    status:"in_production",
+    productionDueDate:"2026-12-04",
+    manualHold:true,
+    paused:false
+  },"2026-12-05"),"overdue");
+});
+
+test("manual holds appear in the existing Calendar hold filter",()=>{
+  const job={
+    id:"101",
+    status:"in_production",
+    productionDueDate:"2026-12-18",
+    manualHold:true,
+    paused:false
+  };
+
+  const grouped=groupProductionDeadlines(
+    [job],"hold","2026-12-05"
+  );
+
+  assert.deepEqual(
+    grouped.get("2026-12-18"),[job]
+  );
+});

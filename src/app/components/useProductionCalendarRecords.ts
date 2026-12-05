@@ -16,6 +16,11 @@ export interface CalendarJob {
   completedAt: string | null;
   status: string;
   paused: boolean | null;
+  manualHold?: boolean;
+  manualHoldStageId?: string | null;
+  manualHoldSince?: string | null;
+  manualHoldReason?: string | null;
+  manualHoldBy?: string | null;
   rush: boolean | number | string;
   currentStageLabel: string | null;
 }

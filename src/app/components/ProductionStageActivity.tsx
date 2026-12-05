@@ -13,7 +13,7 @@ type ActivityProps = {
   retry: () => void;
 };
 
-const actionLabel = (action: string) => action === "done" || action === "completed" ? "Completed" : action === "reverted" ? "Reverted" : action === "started" ? "Started" : action || "Unknown action";
+const actionLabel = (action: string) => action === "done" || action === "completed" ? "Completed" : action === "reverted" ? "Reverted" : action === "started" ? "Started" : action === "held" ? "On Hold" : action === "resumed" ? "Resumed" : action || "Unknown action";
 
 export function ProductionStageActivity({ stages, realMode, events, loading, error, retry }: ActivityProps) {
   const [stageFilter, setStageFilter] = useState("all");
@@ -26,7 +26,7 @@ export function ProductionStageActivity({ stages, realMode, events, loading, err
     {!realMode && <p className="mt-2 text-sm text-slate-600">Demo mode: only locally recorded stage history is shown.</p>}
     <div className="my-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
       <label className="min-w-0 text-base font-semibold text-slate-600">Manufacturing stage<select className={selectClass} value={stageFilter} onChange={e => setStageFilter(e.target.value)}><option value="all">All stages</option>{stages.map((s, i) => <option key={s} value={String(i)}>{i + 1}. {s}</option>)}</select></label>
-      <label className="min-w-0 text-base font-semibold text-slate-600">Activity type<select className={selectClass} value={actionFilter} onChange={e => setActionFilter(e.target.value)}><option value="all">All activities</option><option>Started</option><option>Completed</option><option>Reverted</option></select></label>
+      <label className="min-w-0 text-base font-semibold text-slate-600">Activity type<select className={selectClass} value={actionFilter} onChange={e => setActionFilter(e.target.value)}><option value="all">All activities</option><option>Started</option><option>Completed</option><option>Reverted</option><option>On Hold</option><option>Resumed</option></select></label>
     </div>
     {loading || error ? <ProductionDetailStatus loading={loading} error={error} retry={retry} /> : !Array.isArray(events) ? <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">Activity records unavailable.</p> : !visible?.length ? <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">{events.length ? "No activities match these filters." : "No activity recorded yet."}</p> : (
       <ol className="relative space-y-5 border-l border-slate-200 pl-5">
@@ -34,8 +34,8 @@ export function ProductionStageActivity({ stages, realMode, events, loading, err
           const label = actionLabel(event.action);
           const completed = label === "Completed";
           const reverted = label === "Reverted";
-          const Icon = completed ? CheckCircle2 : reverted ? RotateCcw : label === "Started" ? Play : Clock;
-          const tone = completed ? "bg-green-50 text-green-700" : reverted ? "bg-amber-50 text-amber-800" : "bg-blue-50 text-blue-700";
+          const Icon = completed ? CheckCircle2 : reverted ? RotateCcw : label === "Started" || label === "Resumed" ? Play : Clock;
+          const tone = completed ? "bg-green-50 text-green-700" : reverted || label === "On Hold" ? "bg-amber-50 text-amber-800" : "bg-blue-50 text-blue-700";
           return <li key={event.id} className="relative border-b border-slate-100 pb-4 last:border-0">
             <div className={`absolute -left-[34px] top-0 flex h-7 w-7 items-center justify-center rounded-full border-2 border-white ${tone}`}><Icon size={14} /></div>
             <div className="flex flex-wrap items-center gap-2"><h4 className="min-w-0 break-words text-base font-semibold">{event.stageLabel ?? (event.stagePosition == null ? "Stage unavailable" : stages[event.stagePosition] ?? "Stage unavailable")}</h4><span className={`rounded-md px-2 py-1 text-base font-semibold ${tone}`}>{label}</span></div>
@@ -85,6 +85,123 @@ export function ProductionStageCompletionDialog({ stageName, nextStage, busy, el
           {!eligible && <p role="status" className="text-sm text-amber-800">Stage update unavailable. Review the current Job Order before retrying.</p>}
         </div>
         <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 p-4 font-dm sm:px-6"><Dialog.Close disabled={pending} className="rounded-md border border-slate-200 px-4 py-3 text-base font-semibold text-slate-700 disabled:opacity-40">Cancel</Dialog.Close><button type="button" onClick={() => void confirm()} disabled={pending || !eligible} className="flex items-center gap-2 rounded-md bg-[#1A2B4A] px-4 py-3 text-base font-semibold text-white hover:bg-[#243C64] disabled:opacity-40"><CheckCircle2 size={15} /> {pending ? "Saving..." : "Confirm Completion"}</button></div>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
+}
+
+
+export function ProductionStageHoldDialog({
+  stageName,busy,eligible,onClose,onConfirm
+}: {
+  stageName:string;
+  busy:boolean;
+  eligible:boolean;
+  onClose:()=>void;
+  onConfirm:(reason:string,notes:string)=>Promise<void>;
+}) {
+  const [reason,setReason]=useState("");
+  const [notes,setNotes]=useState("");
+  const [submitting,setSubmitting]=useState(false);
+  const lock=useRef(false);
+  const pending=busy || submitting;
+  const valid=Boolean(reason && notes.trim() &&
+    notes.trim().length<=500);
+
+  async function confirm() {
+    if(lock.current || pending || !eligible || !valid) return;
+    lock.current=true;
+    setSubmitting(true);
+    try {
+      await onConfirm(reason,notes.trim());
+    } finally {
+      lock.current=false;
+      setSubmitting(false);
+    }
+  }
+
+  return <Dialog.Root open onOpenChange={open=>{
+    if(!open && !pending) onClose();
+  }}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-[200] bg-slate-900/60"/>
+      <Dialog.Content className="fixed left-1/2 top-1/2 z-[201] max-h-[90vh] w-[calc(100%_-_2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl bg-white shadow-2xl outline-none">
+        <div className="flex items-start gap-3 border-b border-slate-200 p-5 sm:p-6">
+          <div className="rounded-lg bg-amber-50 p-3 text-amber-700">
+            <Clock size={23}/>
+          </div>
+          <div className="flex-1">
+            <Dialog.Title className="font-syne text-xl font-bold">
+              Put Stage On Hold
+            </Dialog.Title>
+            <Dialog.Description className="mt-1 font-dm text-sm text-slate-600">
+              Temporarily pause the current manufacturing stage.
+            </Dialog.Description>
+          </div>
+          <Dialog.Close disabled={pending} aria-label="Close"
+            className="rounded-lg p-2 hover:bg-slate-100">
+            <X size={18}/>
+          </Dialog.Close>
+        </div>
+
+        <div className="space-y-4 p-5 font-dm sm:p-6">
+          <div className="rounded-lg border border-slate-100 bg-slate-50 p-4">
+            <p className="text-sm font-semibold text-slate-500">
+              CURRENT STAGE
+            </p>
+            <p className="mt-1 font-semibold">{stageName}</p>
+          </div>
+
+          <label className="block text-sm font-semibold text-slate-700">
+            Hold reason (Required)
+            <select value={reason}
+              disabled={pending}
+              onChange={e=>setReason(e.target.value)}
+              className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-3">
+              <option value="">Select a reason</option>
+              <option value="end_of_workday">End of workday</option>
+              <option value="scheduled_break">Scheduled break</option>
+              <option value="equipment_issue">Equipment issue</option>
+              <option value="material_shortage">Material shortage</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+
+          <label className="block text-sm font-semibold text-slate-700">
+            Hold notes (Required)
+            <textarea rows={4}
+              maxLength={500}
+              value={notes}
+              disabled={pending}
+              onChange={e=>setNotes(e.target.value)}
+              placeholder="Explain why the stage is being paused..."
+              className="mt-2 w-full resize-y rounded-lg border border-slate-300 p-3"/>
+            <span className="mt-1 block text-right text-xs font-normal text-slate-500">
+              {notes.length}/500
+            </span>
+          </label>
+
+          <p className="text-sm text-slate-500">
+            The reason, notes, operator and hold time will be recorded.
+            The production deadline will remain unchanged.
+          </p>
+          {!eligible && <p role="status" className="text-sm text-amber-800">
+            Stage update unavailable. Review the current Job Order.
+          </p>}
+        </div>
+
+        <div className="flex justify-end gap-2 border-t border-slate-200 p-4 font-dm">
+          <Dialog.Close disabled={pending}
+            className="rounded-lg border px-4 py-2.5 text-sm font-semibold">
+            Cancel
+          </Dialog.Close>
+          <button type="button"
+            disabled={pending || !eligible || !valid}
+            onClick={()=>void confirm()}
+            className="rounded-lg bg-amber-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-40">
+            {pending?"Saving...":"Confirm Hold"}
+          </button>
+        </div>
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;

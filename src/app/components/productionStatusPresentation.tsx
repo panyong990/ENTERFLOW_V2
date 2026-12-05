@@ -22,7 +22,7 @@ export const calendarStatusTones = {
 };
 
 export function ProductionStatusBadge({ job, today, calendar = false }: {
-  job: Pick<CalendarJob, "status" | "productionDueDate" | "completedAt" | "paused">;
+  job: Pick<CalendarJob, "status" | "productionDueDate" | "completedAt" | "paused" | "manualHold">;
   today: string;
   calendar?: boolean;
 }) {

@@ -3152,6 +3152,8 @@ function LiveDeliveryStatusAction({
     id: string;
     status: string;
     deliveryReceiptSentToClientAt?: string | null;
+    deliveryMethodLabel?: string | null;
+    estimatedDeliveryDate?: string | null;
   };
   className: string;
 }) {
@@ -3160,6 +3162,19 @@ function LiveDeliveryStatusAction({
   const [message, setMessage] = useState("");
   const [uncertain, setUncertain] = useState(false);
 
+  const method=shipment.deliveryMethodLabel;
+  const companyVehicle=method==="Company Vehicle";
+  const showEstimate=Boolean(method)&&method!=="Client Pick-up";
+  const savedEstimate=shipment.estimatedDeliveryDate?.slice(0,10)??"";
+  const [estimate,setEstimate]=useState(savedEstimate);
+  const today=new Date(Date.now()+28800000).toISOString().slice(0,10);
+
+  const validEstimate=Boolean(method)&&
+    (!showEstimate||(
+      (!companyVehicle||Boolean(estimate))&&
+      (!estimate||estimate===savedEstimate||estimate>=today)
+    ));
+
   const pending = shipment.status === "pending";
   const inTransit = shipment.status === "in_transit";
   const sent = Boolean(shipment.deliveryReceiptSentToClientAt);
@@ -3167,7 +3182,7 @@ function LiveDeliveryStatusAction({
   if (!pending && !inTransit) return null;
 
   async function dispatch() {
-    if (!pending || !sent || busy || uncertain) return;
+    if (!pending || !sent || busy || uncertain || !validEstimate) return;
 
     setBusy(true);
     setMessage("");
@@ -3184,7 +3199,11 @@ function LiveDeliveryStatusAction({
           headers: {
             "Content-Type": "application/json"
           },
-          body: JSON.stringify({ status: "in_transit" }),
+          body: JSON.stringify({
+            status:"in_transit",
+            ...(showEstimate&&estimate
+              ?{estimatedDeliveryDate:estimate}:{})
+          }),
           signal: AbortSignal.timeout(15000)
         }
       );
@@ -3199,7 +3218,9 @@ function LiveDeliveryStatusAction({
       if (
         result.success !== true ||
         String(result.data?.id) !== String(shipment.id) ||
-        result.data?.status !== "in_transit"
+        result.data?.status !== "in_transit" ||
+        (showEstimate&&estimate&&
+          result.data?.estimatedDeliveryDate!==estimate)
       ) {
         setUncertain(true);
         throw new Error("Dispatch outcome could not be confirmed.");
@@ -3262,6 +3283,28 @@ function LiveDeliveryStatusAction({
               Its status will change to In Transit.
             </p>
 
+            {showEstimate && (
+              <label className="mt-4 block font-dm text-sm font-semibold text-slate-700">
+                Estimated Delivery Date {companyVehicle?"*":"(Optional)"}
+                <input
+                  type="date"
+                  aria-label="Estimated Delivery Date"
+                  value={estimate}
+                  min={savedEstimate&&savedEstimate<today?savedEstimate:today}
+                  required={companyVehicle}
+                  disabled={busy||uncertain}
+                  onChange={event=>setEstimate(event.target.value)}
+                  className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2.5 font-dm text-sm outline-none focus:border-[#1A2B4A]"
+                />
+              </label>
+            )}
+
+            {!method&&(
+              <p role="alert" className="mt-3 text-xs text-red-700">
+                Delivery method unavailable. Refresh before dispatching.
+              </p>
+            )}
+
             {message && (
               <p role="alert" className="mt-3 text-xs text-red-700">
                 {message}
@@ -3280,7 +3323,7 @@ function LiveDeliveryStatusAction({
 
               <button
                 type="button"
-                disabled={busy || uncertain}
+                disabled={busy || uncertain || !validEstimate}
                 onClick={() => void dispatch()}
                 className="rounded-md bg-[#1A2B4A] px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
               >

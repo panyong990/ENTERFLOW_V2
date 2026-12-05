@@ -1,6 +1,7 @@
 import { purchaseOrderReferenceSql as drPurchaseOrderReferenceSql } from './purchase-order-reference.js';
 import { ok, read, rows, one, id, text, object, requireThat, paging, transaction, lockInquiry, inquiryFor, insert, changed, audit, notifyClient, notifyRole, reference, date } from './core.js';
 import { deliveryFrom, deliveryColumns } from './reads.js';
+import {resolveDispatchEstimate} from "./delivery-estimate.js";
 import { ensureWaybill, recordWaybillPrint, makeShortWaybillReference } from './waybillGeneration.js';
 const handoff = "EXISTS(SELECT 1 FROM audit_event ae WHERE ae.subject_type='delivery' AND ae.subject_id=d.delivery_id AND ae.action='delivery.handed_off') AND EXISTS(SELECT 1 FROM waybill hw WHERE hw.delivery_id=d.delivery_id AND hw.printed_at IS NOT NULL) AND EXISTS(SELECT 1 FROM delivery_receipt hdr JOIN document hd ON hd.document_id=hdr.document_id AND hd.storage_status='available' WHERE hdr.delivery_id=d.delivery_id)";
 export { handoff as logisticsHandoffPredicate };
@@ -299,7 +300,8 @@ export function createDeliveryOperations({
 
     update: (actor, target, body) => transaction(db, actor, ['logistics'], async (c, a) => {
       requireThat(id(target));
-      object(body, ['status', 'receivedBy', 'trackingLink']);
+      object(body, ['status', 'receivedBy', 'trackingLink', 'estimatedDeliveryDate']);
+      requireThat(body.estimatedDeliveryDate===undefined || body.status==="in_transit");
       const inquiryId = await inquiryFor(c, 'delivery', 'delivery_id', target),
         i = await lockInquiry(c, inquiryId);
       const d = await one(c, `SELECT d.* FROM delivery d WHERE d.delivery_id=? AND ${handoff} FOR UPDATE`, [target]);
@@ -372,12 +374,33 @@ export function createDeliveryOperations({
         in_transit: ['delivered', 'picked_up']
       };
       requireThat(transitions[d.status]?.includes(body.status), 'INVALID_STATE');
+
+      let dispatchEstimate=null;
+      let previousEstimate=null;
+
+      if(body.status==="in_transit"){
+        const details=await one(c,
+          "SELECT dm.method_name method, DATE_FORMAT(d.estimated_delivery_date,'%Y-%m-%d') estimatedDate FROM delivery d JOIN delivery_method dm ON dm.delivery_method_id=d.delivery_method_id WHERE d.delivery_id=?",
+          [target]
+        );
+
+        requireThat(details,'NOT_FOUND');
+
+        previousEstimate=details.estimatedDate??null;
+
+        dispatchEstimate=resolveDispatchEstimate(
+          details.method,
+          previousEstimate,
+          body.estimatedDeliveryDate,
+          new Date(Date.now()+28800000).toISOString().slice(0,10)
+        );
+      }
       if (['delivered', 'picked_up'].includes(body.status)) text(body.receivedBy, 160);
       if (body.trackingLink) {
         const u = new URL(body.trackingLink);
         requireThat(['https:', 'http:'].includes(u.protocol) && !u.username && !u.password);
       }
-      await changed(c, "UPDATE delivery SET status=?,dispatch_date=IF(?='in_transit',UTC_DATE(),dispatch_date),delivered_date=IF(? IN ('delivered','picked_up'),UTC_DATE(),delivered_date),dispatched_by_user_id=IF(?='in_transit',?,dispatched_by_user_id),received_by=COALESCE(?,received_by),tracking_link=COALESCE(?,tracking_link) WHERE delivery_id=?", [body.status, body.status, body.status, body.status, a.userId, body.receivedBy ?? null, body.trackingLink ?? null, target]);
+      await changed(c, "UPDATE delivery SET status=?,estimated_delivery_date=COALESCE(?,estimated_delivery_date),dispatch_date=IF(?='in_transit',UTC_DATE(),dispatch_date),delivered_date=IF(? IN ('delivered','picked_up'),UTC_DATE(),delivered_date),dispatched_by_user_id=IF(?='in_transit',?,dispatched_by_user_id),received_by=COALESCE(?,received_by),tracking_link=COALESCE(?,tracking_link) WHERE delivery_id=?", [body.status, dispatchEstimate, body.status, body.status, body.status, a.userId, body.receivedBy ?? null, body.trackingLink ?? null, target]);
       if (['delivered', 'picked_up'].includes(body.status)) {
         // Record physical delivery completion independently.
         // Invoice payment terms begin only after signed receipt submission.
@@ -392,12 +415,14 @@ export function createDeliveryOperations({
         status: d.status
       }, {
         status: body.status,
-        receivedBy: body.receivedBy ?? null
+        receivedBy: body.receivedBy ?? null,
+        ...(body.status==="in_transit"?{previousEstimatedDeliveryDate:previousEstimate,estimatedDeliveryDate:dispatchEstimate}:{})
       });
       await notifyClient(c, i.clientId, 'Delivery update', body.status, 'delivery');
       return ok({
         id: target,
-        status: body.status
+        status: body.status,
+        ...(body.status==="in_transit"?{estimatedDeliveryDate:dispatchEstimate}:{})
       });
     }),
     waybill: (actor, target, body = {}) => transaction(db, actor, ['warehouse'], async (c, a) => {

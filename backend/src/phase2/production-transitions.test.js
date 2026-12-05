@@ -30,6 +30,9 @@ function harness(options = {}) {
 
   const stages = names.map((label, position) => ({
     id:String(101+position), label, position, active:1,
+    latestStageAction:position === cursor
+      ? options.latestStageAction ?? null
+      : null,
     status:position < cursor
       ? 'completed'
       : position === cursor && options.started
@@ -707,4 +710,193 @@ test('existing active delivery prevents duplicate Production handoff',async()=>{
 
   assert.equal(result.code,'INVALID_STATE');
   assert.equal(h.writes.length,0);
+});
+
+
+test('manual hold records notes and actor without resetting timestamps', async () => {
+  const h = harness({started:true,latestStageAction:'started'});
+
+  const result = await h.service.stage(actor,'501',{
+    stageId:'101',
+    action:'hold',
+    holdReason:'end_of_workday',
+    reason:'Continue tomorrow morning.'
+  });
+
+  assert.equal(result.success,true);
+  assert.equal(result.data.manualHold,true);
+  assert.equal(result.data.stageStatus,'in_progress');
+  assert.equal(result.data.handover,false);
+
+  assert.equal(h.writes.length,2);
+
+  assert.match(h.writes[0].sql,/production_stage_event/);
+  assert.deepEqual(h.writes[0].params,[
+    '101','held',
+    'end_of_workday: Continue tomorrow morning.',
+    actor.userId
+  ]);
+
+  assert.ok(h.writes.every(w=>!w.sql.startsWith('UPDATE')));
+  assert.deepEqual(h.lifecycle,['begin','commit','release']);
+});
+
+test('manual resume preserves original stage timestamps', async () => {
+  const h = harness({started:true,latestStageAction:'held'});
+
+  const result = await h.service.stage(actor,'501',{
+    stageId:'101',action:'resume'
+  });
+
+  assert.equal(result.success,true);
+  assert.equal(result.data.manualHold,false);
+  assert.equal(result.data.stageStatus,'in_progress');
+
+  assert.deepEqual(h.writes[0].params,[
+    '101','resumed',null,actor.userId
+  ]);
+
+  assert.ok(h.writes.every(w=>!w.sql.startsWith('UPDATE')));
+});
+
+test('hold requires an approved reason and nonblank notes', async () => {
+  for(const body of [
+    {},
+    {holdReason:'unknown',reason:'Notes'},
+    {holdReason:'end_of_workday',reason:''},
+    {holdReason:'end_of_workday',reason:'   '}
+  ]) {
+    const h = harness({started:true});
+
+    const result = await h.service.stage(actor,'501',{
+      stageId:'101',action:'hold',...body
+    });
+
+    assert.equal(result.success,false);
+    assert.equal(h.writes.length,0);
+  }
+});
+
+test('manual hold blocks duplicate hold and ordinary stage transitions', async () => {
+  for(const action of ['hold','start','complete','advance','revert']) {
+    const h = harness({
+      cursor:2,
+      started:true,
+      latestStageAction:'held'
+    });
+
+    const result = await h.service.stage(actor,'501',{
+      stageId:action === 'revert' ? '101' : '103',
+      action,
+      reason:'Test notes',
+      ...(action === 'hold'
+        ? {holdReason:'other'}
+        : {})
+    });
+
+    assert.equal(result.success,false);
+    assert.equal(h.writes.length,0);
+  }
+});
+
+test('resume is blocked while material shortage remains unresolved', async () => {
+  const h = harness({
+    started:true,
+    blocked:true,
+    latestStageAction:'held'
+  });
+
+  const result = await h.service.stage(actor,'501',{
+    stageId:'101',action:'resume'
+  });
+
+  assert.equal(result.code,'INVALID_STATE');
+  assert.equal(h.writes.length,0);
+});
+
+test('pending and noncurrent stages cannot be manually held', async () => {
+  for(const [options,stageId] of [
+    [{},'101'],
+    [{started:true},'102'],
+    [{cursor:2,started:true},'101']
+  ]) {
+    const h = harness(options);
+
+    const result = await h.service.stage(actor,'501',{
+      stageId,action:'hold',
+      holdReason:'other',
+      reason:'Test notes'
+    });
+
+    assert.equal(result.success,false);
+    assert.equal(h.writes.length,0);
+  }
+});
+
+test('resume requires an existing hold on the current stage', async () => {
+  for(const options of [
+    {started:true,latestStageAction:'started'},
+    {started:true,latestStageAction:'resumed'},
+    {}
+  ]) {
+    const h = harness(options);
+
+    const result = await h.service.stage(actor,'501',{
+      stageId:'101',action:'resume'
+    });
+
+    assert.equal(result.success,false);
+    assert.equal(h.writes.length,0);
+  }
+});
+
+test('a resumed stage can be held again', async () => {
+  const h = harness({
+    started:true,
+    latestStageAction:'resumed'
+  });
+
+  const result = await h.service.stage(actor,'501',{
+    stageId:'101',action:'hold',
+    holdReason:'scheduled_break',
+    reason:'Scheduled lunch break.'
+  });
+
+  assert.equal(result.success,true);
+  assert.equal(result.data.manualHold,true);
+});
+
+test('hold audit failure rolls back the transaction', async () => {
+  const h = harness({
+    started:true,
+    auditFailure:true
+  });
+
+  const result = await h.service.stage(actor,'501',{
+    stageId:'101',action:'hold',
+    holdReason:'other',
+    reason:'Test notes'
+  });
+
+  assert.equal(result.success,false);
+  assert.deepEqual(h.lifecycle,['begin','rollback','release']);
+});
+
+test('hold and resume do not widen role authorization', async () => {
+  for(const action of ['hold','resume']) {
+    const h = harness({started:true});
+
+    const result = await h.service.stage(
+      {...actor,roleCode:'owner'},
+      '501',{
+        stageId:'101',action,
+        ...(action === 'hold'
+          ? {holdReason:'other',reason:'Test'}
+          : {})
+      }
+    );
+
+    assert.equal(result.code,'FORBIDDEN');
+    assert.equal(h.writes.length,0);
+  }
 });

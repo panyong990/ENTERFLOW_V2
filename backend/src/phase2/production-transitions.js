@@ -9,7 +9,18 @@ import {
   planProductionTransition
 } from './production-stage-policy.js';
 
-async function applyTransition(c, actor, target, action, stageId, reason) {
+const HOLD_REASONS = new Set([
+  'end_of_workday',
+  'scheduled_break',
+  'equipment_issue',
+  'material_shortage',
+  'other'
+]);
+
+async function applyTransition(
+  c, actor, target, action, stageId, reason,
+  holdReason = null
+) {
   requireThat(id(target));
 
   const inquiryId = await inquiryFor(
@@ -81,7 +92,14 @@ async function applyTransition(c, actor, target, action, stageId, reason) {
       s.stage_name label,
       s.stage_order-1 position,
       s.is_active active,
-      js.status
+      js.status,
+      (
+        SELECT e.action
+        FROM production_stage_event e
+        WHERE e.jo_stage_id=js.jo_stage_id
+        ORDER BY e.occurred_at DESC,e.stage_event_id DESC
+        LIMIT 1 FOR UPDATE
+      ) latestStageAction
     FROM job_order_stage js
     JOIN production_stage s ON s.stage_id=js.stage_id
     WHERE js.jo_id=?
@@ -92,6 +110,97 @@ async function applyTransition(c, actor, target, action, stageId, reason) {
     stages.every(stage => Number(stage.active) === 1),
     'REFERENCE_DATA_MISSING'
   );
+
+  const heldStages = stages.filter(
+    stage => stage.latestStageAction === 'held'
+  );
+
+  requireThat(
+    heldStages.length <= 1 &&
+    heldStages.every(stage => stage.status === 'in_progress'),
+    'INVALID_STATE'
+  );
+
+  if (action === 'hold' || action === 'resume') {
+
+    // Reuse the existing policy to validate the current
+    // started stage without actually completing it.
+    planProductionTransition({
+      jobStatus: job.status,
+      stages,
+      action: 'complete',
+      stageId,
+      blocked: Boolean(unresolved)
+    });
+
+    if (action === 'hold') {
+      requireThat(heldStages.length === 0, 'INVALID_STATE');
+
+      requireThat(
+        HOLD_REASONS.has(holdReason) &&
+        typeof reason === 'string' &&
+        reason.trim().length > 0,
+        'VALIDATION_ERROR'
+      );
+    } else {
+      requireThat(
+        heldStages.length === 1 &&
+        heldStages[0].id === stageId,
+        'INVALID_STATE'
+      );
+    }
+
+    const eventAction = action === 'hold'
+      ? 'held' : 'resumed';
+
+    const eventReason = action === 'hold'
+      ? holdReason + ': ' + reason
+      : reason;
+
+    const eventId = await insert(c, `
+      INSERT INTO production_stage_event
+        (jo_stage_id,action,reason,performed_by_user_id,occurred_at)
+      VALUES (?,?,?,?,UTC_TIMESTAMP(3))
+    `, [
+      stageId,eventAction,eventReason,actor.userId
+    ]);
+
+    await audit(
+      c,actor,
+      action === 'hold'
+        ? 'production.stage_held'
+        : 'production.stage_resumed',
+      'job_order_stage',
+      stageId,
+      {
+        status:'in_progress',
+        manualHold:action === 'resume'
+      },
+      {
+        status:'in_progress',
+        manualHold:action === 'hold',
+        jobOrderId:target,
+        eventId,
+        holdReason,
+        notes:reason
+      },
+      eventReason
+    );
+
+    return ok({
+      id:stageId,
+      jobOrderId:target,
+      action,
+      stageStatus:'in_progress',
+      status:'in_production',
+      manualHold:action === 'hold',
+      allStagesCompleted:false,
+      handover:false
+    });
+  }
+
+  // Manual holds block every ordinary transition.
+  requireThat(heldStages.length === 0,'INVALID_STATE');
 
   // Resolve the requested action from locked database state.
   const initialAction = action === 'advance'
@@ -397,18 +506,34 @@ export function createProductionTransitionMethods(db) {
   return {
     stage: (actor, target, body) =>
       transaction(db, actor, ['production','admin'], async (c, a) => {
-        object(body, ['stageId','action','reason']);
+        object(body, ['stageId','action','reason','holdReason']);
 
-        requireThat(['start','complete','revert','advance'].includes(body.action));
+        requireThat([
+          'start','complete','revert','advance','hold','resume'
+        ].includes(body.action));
+
+        if (body.action === 'hold') {
+          requireThat(HOLD_REASONS.has(body.holdReason));
+
+          requireThat(
+            typeof body.reason === 'string' &&
+            body.reason.trim().length > 0
+          );
+        } else {
+          requireThat(body.holdReason === undefined);
+        }
         requireThat(id(body.stageId));
 
-        const reason = body.action === 'revert'
+        const reason = body.action === 'hold'
+          ? text(body.reason,500)
+          : body.action === 'revert'
           ? text(body.reason)
           : body.reason == null
             ? null : text(body.reason);
 
         return applyTransition(
-          c, a, target, body.action, body.stageId, reason
+          c, a, target, body.action, body.stageId,
+          reason, body.holdReason ?? null
         );
       }),
 

@@ -71,7 +71,7 @@ const isLiveQuotationDraft = (inquiry: Inquiry) => {
   return (current?.status ?? live.salesRecord.latestQuotationStatus) === "draft";
 };
 
-const peso = (n: number) => `Ã¢â€šÂ±${n.toLocaleString("en-PH")}`;
+const peso = (n: number) => `₱${n.toLocaleString("en-PH")}`;
 const hasPORecord = (inquiry: Inquiry) => Boolean(inquiry.poFileDataUrl || (inquiry.poUploaded && inquiry.poFileName));
 const hasPendingRevisionRequest = (inquiry: Inquiry) =>
   Boolean(inquiry.revisionNote || inquiry.revisionRequests?.some((request) => request.status === "pending"));
@@ -126,10 +126,10 @@ const salesOrdersStatusOptions: { value: SalesOrdersStatusFilter; label: string 
   { value: "revisionRequested", label: "Revision Requested" },
   { value: "poPending", label: "PO Pending Sales Review" },
   { value: "poApproved", label: "PO Approved" },
-  { value: "poRejected", label: "PO Rejected Ã‚Â· Resubmission Required" },
-  { value: "readyForJobOrder", label: "Ready for Job Order Ã‚Â· Payment Verified" },
-  { value: "invoiceAwaitingPayment", label: "Invoice Sent Ã‚Â· Awaiting Client Payment" },
-  { value: "invoiceDraft", label: "Invoice Draft Ã‚Â· Ready for Sales Review" },
+  { value: "poRejected", label: "PO Rejected · Resubmission Required" },
+  { value: "readyForJobOrder", label: "Ready for Job Order · Payment Verified" },
+  { value: "invoiceAwaitingPayment", label: "Invoice Sent · Awaiting Client Payment" },
+  { value: "invoiceDraft", label: "Invoice Draft · Ready for Sales Review" },
   { value: "downpaymentPending", label: "Required Downpayment Pending" },
   { value: "cancellationRequested", label: "Cancellation Requested" },
 ];
@@ -508,7 +508,7 @@ function OperationsSalesMonitoring({
                         <option value="revisionRequested">Revision Requested</option>
                         <option value="awaitingQuotation">Awaiting Quotation</option>
                         <option value="poPending">Pending PO Review</option>
-                        <option value="poRejected">PO Rejected Ã‚Â· Resubmission Required</option>
+                        <option value="poRejected">PO Rejected · Resubmission Required</option>
                         <option value="poReceived">PO Approved</option>
                       </select>
                     </label>
@@ -598,7 +598,7 @@ function OperationsSalesMonitoring({
 
                           <div className="mt-2 flex items-center justify-between text-xs font-dm">
                             <span style={{ color: "#64748B" }}>Contact</span>
-                            <span style={{ color: "#0F172A", fontWeight: 600 }}>{inquiry.contactPerson || "Ã¢â‚¬â€"}</span>
+                            <span style={{ color: "#0F172A", fontWeight: 600 }}>{inquiry.contactPerson || "—"}</span>
                           </div>
 
                           <div className="mt-2 flex items-center justify-between text-xs font-dm">
@@ -610,7 +610,7 @@ function OperationsSalesMonitoring({
 
                           <div className="mt-2 flex items-center justify-between text-xs font-dm">
                             <span style={{ color: "#64748B" }}>Date</span>
-                            <span style={{ color: "#0F172A", fontWeight: 600 }}>{inquiry.submittedDate || inquiry.quotationDoc?.date || "Ã¢â‚¬â€"}</span>
+                            <span style={{ color: "#0F172A", fontWeight: 600 }}>{inquiry.submittedDate || inquiry.quotationDoc?.date || "—"}</span>
                           </div>
 
                           {quotationAmount && (
@@ -773,20 +773,20 @@ function SalesWorkspaceRecords({
                   </span>
                 </div>
                 <div className="mt-2 font-dm" style={{ fontSize: 14, fontWeight: 700, color: "#0F172A" }}>{inquiry.clientName}</div>
-                <div className="mt-1 font-dm" style={{ fontSize: 12, color: "#64748B" }}>{inquiry.submittedDate} Ã‚Â· {"salesRecord" in inquiry && !(inquiry as LiveInquiry).salesDetail ? "Product details unavailable" : `${inquiry.products.length} product(s)`}</div>
+                <div className="mt-1 font-dm" style={{ fontSize: 12, color: "#64748B" }}>{inquiry.submittedDate} · {"salesRecord" in inquiry && !(inquiry as LiveInquiry).salesDetail ? "Product details unavailable" : `${inquiry.products.length} product(s)`}</div>
                 {onView && <button className="mt-3 text-xs font-bold text-red-700" onClick={() => onView(inquiry)}>View documents &amp; history</button>}
                 {inquiry.poNumber && <div className="mt-2 font-mono-jb" style={{ fontSize: 11, color: "#475569" }}>PO: {inquiry.poNumber}</div>}
                 {section === "cancellations" && pendingRequest && (
                   <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 font-dm" style={{ fontSize: 12, color: "#78350F" }}>
                     <div><strong>Reason:</strong> {pendingRequest.reason}</div>
-                    <div className="mt-1">Requested {pendingRequest.requestedAt} Ã‚Â· by {pendingRequest.requestedBy === "client" ? "Client" : "Management"}</div>
+                    <div className="mt-1">Requested {pendingRequest.requestedAt} · by {pendingRequest.requestedBy === "client" ? "Client" : "Management"}</div>
                   </div>
                 )}
                 {section === "cancelled" && (
                   <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 font-dm" style={{ fontSize: 12, color: "#475569" }}>
                     <div><strong>Reason:</strong> {inquiry.archiveNote ?? latestHistory?.reason ?? "Not recorded"}</div>
-                    <div className="mt-1">Cancelled {inquiry.archiveDate ?? "Date unavailable"} Ã‚Â· {inquiry.cancellationType === "direct" ? "Direct Client cancellation" : "Sales-approved request"}</div>
-                    {latestHistory?.resolvedAt && <div className="mt-1">Resolution: {latestHistory.resolution} Ã‚Â· {latestHistory.resolvedAt}</div>}
+                    <div className="mt-1">Cancelled {inquiry.archiveDate ?? "Date unavailable"} · {inquiry.cancellationType === "direct" ? "Direct Client cancellation" : "Sales-approved request"}</div>
+                    {latestHistory?.resolvedAt && <div className="mt-1">Resolution: {latestHistory.resolution} · {latestHistory.resolvedAt}</div>}
                   </div>
                 )}
                 {section === "completed" && (
@@ -864,7 +864,7 @@ function DemoProductSketch({ inquiryId, productId, product }: { inquiryId: strin
     <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3">
       <div className="font-syne" style={{ fontSize: 12, fontWeight: 700, color: "#0F172A" }}>Engineer Sketch / Drawing</div>
       {loading ? (
-        <div className="mt-2 font-dm" style={{ fontSize: 12, color: "#64748B" }}>Loading sketchÃ¢â‚¬Â¦</div>
+        <div className="mt-2 font-dm" style={{ fontSize: 12, color: "#64748B" }}>Loading sketch…</div>
       ) : error ? (
         <div role="alert" className="mt-2 font-dm" style={{ fontSize: 12, color: "#B91C1C" }}>Sketch could not be loaded: {error}</div>
       ) : sketch ? (
@@ -877,7 +877,7 @@ function DemoProductSketch({ inquiryId, productId, product }: { inquiryId: strin
             />
           ) : (
             <div className="flex items-center gap-3 rounded-md border border-dashed border-slate-300 bg-white px-3 py-4">
-              <div style={{ width: 42, height: 52, backgroundColor: "#F8FAFC", border: "1.5px solid #CBD5E1", borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18 }}>Ã°Å¸â€œâ€ž</div>
+              <div style={{ width: 42, height: 52, backgroundColor: "#F8FAFC", border: "1.5px solid #CBD5E1", borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18 }}>📄</div>
               <div className="font-mono-jb break-all" style={{ fontSize: 11, color: "#0F172A" }}>{sketch.fileName}</div>
             </div>
           )}
@@ -949,8 +949,8 @@ function OperationsDetailDrawer({ inquiry, onClose, completedJOs }: { inquiry: I
         <div className="flex-1 overflow-auto bg-slate-50 p-5">
           <div className="rounded-xl border border-slate-200 overflow-hidden" style={{ backgroundColor: "white" }}>
             <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between" style={{ backgroundColor: "#F8FAFC" }}>
-              <div className="font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>Ã°Å¸â€œâ€¹ Client Submission</div>
-              <span className="font-mono-jb" style={{ fontSize: 11, color: "#64748B" }}>{inquiry.code} Ã‚Â· submitted {inquiry.submittedDate}</span>
+              <div className="font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>📩 Client Submission</div>
+              <span className="font-mono-jb" style={{ fontSize: 11, color: "#64748B" }}>{inquiry.code} · submitted {inquiry.submittedDate}</span>
             </div>
             <div className="grid grid-cols-4 gap-4 p-5">
               <DetailField label="Company">{inquiry.clientName}</DetailField>
@@ -1001,7 +1001,7 @@ function OperationsDetailDrawer({ inquiry, onClose, completedJOs }: { inquiry: I
                         {quotationDoc.date ? `Generated ${quotationDoc.date}` : "Generation date unavailable"}
                       </div>
                       <div className="font-dm mt-1" style={{ fontSize: 10, color: "#64748B" }}>
-                        Saved quotation document Ã‚Â· no separate PDF filename is recorded
+                        Saved quotation document · no separate PDF filename is recorded
                       </div>
                     </div>
                   </div>
@@ -1028,7 +1028,7 @@ function OperationsDetailDrawer({ inquiry, onClose, completedJOs }: { inquiry: I
 
           <div className="mt-5 rounded-xl border border-slate-200 overflow-hidden" style={{ backgroundColor: "white" }}>
             <div className="px-5 py-3 border-b border-slate-200" style={{ backgroundColor: "#F8FAFC" }}>
-              <div className="font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>Product Specifications Ã‚Â· {inquiry.products.length} item{inquiry.products.length === 1 ? "" : "s"}</div>
+              <div className="font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>Product Specifications · {inquiry.products.length} item{inquiry.products.length === 1 ? "" : "s"}</div>
             </div>
             <div className="divide-y divide-slate-200">
               {inquiry.products.map((product, index) => {
@@ -1067,7 +1067,7 @@ function OperationsDetailDrawer({ inquiry, onClose, completedJOs }: { inquiry: I
                       style={{ backgroundColor: expanded ? "#F8FAFC" : "#FFFFFF" }}
                     >
                       <div className="flex items-center gap-3">
-                        <span className="font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>#{index + 1} Ã‚Â· {product.filterName || product.type}</span>
+                        <span className="font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>#{index + 1} · {product.filterName || product.type}</span>
                         <span className="font-dm" style={{ fontSize: 11, color: "#64748B" }}>Qty {product.qty}</span>
                       </div>
                       <span className="inline-flex items-center gap-2 text-slate-500">
@@ -1089,15 +1089,15 @@ function OperationsDetailDrawer({ inquiry, onClose, completedJOs }: { inquiry: I
                               <tr className="border-t border-slate-200 align-top">
                                 <td className="px-3 py-2.5 font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>#{index + 1}</td>
                                 <td className="px-3 py-2.5 font-dm" style={{ fontSize: 13, color: "#0F172A", fontWeight: 600 }}>{product.type}</td>
-                                <td className="px-3 py-2.5 font-mono-jb" style={{ fontSize: 11, color: "#475569" }}>{product.od1 || "Ã¢â‚¬â€"} / {product.od2 || "Ã¢â‚¬â€"}</td>
-                                <td className="px-3 py-2.5 font-mono-jb" style={{ fontSize: 11, color: "#475569" }}>{product.id1 || "Ã¢â‚¬â€"} / {product.id2 || "Ã¢â‚¬â€"}</td>
-                                <td className="px-3 py-2.5 font-mono-jb" style={{ fontSize: 11, color: "#475569" }}>{product.height || "Ã¢â‚¬â€"}</td>
-                                <td className="px-3 py-2.5 font-dm" style={{ fontSize: 12, color: "#475569" }}>{product.media || "Ã¢â‚¬â€"}</td>
-                                <td className="px-3 py-2.5 font-dm" style={{ fontSize: 12, color: "#475569" }}>{product.innerCore || "Ã¢â‚¬â€"} / {product.outerCore || "Ã¢â‚¬â€"}</td>
-                                <td className="px-3 py-2.5 font-dm" style={{ fontSize: 12, color: "#475569" }}>{product.oring || "Ã¢â‚¬â€"} / {product.gasket || "Ã¢â‚¬â€"}</td>
-                                <td className="px-3 py-2.5 font-mono-jb" style={{ fontSize: 11, color: "#475569" }}>{product.oem || "Ã¢â‚¬â€"}</td>
+                                <td className="px-3 py-2.5 font-mono-jb" style={{ fontSize: 11, color: "#475569" }}>{product.od1 || "—"} / {product.od2 || "—"}</td>
+                                <td className="px-3 py-2.5 font-mono-jb" style={{ fontSize: 11, color: "#475569" }}>{product.id1 || "—"} / {product.id2 || "—"}</td>
+                                <td className="px-3 py-2.5 font-mono-jb" style={{ fontSize: 11, color: "#475569" }}>{product.height || "—"}</td>
+                                <td className="px-3 py-2.5 font-dm" style={{ fontSize: 12, color: "#475569" }}>{product.media || "—"}</td>
+                                <td className="px-3 py-2.5 font-dm" style={{ fontSize: 12, color: "#475569" }}>{product.innerCore || "—"} / {product.outerCore || "—"}</td>
+                                <td className="px-3 py-2.5 font-dm" style={{ fontSize: 12, color: "#475569" }}>{product.oring || "—"} / {product.gasket || "—"}</td>
+                                <td className="px-3 py-2.5 font-mono-jb" style={{ fontSize: 11, color: "#475569" }}>{product.oem || "—"}</td>
                                 <td className="px-3 py-2.5 font-syne" style={{ fontSize: 14, fontWeight: 700, color: "#0F172A" }}>{product.qty}</td>
-                                <td className="px-3 py-2.5 font-dm" style={{ fontSize: 12, color: "#475569" }}>{product.notes || "Ã¢â‚¬â€"}</td>
+                                <td className="px-3 py-2.5 font-dm" style={{ fontSize: 12, color: "#475569" }}>{product.notes || "—"}</td>
                               </tr>
                             </tbody>
                           </table>
@@ -1143,8 +1143,8 @@ function OperationsDetailDrawer({ inquiry, onClose, completedJOs }: { inquiry: I
                 </div>
               ) : (
                 <div className="mt-3 space-y-2">
-                  <FieldRow label="JO Number" value={joRecord.joNumber || "Ã¢â‚¬â€"} />
-                  <FieldRow label="Created" value={joRecord.joCompletedAt || joRecord.submittedDate || "Ã¢â‚¬â€"} />
+                  <FieldRow label="JO Number" value={joRecord.joNumber || "—"} />
+                  <FieldRow label="Created" value={joRecord.joCompletedAt || joRecord.submittedDate || "—"} />
                   <FieldRow label="Current Status" value={stageLabel[joRecord.stage] || "Open"} />
                   <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
                     <div className="font-dm" style={{ fontSize: 11, color: "#64748B" }}>Generated Job Order document</div>
@@ -1198,14 +1198,14 @@ function FieldRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
       <div className="font-dm" style={{ fontSize: 11, color: "#64748B" }}>{label}</div>
-      <div className="mt-1 font-dm" style={{ fontSize: 12, color: "#0F172A", fontWeight: 600 }}>{value || "Ã¢â‚¬â€"}</div>
+      <div className="mt-1 font-dm" style={{ fontSize: 12, color: "#0F172A", fontWeight: 600 }}>{value || "—"}</div>
     </div>
   );
 }
 
 function productDetails(product: ProductLine) {
   const parts = [product.filterName || product.type, product.media, product.oem, product.od1 && `OD ${product.od1}`, product.id1 && `ID ${product.id1}`, product.height && `H ${product.height}`].filter(Boolean);
-  return parts.join(" Ã‚Â· ") || "Standard specification";
+  return parts.join(" · ") || "Standard specification";
 }
 
 export function SalesOrders({ targetInquiryId }: { targetInquiryId?: string } = {}) {
@@ -1728,13 +1728,13 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
     demo!.pushNotif({
       dept: "sales",
       title: `Purchase Order approved: ${inquiry.code}`,
-      body: `${inquiry.clientName} Ã‚Â· ${poNumberForDisplay(inquiry) ?? inquiry.code}`,
+      body: `${inquiry.clientName} · ${poNumberForDisplay(inquiry) ?? inquiry.code}`,
       link: "sales",
       clientLink: "orders",
       clientName: inquiry.clientName,
       recipients: ["client"],
     });
-    toast.success("Purchase Order approved", { description: `${inquiry.code} Ã‚Â· client notified` });
+    toast.success("Purchase Order approved", { description: `${inquiry.code} · client notified` });
     setApprovePOId(null);
   };
 
@@ -1753,13 +1753,13 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
     demo!.pushNotif({
       dept: "sales",
       title: `Purchase Order rejected: ${rejectingPO.code}`,
-      body: `${rejectingPO.clientName} Ã‚Â· ${poNumberForDisplay(rejectingPO) ?? rejectingPO.code} Ã‚Â· Reason: ${reason}`,
+      body: `${rejectingPO.clientName} · ${poNumberForDisplay(rejectingPO) ?? rejectingPO.code} · Reason: ${reason}`,
       link: "sales",
       clientLink: "orders",
       clientName: rejectingPO.clientName,
       recipients: ["client"],
     });
-    toast.success("Purchase Order rejected", { description: `${rejectingPO.code} Ã‚Â· client notified` });
+    toast.success("Purchase Order rejected", { description: `${rejectingPO.code} · client notified` });
     setRejectPOId(null);
     setPORejectionReason("");
   };
@@ -1768,8 +1768,8 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
     if (!demo!.orders.sendInvoice(invoice.id)) return;
     const invoicePayment = paymentState(invoice);
     const downpaymentPercent = invoice.quotationDoc?.downpaymentPercent ?? invoice.downpaymentPercent ?? 0;
-    demo!.pushNotif({ dept: "payments", title: `INVOICE RECEIVED: ${invoice.invoiceNo}`, body: `${invoice.clientName} Ã‚Â· ${peso(invoice.invoiceAmount ?? 0)}${downpaymentPercent > 0 ? ` Ã‚Â· DOWNPAYMENT REQUIRED ${peso(invoicePayment.requiredDownpaymentAmount)}` : ""}`, link: "accounting", clientName: invoice.clientName, recipients: ["owner", "accounting", "operations", "client"] });
-    toast.success("Invoice sent to client", { description: `${invoice.invoiceNo} Ã‚Â· client portal updated` });
+    demo!.pushNotif({ dept: "payments", title: `INVOICE RECEIVED: ${invoice.invoiceNo}`, body: `${invoice.clientName} · ${peso(invoice.invoiceAmount ?? 0)}${downpaymentPercent > 0 ? ` · DOWNPAYMENT REQUIRED ${peso(invoicePayment.requiredDownpaymentAmount)}` : ""}`, link: "accounting", clientName: invoice.clientName, recipients: ["owner", "accounting", "operations", "client"] });
+    toast.success("Invoice sent to client", { description: `${invoice.invoiceNo} · client portal updated` });
     closePreview();
   };
 
@@ -1783,7 +1783,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
             Sales &amp; Orders
           </h1>
           <p className="font-dm mt-1" style={{ fontSize: 13, color: "#64748B" }}>
-            Pipeline overview Ã‚Â· Inquiry Ã¢â€ â€™ Quotation Ã¢â€ â€™ PO Ã¢â€ â€™ JO
+            Pipeline overview · Inquiry → Quotation → PO → JO
           </p>
         </div>
 
@@ -1862,13 +1862,13 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
           onApprove={(inquiry) => {
             if (live) { void live.cancel(inquiry, "approved"); return; }
             demo!.orders.approveCancellation(inquiry.id);
-            demo!.pushNotif({ dept: "sales", title: `Cancellation accepted: ${inquiry.code}`, body: `${inquiry.clientName} Ã‚Â· order archived as cancelled`, link: "orders", clientName: inquiry.clientName, recipients: ["client"] });
+            demo!.pushNotif({ dept: "sales", title: `Cancellation accepted: ${inquiry.code}`, body: `${inquiry.clientName} · order archived as cancelled`, link: "orders", clientName: inquiry.clientName, recipients: ["client"] });
             toast.success("Cancellation accepted", { description: `${inquiry.code} archived as cancelled` });
           }}
           onDecline={(inquiry) => {
             if (live) { void live.cancel(inquiry, "declined"); return; }
             demo!.orders.declineCancellation(inquiry.id);
-            demo!.pushNotif({ dept: "sales", title: `Cancellation declined: ${inquiry.code}`, body: `${inquiry.clientName} Ã‚Â· cancellation request declined`, link: "orders", clientName: inquiry.clientName, recipients: ["client"] });
+            demo!.pushNotif({ dept: "sales", title: `Cancellation declined: ${inquiry.code}`, body: `${inquiry.clientName} · cancellation request declined`, link: "orders", clientName: inquiry.clientName, recipients: ["client"] });
             toast.info("Cancellation declined", { description: `${inquiry.code} returned to the active pipeline` });
           }}
         />
@@ -1887,7 +1887,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
         {rejectedRecords.length > 0 && (
           <details className="rounded-xl border border-slate-200 bg-white overflow-hidden">
             <summary className="px-5 py-3 flex items-center gap-2 cursor-pointer font-dm select-none" style={{ fontSize: 13, fontWeight: 600, color: "#64748B" }}>
-              Ã°Å¸â€”â€š Rejected Inquiries ({rejectedRecords.length})
+              🚫 Rejected Inquiries ({rejectedRecords.length})
             </summary>
             <div className="border-t border-slate-200 p-4 grid grid-cols-3 gap-3">
               {rejectedRecords.map(i => (
@@ -1895,16 +1895,16 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
                   <div className="flex items-center gap-2">
                     <span className="font-mono-jb" style={{ fontSize: 11, color: "#1A2B4A", fontWeight: 600 }}>{i.code}</span>
                     <span className="font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 10, fontWeight: 700, backgroundColor: i.archiveReason === "rejected" ? "#FEE2E2" : "#E2E8F0", color: i.archiveReason === "rejected" ? "#C8102E" : "#64748B" }}>
-                      {i.archiveReason === "rejected" ? "Rejected" : "Cancelled"} Ã‚Â· {i.archiveDate}
+                      {i.archiveReason === "rejected" ? "Rejected" : "Cancelled"} · {i.archiveDate}
                     </span>
                   </div>
                   <div className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#0F172A" }}>{i.clientName}</div>
-                  <div className="font-dm" style={{ fontSize: 11, color: "#94A3B8" }}>{i.submittedDate} Ã‚Â· {i.paymentTerms}</div>
+                  <div className="font-dm" style={{ fontSize: 11, color: "#94A3B8" }}>{i.submittedDate} · {i.paymentTerms}</div>
                   {i.archiveReason==='rejected'&&i.archiveNote&&<p className="whitespace-pre-wrap">Rejection reason: {i.archiveNote}</p>}
                   {i.cancellationHistory?.map((request, index) => (
                     <div key={`${request.requestedAt}-${index}`} className="font-dm mt-1" style={{ fontSize: 11, color: "#64748B" }}>
-                      Cancellation {request.resolution} Ã‚Â· requested {request.requestedAt}
-                      {request.resolvedAt ? ` Ã‚Â· resolved ${request.resolvedAt}` : ""}
+                      Cancellation {request.resolution} · requested {request.requestedAt}
+                      {request.resolvedAt ? ` · resolved ${request.resolvedAt}` : ""}
                       <div style={{ color: "#475569" }}>Reason: {request.reason}</div>
                     </div>
                   ))}
@@ -1992,7 +1992,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
                         const invoiceNo = demo!.orders.generateInvoice(c.id);
                         if (invoiceNo) {
                           setGenerateId(c.id);
-                          toast.success("Invoice builder opened", { description: `${invoiceNo} Ã‚Â· review before sending` });
+                          toast.success("Invoice builder opened", { description: `${invoiceNo} · review before sending` });
                         }
                       }}
                       onViewInvoice={() => setViewInvoiceId(c.id)}
@@ -2002,13 +2002,13 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
                         demo!.pushNotif({
                           dept: "sales",
                           title: `Inquiry rejected: ${c.code}`,
-                          body: `${c.clientName} Ã‚Â· Reason: ${reason}`,
+                          body: `${c.clientName} · Reason: ${reason}`,
                           link: "sales",
                           clientLink: "orders",
                           clientName: c.clientName,
                           recipients: ["sales", "client"],
                         });
-                        toast.info("Inquiry rejected", { description: `${c.code} archived Ã‚Â· client notified with reason` });
+                        toast.info("Inquiry rejected", { description: `${c.code} archived · client notified with reason` });
                       }}
                       onAcceptCancel={() => {
                         if (live) { void live.cancel(c, "approved"); return; }
@@ -2016,12 +2016,12 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
                         demo!.pushNotif({
                           dept: "sales",
                           title: `Cancellation accepted: ${c.code}`,
-                          body: `${c.clientName} Ã‚Â· order archived as cancelled`,
+                          body: `${c.clientName} · order archived as cancelled`,
                           link: "orders",
                           clientName: c.clientName,
                           recipients: ["client"],
                         });
-                        toast.success("Cancellation accepted", { description: `${c.code} archived Ã‚Â· client notified` });
+                        toast.success("Cancellation accepted", { description: `${c.code} archived · client notified` });
                       }}
                       onDeclineCancel={() => {
                         if (live) { void live.cancel(c, "declined"); return; }
@@ -2029,7 +2029,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
                         demo!.pushNotif({
                           dept: "sales",
                           title: `Cancellation declined: ${c.code}`,
-                          body: `${c.clientName} Ã‚Â· please reach out via email to discuss`,
+                          body: `${c.clientName} · please reach out via email to discuss`,
                           link: "orders",
                           clientName: c.clientName,
                           recipients: ["client"],
@@ -2095,8 +2095,8 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
               });
               demo!.pushNotif({
                 dept: "sales",
-                title: `Ã°Å¸â€œÂ Revised quotation sent to ${reviewing.clientName}`,
-                body: `${reviewing.code} Ã‚Â· v${newHistory.length + 1}${quotationDoc ? ` Ã‚Â· ${quotationDoc.quotationNo}` : ""}`,
+                title: `📝 Revised quotation sent to ${reviewing.clientName}`,
+                body: `${reviewing.code} · v${newHistory.length + 1}${quotationDoc ? ` · ${quotationDoc.quotationNo}` : ""}`,
                 link: "orders",
                 clientLink: "orders",
                 clientName: reviewing.clientName,
@@ -2107,7 +2107,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
             demo!.pushNotif({
               dept: "sales",
               title: `Quotation sent: ${quotationDoc?.quotationNo ?? reviewing.code}`,
-              body: `${reviewing.clientName} Ã‚Â· awaiting PO Ã‚Â· ${q.leadTimeDays} day lead time${bomData ? ` Ã‚Â· Ã¢â€šÂ±${bomData.unitPrice.toFixed(2)}/unit` : ""}`,
+              body: `${reviewing.clientName} · awaiting PO · ${q.leadTimeDays} day lead time${bomData ? ` · ₱${bomData.unitPrice.toFixed(2)}/unit` : ""}`,
               link: "sales",
               clientLink: "orders",
               clientName: reviewing.clientName,
@@ -2117,7 +2117,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
                 : ["owner", "operations", "sales", "client"],
             });
             setReviewId(null);
-            toast.success(isRevisionResponse ? "Revised quotation sent" : "Quotation sent to client", { description: `${reviewing.clientName} notified in portal${quotationDoc ? ` Ã‚Â· ${quotationDoc.quotationNo}` : ""}` });
+            toast.success(isRevisionResponse ? "Revised quotation sent" : "Quotation sent to client", { description: `${reviewing.clientName} notified in portal${quotationDoc ? ` · ${quotationDoc.quotationNo}` : ""}` });
           }}
         />
       )}
@@ -2155,8 +2155,8 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
       </AlertDialog>
       {rejectingPO && (
         <ModalShell
-          title={`Reject Purchase Order Ã‚Â· ${rejectingPO.code}`}
-          subtitle={`${rejectingPO.clientName} Ã‚Â· ${poNumberForDisplay(rejectingPO) ?? rejectingPO.code}`}
+          title={`Reject Purchase Order · ${rejectingPO.code}`}
+          subtitle={`${rejectingPO.clientName} · ${poNumberForDisplay(rejectingPO) ?? rejectingPO.code}`}
           onClose={() => { setRejectPOId(null); setPORejectionReason(""); }}
         >
           <label className="font-dm mb-2 block" htmlFor="po-rejection-reason" style={{ fontSize: 11, fontWeight: 700, color: "#475569", textTransform: "uppercase" }}>
@@ -2208,11 +2208,11 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
               .map((result) => {
                 const detail = result.details?.join("; ");
                 if (result.status === "no-bom") return `${result.joNumber}: no BOM is associated with this product; inventory was not deducted`;
-                return `${result.joNumber}: ${result.status}${detail ? ` Ã¢â‚¬â€ ${detail}` : ""}`;
+                return `${result.joNumber}: ${result.status}${detail ? ` — ${detail}` : ""}`;
               });
             if (validationWarnings.length > 0) {
               toast.error("Cannot generate Job Order: inventory requirements could not be met", {
-                description: validationWarnings.join(" Ã‚Â· "),
+                description: validationWarnings.join(" · "),
                 duration: 10000,
               });
               return;
@@ -2235,11 +2235,11 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
               .map((result) => {
                 const detail = result.details?.join("; ");
                 if (result.status === "no-bom") return `${result.joNumber}: no BOM is associated with this product; inventory was not deducted`;
-                return `${result.joNumber}: ${result.status}${detail ? ` Ã¢â‚¬â€ ${detail}` : ""}`;
+                return `${result.joNumber}: ${result.status}${detail ? ` — ${detail}` : ""}`;
               });
             if (deductionWarnings.length > 0) {
               toast.error("Inventory deduction was not completed for all Job Orders", {
-                description: deductionWarnings.join(" Ã‚Â· "),
+                description: deductionWarnings.join(" · "),
                 duration: 10000,
               });
             }
@@ -2247,7 +2247,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
             demo!.pushNotif({
               dept: "production",
               title: `Job Order created: ${joNumbers.join(", ")}`,
-              body: `${generatingJO.clientName} Ã‚Â· ${generatingJO.code} Ã‚Â· ${generatingJO.products.reduce((sum, product) => sum + product.qty, 0)} pcs Ã‚Â· submitted to Production`,
+              body: `${generatingJO.clientName} · ${generatingJO.code} · ${generatingJO.products.reduce((sum, product) => sum + product.qty, 0)} pcs · submitted to Production`,
               link: "production",
               recipients: ["owner", "operations", "production"],
             });
@@ -2341,7 +2341,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
       {inquiry.pendingCancellation && (
         <div className="rounded-md p-3 mb-3" style={{ backgroundColor: "#FFFBEB", border: "1.5px solid #FDE68A" }}>
           <div className="flex items-center gap-2 mb-1">
-            <span style={{ fontSize: 14 }}>Ã¢ÂÂ³</span>
+            <span style={{ fontSize: 14 }}>⏳</span>
             <span className="font-dm" style={{ fontSize: 11, fontWeight: 800, color: "#92400E", letterSpacing: 0.4, textTransform: "uppercase" }}>Cancellation Requested by {inquiry.pendingCancellation.requestedBy === "client" ? "Client" : "Management"}</span>
           </div>
           <div className="font-dm mb-2" style={{ fontSize: 12, color: "#92400E" }}>Reason: <span style={{ fontWeight: 600 }}>{inquiry.pendingCancellation.reason}</span></div>
@@ -2362,7 +2362,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
         <span className="font-mono-jb" style={{ fontSize: 12, fontWeight: 600, color: "#1A2B4A" }}>{inquiry.code}</span>
         <div className="flex items-center gap-2">
           {inquiry.urgent && (
-            <span className="font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 10, fontWeight: 800, letterSpacing: 0.4, backgroundColor: "#FEE2E2", color: "#C8102E" }}>Ã°Å¸Å¡Â¨ RUSH</span>
+            <span className="font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 10, fontWeight: 800, letterSpacing: 0.4, backgroundColor: "#FEE2E2", color: "#C8102E" }}>🚨 RUSH</span>
           )}
           {isNew && inquiry.stage === "inquiry" && (
             <span className="font-syne px-2 py-0.5 rounded-full" style={{ fontSize: 10, fontWeight: 800, letterSpacing: 0.5, backgroundColor: "#FFEDD5", color: "#9A3412" }}>
@@ -2370,7 +2370,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
             </span>
           )}
           {total > 0 && (
-            <span className="font-syne" style={{ fontSize: 14, fontWeight: 700, color: "#0F172A" }}>Ã¢â€šÂ±{total.toLocaleString("en-PH")}</span>
+            <span className="font-syne" style={{ fontSize: 14, fontWeight: 700, color: "#0F172A" }}>₱{total.toLocaleString("en-PH")}</span>
           )}
           {collapsible && (
             <button
@@ -2388,7 +2388,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
       </div>
 
       <div className="font-dm mb-1.5" style={{ fontSize: 14, fontWeight: 600, color: "#0F172A" }}>{inquiry.clientName}</div>
-      <div className="font-dm mb-2" style={{ fontSize: 12, color: "#64748B" }}>{inquiry.contactPerson} Ã‚Â· {inquiry.paymentTerms}</div>
+      <div className="font-dm mb-2" style={{ fontSize: 12, color: "#64748B" }}>{inquiry.contactPerson} · {inquiry.paymentTerms}</div>
       <div className={`flex flex-col items-start gap-2 ${!collapsible || expanded ? "mb-4" : ""}`}>
         {collapsible && !expanded ? (
           <span className="font-dm px-2.5 py-1 rounded-full flex items-center gap-1" style={{ fontSize: 11, fontWeight: 700, color: "#92400E", backgroundColor: "#FEF3C7" }}>
@@ -2423,11 +2423,11 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
               }}>PO {poStatus?.toUpperCase()}</span>
             )}
             {showInvoiceAwaitingPaymentBadge && (
-              <span className="font-dm px-2 py-1 rounded-full" style={{ fontSize: 10, fontWeight: 700, color: "#92400E", backgroundColor: "#FFFBEB" }}>INVOICE SENT Ã‚Â· AWAITING CLIENT PAYMENT</span>
+              <span className="font-dm px-2 py-1 rounded-full" style={{ fontSize: 10, fontWeight: 700, color: "#92400E", backgroundColor: "#FFFBEB" }}>INVOICE SENT · AWAITING CLIENT PAYMENT</span>
             )}
             {showQuotationAwaitingPOBadge && (
               <span className="font-dm px-2 py-1 rounded-full" style={{ fontSize: 10, fontWeight: 700, color: "#92400E", backgroundColor: "#FFFBEB" }}>
-                QUOTATION SENT Ã‚Â· AWAITING CLIENT PO
+                QUOTATION SENT · AWAITING CLIENT PO
               </span>
             )}
             {showDownpaymentPendingBadge && (
@@ -2443,7 +2443,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
         <div className="min-h-0 overflow-hidden">
           <div className={collapsible ? "pt-2" : ""}>
       {inquiry.urgent && inquiry.dueDate && (
-        <div className="font-dm mb-2" style={{ fontSize: 11, fontWeight: 600, color: "#C8102E" }}>Ã¢ÂÂ° Required by: {inquiry.dueDate}</div>
+        <div className="font-dm mb-2" style={{ fontSize: 11, fontWeight: 600, color: "#C8102E" }}>⏰ Required by: {inquiry.dueDate}</div>
       )}
 
       <div className="flex flex-col items-start mb-4 gap-2">
@@ -2470,9 +2470,9 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
             <div key={p.id} className="font-dm flex items-start justify-between gap-2" style={{ fontSize: 12 }}>
               <span style={{ color: "#0F172A" }}>
                 <span style={{ fontWeight: 700 }}>#{i + 1} {p.filterName || p.type}</span>
-                {p.oem && <span style={{ color: "#64748B" }}> Ã‚Â· {p.oem}</span>}
+                {p.oem && <span style={{ color: "#64748B" }}> · {p.oem}</span>}
               </span>
-              <span style={{ color: "#475569", fontWeight: 600, whiteSpace: "nowrap" }}>Ãƒâ€”{p.qty}</span>
+              <span style={{ color: "#475569", fontWeight: 600, whiteSpace: "nowrap" }}>×{p.qty}</span>
             </div>
           ))}
         </div>
@@ -2490,7 +2490,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
           ).map((request, index) => (
             <div key={request.id} className={index ? "mt-2 border-t border-amber-200 pt-2" : ""}>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-dm" style={{ fontSize: 11, color: "#78350F" }}>
-                <span style={{ fontWeight: 800 }}>Request #{index + 1} Ã‚Â· {request.status === "pending" ? "Revision Requested" : "Processed"}</span>
+                <span style={{ fontWeight: 800 }}>Request #{index + 1} · {request.status === "pending" ? "Revision Requested" : "Processed"}</span>
                 <span>{request.requestedAt ? new Date(request.requestedAt).toLocaleString() : "Date unavailable"}</span>
                 <span>Quotation: {request.quotationNo ?? "Current quotation"}</span>
                 {request.processedAt && <span>Processed {new Date(request.processedAt).toLocaleString()}</span>}
@@ -2522,7 +2522,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
                       style={{ fontSize: 11, fontWeight: 700, color: "#78350F" }}
                       title={isAvailable ? `Open previous quotation version ${index + 1}` : "This previous quotation document is unavailable"}
                     >
-                      {isAvailable ? `View ${doc.quotationNo} Ã‚Â· Version ${index + 1}` : `Previous quotation version ${index + 1} unavailable`}
+                      {isAvailable ? `View ${doc.quotationNo} · Version ${index + 1}` : `Previous quotation version ${index + 1} unavailable`}
                     </button>
                   );
                 })}
@@ -2548,12 +2548,12 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
           style={{ backgroundColor: "#D97706", fontSize: 12, fontWeight: 700, letterSpacing: 0.4 }}
           title={`Client note: ${inquiry.revisionNote ?? inquiry.revisionRequests?.find((request) => request.status === "pending")?.note ?? ""}`}
         >
-          Ã°Å¸â€œÂ Review Revision Request Ã¢â€ â€™
+          📝 Review Revision Request →
         </button>
       )}
       {!inquiry.pendingCancellation && inquiry.stage === "quotation" && !hasPORecord(inquiry) && (
         <div className="w-full rounded-md px-3 py-2 font-dm text-center" style={{ backgroundColor: "#FFFBEB", border: "1px solid #FDE68A", fontSize: 11, fontWeight: 700, color: "#92400E" }}>
-          {hasPendingRevisionRequest(inquiry) ? "REVISION REQUESTED Ã‚Â· AWAITING SALES REVIEW" : "QUOTATION SENT Ã‚Â· AWAITING CLIENT PO"}
+          {hasPendingRevisionRequest(inquiry) ? "REVISION REQUESTED · AWAITING SALES REVIEW" : "QUOTATION SENT · AWAITING CLIENT PO"}
         </div>
       )}
       {!inquiry.pendingCancellation && inquiry.stage === "po" && hasPORecord(inquiry) && poReviewStatus(inquiry) === "Pending Sales Review" && (
@@ -2568,12 +2568,12 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
       )}
       {!inquiry.pendingCancellation && inquiry.stage === "po" && hasPORecord(inquiry) && poReviewStatus(inquiry) === "Rejected" && (
         <div className="w-full mb-3 rounded-md px-3 py-2.5" style={{ backgroundColor: "#FEF2F2", border: "1.5px solid #FECACA", color: "#991B1B", fontSize: 12, fontWeight: 800, letterSpacing: 0.4 }}>
-          PO REJECTED Ã‚Â· RESUBMISSION REQUIRED
+          PO REJECTED · RESUBMISSION REQUIRED
         </div>
       )}
       {!inquiry.pendingCancellation && inquiry.stage === "po" && hasPORecord(inquiry) && poReviewStatus(inquiry) === "Approved" && (
         <div className="w-full mb-3 rounded-md px-3 py-2.5" style={{ backgroundColor: "#F0FDF4", border: "1.5px solid #86EFAC", color: "#15803D", fontSize: 12, fontWeight: 800, letterSpacing: 0.4 }}>
-          Ã¢Å“â€œ PO APPROVED
+          ✓ PO APPROVED
         </div>
       )}
       {(inquiry.poSubmissions?.length ?? 0) > 0 && (
@@ -2582,7 +2582,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
           <div className="flex flex-col gap-2">
             {inquiry.poSubmissions?.map((submission, index) => (
               <div key={submission.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 font-dm" style={{ fontSize: 11, color: "#475569" }}>
-                <span style={{ fontWeight: 700 }}>#{index + 1}{index === (inquiry.poSubmissions?.length ?? 0) - 1 ? " Ã‚Â· Latest" : ""} Ã‚Â· {submission.poNumber} Ã‚Â· {submission.fileName}</span>
+                <span style={{ fontWeight: 700 }}>#{index + 1}{index === (inquiry.poSubmissions?.length ?? 0) - 1 ? " · Latest" : ""} · {submission.poNumber} · {submission.fileName}</span>
                 <span>{new Date(submission.submittedAt).toLocaleString()}</span>
                 <span className="rounded-full px-2 py-0.5" style={{
                   backgroundColor: submission.status === "Approved" ? "#DCFCE7" : submission.status === "Rejected" ? "#FEE2E2" : "#DBEAFE",
@@ -2603,13 +2603,13 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
         <div className="flex flex-col gap-3">
           <div className="rounded-md p-3.5" style={{ backgroundColor: "#F0FDF4", border: "1.5px solid #86EFAC" }}>
             <div className="font-dm flex items-center gap-1.5" style={{ fontSize: 11, fontWeight: 800, color: "#15803D", letterSpacing: 0.4 }}>
-              Ã¢Å“â€œ PAYMENT VERIFIED
+              ✓ PAYMENT VERIFIED
             </div>
             <div className="font-dm mt-1" style={{ fontSize: 11, color: "#166534" }}>
               Invoice: <strong>{inquiry.invoiceNo}</strong>
             </div>
             <div className="font-dm mt-1" style={{ fontSize: 11, color: "#166534" }}>
-              Payment: <strong>{verifiedTypeLabel}</strong> Ã‚Â· Verified: <strong>{peso(payment.totalVerifiedPayments)}</strong>
+              Payment: <strong>{verifiedTypeLabel}</strong> · Verified: <strong>{peso(payment.totalVerifiedPayments)}</strong>
             </div>
             <div className="font-dm mt-1" style={{ fontSize: 11, color: "#166534" }}>
               Remaining Balance: <strong>{peso(payment.remainingInvoiceBalance)}</strong>
@@ -2619,24 +2619,24 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
       )}
       {!inquiry.pendingCancellation && inquiry.stage === "po" && !isReadyForJobOrder && hasPORecord(inquiry) && inquiry.poFileName && inquiry.poReceived && (
         <>
-          {/* Ã¢â€â‚¬Ã¢â€â‚¬ Downpayment Banner Ã¢â€â‚¬Ã¢â€â‚¬ */}
+          {/* ── Downpayment Banner ── */}
           {(inquiry.downpaymentPercent ?? 0) > 0 && (
             <div className="mb-2 rounded-md p-3" style={{ backgroundColor: payment.downpaymentStatus === "COMPLETE" ? "#F0FDF4" : "#FFF7ED", border: `1.5px solid ${payment.downpaymentStatus === "COMPLETE" ? "#86EFAC" : "#FDBA74"}` }}>
               <div className="font-dm flex items-center gap-1.5 mb-1" style={{ fontSize: 11, fontWeight: 800, color: payment.downpaymentStatus === "COMPLETE" ? "#15803D" : "#C2410C", letterSpacing: 0.4, textTransform: "uppercase" }}>
-                {payment.downpaymentStatus === "COMPLETE" ? "Ã¢Å“â€¦ Required Downpayment Verified" : "Ã¢ÂÂ³ Required Downpayment Pending"}
+                {payment.downpaymentStatus === "COMPLETE" ? "✅ Required Downpayment Verified" : "⏳ Required Downpayment Pending"}
               </div>
               <div className="font-dm" style={{ fontSize: 12, color: payment.downpaymentStatus === "COMPLETE" ? "#166534" : "#9A3412" }}>
                 {inquiry.downpaymentPercent}% of total
-                {inquiry.downpaymentAmount ? ` = Ã¢â€šÂ±${inquiry.downpaymentAmount.toLocaleString("en-PH")}` : ""}
+                {inquiry.downpaymentAmount ? ` = ₱${inquiry.downpaymentAmount.toLocaleString("en-PH")}` : ""}
               </div>
               {payment.verifiedDownpaymentAmount > 0 && payment.downpaymentStatus !== "COMPLETE" && (
                 <div className="font-dm mt-1" style={{ fontSize: 10, color: "#C2410C" }}>
-                  Verified so far: {peso(payment.verifiedDownpaymentAmount)} Ã‚Â· Remaining: {peso(payment.remainingDownpayment)}
+                  Verified so far: {peso(payment.verifiedDownpaymentAmount)} · Remaining: {peso(payment.remainingDownpayment)}
                 </div>
               )}
               {payment.downpaymentStatus === "COMPLETE" && (
                 <div className="font-dm mt-1" style={{ fontSize: 10, color: "#64748B" }}>
-                  Accounting verification complete Ã‚Â· balance may remain payable
+                  Accounting verification complete · balance may remain payable
                 </div>
               )}
             </div>
@@ -2645,19 +2645,19 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
             <div className="rounded-md mt-3 p-3.5" style={{ backgroundColor: "#F0FDF4", border: "1.5px solid #86EFAC" }}>
               {!!inquiry.invoiceNo && !!inquiry.invoiceSentAt && (
                 <div className="font-dm flex items-center gap-1.5" style={{ fontSize: 11, fontWeight: 800, color: "#15803D", letterSpacing: 0.4 }}>
-                  Ã¢Å“â€œ INVOICE SENT
+                  ✓ INVOICE SENT
                 </div>
               )}
               <div className="font-dm flex items-center gap-1.5" style={{ fontSize: 11, fontWeight: 800, color: "#15803D", letterSpacing: 0.4 }}>
-                Ã¢Å“â€œ INVOICE GENERATED
+                ✓ INVOICE GENERATED
               </div>
               <div className="font-mono-jb mt-1" style={{ fontSize: 12, fontWeight: 700, color: "#166534" }}>{inquiry.invoiceNo}</div>
               <div className="font-syne" style={{ fontSize: 15, fontWeight: 800, color: "#0F172A" }}>{peso(inquiry.invoiceAmount ?? total)}</div>
               {!!inquiry.invoiceNo && !!inquiry.invoiceSentAt ? (
-                <div className="font-dm mt-1" style={{ fontSize: 10, fontWeight: 700, color: "#92400E", letterSpacing: 0.35 }}>INVOICE SENT Ã‚Â· AWAITING CLIENT PAYMENT</div>
+                <div className="font-dm mt-1" style={{ fontSize: 10, fontWeight: 700, color: "#92400E", letterSpacing: 0.35 }}>INVOICE SENT · AWAITING CLIENT PAYMENT</div>
               ) : (
                 <>
-                  <div className="font-dm mt-1" style={{ fontSize: 10, fontWeight: 700, color: "#92400E", letterSpacing: 0.35 }}>DRAFT Ã¢â‚¬â€ NOT SENT</div>
+                  <div className="font-dm mt-1" style={{ fontSize: 10, fontWeight: 700, color: "#92400E", letterSpacing: 0.35 }}>DRAFT — NOT SENT</div>
                   <div className="font-dm mt-1" style={{ fontSize: 10, fontWeight: 700, color: "#166534", letterSpacing: 0.35 }}>READY FOR SALES REVIEW</div>
                 </>
               )}
@@ -2675,7 +2675,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
         </>
       )}
 
-      {/* Reject inquiry Ã¢â‚¬â€ only on New Inquiry stage. Prominent red button with warning icon. */}
+      {/* Reject inquiry — only on New Inquiry stage. Prominent red button with warning icon. */}
       {!inquiry.pendingCancellation && inquiry.stage === "inquiry" && (
         <div className="mt-2 pt-2 border-t border-slate-100">
           {!confirmReject ? (
@@ -2695,7 +2695,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
               <textarea
                 value={rejectReason}
                 onChange={(e) => setRejectReason(e.target.value)}
-                placeholder="e.g. Specs cannot be produced Ã‚Â· client unreachable Ã‚Â· price negotiation failed"
+                placeholder="e.g. Specs cannot be produced · client unreachable · price negotiation failed"
                 rows={2}
                 className="font-dm px-2 py-1.5 rounded border border-red-200 outline-none focus:border-red-400 bg-white resize-none"
                 style={{ fontSize: 11, color: "#0F172A" }}
@@ -2738,7 +2738,7 @@ function ManagementNewInquiryModal({ onClose, onSubmit }: {
   const [contactPerson, setContactPerson] = useState("");
   const [paymentTerms, setPaymentTerms] = useState<"15-Day Terms" | "30-Day Terms">("30-Day Terms");
   const [generalNotes, setGeneralNotes] = useState("");
-  /* Section A3/A4 Ã¢â‚¬â€ type code from FILTER_TYPES catalogue + filterName + dynamic dimensions */
+  /* Section A3/A4 — type code from FILTER_TYPES catalogue + filterName + dynamic dimensions */
   const [filterType, setFilterType] = useState("AIRFIL");
   const [filterName, setFilterName] = useState("");
   const [dims, setDims] = useState<Record<string, string>>({});
@@ -2756,7 +2756,7 @@ function ManagementNewInquiryModal({ onClose, onSubmit }: {
   const submit = () => {
     if (!clientName.trim()) { toast.error("Client name required"); return; }
     if (!contactPerson.trim()) { toast.error("Contact person required"); return; }
-    if (filterName.trim().length < 3) { toast.error("Filter name (Ã¢â€°Â¥3 characters) required"); return; }
+    if (filterName.trim().length < 3) { toast.error("Filter name (≥3 characters) required"); return; }
     if (qty < 10) { toast.error("Minimum order quantity is 10 pcs"); return; }
     if (isRush && !rushDate.trim()) { toast.error("Required delivery date needed for rush order"); return; }
     const product: ProductLine = { id: "p1", type: filterType, filterName: filterName.trim(), ...dims, media, innerCore, oem, qty };
@@ -2775,7 +2775,7 @@ function ManagementNewInquiryModal({ onClose, onSubmit }: {
         <div className="px-6 py-5 border-b border-slate-200 flex items-start justify-between" style={{ backgroundColor: "#1A2B4A" }}>
           <div>
             <h3 className="font-syne" style={{ fontSize: 18, fontWeight: 700, color: "white" }}>+ New Inquiry</h3>
-            <p className="font-dm mt-0.5" style={{ fontSize: 12, color: "rgba(255,255,255,0.6)" }}>Create a new inquiry on behalf of a client Ã¢â‚¬â€ will appear in the pipeline immediately</p>
+            <p className="font-dm mt-0.5" style={{ fontSize: 12, color: "rgba(255,255,255,0.6)" }}>Create a new inquiry on behalf of a client — will appear in the pipeline immediately</p>
           </div>
           <button onClick={onClose} className="w-8 h-8 rounded-md flex items-center justify-center hover:bg-white/10"><X size={16} style={{ color: "white" }} /></button>
         </div>
@@ -2802,7 +2802,7 @@ function ManagementNewInquiryModal({ onClose, onSubmit }: {
             </div>
           </div>
 
-          {/* Product Spec Ã¢â‚¬â€ Section A3 catalogue + Section A4 dynamic dimensions */}
+          {/* Product Spec — Section A3 catalogue + Section A4 dynamic dimensions */}
           <div>
             <div className="font-dm mb-3" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.6, textTransform: "uppercase" }}>Product Specification</div>
             <div className="grid grid-cols-2 gap-4">
@@ -2840,8 +2840,8 @@ function ManagementNewInquiryModal({ onClose, onSubmit }: {
 
           {/* Sketch Upload */}
           <div className="rounded-lg p-4" style={{ backgroundColor: "#EFF6FF", border: "1px solid #BFDBFE" }}>
-            <div className="font-dm mb-2" style={{ fontSize: 11, fontWeight: 700, color: "#1E3A8A", letterSpacing: 0.5, textTransform: "uppercase" }}>Ã°Å¸â€œÅ½ Attach Design Sketch (Optional)</div>
-            <p className="font-dm mb-2" style={{ fontSize: 11, color: "#1E40AF" }}>For clients who provide engineer drawings Ã¢â‚¬â€ helps quotation accuracy</p>
+            <div className="font-dm mb-2" style={{ fontSize: 11, fontWeight: 700, color: "#1E3A8A", letterSpacing: 0.5, textTransform: "uppercase" }}>📎 Attach Design Sketch (Optional)</div>
+            <p className="font-dm mb-2" style={{ fontSize: 11, color: "#1E40AF" }}>For clients who provide engineer drawings — helps quotation accuracy</p>
             <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="file"
@@ -2855,12 +2855,12 @@ function ManagementNewInquiryModal({ onClose, onSubmit }: {
               />
               {sketchFile ? (
                 <span className="font-dm flex items-center gap-2 px-4 py-2 rounded-md" style={{ fontSize: 12, color: "#16A34A", fontWeight: 600, backgroundColor: "white", border: "1.5px solid #BBF7D0" }}>
-                  Ã¢Å“â€¦ {sketchFile}
-                  <button onClick={(e) => { e.preventDefault(); setSketchFile(null); }} className="ml-2 text-red-500 hover:text-red-700">Ã¢Å“â€¢</button>
+                  ✅ {sketchFile}
+                  <button onClick={(e) => { e.preventDefault(); setSketchFile(null); }} className="ml-2 text-red-500 hover:text-red-700">✕</button>
                 </span>
               ) : (
                 <span className="flex items-center gap-2 px-4 py-2 rounded-md font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#1D4ED8", border: "1.5px dashed #93C5FD", cursor: "pointer" }}>
-                  Ã°Å¸â€œÂ Upload sketch or drawing (JPG, PNG, PDF)
+                  📁 Upload sketch or drawing (JPG, PNG, PDF)
                 </span>
               )}
             </label>
@@ -2873,7 +2873,7 @@ function ManagementNewInquiryModal({ onClose, onSubmit }: {
                 <div className="w-4 h-4 bg-white rounded-full shadow transition-transform" style={{ transform: isRush ? "translateX(16px)" : "translateX(0)" }} />
               </div>
               <div>
-                <div className="font-dm" style={{ fontSize: 13, fontWeight: 700, color: isRush ? "#C8102E" : "#0F172A" }}>Ã°Å¸Å¡Â¨ Mark as Rush / Urgent Order</div>
+                <div className="font-dm" style={{ fontSize: 13, fontWeight: 700, color: isRush ? "#C8102E" : "#0F172A" }}>🚨 Mark as Rush / Urgent Order</div>
                 <div className="font-dm" style={{ fontSize: 12, color: "#64748B" }}>Flags this order for priority production scheduling</div>
               </div>
             </label>
@@ -2898,7 +2898,7 @@ function ManagementNewInquiryModal({ onClose, onSubmit }: {
         <div className="px-6 py-4 border-t border-slate-200 flex justify-end gap-3">
           <button onClick={onClose} className="font-dm px-4 py-2 rounded-md hover:bg-slate-100" style={{ fontSize: 13, fontWeight: 600, color: "#475569" }}>Cancel</button>
           <button onClick={submit} className="flex items-center gap-2 px-5 py-2.5 rounded-md text-white font-dm hover:opacity-90" style={{ backgroundColor: isRush ? "#991B1B" : "#C8102E", fontSize: 13, fontWeight: 700, letterSpacing: 0.4 }}>
-            <ArrowRight size={14} strokeWidth={2.5} /> {isRush ? "Ã°Å¸Å¡Â¨ Create Rush Inquiry" : "Create Inquiry"}
+            <ArrowRight size={14} strokeWidth={2.5} /> {isRush ? "🚨 Create Rush Inquiry" : "Create Inquiry"}
           </button>
         </div>
       </div>

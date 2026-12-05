@@ -22,6 +22,19 @@ test('saved draft contract retains configured units and explicit fractional quan
   assert.equal(Object.hasOwn(result.data, 'intent'), false);
 });
 
+test('custom validity requires a supported positive integer and matching end date', () => {
+  const custom = draft();
+  custom.validityDays = 14;
+  custom.validUntil = '2026-12-12';
+  assert.equal(validatePhase2Quotation(custom).success, true);
+  for (const validityDays of ['', 0, -1, 1.5, '14', Number.MAX_SAFE_INTEGER, NaN]) {
+    const invalid = { ...custom, validityDays };
+    const result = validatePhase2Quotation(invalid);
+    assert.equal(result.success, false);
+    assert.ok(result.errors.validityDays);
+  }
+});
+
 for (const [name, mutate, field] of [
   ['missing line unit', b => { delete b.costing[0].uomId; }, 'costing[0].uomId'],
   ['numeric unit ID', b => { b.costing[0].uomId = 1; }, 'costing[0].uomId'],

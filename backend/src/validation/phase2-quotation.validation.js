@@ -1,5 +1,5 @@
 import { object, id, requireThat, text, date, paymentTerm, decimal } from '../phase2/core.js';
-import { QUOTATION_VALIDITY_DAYS, quotationValidityDate } from '../../../shared/quotationValidity.mjs';
+import { quotationValidityDate } from '../../../shared/quotationValidity.mjs';
 export function validatePhase2Quotation(input) {
   // Static field paths/messages only. Never return rejected values or errors.
   let failedField = 'body';
@@ -21,9 +21,9 @@ export function validatePhase2Quotation(input) {
     check('issuedOn', 'Use a valid calendar date in YYYY-MM-DD format.', () => { date(input.issuedOn); });
     check('validUntil', 'Use a valid calendar date in YYYY-MM-DD format.', () => { date(input.validUntil); });
     check('validUntil', 'Validity must not end before the issue date.', () => { requireThat(input.validUntil >= input.issuedOn); });
-    check('validityDays', `Quotation validity is fixed at ${QUOTATION_VALIDITY_DAYS} calendar days from the issue date.`, () =>
+    check('validityDays', 'Use a supported positive whole number of calendar days and a matching valid-until date.', () =>
       requireThat(input.validityDays === undefined ||
-        (input.validityDays === QUOTATION_VALIDITY_DAYS && quotationValidityDate(input.issuedOn) === input.validUntil)));
+        (Number.isSafeInteger(input.validityDays) && input.validityDays > 0 && quotationValidityDate(input.issuedOn, input.validityDays) === input.validUntil)));
     check('paymentTermCode', 'Use NET15 or NET30.', () => { paymentTerm(input.paymentTermCode); });
     check('timeOfDelivery', 'Delivery time is required and must contain at most 255 characters.', () => { text(input.timeOfDelivery, 255); });
     check('placeOfDelivery', 'Delivery place is required and must contain at most 2000 characters.', () => { text(input.placeOfDelivery, 2000); });

@@ -35,14 +35,16 @@ async function setup(page, options={}) {
     if(options.sketchReview && (path==='/api/inventory' || path.endsWith('/stock-availability'))) return route.fulfill({status:503,json:{success:false,message:'Synthetic adjacent inventory panel unavailable'}});
     if(path.endsWith('/sketches')) data=[{id:'301',originalFilename:'drawing.pdf',mimeType:'application/pdf',sizeBytes:100}];
     else if(path==='/api/inventory') data=options.inventory??{materials:[],finishedGoods:[]};
-    else if(path==='/api/phase2/reference-data' && options.inventory === quotationInventory) data={
-      units: [{id:'1',name:'pc',abbreviation:'pc'},{id:'2',name:'kg',abbreviation:'kg'}],
-      deliveryMethods: [{id:'82',name:'Lalamove'}]
+    else if(path==='/api/phase2/reference-data') data={
+      units: [{id:'1',name:'Piece',abbreviation:'pc'},{id:'2',name:'Kilogram',abbreviation:'kg'}],
+      deliveryMethods: [{id:'82',name:'Lalamove'},{id:'83',name:'AP Cargo'}]
     };
     else if(path.endsWith('/stock-availability')) data={orderId:path.split('/')[4],overallStatus:'unmapped',assessments:[],unmappedItems:[],checkedAt:'2026-11-18T00:00:00Z',stockChanged:false};
     else if(path==='/api/stock-requests') data=options.stockRequests??[];
     else if(path==='/api/auth/me') data={userId:'9001',roleCode:options.role||'sales',accountType:'employee',displayName:'Synthetic Employee'};
     else if(path==='/api/sales/dashboard') {if(options.dashboardFailure)return route.fulfill({status:503,json:{success:false,message:'Synthetic dashboard outage'}});data={pendingInquiries:1,quotationsSent:1,purchaseOrdersReceived:1,verifiedRevenue:'9007199254740993.1200',monthlyVerifiedRevenue:[{month:'2026-11',amount:'9007199254740993.1200'}]};}
+    else if(path==='/api/sales/top-clients') data={period:{startDate:'2026-11-01',endExclusive:'2026-12-01',timeZone:'Asia/Manila'},items:[],total:0};
+    else if(path==='/api/sales/finished-goods') data={items:[],total:0,filterOptions:{years:[],filterTypes:[]}};
     else if(path==='/api/sales/orders') {
       if(options.unauthorized)return route.fulfill({status:401,json:{success:false,message:'Synthetic expired session'}});
       if(options.failure)return route.fulfill({status:503,json:{success:false,message:'Synthetic Sales outage'}});
@@ -124,23 +126,44 @@ for (const width of [1440, 390]) {
     await expect(dialog.getByLabel('Labor cost per unit')).toBeVisible();
     await dialog.getByRole('tab', { name: '3 · Quotation', exact: true }).click();
     await expect(dialog.getByLabel('Terms of Payment')).toHaveValue('30-Day Terms');
-    await expect(dialog.locator('output[aria-label="Validity duration"]')).toHaveText('3 calendar days');
-    await expect(dialog.getByRole('combobox', { name: 'Validity duration' })).toHaveCount(0);
+    await expect(dialog.getByRole('spinbutton', { name: 'Validity duration' })).toHaveValue('3');
     await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 7, 2026');
     await expect(dialog.locator('output[aria-label="Valid Until"]')).toHaveCount(1);
     await page.clock.setFixedTime(new Date('2026-12-04T00:01:00Z'));
     const listRefresh = page.waitForResponse(response => new URL(response.url()).pathname === '/api/sales/orders');
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await listRefresh;
-    await expect(dialog.getByLabel('Validity duration')).toHaveText('3 calendar days');
+    await expect(dialog.getByRole('spinbutton', { name: 'Validity duration' })).toHaveValue('3');
     await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 7, 2026');
     expect(h.mutations).toEqual([]);
     expect(h.errors).toEqual([]);
   });
 }
 
+test('quotation validity is editable, previews custom dates, and blocks invalid submissions', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-04T00:00:00Z'));
+  const state = await setup(page, { savedQuotations: [] });
+  await pipeline(page);
+  await page.getByRole('button', { name: 'REVIEW & SEND QUOTATION', exact: true }).first().click();
+  const dialog = page.getByRole('dialog', { name: /Review & Send Quotation/ });
+  await dialog.getByRole('button', { name: 'Start Quotation' }).click();
+  await expect(dialog.getByLabel('Labor cost per unit')).toBeVisible();
+  await dialog.getByRole('tab').filter({ hasText: 'Quotation' }).click();
+  const validity = dialog.getByRole('spinbutton', { name: 'Validity duration' });
+  await expect(validity).toHaveValue('3');
+  await validity.fill('14');
+  await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 18, 2026');
+  for (const invalid of ['', '0', '-1', '1.5']) {
+    await validity.fill(invalid);
+    await expect(dialog.getByRole('alert')).toContainText('positive whole number');
+    await dialog.getByRole('button', { name: 'Save draft', exact: true }).click();
+  }
+  expect(state.mutations).toEqual([]);
+  expect(state.errors).toEqual([]);
+});
+
 test('restored quotation submits per-product inputs through the authenticated adapter and preserves server errors',async({page})=>{
-  await setup(page);
+  await setup(page,{inventory:quotationInventory});
   const submissions=[];
   await page.route('**/api/sales/orders/*/quotations',async route=>{
     if(route.request().method()!=='POST')return route.fallback();
@@ -153,6 +176,8 @@ test('restored quotation submits per-product inputs through the authenticated ad
   for(const [index,labor,markup] of [[1,'10','25'],[2,'15','30']]){
     await page.getByRole('tab',{name:'2 · Cost & Material Estimation',exact:true}).click();
     await dialog.getByRole('button',{name:new RegExp('^#'+index+' ')}).click();
+    await dialog.getByRole('button',{name:'Filter Media',exact:true}).click();
+    await dialog.locator('input[step="0.001"]').fill('1');
     await dialog.getByLabel('Labor cost per unit',{exact:true}).fill(labor);
     await dialog.getByLabel('Markup percentage',{exact:true}).fill(markup);
     await dialog.getByRole('button',{name:'Apply to Quotation →',exact:true}).click();
@@ -160,13 +185,13 @@ test('restored quotation submits per-product inputs through the authenticated ad
   await dialog.getByLabel('Place of Delivery',{exact:true}).fill('Synthetic delivery location');
   await dialog.getByLabel('Time of Delivery',{exact:true}).selectOption({index:1});
   await dialog.getByRole('button',{name:'Save draft',exact:true}).click();
-  await expect(dialog.getByRole('alert')).toHaveText('Synthetic quotation service unavailable');
+  await expect(dialog.locator('p[role="alert"]')).toHaveText('Synthetic quotation service unavailable');
   expect(submissions).toHaveLength(1);
   expect(submissions[0].status).toBe('draft');
   expect(submissions[0].downpaymentPercent).toBe(20);
   expect(submissions[0].costing).toEqual([
-    {orderItemId:rows[0].id+'1',laborCost:10,markupPercent:25},
-    {orderItemId:rows[0].id+'2',laborCost:15,markupPercent:30}
+    {orderItemId:rows[0].id+'1',description:'Synthetic filter 1',uomId:'1',laborCost:10,markupPercent:25,materials:[{rawMaterialId:'61',qtyPerFilter:1,uomId:'2'}]},
+    {orderItemId:rows[0].id+'2',description:'Synthetic filter 2',uomId:'1',laborCost:15,markupPercent:30,materials:[{rawMaterialId:'61',qtyPerFilter:1,uomId:'2'}]}
   ]);
   await expect(dialog).toBeVisible();
 });
@@ -215,14 +240,14 @@ test('quotation reloads saved draft inputs and sends a new revision with preserv
   await dialog.getByRole('tab',{name:'3 · Quotation',exact:true}).click();
   await expect(dialog.getByLabel('Quotation note')).toHaveValue('Saved note');
   await expect(dialog.getByLabel('Time of Delivery',{exact:true})).toHaveValue('Custom saved delivery');
-  await expect(dialog.getByLabel('Validity duration')).toHaveText('3 calendar days');
-  await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 7, 2026');
+  await expect(dialog.getByRole('spinbutton', { name: 'Validity duration' })).toHaveValue('395');
+  await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Jan 3, 2028');
   await expect(dialog.getByLabel('Terms of Payment')).toHaveValue('15-Day Terms');
   await dialog.getByLabel('Terms of Payment').selectOption('30-Day Terms');
   await dialog.getByRole('button',{name:/Send to Client/}).click();
   await expect(dialog).toHaveCount(0);
   expect(submissions).toHaveLength(1);
-  expect(submissions[0]).toMatchObject({status:'sent',paymentTermCode:'NET30',timeOfDelivery:'Custom saved delivery',placeOfDelivery:'Saved site',note:'Saved note',noteHighlighted:true,downpaymentPercent:50,vatType:'Inclusive',discountPercent:5,costing:[{orderItemId:rows[0].id+'1',laborCost:10,markupPercent:25},{orderItemId:rows[0].id+'2',laborCost:11,markupPercent:25}]});
+  expect(submissions[0]).toMatchObject({status:'sent',validityDays:395,validUntil:'2028-01-03',paymentTermCode:'NET30',timeOfDelivery:'Custom saved delivery',placeOfDelivery:'Saved site',note:'Saved note',noteHighlighted:true,downpaymentPercent:50,vatType:'Inclusive',discountPercent:5,costing:[{orderItemId:rows[0].id+'1',laborCost:10,markupPercent:25},{orderItemId:rows[0].id+'2',laborCost:11,markupPercent:25}]});
 });
 
 test('quotation history failure blocks editing until a successful retry', async ({page}) => {
@@ -240,8 +265,8 @@ test('quotation history failure blocks editing until a successful retry', async 
 });
 
 for (const mode of ['save draft', 'existing draft', 'saved charges', 'legacy downpayment']) test(`quotation safeguards: ${mode}`, async ({page}) => {
-  const saved={id:'105',reference:'SYN-SAVED',revisionNumber:5,status:mode==='existing draft'?'draft':'sent',validUntil:'2027-12-18',paymentTermCode:'NET30',timeOfDelivery:'1 week',placeOfDelivery:'Saved site',downpaymentPercent:mode==='legacy downpayment'?'30':'20',addons:mode==='saved charges'?[{kind:'shipping',label:'Saved freight'}]:[],costing:detail(rows[0]).items.map(item=>({orderItemId:item.id,laborCost:'10',markupPercent:'25',discountPercent:'0',vatType:'Exclusive',vatRate:'12',includeLabor:true,applyMarkup:true,applyVat:true}))};
-  await setup(page,{savedQuotations:[saved]});
+  const saved={id:'105',reference:'SYN-SAVED',revisionNumber:5,status:mode==='existing draft'?'draft':'sent',validUntil:'2027-12-18',paymentTermCode:'NET30',deliveryMethodLabel:mode==='saved charges'?'Lalamove':null,timeOfDelivery:'1 week',placeOfDelivery:'Saved site',downpaymentPercent:mode==='legacy downpayment'?'30':'20',addons:mode==='saved charges'?[{kind:'shipping',label:'Lalamove',quantity:'1',unitPrice:'30.00',includeInUnitPrice:false}]:[],costing:detail(rows[0]).items.map(item=>({orderItemId:item.id,laborCost:'10',markupPercent:'25',discountPercent:'0',vatType:'Exclusive',vatRate:'12',includeLabor:true,applyMarkup:true,applyVat:true,materials:[{rawMaterialId:'61',qtyPerFilter:'1',uomId:'2'}]}))};
+  await setup(page,{savedQuotations:[saved],inventory:quotationInventory});
   const submissions=[];
   await page.route('**/api/sales/orders/*/quotations',async route=>{
     if(route.request().method()!=='POST') return route.fallback();
@@ -253,13 +278,13 @@ for (const mode of ['save draft', 'existing draft', 'saved charges', 'legacy dow
   const dialog=page.getByRole('dialog',{name:/Review & Send Quotation/});
   await dialog.getByRole('tab',{name:'3 · Quotation',exact:true}).click();
   await dialog.getByRole('button',{name:'Save draft',exact:true}).click();
-  if(mode==='save draft' || mode==='existing draft') {
+  if(mode==='save draft' || mode==='existing draft' || mode==='saved charges') {
     await expect(dialog).toHaveCount(0);
     expect(submissions).toHaveLength(1);
     expect(submissions[0].status).toBe('draft');
+    if(mode==='saved charges') expect(submissions[0].shipping).toEqual({label:'Lalamove',amount:30,includeInUnitPrice:false});
   } else {
-    const message=mode==='saved charges'?/saved additional charges/:/required 20% or 50%/;
-    await expect(dialog.getByRole('alert')).toHaveText(message);
+    await expect(dialog.getByRole('alert')).toHaveText(/required 20% or 50%/);
     expect(submissions).toHaveLength(0);
   }
 });
@@ -292,12 +317,16 @@ test('quotation draft can be saved, reopened, saved again and sent with the curr
       await dialog.getByLabel('Place of Delivery',{exact:true}).fill('Synthetic saved site');
       await dialog.getByLabel('Time of Delivery',{exact:true}).selectOption('1 week');
       await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 7, 2026');
+      await dialog.getByRole('spinbutton', { name: 'Validity duration' }).fill('14');
+      await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 18, 2026');
     } else {
       await dialog.getByRole('tab',{name:/2 · Cost/}).click();
       await expect(dialog.getByLabel('Labor cost per unit',{exact:true})).toHaveValue('10');
       await dialog.getByRole('tab',{name:'3 · Quotation',exact:true}).click();
       await expect(dialog.getByLabel('Quotation note')).toHaveValue(`Saved revision ${index}`);
       await expect(dialog.getByLabel('Place of Delivery',{exact:true})).toHaveValue('Synthetic saved site');
+      await expect(dialog.getByRole('spinbutton', { name: 'Validity duration' })).toHaveValue('14');
+      await expect(dialog.getByLabel('Valid Until', { exact: true })).toHaveText('Dec 18, 2026');
     }
     await dialog.getByLabel('Quotation note').fill(`Saved revision ${index+1}`);
     if (status === 'sent') {
@@ -310,13 +339,13 @@ test('quotation draft can be saved, reopened, saved again and sent with the curr
   }
   expect(submissions.map(row=>row.baseQuotationId)).toEqual([null,'101','102']);
   expect(submissions.map(row=>row.status)).toEqual(['draft','draft','sent']);
-  expect(submissions[2]).toMatchObject({validityDays:3,validUntil:'2026-12-07',note:'Saved revision 3',downpaymentPercent:20,costing:[{orderItemId:rows[0].id+'1',laborCost:10,markupPercent:30},{orderItemId:rows[0].id+'2',laborCost:20,markupPercent:30}]});
+  expect(submissions[2]).toMatchObject({validityDays:14,validUntil:'2026-12-18',note:'Saved revision 3',downpaymentPercent:20,costing:[{orderItemId:rows[0].id+'1',laborCost:10,markupPercent:30},{orderItemId:rows[0].id+'2',laborCost:20,markupPercent:30}]});
   await pristine(page,state);
 });
 
 test('quotation stale revision response preserves user edits and does not retry the write', async ({page}) => {
-  const saved={id:'105',reference:'SYN-SAVED',revisionNumber:5,status:'draft',validUntil:'2027-12-18',paymentTermCode:'NET30',timeOfDelivery:'1 week',placeOfDelivery:'Saved site',downpaymentPercent:'20',addons:[],costing:detail(rows[0]).items.map(item=>({orderItemId:item.id,laborCost:'10',markupPercent:'25',discountPercent:'0',vatType:'Exclusive',vatRate:'12',includeLabor:true,applyMarkup:true,applyVat:true}))};
-  await setup(page,{savedQuotations:[saved]});
+  const saved={id:'105',reference:'SYN-SAVED',revisionNumber:5,status:'draft',validUntil:'2027-12-18',paymentTermCode:'NET30',timeOfDelivery:'1 week',placeOfDelivery:'Saved site',downpaymentPercent:'20',addons:[],costing:detail(rows[0]).items.map(item=>({orderItemId:item.id,laborCost:'10',markupPercent:'25',discountPercent:'0',vatType:'Exclusive',vatRate:'12',includeLabor:true,applyMarkup:true,applyVat:true,materials:[{rawMaterialId:'61',qtyPerFilter:'1',uomId:'2'}]}))};
+  await setup(page,{savedQuotations:[saved],inventory:quotationInventory});
   const submissions=[];
   await page.route('**/api/sales/orders/*/quotations',async route=>{
     if(route.request().method()!=='POST') return route.fallback();

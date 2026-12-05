@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "../api/client";
-import { getLogisticsShipment, listLogisticsShipments, type LogisticsShipment } from "../api/logisticsShipments";
+import { getLogisticsShipment, listLogisticsShipments, pageLogisticsShipments, type ShipmentFilters, type LogisticsShipment } from "../api/logisticsShipments";
 import type { Inquiry } from "../store/orders";
 import { useSession } from "../store/session";
 
@@ -33,7 +33,7 @@ export function toLogisticsRecord(shipment: LogisticsShipment): LogisticsRecord 
     deliveryReceiptNumber: shipment.deliveryReceiptReference ?? undefined,
     deliveryReceiptGeneratedAt: shipment.deliveryReceiptGeneratedAt ?? undefined,
     deliveryReceiptSentToLogisticsAt: shipment.deliveryReceiptSentToLogisticsAt ?? undefined,
-    deliveryReceiptSentAt: receipt?.sentToClientAt ?? undefined,
+    deliveryReceiptSentAt: shipment.deliveryReceiptSentToClientAt ?? receipt?.sentToClientAt ?? undefined,
     fulfillmentCompletedAt: shipment.fulfillmentCompletedAt ?? undefined,
     paymentCycleStartedAt: shipment.paymentCycleStartedAt ?? undefined,
     invoiceDueDate: shipment.invoiceDueDate ?? undefined,
@@ -41,7 +41,7 @@ export function toLogisticsRecord(shipment: LogisticsShipment): LogisticsRecord 
 }
 
 export function shipmentDate(shipment: LogisticsShipment, history = false): string | undefined {
-  return (history ? shipment.deliveredAt : shipment.deliveryReceiptSentToLogisticsAt) ?? undefined;
+  return (history ? shipment.completedAt ?? shipment.deliveredAt : shipment.deliveryReceiptSentToLogisticsAt) ?? undefined;
 }
 
 export function shipmentStatus(shipment: Pick<LogisticsShipment, 'status'>): { label: string; tone: string } {
@@ -77,15 +77,17 @@ function message(cause: unknown): string {
   return cause instanceof ApiError ? cause.message : "Logistics shipments are unavailable.";
 }
 
-export function useRealLogisticsShipments(enabled: boolean, selectedId: string | null = null) {
+export function useRealLogisticsShipments(enabled: boolean, selectedId: string | null = null, filters?: ShipmentFilters) {
   const { userId, role } = useSession();
   const scope = enabled ? JSON.stringify([userId, role]) : "";
   const [version, setVersion] = useState(0);
   const [detailVersion, setDetailVersion] = useState(0);
-  const listKey = JSON.stringify([scope, version]);
-  const detailKey = JSON.stringify([listKey, selectedId, detailVersion]);
-  const [list, setList] = useState<{ key: string; rows: LogisticsShipment[]; loading: boolean; error: string }>({ key: "", rows: [], loading: true, error: "" });
-  const [detail, setDetail] = useState<{ key: string; row: LogisticsShipment | null; loading: boolean; error: string }>({ key: "", row: null, loading: true, error: "" });
+  const filterKey = JSON.stringify(filters);
+  const listKey = JSON.stringify([scope, version, filterKey]);
+  const detailKey = JSON.stringify([scope, version, selectedId, detailVersion]);
+  const detailScope = JSON.stringify([scope,selectedId]);
+  const [list, setList] = useState<{ key: string; rows: LogisticsShipment[]; total?: number; page?: number; loading: boolean; error: string }>({ key: "", rows: [], loading: true, error: "" });
+  const [detail, setDetail] = useState<{ key: string; scope?: string; row: LogisticsShipment | null; loading: boolean; error: string }>({ key: "", row: null, loading: true, error: "" });
 
   useEffect(() => {
     if (!enabled) {
@@ -94,8 +96,9 @@ export function useRealLogisticsShipments(enabled: boolean, selectedId: string |
     }
     const controller = new AbortController();
     setList({ key: listKey, rows: [], loading: true, error: "" });
-    listLogisticsShipments({ limit: 100, signal: controller.signal }).then(rows => {
-      if (!controller.signal.aborted) setList({ key: listKey, rows, loading: false, error: "" });
+    const request = filters ? pageLogisticsShipments(filters,controller.signal) : listLogisticsShipments({limit:100,signal:controller.signal}).then(rows=>({items:rows,total:rows.length,page:1}));
+    request.then(result => {
+      if (!controller.signal.aborted) setList({ key: listKey, rows: result.items, total: result.total, page: result.page, loading: false, error: "" });
     }).catch(cause => {
       if (!controller.signal.aborted) setList({ key: listKey, rows: [], loading: false, error: message(cause) });
     });
@@ -103,25 +106,40 @@ export function useRealLogisticsShipments(enabled: boolean, selectedId: string |
   }, [enabled, listKey]);
 
   useEffect(() => {
+    if (!enabled || typeof window === 'undefined') return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = () => {
+      if (document.visibilityState === 'hidden' || timer !== undefined) return;
+      timer = setTimeout(() => { timer=undefined; setVersion(value=>value+1); },150);
+    };
+    window.addEventListener('focus',refresh);
+    document.addEventListener('visibilitychange',refresh);
+    window.addEventListener('enterflow:logistics-changed',refresh);
+    return () => { clearTimeout(timer); window.removeEventListener('focus',refresh); document.removeEventListener('visibilitychange',refresh); window.removeEventListener('enterflow:logistics-changed',refresh); };
+  },[enabled,scope]);
+
+  useEffect(() => {
     if (!enabled || selectedId === null) {
       setDetail({ key: "", row: null, loading: false, error: "" });
       return;
     }
     const controller = new AbortController();
-    setDetail({ key: detailKey, row: null, loading: true, error: "" });
+    setDetail(previous=>({key:detailKey,scope:detailScope,row:previous.scope===detailScope?previous.row:null,loading:true,error:''}));
     getLogisticsShipment(selectedId, controller.signal).then(row => {
-      if (!controller.signal.aborted) setDetail({ key: detailKey, row, loading: false, error: "" });
+      if (!controller.signal.aborted) setDetail({ key: detailKey, scope:detailScope, row, loading: false, error: "" });
     }).catch(cause => {
-      if (!controller.signal.aborted) setDetail({ key: detailKey, row: null, loading: false, error: message(cause) });
+      if (!controller.signal.aborted) setDetail({ key: detailKey, scope:detailScope, row: null, loading: false, error: message(cause) });
     });
     return () => controller.abort();
   }, [enabled, selectedId, detailKey]);
 
   return {
+    total: enabled && list.key === listKey ? list.total ?? 0 : 0,
+    page: enabled && list.key === listKey ? list.page ?? filters?.page ?? 1 : filters?.page ?? 1,
     rows: enabled && list.key === listKey ? list.rows : [],
     loading: enabled && (list.key !== listKey || list.loading),
     error: enabled && list.key === listKey ? list.error : "",
-    detail: enabled && selectedId !== null && detail.key === detailKey ? detail.row : null,
+    detail: enabled && selectedId !== null && detail.scope === detailScope ? detail.row : null,
     detailLoading: enabled && selectedId !== null && (detail.key !== detailKey || detail.loading),
     detailError: enabled && selectedId !== null && detail.key === detailKey ? detail.error : "",
     refresh: () => setVersion(value => value + 1),

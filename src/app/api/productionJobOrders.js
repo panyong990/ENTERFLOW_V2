@@ -8,6 +8,20 @@ export function listProductionJobOrders(filters = {}, signal) {
   return api(productionJobOrdersPath(filters), { signal });
 }
 
+export function validateProductionMonitoringPage(data, pageSize) {
+  if (!data || !Array.isArray(data.items) ||
+      !Number.isSafeInteger(data.total) || data.total < 0 ||
+      !Number.isInteger(data.page) || data.page < 1 || data.pageSize !== pageSize ||
+      data.page > Math.max(1, Math.ceil(data.total / pageSize)) ||
+      data.items.length !== Math.min(pageSize, Math.max(0, data.total - (data.page - 1) * pageSize)) ||
+      data.items.some(item => !item || typeof item.id !== 'string' ||
+        !/^[1-9]\d{0,19}$/.test(item.id) || BigInt(item.id) > 18446744073709551615n) ||
+      new Set(data.items.map(item => item.id)).size !== data.items.length) {
+    throw new Error('Invalid production page response.');
+  }
+  return data;
+}
+
 export function getProductionJobOrder(id, signal) {
   return api(`/api/production/job-orders/${encodeURIComponent(id)}`, { signal });
 }

@@ -1,8 +1,9 @@
+import { useOperationsOrderSection } from "./operations/useOperationsOrderSection";
 import { SecureDocumentPreview } from "./SecureDocumentPreview";
 import { operationsPurchaseOrderDocumentPath } from "../api/operationsOrders";
 
 import {
-  listOperationsOrders,
+  type OperationsOrderNavigationQuery,
   getOperationsOrdersSummary,
   getOperationsOrderDetail,
   type OperationsOrderRow,
@@ -200,7 +201,94 @@ function OperationsSalesMonitoring({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const monitoringRecords = useMemo(() => [...inquiries, ...completedJOs], [completedJOs, inquiries]);
+
+  const session = useSession();
+  const sessionKey = JSON.stringify([
+    session.userId,
+    session.role,
+    session.mode
+  ]);
+
+  const [debouncedQuery, setDebouncedQuery] = useState(query);
+
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setDebouncedQuery(query.trim()),
+      300
+    );
+
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  const navigationQuery = {
+    pageSize: 10,
+    q: debouncedQuery,
+    dateRange: dateRange as OperationsOrderNavigationQuery["dateRange"],
+    fromDate,
+    toDate,
+    followUpStatus: followUpStatus as OperationsOrderNavigationQuery["followUpStatus"]
+  };
+
+  const inquirySection = useOperationsOrderSection(
+    sessionKey,
+    { ...navigationQuery, section: "inquiry" },
+    true,
+    liveMode
+  );
+
+  const quotationSection = useOperationsOrderSection(
+    sessionKey,
+    { ...navigationQuery, section: "quotation" },
+    true,
+    liveMode
+  );
+
+  const readySection = useOperationsOrderSection(
+    sessionKey,
+    { ...navigationQuery, section: "ready" },
+    true,
+    liveMode
+  );
+
+  const jobsSection = useOperationsOrderSection(
+    sessionKey,
+    { ...navigationQuery, section: "jobs" },
+    false,
+    liveMode
+  );
+
+  const sections = {
+    inquiry: inquirySection,
+    quotation: quotationSection,
+    readyForJobOrder: readySection
+  };
+
+  const liveRecords = useMemo(() =>
+    [
+      ...inquirySection.rows,
+      ...quotationSection.rows,
+      ...readySection.rows,
+      ...jobsSection.rows
+    ].map(row => ({
+      id: row.id,
+      code: row.reference,
+      clientName: row.companyName,
+      contactPerson: row.contactPerson ?? "",
+      stage: row.stageCode as Stage,
+      submittedDate: row.submittedAt?.slice(0, 10) ?? "",
+      poNumber: row.purchaseOrderReferences || undefined,
+      products: [],
+      operationsRecord: row
+    } as OperationsInquiry)),
+    [
+      inquirySection.rows,
+      quotationSection.rows,
+      readySection.rows,
+      jobsSection.rows
+    ]
+  );
+
+  const monitoringRecords = useMemo(() => liveMode ? liveRecords : [...inquiries, ...completedJOs], [completedJOs, inquiries, liveMode, liveRecords]);
   const inquiryIds = useMemo(() => new Set(inquiries.map((inquiry) => inquiry.id)), [inquiries]);
   const completedJOIds = useMemo(() => new Set(completedJOs.map((job) => job.id)), [completedJOs]);
 
@@ -212,6 +300,8 @@ function OperationsSalesMonitoring({
   };
 
   const visibleInquiries = useMemo(() => {
+    if (liveMode) return monitoringRecords;
+
     const needle = query.trim().toLowerCase();
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -311,7 +401,12 @@ function OperationsSalesMonitoring({
         const bDate = new Date(b.submittedDate || b.quotationDoc?.date || b.poUploadedAt || 0).getTime();
         return bDate - aDate;
       });
-  }, [dateRange, followUpStatus, fromDate, monitoringRecords, query, toDate]);
+  }, [dateRange, followUpStatus, fromDate, monitoringRecords, query, toDate, liveMode]);
+
+
+  useEffect(() => {
+    setSelectedId(null);
+  }, [sessionKey, debouncedQuery, dateRange, fromDate, toDate, followUpStatus]);
 
   const applyFilters = () => {
     setDateRange(draftDateRange);
@@ -410,12 +505,6 @@ function OperationsSalesMonitoring({
           <SummaryCard label="Job Orders" value={unavailable ? "Unavailable" : summary.jobOrders} accent="#7C3AED" />
         </div>
 
-        <div className="mt-4 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 flex items-start gap-2">
-          <Info size={16} className="mt-0.5" style={{ color: "#0F4C81" }} />
-          <p className="font-dm" style={{ fontSize: 12, color: "#1D4ED8" }}>
-            Monitoring-only view: current pipeline status is shown for review and follow-up without changing sales workflows or record status.
-          </p>
-        </div>
       </div>
 
       <div className="px-8 pb-6">
@@ -545,19 +634,39 @@ function OperationsSalesMonitoring({
             { id: "readyForJobOrder", title: "Ready for Job Order", tint: "#C9A84C" },
           ] as const).map((column) => {
             const records = cardsForColumn(column.id);
+            const section = sections[column.id];
             return (
-              <div key={column.id} className="rounded-xl border border-slate-200 bg-white shadow-sm" style={{ minHeight: 560 }}>
+              <div key={column.id} className="rounded-xl border border-slate-200 bg-white shadow-sm" style={liveMode ? { height: 560, display: "flex", flexDirection: "column", minHeight: 0 } : { minHeight: 560 }}>
                 <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-4 rounded-t-xl">
                   <div className="flex items-center gap-2">
                     <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: column.tint }} />
                     <h3 className="font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A", letterSpacing: 0.6 }}>{column.title}</h3>
                   </div>
-                  <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#475569" }}>{unavailable ? "Unavailable" : records.length}</span>
+                  <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#475569" }}>{liveMode ? (section.total ?? (section.error ? "Unavailable" : "...")) : (unavailable ? "Unavailable" : records.length)}</span>
                 </div>
 
-                <div className="flex flex-col gap-3 p-4">
+                <div
+                  className={liveMode
+                    ? "flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4"
+                    : "flex flex-col gap-3 p-4"}
+                  aria-label={column.title + " records"}
+                  aria-busy={liveMode && section.loading}
+                  tabIndex={liveMode ? 0 : undefined}
+                  onScroll={event => {
+                    if (!liveMode || section.error) return;
+                    const element = event.currentTarget;
+
+                    if (
+                      element.scrollHeight -
+                      element.scrollTop -
+                      element.clientHeight < 100
+                    ) {
+                      section.loadMore();
+                    }
+                  }}
+                >
                   {records.length === 0 ? (
-                    <div className="flex min-h-[180px] items-center justify-center font-dm" style={{ fontSize: 12, color: "#94A3B8" }}>{unavailable || "No items"}</div>
+                    <div className="flex min-h-[180px] items-center justify-center font-dm" style={{ fontSize: 12, color: "#94A3B8" }}>{liveMode ? (section.loading ? "Loading records..." : section.error ? "Records unavailable." : "No items") : (unavailable || "No items")}</div>
                   ) : (
                     records.map((inquiry) => {
                       const selected = selectedId === inquiry.id;
@@ -579,7 +688,7 @@ function OperationsSalesMonitoring({
                           }}
                           role="button"
                           tabIndex={0}
-                          className="w-full cursor-pointer rounded-xl border p-3 text-left transition hover:border-slate-300"
+                          className="w-full shrink-0 cursor-pointer rounded-xl border p-3 text-left transition hover:border-slate-300"
                           style={{
                             backgroundColor: selected ? "#F8FAFC" : "#FFFFFF",
                             borderColor: selected ? "#C8102E" : "#E2E8F0",
@@ -651,6 +760,33 @@ function OperationsSalesMonitoring({
                       );
                     })
                   )}
+                  {liveMode && section.error && (
+                    <div role="alert" className="shrink-0 rounded-lg border border-red-200 p-3 text-xs text-red-700">
+                      {section.error}
+                      <button
+                        type="button"
+                        onClick={section.retry}
+                        className="ml-2 font-bold underline"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                  {liveMode && section.loading && records.length > 0 && (
+                    <p role="status" className="shrink-0 py-2 text-center text-xs text-slate-500">
+                      Loading records...
+                    </p>
+                  )}
+                  {liveMode && section.hasMore && !section.error && (
+                    <button
+                      type="button"
+                      disabled={section.loading}
+                      onClick={section.loadMore}
+                      className="shrink-0 rounded-lg border border-slate-200 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      {section.loading ? "Loading..." : "Load more"}
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -658,12 +794,26 @@ function OperationsSalesMonitoring({
         </div>
       </div>
 
-      {liveMode && completedJOs.length > 0 && (
+      {liveMode && (
   <section className="mx-8 mb-6 rounded-xl border border-slate-200 bg-white p-4">
     <h3 className="font-syne font-bold text-slate-900">
       Orders with Job Orders
     </h3>
-    <div className="mt-3 divide-y divide-slate-100">
+    <div className="mt-3 divide-y divide-slate-100" aria-busy={jobsSection.loading}>
+      {jobsSection.error && (
+        <div role="alert" className="py-4 text-sm text-red-700">
+          {jobsSection.error}
+          <button type="button" onClick={jobsSection.retry} className="ml-3 font-bold underline">
+            Retry
+          </button>
+        </div>
+      )}
+      {jobsSection.loading && (
+        <p role="status" className="py-4 text-sm text-slate-500">Loading orders...</p>
+      )}
+      {!jobsSection.loading && !jobsSection.error && jobsSection.total === 0 && (
+        <p className="py-4 text-sm text-slate-500">No matching orders with Job Orders.</p>
+      )}
       {visibleInquiries
         .filter(row => operationsRecordFor(row)?.hasJobOrder)
         .map(row => (
@@ -689,6 +839,9 @@ function OperationsSalesMonitoring({
           </div>
         ))}
     </div>
+    {jobsSection.total !== null && jobsSection.total > 0 && (
+      <OperationsJobsPagination section={jobsSection} />
+    )}
   </section>
 )}
 
@@ -1218,6 +1371,81 @@ export function SalesOrders({ targetInquiryId }: { targetInquiryId?: string } = 
   return <DemoSalesOrders targetInquiryId={targetInquiryId} />;
 }
 
+
+function OperationsJobsPagination({
+  section
+}: {
+  section: ReturnType<typeof useOperationsOrderSection>;
+}) {
+  const total = section.total ?? 0;
+  const pageCount = Math.max(
+    1,
+    Math.ceil(total / section.pageSize)
+  );
+
+  const pages = [...new Set([
+    1,
+    section.page - 1,
+    section.page,
+    section.page + 1,
+    pageCount
+  ])].filter(page => page >= 1 && page <= pageCount)
+    .sort((a, b) => a - b);
+
+  const buttonClass =
+    "rounded-md border border-slate-200 px-3 py-1.5 text-xs font-semibold disabled:opacity-40";
+
+  return (
+    <nav
+      aria-label="Orders with Job Orders pagination"
+      className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4"
+    >
+      <span className="text-xs text-slate-500">
+        Showing {total ? (section.page - 1) * section.pageSize + 1 : 0}
+        {" - "}
+        {Math.min(section.page * section.pageSize, total)}
+        {" of "}{total} orders
+      </span>
+      <div className="flex flex-wrap items-center gap-1">
+        <button
+          type="button"
+          className={buttonClass}
+          disabled={section.loading || section.page <= 1}
+          onClick={() => section.goToPage(section.page - 1)}
+        >
+          Previous
+        </button>
+        {pages.map((page, index) => (
+          <Fragment key={page}>
+            {index > 0 && page - pages[index - 1] > 1 && (
+              <span className="px-1 text-xs text-slate-400">...</span>
+            )}
+            <button
+              type="button"
+              aria-current={page === section.page ? "page" : undefined}
+              className={buttonClass + (page === section.page
+                ? " bg-[#1A2B4A] text-white"
+                : " bg-white text-slate-700")}
+              disabled={section.loading || page === section.page}
+              onClick={() => section.goToPage(page)}
+            >
+              {page}
+            </button>
+          </Fragment>
+        ))}
+        <button
+          type="button"
+          className={buttonClass}
+          disabled={section.loading || section.page >= pageCount}
+          onClick={() => section.goToPage(section.page + 1)}
+        >
+          Next
+        </button>
+      </div>
+    </nav>
+  );
+}
+
 function ApiOperationsSalesMonitoring() {
   const session = useSession();
 
@@ -1240,19 +1468,17 @@ function ApiOperationsSalesMonitoring() {
       const controller = new AbortController();
       active = controller;
 
-      Promise.all([
-        listOperationsOrders(controller.signal),
-        getOperationsOrdersSummary(controller.signal)
-      ]).then(([rows, summary]) => {
+      getOperationsOrdersSummary(controller.signal)
+        .then(summary => {
         if (!disposed && !controller.signal.aborted) {
-          setState({ rows, summary, loading: false });
+          setState({ rows: [], summary, loading: false });
         }
       }).catch(() => {
         if (!disposed && !controller.signal.aborted) {
           setState({
             rows: [],
             loading: false,
-            error: "Unable to load Operations sales records."
+            error: "Unable to load sales summary."
           });
         }
       }).finally(() => {
@@ -1277,33 +1503,14 @@ function ApiOperationsSalesMonitoring() {
     };
   }, [session.userId, session.role, attempt]);
 
-  const mapped = useMemo(() =>
-    state.rows.map(row => ({
-      id: row.id,
-      code: row.reference,
-      clientName: row.companyName,
-      contactPerson: row.contactPerson ?? "",
-      stage: row.stageCode as Stage,
-      submittedDate: row.submittedAt?.slice(0, 10) ?? "",
-      products: [],
-      operationsRecord: row
-    } as OperationsInquiry)),
-    [state.rows]
-  );
-
   return <OperationsSalesMonitoring
     liveMode
-    inquiries={mapped.filter(row =>
-      row.operationsRecord.pipelineColumn !== "other"
-      && !row.operationsRecord.hasJobOrder
-    )}
-    completedJOs={mapped.filter(row =>
-      row.operationsRecord.hasJobOrder
-    )}
+    inquiries={[]}
+    completedJOs={[]}
     liveSummary={state.summary}
     unavailable={
       state.loading
-        ? "Loading Operations sales records..."
+        ? "Loading sales summary..."
         : state.error
     }
     retry={state.error ? () => {

@@ -10,7 +10,9 @@ import { businessPurchaseOrderReferenceSql, purchaseOrderReferenceSql } from './
 import { progress } from './production-stage-policy.js';
 export { progress } from './production-stage-policy.js';
 
-import { ok, read, rows, one, id, text, object, requireThat, paging, date } from './core.js';
+import { ok, read, rows, one, id, text, object, requireThat, paging, date, failure } from './core.js';
+import {productionMonitoringFilters} from './production-monitoring-filters.js';
+import {readWarehouseSnapshot} from '../services/warehouse-read-snapshot.js';
 
 const FROM = `job_order j JOIN purchase_order p ON p.po_id=j.po_id
   JOIN quotation q ON q.quotation_id=p.quotation_id
@@ -117,9 +119,15 @@ function present(job, stages) {
 
 export function createProductionReadMethods(db) {
   return {
-    list: (query = {}) => read(db, async c => {
-      object(query, ['q', 'status', 'page', 'pageSize', 'limit', 'dueFrom', 'dueTo']);
-      const { page, pageSize, offset } = paging(query);
+    list: async (query = {}) => {
+      const monitoring=query.view!==undefined;
+      let options;
+      try {
+        options=monitoring?productionMonitoringFilters(query):null;
+        if(!monitoring)object(query, ['q', 'status', 'page', 'pageSize', 'limit', 'dueFrom', 'dueTo']);
+      } catch(error) {return failure(error);}
+      const work=async c => {
+      const { page, pageSize, offset } = paging(monitoring?{...query,pageSize:query.pageSize??6}:query);
       const where = ['j.archived_at IS NULL'];
       const params = [];
 
@@ -163,25 +171,34 @@ export function createProductionReadMethods(db) {
         params.push(dueFrom, dueTo);
       }
 
+      if(options){where.push(...options.where);params.push(...options.params);}
       const filter = where.join(' AND ');
+      const from=FROM+(options?.join??'');
+      const prefix=options?.prefix??'';
       const count = await one(c,
-        `SELECT COUNT(*) total FROM ${FROM} WHERE ${filter}`, params);
+        `${prefix}SELECT COUNT(${monitoring?'DISTINCT j.jo_id':'*'}) total FROM ${from} WHERE ${filter}`, params);
+      const total=Number(count.total);
+      requireThat(Number.isSafeInteger(total)&&total>=0,'SERVICE_UNAVAILABLE');
+      const resultPage=monitoring?Math.min(page,Math.max(1,Math.ceil(total/pageSize))):page;
 
       const jobs = await rows(c,
-        `SELECT ${HEADER} FROM ${FROM} WHERE ${filter}
-         ORDER BY rush DESC,j.due_date,j.jo_id LIMIT ? OFFSET ?`,
-        [...params, String(pageSize), String(offset)]);
+        `${prefix}SELECT ${HEADER} FROM ${from} WHERE ${filter}
+         ORDER BY ${options?.order??'rush DESC,j.due_date,j.jo_id'} LIMIT ? OFFSET ?`,
+        [...params, String(pageSize), String(monitoring?(resultPage-1)*pageSize:offset)]);
 
       const stages = await loadStages(c, jobs.map(job => job.id));
 
       return ok({
         items: jobs.map(job => present(job,
           stages.filter(s => s.jobOrderId === job.id))),
-        total: Number(count.total),
-        page,
+        total,
+        page:resultPage,
         pageSize
       });
-    }),
+      };
+      if(!monitoring)return read(db,work);
+      try {return await readWarehouseSnapshot(db,work);}catch(error){return failure(error);}
+    },
 
     detail: target => read(db, async c => {
       requireThat(id(target));

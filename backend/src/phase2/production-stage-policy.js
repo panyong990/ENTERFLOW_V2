@@ -12,6 +12,8 @@ const STAGES = [
   'Quality / Product Inspection'
 ];
 
+export const PRODUCTION_STAGE_NAMES = Object.freeze([...STAGES]);
+
 export function validateProductionStageCatalog(catalog) {
   requireThat(Array.isArray(catalog),'REFERENCE_DATA_MISSING');
 

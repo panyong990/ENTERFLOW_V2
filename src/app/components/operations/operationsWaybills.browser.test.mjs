@@ -71,13 +71,41 @@ test('Waybill preview reuses the canonical stored document without operational H
   assert.ok((await page.locator('#waybill-preview-document').textContent()).includes('Stored address'));
   assert.ok(requests.every(r=>r.method()==='GET'));assert.equal(await dialog.getByRole('button',{name:/confirm|print|pack|cancel|hand.?off/i}).count(),0);
 });
-test('Saved JO viewing uses authenticated file retrieval and the existing secure preview',async t=>{
-  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR6kAAAAASUVORK5CYII=','base64');let fileRequests=0;
-  const page=await open(t,route=>{const path=new URL(route.request().url()).pathname;
-    if(path.endsWith('/files/701')){fileRequests++;return route.fulfill({status:200,contentType:'image/png',body:png});}
-    return send(route,path.endsWith('/job-documents')?[{itemId:'81',productName:'Persisted filter',status:'available',fileId:'701',originalFilename:'actual-saved-jo.png',mimeType:'image/png'}]:path.endsWith('/1')?record:pageData);});
-  await page.getByText('WB-ABC',{exact:true}).waitFor();await page.getByLabel('View JO-100 details').click();await page.getByRole('button',{name:'View saved JO documents'}).click();await page.getByRole('button',{name:'View actual-saved-jo.png'}).click();await page.getByAltText('actual-saved-jo.png').waitFor();assert.equal(fileRequests,1);
+test('Operations Waybill drawer does not expose removed JO document actions or request JO files',async t=>{
+  const requests=[];
+  const page=await open(t,route=>{
+    const request=route.request();
+    requests.push(request);
+    const path=new URL(request.url()).pathname;
+    return send(route,path.endsWith('/1')?record:pageData);
+  });
+
+  await page.getByText('WB-ABC',{exact:true}).waitFor();
+  await page.getByLabel('View JO-100 details').click();
+
+  const drawer=page.getByRole('dialog',{name:'Waybill details'});
+
+  await drawer.getByRole('button',{
+    name:'View waybill',
+    exact:true
+  }).waitFor();
+
+  assert.equal(
+    await drawer.getByRole('button',{
+      name:/saved JO|view JO|sketch/i
+    }).count(),
+    0
+  );
+
+  assert.ok(requests.every(request=>request.method()==='GET'));
+
+  assert.ok(requests.every(request=>
+    !/job-documents|\/files\//.test(
+      new URL(request.url()).pathname
+    )
+  ));
 });
+
 test('Returning browser focus refreshes records without polling or a permanent Refresh button',async t=>{
   let calls=0;const page=await open(t,route=>send(route,{...pageData,counts:{...pageData.counts,ready:String(++calls)}}));await page.getByText('WB-ABC',{exact:true}).waitFor();
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.waitForResponse(r=>r.url().includes('/api/operations/waybills?'));await page.getByTestId('ready-count').filter({hasText:'2'}).waitFor();

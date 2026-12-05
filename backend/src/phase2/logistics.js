@@ -1,6 +1,8 @@
 import { purchaseOrderReferenceSql as drPurchaseOrderReferenceSql } from './purchase-order-reference.js';
-import { ok, read, rows, one, id, text, object, requireThat, paging, transaction, lockInquiry, inquiryFor, insert, changed, audit, notifyClient, notifyRole, reference, date } from './core.js';
+import { ok, read, rows, one, id, text, object, requireThat, paging, transaction, lockInquiry, inquiryFor, insert, changed, audit, notifyClient, notifyRole, reference, date, failure } from './core.js';
 import { deliveryFrom, deliveryColumns } from './reads.js';
+import {pagedLogisticsShipments,shipmentCompletionSql,fulfillmentCompletionSql} from './logistics-pagination.js';
+import {readWarehouseSnapshot} from '../services/warehouse-read-snapshot.js';
 import { ensureWaybill, recordWaybillPrint, makeShortWaybillReference } from './waybillGeneration.js';
 const handoff = "EXISTS(SELECT 1 FROM audit_event ae WHERE ae.subject_type='delivery' AND ae.subject_id=d.delivery_id AND ae.action='delivery.handed_off') AND EXISTS(SELECT 1 FROM waybill hw WHERE hw.delivery_id=d.delivery_id AND hw.printed_at IS NOT NULL) AND EXISTS(SELECT 1 FROM delivery_receipt hdr JOIN document hd ON hd.document_id=hdr.document_id AND hd.storage_status='available' WHERE hdr.delivery_id=d.delivery_id)";
 export { handoff as logisticsHandoffPredicate };
@@ -102,7 +104,14 @@ export function createShipmentReadService({
 
   const authorized = actor => requireThat(actor?.accountType === 'employee' && actor.roleCode === roleCode && id(actor.userId), 'FORBIDDEN');
   return {
-    listShipments: (actor, query = {}) => read(db, async c => {
+    listShipments: async (actor, query = {}) => {
+      if (roleCode === 'logistics' && query.view !== undefined) {
+        try {
+          authorized(actor);
+          return await readWarehouseSnapshot(db,c=>pagedLogisticsShipments(c,query,{from:deliveryFrom,columns:deliveryColumns+accountingColumns+logisticsColumns,handoff}));
+        } catch(error) { return failure(error); }
+      }
+      return read(db, async c => {
       authorized(actor);
       const {
           pageSize
@@ -135,7 +144,8 @@ export function createShipmentReadService({
         params.push(query.status);
       }
       return ok(await rows(c, `SELECT ${deliveryColumns}${accountingColumns}${logisticsColumns} FROM ${deliveryFrom} WHERE ${where.join(' AND ')} ORDER BY d.created_at DESC,d.delivery_id DESC LIMIT ?`, [...params, String(pageSize)]));
-    }),
+    });
+    },
     getShipment: (actor, target) => read(db, async c => {
       authorized(actor);
       requireThat(id(target));
@@ -144,7 +154,8 @@ export function createShipmentReadService({
         (SELECT CASE WHEN COUNT(*)=1 THEN MAX(si.invoice_no) ELSE NULL END FROM sales_invoice si WHERE si.po_id=p.po_id) salesInvoiceReference,
         (SELECT CAST(COUNT(*) AS CHAR) FROM sales_invoice si WHERE si.po_id=p.po_id) salesInvoiceCount,
         CONCAT_WS(', ',NULLIF(c.address_line1,''),NULLIF(c.address_line2,''),NULLIF(c.city_province,''),NULLIF(c.zip_code,'')) clientAddress` : '';
-      const d = await one(c, `SELECT ${deliveryColumns}${printColumns}${accountingColumns}${logisticsColumns} FROM ${deliveryFrom} WHERE d.delivery_id=?${handoffOnly ? ' AND ' + handoff : ''}${printedWaybillOnly ? ' AND EXISTS(SELECT 1 FROM waybill aw WHERE aw.delivery_id=d.delivery_id AND aw.printed_at IS NOT NULL)' : ''}`, [target]);
+      const completionColumns=roleCode==='logistics'?`,${shipmentCompletionSql} completedAt,${fulfillmentCompletionSql} fulfillmentCompletedAt`:'';
+      const d = await one(c, `SELECT ${deliveryColumns}${printColumns}${accountingColumns}${logisticsColumns}${completionColumns} FROM ${deliveryFrom} WHERE d.delivery_id=?${handoffOnly ? ' AND ' + handoff : ''}${printedWaybillOnly ? ' AND EXISTS(SELECT 1 FROM waybill aw WHERE aw.delivery_id=d.delivery_id AND aw.printed_at IS NOT NULL)' : ''}`, [target]);
       requireThat(d, 'NOT_FOUND');
       const waybills = await rows(c, `SELECT CAST(waybill_id AS CHAR) id,CAST(delivery_id AS CHAR) shipmentId,waybill_no reference,${roleCode === 'warehouse' ? 'qr_identifier qrIdentifier,' : ''}printed_at printedAt FROM waybill WHERE delivery_id=?`, [target]);
       const deliveryReceipts = await rows(c, 'SELECT CAST(delivery_receipt_id AS CHAR) id,dr_no reference,CAST(document_id AS CHAR) documentId,generated_at generatedAt FROM delivery_receipt WHERE delivery_id=?', [target]);

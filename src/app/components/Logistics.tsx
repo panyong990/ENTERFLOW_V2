@@ -3,6 +3,8 @@ import { RealOperationsLogistics } from './operations/RealOperationsLogistics';
 import { RealLogisticsActiveJobs } from './logistics/RealLogisticsActiveJobs';
 import { isCompletedLogisticsShipment, isActiveLogisticsShipment } from './logistics/shipmentClassification.mjs';
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ShipmentPagination } from './ShipmentPagination';
+import { api, ApiError } from '../api/client';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -31,7 +33,6 @@ import { useNotifications } from "../store/notifications";
 import { useSession } from "../store/session";
 import { NotificationBell } from "./NotificationBell";
 import {
-  matchesShipmentFilters,
   shipmentDate,
   shipmentStatus,
   toLogisticsRecord,
@@ -671,7 +672,6 @@ function DeliveryDetailModal({
         </header>
 
         <div className="mx-auto grid max-w-7xl gap-5 px-5 py-6 sm:px-8 lg:grid-cols-2">
-          {readOnly && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 font-dm text-xs text-amber-950 lg:col-span-2">Delivery details are connected. Delivery actions and document viewing are not yet enabled.</p>}
           <section className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-sm lg:col-span-2">
             <div className="mb-5 flex items-center gap-2">
               <Truck size={17} className="text-[#1A2B4A]" />
@@ -1132,7 +1132,11 @@ function DeliveryDetailModal({
             </div>
 
             {readOnly ? (
-              <ReceiptField label="Fulfillment Completed" value={formatDate(inquiry.fulfillmentCompletedAt, true)} />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <ReceiptField label="Fulfillment Completed" value={inquiry.fulfillmentCompletedAt?formatDate(inquiry.fulfillmentCompletedAt,true):'Awaiting signed receipt coverage'} />
+                <ReceiptField label="Payment Cycle Started" value={formatDate(inquiry.paymentCycleStartedAt,true)} />
+                <ReceiptField label="Payment Due" value={inquiry.invoiceDueDate??'—'} />
+              </div>
             ) : signedDRReceived &&
             inquiry.fulfillmentCompletedAt ===
               inquiry.signedDeliveryReceiptReceivedAt ? (
@@ -1592,7 +1596,6 @@ function LogisticsPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [view, setView] = useState<LogisticsView>("active");
-  const [statusFilter, setStatusFilter] = useState("");
   const [activeDateFilter, setActiveDateFilter] =
     useState<DateFilter>("all");
   const [historyDateFilter, setHistoryDateFilter] =
@@ -1609,13 +1612,19 @@ function LogisticsPage() {
   const { push: pushNotif } = useNotifications();
 
   const sendInProgress = useRef(new Set<string>());
-  const remote = useRealLogisticsShipments(realMode, openId);
+  const [debouncedQuery,setDebouncedQuery]=useState('');
+  const [pages,setPages]=useState({active:1,history:1});
+  const [statuses,setStatuses]=useState({active:'',history:''});
+  const dateFilter=view==='active'?activeDateFilter:historyDateFilter;
+  useEffect(()=>{if(query.trim()===debouncedQuery)return;const timer=setTimeout(()=>{setDebouncedQuery(query.trim());setPages({active:1,history:1});},300);return()=>clearTimeout(timer);},[query,debouncedQuery]);
+  const remote = useRealLogisticsShipments(realMode, openId, {view,page:pages[view],pageSize:10,q:debouncedQuery,status:statuses[view],dateFilter});
+
+  useEffect(()=>{if(realMode&&!remote.loading&&!remote.error&&remote.page!==pages[view])setPages(p=>({...p,[view]:remote.page}));},[realMode,remote.loading,remote.error,remote.page,view,pages]);
 
   const deliveryInquiries = useMemo<LogisticsRecord[]>(
     () =>
-      (realMode ? remote.rows.map(toEnrichedLogisticsRecord) : inquiriesByStage([...deliveryStages])
+      realMode ? remote.rows.map(toEnrichedLogisticsRecord) : inquiriesByStage([...deliveryStages])
         .filter(hasReachedLogistics)
-      )
         .sort(
           (a, b) =>
             Date.parse(deliveryDate(b)) -
@@ -1638,6 +1647,7 @@ function LogisticsPage() {
   );
 
   const visible = useMemo(() => {
+    if(realMode) return deliveryInquiries;
     const source =
       view === "active"
         ? activeInquiries
@@ -1667,10 +1677,6 @@ function LogisticsPage() {
     }
 
     return source.filter((inquiry) => {
-      if (inquiry.shipment) {
-        return (!statusFilter || inquiry.shipment.status === statusFilter) &&
-          matchesShipmentFilters(inquiry.shipment, query, dateFilter, view === "history");
-      }
       const searchableValues = [
         inquiry.joNumber ?? "",
         inquiry.poNumber ?? "",
@@ -1711,7 +1717,7 @@ function LogisticsPage() {
     historyDateFilter,
     activeInquiries,
     historyInquiries,
-    statusFilter,
+    realMode, deliveryInquiries,
   ]);
 
   const selectedInquiry = realMode ? (remote.detail ? toEnrichedLogisticsRecord(remote.detail) : undefined) : deliveryInquiries.find(
@@ -1959,7 +1965,6 @@ function LogisticsPage() {
         </div>
       </header>
 
-      {realMode && <div role="status" className="border-b border-blue-200 bg-blue-50 px-5 py-3 text-sm text-blue-950 sm:px-8">Shipment handoffs use the authenticated Logistics API. Delivery updates remain unavailable. Search, filters, and counts cover up to 100 returned shipments; aggregate totals are unavailable.</div>}
 
       <div className="flex flex-col gap-5 px-5 py-6 sm:px-8 sm:py-8">
         <div className="flex flex-wrap items-center gap-3">
@@ -1985,11 +1990,7 @@ function LogisticsPage() {
 
             <select
               value={selectedDateFilter}
-              onChange={(event) =>
-                setSelectedDateFilter(
-                  event.target.value as DateFilter,
-                )
-              }
+              onChange={(event) => {setSelectedDateFilter(event.target.value as DateFilter);setPages(p=>({...p,[view]:1}));}}
               className="bg-transparent py-2.5 font-semibold text-slate-800 outline-none"
             >
               <option value="today">Today</option>
@@ -2002,7 +2003,7 @@ function LogisticsPage() {
           {realMode && <>
             <label className="font-dm flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-500">
               <span className="font-bold">STATUS</span>
-              <select aria-label="Shipment status" value={statusFilter} onChange={event => setStatusFilter(event.target.value)} className="bg-transparent py-2.5 font-semibold text-slate-800 outline-none">
+              <select aria-label="Shipment status" value={statuses[view]} onChange={event => {setStatuses(p=>({...p,[view]:event.target.value}));setPages(p=>({...p,[view]:1}));}} className="bg-transparent py-2.5 font-semibold text-slate-800 outline-none">
                 <option value="">All statuses</option>
                 <option value="pending">Pending</option>
                 <option value="in_transit">In transit</option>
@@ -2010,7 +2011,6 @@ function LogisticsPage() {
                 <option value="delivered">Delivered</option>
               </select>
             </label>
-            <button type="button" onClick={remote.refresh} disabled={remote.loading} className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-dm text-xs font-semibold disabled:opacity-50">Refresh shipments</button>
           </>}
 
           {view === "active" && (
@@ -2040,7 +2040,7 @@ function LogisticsPage() {
             </div>
 
             <span className="font-dm rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
-              {realMode && (remote.loading || remote.error) ? "—" : visible.length}
+              {realMode ? (remote.loading || remote.error ? "—" : remote.total) : visible.length}
             </span>
           </div>
 
@@ -2058,7 +2058,7 @@ function LogisticsPage() {
               </div>
 
               <div className="font-syne mt-4 text-sm font-bold text-slate-800">
-                {query || selectedDateFilter !== "all" || (realMode && statusFilter)
+                {query || selectedDateFilter !== "all" || (realMode && statuses[view])
                   ? "No deliveries match these filters."
                   : view === "active"
                     ? "No deliveries have been handed over from Warehouse."
@@ -2127,7 +2127,7 @@ function LogisticsPage() {
                         </td>
 
                         <td className="font-dm max-w-[220px] px-4 py-3 text-xs text-slate-600">
-                          {inquiry.products
+                          {inquiry.shipment ? inquiry.shipment.itemNames ?? "—" : inquiry.products
                             .map(productName)
                             .join(", ") || "—"}
                         </td>
@@ -2166,6 +2166,7 @@ function LogisticsPage() {
               </table>
             </div>
           )}
+          {realMode&&!remote.loading&&!remote.error&&<ShipmentPagination page={remote.page} total={remote.total} onPage={page=>setPages(p=>({...p,[view]:page}))}/>}
         </section>
       </div>
 
@@ -2844,11 +2845,13 @@ function LiveLogisticsTracking({ shipment }: {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [uncertain, setUncertain] = useState(false);
+  const writeLock=useRef(false);
 
   const editable = ["pending", "in_transit"].includes(shipment.status);
   const dirty = draft.trim() !== saved;
 
   async function saveTracking() {
+    if(writeLock.current)return;
     if (saving || !editable || !dirty || uncertain) return;
 
     const value = draft.trim();
@@ -2875,6 +2878,7 @@ function LiveLogisticsTracking({ shipment }: {
       }
     }
 
+    writeLock.current=true;
     setSaving(true);
     setMessage("");
 
@@ -2913,6 +2917,7 @@ function LiveLogisticsTracking({ shipment }: {
       setSaved(value);
       setDraft(value);
       setMessage("Tracking link saved.");
+      window.dispatchEvent(new Event('enterflow:logistics-changed'));
 
     } catch (error) {
       if (
@@ -2927,6 +2932,7 @@ function LiveLogisticsTracking({ shipment }: {
         " Refresh to verify the saved value before retrying."
       );
     } finally {
+      writeLock.current=false;
       setSaving(false);
     }
   }
@@ -2965,7 +2971,7 @@ function LiveLogisticsTracking({ shipment }: {
       {uncertain && (
         <button
           type="button"
-          onClick={() => window.location.reload()}
+          onClick={() => window.dispatchEvent(new Event('enterflow:logistics-changed'))}
           className="font-dm text-xs font-bold underline"
         >
           REFRESH DELIVERY
@@ -2991,8 +2997,10 @@ function LiveSendReceiptToClient({ shipment }: {
   );
   const [message, setMessage] = useState("");
   const [uncertain, setUncertain] = useState(false);
+  const writeLock=useRef(false);
 
   async function sendReceipt() {
+    if(writeLock.current)return;
     if (
       sending ||
       sentAt ||
@@ -3001,6 +3009,7 @@ function LiveSendReceiptToClient({ shipment }: {
       shipment.status === "cancelled"
     ) return;
 
+    writeLock.current=true;
     setSending(true);
     setMessage("");
 
@@ -3040,6 +3049,7 @@ function LiveSendReceiptToClient({ shipment }: {
       }
 
       setSentAt(result.data.sentAt);
+      window.dispatchEvent(new Event('enterflow:logistics-changed'));
       setConfirming(false);
 
     } catch (error) {
@@ -3057,6 +3067,7 @@ function LiveSendReceiptToClient({ shipment }: {
       );
 
     } finally {
+      writeLock.current=false;
       setSending(false);
     }
   }
@@ -3133,7 +3144,7 @@ function LiveSendReceiptToClient({ shipment }: {
       {uncertain && (
         <button
           type="button"
-          onClick={() => window.location.reload()}
+          onClick={() => window.dispatchEvent(new Event('enterflow:logistics-changed'))}
           className="font-dm text-xs font-bold underline"
         >
           REFRESH TO VERIFY SENDING STATUS
@@ -3144,164 +3155,42 @@ function LiveSendReceiptToClient({ shipment }: {
 }
 
 
-function LiveDeliveryStatusAction({
-  shipment,
-  className
-}: {
-  shipment: {
-    id: string;
-    status: string;
-    deliveryReceiptSentToClientAt?: string | null;
-  };
-  className: string;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [message, setMessage] = useState("");
-  const [uncertain, setUncertain] = useState(false);
-
-  const pending = shipment.status === "pending";
-  const inTransit = shipment.status === "in_transit";
-  const sent = Boolean(shipment.deliveryReceiptSentToClientAt);
-
-  if (!pending && !inTransit) return null;
-
-  async function dispatch() {
-    if (!pending || !sent || busy || uncertain) return;
-
-    setBusy(true);
-    setMessage("");
-
-    try {
-      const response = await fetch(
-        "/api/phase2/logistics/deliveries/" +
-          encodeURIComponent(String(shipment.id)),
-        {
-          method: "PATCH",
-          credentials: "same-origin",
-          cache: "no-store",
-          redirect: "error",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({ status: "in_transit" }),
-          signal: AbortSignal.timeout(15000)
-        }
-      );
-
-      if (!response.ok) {
-        if (response.status >= 500) setUncertain(true);
-        throw new Error("Dispatch failed: HTTP " + response.status);
-      }
-
-      const result = await response.json();
-
-      if (
-        result.success !== true ||
-        String(result.data?.id) !== String(shipment.id) ||
-        result.data?.status !== "in_transit"
-      ) {
-        setUncertain(true);
-        throw new Error("Dispatch outcome could not be confirmed.");
-      }
-
-      window.location.reload();
-
-    } catch (error) {
-      if (
-        error instanceof TypeError ||
-        error instanceof DOMException
-      ) {
-        setUncertain(true);
-      }
-
-      setMessage(
-        error instanceof Error
-          ? error.message
-          : "Unable to update delivery status."
-      );
-
-    } finally {
-      setBusy(false);
-    }
+function LiveDeliveryStatusAction({shipment,className}:{shipment:{id:string;status:string;deliveryReceiptSentToClientAt?:string|null};className:string}) {
+  const [busy,setBusy]=useState(false);
+  const [confirming,setConfirming]=useState(false);
+  const [receivedBy,setReceivedBy]=useState('');
+  const [completion,setCompletion]=useState('delivered');
+  const [message,setMessage]=useState('');
+  const [uncertain,setUncertain]=useState(false);
+  const submitting=useRef(false);
+  const pending=shipment.status==='pending';
+  if(!pending&&shipment.status!=='in_transit')return null;
+  const next=pending?'in_transit':completion;
+  async function submit(){
+    if(submitting.current||uncertain||!shipment.deliveryReceiptSentToClientAt)return;
+    if(!pending&&(!receivedBy.trim()||receivedBy.trim().length>160)){setMessage('Enter the recipient name (up to 160 characters).');return;}
+    submitting.current=true;setBusy(true);setMessage('');
+    try{
+      const result=await api<{id:string;status:string}>('/api/phase2/logistics/deliveries/'+encodeURIComponent(shipment.id),{method:'PATCH',body:{status:next,...(pending?{}:{receivedBy:receivedBy.trim()})}});
+      if(result.id!==shipment.id||result.status!==next){setUncertain(true);throw Error('Delivery update could not be confirmed.');}
+      setConfirming(false);toast.success('Delivery status updated');
+      window.dispatchEvent(new Event('enterflow:logistics-changed'));
+    }catch(error){
+      if(!(error instanceof ApiError)||error.status===0||error.status>=500)setUncertain(true);
+      setMessage(error instanceof Error?error.message:'Unable to update delivery.');
+    }finally{submitting.current=false;setBusy(false);}
   }
-
-  return (
-    <>
-      <button
-        type="button"
-        className={className}
-        disabled={!pending || !sent || busy || uncertain}
-        title={
-          !sent
-            ? "Send the Delivery Receipt to the client first."
-            : inTransit
-              ? "Awaiting signed receipt and payment-cycle integration."
-              : undefined
-        }
-        onClick={() => setConfirming(true)}
-      >
-        <Truck size={14} />
-        {pending ? "MARK IN TRANSIT" : "MARK DELIVERED"}
-      </button>
-
-      {confirming && pending && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Confirm dispatch"
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-4"
-        >
-          <div className="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl">
-            <h3 className="font-syne text-base font-bold text-slate-900">
-              Confirm Dispatch
-            </h3>
-
-            <p className="mt-3 font-dm text-sm text-slate-600">
-              Confirm that this shipment has actually been dispatched.
-              Its status will change to In Transit.
-            </p>
-
-            {message && (
-              <p role="alert" className="mt-3 text-xs text-red-700">
-                {message}
-              </p>
-            )}
-
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setConfirming(false)}
-                className="rounded-md border px-3 py-2 text-xs font-bold"
-              >
-                CANCEL
-              </button>
-
-              <button
-                type="button"
-                disabled={busy || uncertain}
-                onClick={() => void dispatch()}
-                className="rounded-md bg-[#1A2B4A] px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
-              >
-                {busy ? "UPDATING..." : "CONFIRM"}
-              </button>
-            </div>
-
-            {uncertain && (
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="mt-3 text-xs font-bold underline"
-              >
-                REFRESH TO VERIFY STATUS
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-    </>
-  );
+  return <>
+    <button type="button" className={className} disabled={busy||uncertain||!shipment.deliveryReceiptSentToClientAt} onClick={()=>setConfirming(true)} title={!shipment.deliveryReceiptSentToClientAt?'Send the Delivery Receipt to the client first.':undefined}><Truck size={14}/>{pending?'MARK IN TRANSIT':'MARK DELIVERED / PICKED UP'}</button>
+    {confirming&&<div role="dialog" aria-modal="true" aria-label="Confirm delivery status" className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-4"><div className="w-full max-w-sm space-y-4 rounded-xl bg-white p-5 shadow-xl">
+      <h3 className="font-syne font-bold">{pending?'Confirm Dispatch':'Confirm Delivery'}</h3>
+      <p className="font-dm text-sm text-slate-600">Confirm the actual shipment status. Payment terms begin after the signed receipt is submitted.</p>
+      {!pending&&<><select aria-label="Completion status" value={completion} disabled={busy} onChange={e=>setCompletion(e.target.value)} className="w-full rounded border p-2"><option value="delivered">Delivered</option><option value="picked_up">Picked up</option></select><input aria-label="Received by" maxLength={160} value={receivedBy} disabled={busy} onChange={e=>setReceivedBy(e.target.value)} placeholder="Received by" className="w-full rounded border p-2"/></>}
+      {message&&<p role="alert" className="text-sm text-red-700">{message}</p>}
+      <div className="flex justify-end gap-2"><button disabled={busy} onClick={()=>setConfirming(false)} className="rounded border px-3 py-2 text-xs font-bold">CANCEL</button><button disabled={busy||uncertain} onClick={()=>void submit()} className="rounded bg-[#1A2B4A] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{busy?'UPDATING...':'CONFIRM'}</button></div>
+      {uncertain&&<button className="text-xs underline" onClick={()=>window.dispatchEvent(new Event('enterflow:logistics-changed'))}>Verify delivery status</button>}
+    </div></div>}
+  </>;
 }
 
 
@@ -3315,6 +3204,7 @@ function LiveSignedReceiptPreparation({ shipment }: {
     paymentCycleStartedAt?: string | null;
     invoiceDueDate?: string | null;
     deliveryReceiptReference?: string | null;
+    deliveryReceiptSentToClientAt?: string | null;
   };
 }) {
   const [file, setFile] = useState<File | null>(null);
@@ -3326,6 +3216,8 @@ function LiveSignedReceiptPreparation({ shipment }: {
   const [uncertain, setUncertain] = useState(false);
   const [submittedAt, setSubmittedAt] = useState("");
   const [message, setMessage] = useState("");
+  const [showSigned,setShowSigned]=useState(false);
+  const submissionLock=useRef(false);
 
   const delivered = ["in_transit", "delivered", "picked_up"].includes(
     shipment.status
@@ -3334,6 +3226,7 @@ function LiveSignedReceiptPreparation({ shipment }: {
   const eligible =
     delivered &&
     Boolean(shipment.receiptDocumentId) &&
+    Boolean(shipment.deliveryReceiptSentToClientAt) &&
     !shipment.signedReceiptDocumentId;
 
   async function prepareFile(candidate: File) {
@@ -3407,13 +3300,14 @@ function LiveSignedReceiptPreparation({ shipment }: {
 
   async function submitSignedReceipt() {
     if (
-      !eligible ||
+      submissionLock.current || !eligible ||
       !file ||
       submitting ||
       uncertain ||
       submittedAt
     ) return;
 
+    submissionLock.current=true;
     setSubmitting(true);
     setMessage("");
 
@@ -3485,6 +3379,7 @@ function LiveSignedReceiptPreparation({ shipment }: {
       const result = await response.json();
 
       if (!response.ok || result.success !== true) {
+        if(response.status>=500||result.code==='WRITE_OUTCOME_UNKNOWN')setUncertain(true);
         throw new Error(
           result.message ||
           "Signed receipt submission failed: HTTP " + response.status
@@ -3495,17 +3390,17 @@ function LiveSignedReceiptPreparation({ shipment }: {
         String(result.data?.documentId) !== documentId ||
         !result.data?.receivedAt
       ) {
+        setUncertain(true);
         throw new Error("Submission outcome could not be confirmed.");
       }
 
       setSubmittedAt(result.data.receivedAt);
       setConfirming(false);
       setMessage("Signed Delivery Receipt submitted successfully.");
-      window.location.reload();
+      window.dispatchEvent(new Event('enterflow:logistics-changed'));
 
     } catch (error) {
       if (
-        phase === "upload" &&
         (
           error instanceof TypeError ||
           error instanceof SyntaxError ||
@@ -3528,6 +3423,7 @@ function LiveSignedReceiptPreparation({ shipment }: {
       );
 
     } finally {
+      submissionLock.current=false;
       setSubmitting(false);
     }
   }
@@ -3552,11 +3448,14 @@ function LiveSignedReceiptPreparation({ shipment }: {
               true
             )}
           </p>
+          {shipment.signedReceiptDocumentId&&<button type="button" className="mt-3 rounded border px-3 py-2 text-xs font-bold" onClick={()=>setShowSigned(v=>!v)}>{showSigned?'CLOSE SIGNED DR':'VIEW SIGNED DR'}</button>}
+          {showSigned&&shipment.signedReceiptDocumentId&&<SecureDocumentPreview path={`/api/phase2/documents/deliveries/${encodeURIComponent(shipment.id)}/files/${encodeURIComponent(shipment.signedReceiptDocumentId)}`} label="Signed Delivery Receipt"/>}
         </div>
       ) : !eligible ? (
         <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 font-dm text-xs text-slate-600">
           {!shipment.receiptDocumentId
             ? "Awaiting the official Delivery Receipt."
+            : !shipment.deliveryReceiptSentToClientAt ? "Send the Delivery Receipt to the client before submitting its signed copy."
             : "Awaiting dispatch. Submit the signed Delivery Receipt to confirm delivery."}
         </div>
       ) : (

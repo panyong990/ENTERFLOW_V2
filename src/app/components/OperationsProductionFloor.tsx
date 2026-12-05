@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getOperationsProductionSummary } from "../api/productionJobOrders.js";
 import { startProductionAutoRefresh } from "./productionAutoRefresh.js";
 import { useProductionJobOrders } from "./useProductionJobOrders";
+import {RecordPagination} from './RecordPagination';
 import { formatProductionEventTime, latestProductionStageEvent, productionSpecifications, ProductionDetailStatus, ProductionJobOrderDocument } from "./productionJobOrderPresentation";
 import {
   AlertTriangle, CheckCircle2, ChevronDown, Circle, ClipboardList,
@@ -230,6 +231,11 @@ function useOperationsProductionSummary(enabled: boolean) {
 }
 
 export function OperationsProductionFloor() {
+  const {mode,role,userId}=useSession();
+  return <OperationsProductionFloorPage key={JSON.stringify([mode,role,userId])}/>;
+}
+
+function OperationsProductionFloorPage() {
   const { mode } = useSession();
   const realMode = mode === "real";
   const { completedJOs } = useOrders();
@@ -239,22 +245,36 @@ export function OperationsProductionFloor() {
   const [draftFilters, setDraftFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [documentId, setDocumentId] = useState<string | null>(null);
+  const [page,setPage]=useState(1);
+  const [query,setQuery]=useState('');
+  useEffect(()=>{
+    if(search.trim()===query)return;
+    const timer=setTimeout(()=>{setQuery(search.trim());setPage(1);},300);
+    return()=>clearTimeout(timer);
+  },[search,query]);
   const autoRefresh = useRef(false);
   const remote = useProductionJobOrders(
-    { q: search, status: "all" },
+    realMode?{ q:query,status:'all',view:'monitoring',stage:filters.stage,jobStatus:filters.status,dueDate:filters.dueDate,page,pageSize:6 }:{q:search,status:'all'},
     documentId ?? selectedId,
     realMode,
     autoRefresh
   );
   const summary = useOperationsProductionSummary(realMode);
+  useEffect(()=>{
+    if(realMode&&!remote.loading&&!remote.error&&remote.page!==page)setPage(remote.page);
+  },[realMode,remote.loading,remote.error,remote.page,page]);
   const selectedDetail = remote.detail?.id === selectedId && !remote.detailLoading && !remote.detailError ? remote.detail : null;
   // Only the fields consumed by this read-only monitoring view are projected.
   // Delivery fields use persisted records; financial fields remain excluded.
-  const records = useMemo<MonitoringInquiry[]>(() => realMode ? remote.items.map(item => {
+  const records = useMemo<MonitoringInquiry[]>(() => realMode ? (
+    selectedDetail&&!remote.items.some(item=>item.id===selectedDetail.id)
+      ? [...remote.items,selectedDetail] : remote.items
+  ).map(item => {
     const record = selectedDetail?.id === item.id ? selectedDetail : item;
     return ({
     id: record.id, code: record.inquiryReference, joNumber: record.reference, clientName: record.clientName,
-    stage: record.status, currentStage: record.currentStageCursor, paused: record.paused,
+    stage: record.status==='prepared'?'jo':record.status, currentStage: record.currentStageCursor, paused: record.paused,
+    joCompletedAt:record.completedAt==null?undefined:String(record.completedAt),
     productionDueDate: record.productionDueDate ?? undefined,
     dueDate: record.requestedDeliveryDate ?? undefined,
     deliveryMethod: record.deliveryMethodLabel ?? undefined,
@@ -263,7 +283,9 @@ export function OperationsProductionFloor() {
   }); }) : completedJOs, [realMode, remote.items, selectedDetail, completedJOs]);
 
   const jobs = useMemo(() => {
-    const today = dayStart(new Date());
+    const today = realMode
+      ? parseDate(new Date(Date.now()+8*3600000).toISOString().slice(0,10))!
+      : dayStart(new Date());
     return records.map((inquiry) => {
       const completed = isCompleted(inquiry);
       const overdue = getOverdue(inquiry, today, realMode);
@@ -279,6 +301,7 @@ export function OperationsProductionFloor() {
   }, [records, realMode]);
 
   const visibleJobs = useMemo(() => {
+    if(realMode)return jobs.filter(job=>remote.items.some(item=>item.id===job.inquiry.id));
     const query = search.trim().toLocaleLowerCase();
     const today = dayStart(new Date());
     const todayKey = localDateKey(today);
@@ -316,7 +339,7 @@ export function OperationsProductionFloor() {
       ];
       return searchable.some((value) => value?.toLocaleLowerCase().includes(query));
     });
-  }, [filters, jobs, search, realMode]);
+  }, [filters, jobs, search, realMode, remote.items]);
 
   const selectedJob = jobs.find((job) => job.inquiry.id === selectedId);
   const documentJob = jobs.find((job) => job.inquiry.id === documentId);
@@ -328,11 +351,13 @@ export function OperationsProductionFloor() {
 
   const applyFilters = () => {
     setFilters(draftFilters);
+    setPage(1);
     setFilterOpen(false);
   };
 
   const resetFilters = () => {
     setFilters(DEFAULT_FILTERS);
+    setPage(1);
     setDraftFilters(DEFAULT_FILTERS);
   };
 
@@ -369,12 +394,6 @@ export function OperationsProductionFloor() {
         </div>
       )}
 
-      {realMode && !remote.loading && !remote.error && remote.total > remote.items.length && (
-        <p className="px-5 pt-3 text-xs text-slate-500 sm:px-7 lg:px-9">
-          Showing {remote.items.length} of {remote.total} matching Job Orders.
-          List filters apply to loaded records; KPI totals cover all eligible Job Orders.
-        </p>
-      )}
 
       <div className="px-5 py-6 sm:px-7 lg:px-9">
         <section aria-label="Production job order metrics" className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -544,6 +563,7 @@ export function OperationsProductionFloor() {
             })}
           </section>
         )}
+        {realMode&&!remote.loading&&!remote.error&&<RecordPagination page={remote.page} total={remote.total} pageSize={6} label="job orders" onPage={setPage}/>}
       </div>
 
       {selectedJob && (
@@ -575,7 +595,7 @@ export function OperationsProductionFloor() {
                   <DetailFact label="Final Delivery Method" value={selectedJob.inquiry.deliveryMethod ?? "—"} />
                   <DetailFact label="Current Status" value={selectedJob.status.label} alert={selectedJob.overdue} />
                   <DetailFact label="Current Production Stage" value={selectedJob.stageIndex < PRODUCTION_STAGES.length ? PRODUCTION_STAGES[selectedJob.stageIndex] : "Production Complete"} />
-                  <DetailFact label="Purchase Order" value={poNumberForDisplay(selectedJob.inquiry) ?? "—"} />
+                  <DetailFact label="Purchase Order" value={realMode ? (selectedJob.inquiry.poNumber ?? "—") : (poNumberForDisplay(selectedJob.inquiry) ?? "—")} />
                 </div>
               </section>
 

@@ -1237,7 +1237,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
       </header>
 
       <div className={role === "production" ? "px-4 sm:px-8 py-5 sm:py-8" : "px-8 py-8"} style={role === "production" ? undefined : { paddingLeft: 32, paddingRight: 32 }}>
-        {realMode && role !== "production" && role !== "accounting" && role !== "logistics" && role !== "operations" && <div role="status" className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Supported records are loaded from the role's authenticated APIs. Dashboard metrics without an approved aggregate remain unavailable.</div>}
+        {realMode && role !== "production" && role !== "accounting" && role !== "logistics" && role !== "operations" && role !== "sales" && <div role="status" className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Supported records are loaded from the role's authenticated APIs. Dashboard metrics without an approved aggregate remain unavailable.</div>}
         {realMode && role === 'accounting' && <AccountingDashboardStatus state={accountingDashboard} />}
         {realMode && (role === 'sales' || role === 'owner') && (summary.loading ? <p role="status" className="mb-4 text-sm text-slate-600">Loading dashboard…</p> : summary.error ? <div role="alert" className="mb-4 flex items-center gap-3 text-sm text-slate-600"><span>{summary.error}</span><button onClick={summary.refresh} disabled={summary.loading} className="rounded border bg-white px-3 py-2 text-xs font-semibold">Retry dashboard</button></div> : null)}
         {import.meta.env.DEV && isAcc && !realMode && (
@@ -1455,10 +1455,27 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
 
           <Card title={realMode && role === "sales" ? "Verified Revenue - 6 months" : (realMode ? 'Verified Revenue · Server Months' : 'Revenue Trend · 6 months')} className="relative col-span-4">
             <ResponsiveContainer width="100%" height={240}>
-              <LineChart data={realMode && role === "sales" ? (!summary.loading && !summary.error ? buildLiveRevenueTrend(summary.data?.monthlyVerifiedRevenue) : []) : (realMode ? (summary.data?.monthlyVerifiedRevenue ?? []).filter(record => Number.isFinite(Number(record.amount))).map(record => ({ m: record.month, v: Number(record.amount), exactAmount: record.amount })) : revenueTrend)} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+              <LineChart data={realMode && role === "sales" ? (!summary.loading && !summary.error ? buildLiveRevenueTrend(summary.data?.monthlyVerifiedRevenue) : []) : (realMode ? (summary.data?.monthlyVerifiedRevenue ?? []).filter(record => Number.isFinite(Number(record.amount))).map(record => ({ m: record.month, v: Number(record.amount), exactAmount: record.amount })) : revenueTrend)} margin={{ top: 8, right: 8, left: realMode && role === "sales" ? 0 : -16, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                 <XAxis dataKey="m" tick={{ fontSize: 11, fill: "#64748B", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif" }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: "#64748B", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif" }} axisLine={false} tickLine={false} />
+                <YAxis width={realMode && role === "sales" ? 76 : 60} tickFormatter={realMode && role === "sales" ? (value) => {
+    const amount = Number(value);
+    const absolute = Math.abs(amount);
+
+    const divisor =
+      absolute >= 1e9 ? 1e9 :
+      absolute >= 1e6 ? 1e6 :
+      absolute >= 1e3 ? 1e3 : 1;
+
+    const suffix =
+      divisor === 1e9 ? "B" :
+      divisor === 1e6 ? "M" :
+      divisor === 1e3 ? "K" : "";
+
+    return "\u20B1" + Number(
+      (amount / divisor).toFixed(3)
+    ) + suffix;
+  } : undefined} tick={{ fontSize: 11, fill: "#64748B", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif" }} axisLine={false} tickLine={false} />
                 <Tooltip contentStyle={{ borderRadius: 8, border: "1px solid #E2E8F0", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif", fontSize: 12 }} formatter={(v: number, _name: string, entry: {payload?: {exactAmount?: string}}) => [realMode ? `₱${entry.payload?.exactAmount ?? v}` : `₱${v}K`, "Revenue"]} />
                 <Line type="monotone" dataKey="v" stroke="#1A2B4A" strokeWidth={2.5} dot={{ r: 4, fill: "#C8102E", strokeWidth: 0 }} activeDot={{ r: 6 }} />
               </LineChart>

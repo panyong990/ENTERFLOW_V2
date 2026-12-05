@@ -1,6 +1,8 @@
 import { api, queryString } from './client';
 
 export interface LogisticsShipment {
+  completedAt?: string | null;
+  deliveryReceiptSentToClientAt?: string | null;
   paymentCycleStartedAt?: string | null;
   invoiceDueDate?: string | null;
   purchaseOrderReference?: string | null;
@@ -46,6 +48,20 @@ export interface LogisticsShipment {
   fulfillmentCompletedAt?: string | null;
   waybills?: { id: string; reference: string | null; shipmentId: string; printedAt: string | null }[];
   deliveryReceipts?: { id: string; reference: string | null; generatedAt: string | null; sentToLogisticsAt: string | null; sentToClientAt: string | null }[];
+}
+
+export interface ShipmentFilters { view: 'active' | 'history'; page: number; pageSize: number; q: string; status: string; dateFilter: string }
+export interface ShipmentPage { items: LogisticsShipment[]; total: number; page: number; pageSize: number }
+export async function pageLogisticsShipments(filters: ShipmentFilters, signal?: AbortSignal) {
+  const result = await api<ShipmentPage>(`/api/logistics/shipments?${queryString({...filters})}`, {signal});
+  if (!result || !Array.isArray(result.items) || !Number.isSafeInteger(result.total) || result.total < 0 ||
+      !Number.isInteger(result.page) || result.page < 1 || result.pageSize !== filters.pageSize ||
+      result.items.length > result.pageSize || result.items.length > result.total ||
+      result.page > Math.max(1,Math.ceil(result.total/result.pageSize)) ||
+      result.items.some(r=>!r || typeof r.id !== 'string' || !/^[1-9]\d{0,19}$/.test(r.id) ||
+        !(filters.view==='active'?['pending','in_transit']:['delivered','picked_up']).includes(r.status)) ||
+      new Set(result.items.map(r=>r.id)).size !== result.items.length) throw new Error('Invalid shipment page response.');
+  return result;
 }
 
 export function listLogisticsShipments(options: { limit?: number; status?: string; signal?: AbortSignal } = {}) {

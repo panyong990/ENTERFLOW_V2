@@ -13,6 +13,7 @@ export interface OperationsOrderRow {
   productNames: string;
   purchaseOrderReferences: string;
   jobOrderReferences: string;
+  jobOrders?: Array<{ id: string; reference: string }>;
   pendingRevision: boolean;
   latestPOStatus: string | null;
   latestQuotationStatus?: string | null;
@@ -79,7 +80,7 @@ export interface OperationsOrderDetail {
   }>;
 }
 
-interface OrderPage {
+export interface OrderPage {
   items: OperationsOrderRow[];
   total: number;
   page: number;
@@ -87,6 +88,126 @@ interface OrderPage {
 }
 
 const base = "/api/phase2/operations/orders";
+
+
+export type OperationsOrderSection =
+  "inquiry" | "quotation" | "ready" | "jobs";
+
+export interface OperationsOrderNavigationQuery {
+  section: OperationsOrderSection;
+  page: number;
+  pageSize?: number;
+  q?: string;
+  dateRange?: "all" | "today" | "last7Days" | "last30Days" | "custom";
+  fromDate?: string;
+  toDate?: string;
+  followUpStatus?: "all" | "revisionRequested" |
+    "awaitingQuotation" | "poPending" | "poRejected" | "poReceived";
+}
+
+export async function listOperationsOrderPage(
+  query: OperationsOrderNavigationQuery,
+  signal?: AbortSignal
+): Promise<OrderPage> {
+  const pageSize = query.pageSize ?? 10;
+
+  if (
+    !["inquiry", "quotation", "ready", "jobs"].includes(query.section) ||
+    !Number.isSafeInteger(query.page) ||
+    query.page < 1 ||
+    !Number.isSafeInteger(pageSize) ||
+    pageSize < 1 ||
+    pageSize > 100
+  ) {
+    throw new Error("Invalid Operations navigation parameters.");
+  }
+
+  const params = new URLSearchParams({
+    section: query.section,
+    page: String(query.page),
+    pageSize: String(pageSize)
+  });
+
+  if (query.q?.trim()) params.set("q", query.q.trim());
+
+  if (query.dateRange && query.dateRange !== "all") {
+    params.set("dateRange", query.dateRange);
+  }
+
+  if (query.dateRange === "custom") {
+    if (query.fromDate) params.set("fromDate", query.fromDate);
+    if (query.toDate) params.set("toDate", query.toDate);
+  }
+
+  if (query.followUpStatus && query.followUpStatus !== "all") {
+    params.set("followUpStatus", query.followUpStatus);
+  }
+
+  const result = await api<OrderPage>(
+    base + "?" + params.toString(),
+    { signal }
+  );
+
+  if (
+    !result ||
+    !Array.isArray(result.items) ||
+    !Number.isSafeInteger(result.total) ||
+    result.total < 0 ||
+    !Number.isSafeInteger(result.page) ||
+    result.pageSize !== pageSize ||
+    result.page !== Math.min(
+      query.page,
+      Math.max(1, Math.ceil(result.total / pageSize))
+    ) ||
+    result.items.length !== Math.min(
+      pageSize,
+      Math.max(0, result.total - (result.page - 1) * pageSize)
+    )
+  ) {
+    throw new Error("Invalid Operations page response.");
+  }
+
+  const identities = new Set<string>();
+
+  for (const row of result.items) {
+    if (
+      typeof row.id !== "string" ||
+      !row.id ||
+      identities.has(row.id) ||
+      ["rejected", "archived", "cancelled"].includes(row.stageCode) ||
+      typeof row.readyForJobOrder !== "boolean" ||
+      typeof row.hasJobOrder !== "boolean" ||
+      !["inquiry", "quotation", "ready", "other"].includes(row.pipelineColumn)
+    ) {
+      throw new Error("Invalid Operations navigation record.");
+    }
+
+    identities.add(row.id);
+
+    if (query.section === "jobs") {
+      if (
+        !row.hasJobOrder ||
+        !Array.isArray(row.jobOrders) ||
+        !row.jobOrders.length ||
+        row.jobOrders.some(job =>
+          !job || typeof job.id !== "string" ||
+          !job.id || typeof job.reference !== "string" ||
+          !job.reference
+        ) ||
+        new Set(row.jobOrders.map(job => job.id)).size !== row.jobOrders.length
+      ) {
+        throw new Error("Invalid associated Job Order references.");
+      }
+    } else if (
+      row.hasJobOrder ||
+      row.pipelineColumn !== query.section
+    ) {
+      throw new Error("Unexpected Operations pipeline classification.");
+    }
+  }
+
+  return result;
+}
 
 export async function listOperationsOrders(
   signal?: AbortSignal

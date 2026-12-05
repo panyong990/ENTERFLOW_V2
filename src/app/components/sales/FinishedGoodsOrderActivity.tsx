@@ -397,7 +397,7 @@ export function FinishedGoodsOrderActivity({ className = "", onItemClick }: {
               </tr>
             </thead>
             <tbody>
-              {displayedRows.map(({ item, recurringOrders, highlighted, rank, clickItem }) => {
+              {displayedRows.map(({ item, recurringOrders, rank, clickItem }) => {
                 return (
                   <tr
                     key={`${'source' in item ? item.source : 'demo'}:${item.id}`}
@@ -411,14 +411,14 @@ export function FinishedGoodsOrderActivity({ className = "", onItemClick }: {
                     role={clickItem && onItemClick ? "button" : undefined}
                     tabIndex={clickItem && onItemClick ? 0 : undefined}
                     className="border-t border-slate-200/70 transition-colors hover:bg-slate-50"
-                    style={{ backgroundColor: highlighted ? "#FFF1F2" : "#FFFFFF", cursor: clickItem && onItemClick ? "pointer" : undefined }}
+                    style={{ cursor: clickItem && onItemClick ? "pointer" : undefined }}
                   >
                     <td className="px-4 py-3">
                       <span
                         className="inline-flex min-w-7 h-7 items-center justify-center rounded-full"
                         style={{
-                          backgroundColor: highlighted ? "#FEE2E2" : "#F1F5F9",
-                          color: highlighted ? "#C8102E" : "#64748B",
+                          backgroundColor: "#F1F5F9",
+                          color: "#64748B",
                           fontSize: 11,
                           fontWeight: 700,
                         }}
@@ -430,7 +430,7 @@ export function FinishedGoodsOrderActivity({ className = "", onItemClick }: {
                     <td className="px-4 py-3" style={{ fontSize: 12, color: "#475569" }}>{item.enterFilPN}</td>
                     <td className="px-4 py-3" style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{item.itemName}</td>
                     <td className="px-4 py-3" style={{ fontSize: 12, color: "#475569" }}>{item.client}</td>
-                    <td className="px-4 py-3" style={{ fontSize: 13, fontWeight: highlighted ? 700 : 500, color: highlighted ? "#C8102E" : "#334155" }}>{recurringOrders}</td>
+                    <td className="px-4 py-3" style={{ fontSize: 13, fontWeight: 500, color: "#334155" }}>{recurringOrders}</td>
                   </tr>
                 );
               })}

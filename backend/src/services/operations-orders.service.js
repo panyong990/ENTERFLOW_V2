@@ -1,3 +1,5 @@
+import {readWarehouseSnapshot} from './warehouse-read-snapshot.js';
+import {validateOperationsNavigation,operationsNavigationWhere} from './operations-orders-navigation.js';
 import { jobOrderReferenceSql } from '../phase2/job-order-reference.js';
 import { purchaseOrderReferenceSql } from '../phase2/purchase-order-reference.js';
 import {
@@ -6,7 +8,7 @@ import {
 } from '../phase2/quotation-display-reference.js';
 
 import {
-  ok, read, rows, one, requireThat
+  ok, read, rows, one, requireThat, failure
 } from '../phase2/core.js';
 
 import {
@@ -136,6 +138,78 @@ const readinessSql = `CASE WHEN i.status='po'
               )
               THEN 1 ELSE 0
             END`;
+
+const quotationStatusSql = `(
+              SELECT sq.status
+              FROM quotation sq
+              WHERE sq.inquiry_id=i.inquiry_id
+                AND sq.is_current=1
+              LIMIT 1
+            )`;
+
+const hasJobOrderSql = `EXISTS (
+              SELECT 1 FROM job_order j
+              JOIN purchase_order p ON p.po_id=j.po_id
+              JOIN quotation sq
+                ON sq.quotation_id=p.quotation_id
+              WHERE sq.inquiry_id=i.inquiry_id
+                AND j.archived_at IS NULL
+                AND j.status<>'cancelled'
+            )`;
+
+const pendingRevisionSql = `EXISTS (
+              SELECT 1
+              FROM quotation_revision_request rr
+              JOIN quotation sq
+                ON sq.quotation_id=rr.quotation_id
+              WHERE sq.inquiry_id=i.inquiry_id
+                AND rr.status='pending'
+            )`;
+
+const latestPOStatusSql = `(
+              SELECT COALESCE(
+                (
+                  SELECT CASE
+                    WHEN e.action='purchase_order.validated'
+                      AND e.occurred_at IS NOT NULL
+                      THEN 'validated'
+                    WHEN e.action='purchase_order.rejected'
+                      THEN 'rejected'
+                    ELSE 'pending'
+                  END
+                  FROM audit_event e
+                  WHERE e.subject_type='purchase_order'
+                    AND e.subject_id=p.po_id
+                    AND e.action IN (
+                      'purchase_order.validated',
+                      'purchase_order.rejected'
+                    )
+                  ORDER BY e.audit_event_id DESC
+                  LIMIT 1
+                ),
+                'pending'
+              )
+              FROM purchase_order p
+              JOIN quotation sq
+                ON sq.quotation_id=p.quotation_id
+              WHERE sq.inquiry_id=i.inquiry_id
+              ORDER BY p.po_id DESC
+              LIMIT 1
+            )`;
+
+const jobOrderReferencesSql = `(
+              SELECT GROUP_CONCAT(
+                DISTINCT ${jobOrderReferenceSql()}
+                SEPARATOR ' | '
+              )
+              FROM job_order j
+              JOIN purchase_order p ON p.po_id=j.po_id
+              JOIN quotation sq
+                ON sq.quotation_id=p.quotation_id
+              WHERE sq.inquiry_id=i.inquiry_id
+                AND j.archived_at IS NULL
+                AND j.status<>'cancelled'
+            )`;
 
 export function createOperationsOrdersService({db}) {
   return {
@@ -451,10 +525,11 @@ export function createOperationsOrdersService({db}) {
     async list(actor, query = {}) {
       if (!authorized(actor)) return denied();
 
-      const checked = validateSalesOrderListQuery(query);
+      const navigation=query.section!==undefined;
+      const checked = navigation?validateOperationsNavigation(query):validateSalesOrderListQuery(query);
       if (!checked.success) return checked;
 
-      return read(db, async c => {
+      const work = async c => {
         const q = checked.data;
         const where = [
           "i.status NOT IN ('rejected','archived')"
@@ -474,7 +549,7 @@ export function createOperationsOrdersService({db}) {
           values.push(q.stage);
         }
 
-        if (q.q) {
+        if (q.q && !navigation) {
           where.push(`(
             LOCATE(?,i.inquiry_no)>0 OR
             LOCATE(?,${inquiryReferenceSql()})>0 OR
@@ -494,6 +569,20 @@ export function createOperationsOrdersService({db}) {
           )`);
 
           values.push(...Array(5).fill(q.q));
+        }
+
+        if(navigation) {
+          where.push("i.status <> 'cancelled'");
+          const filters=operationsNavigationWhere(q,{hasJobOrder:hasJobOrderSql,quotationStatus:quotationStatusSql,ready:readinessSql,poStatus:latestPOStatusSql,pendingRevision:pendingRevisionSql});
+          where.push(...filters.where);values.push(...filters.values);
+          if(q.q){
+            where.push(`(LOCATE(?,i.inquiry_no)>0 OR LOCATE(?,${inquiryReferenceSql()})>0 OR LOCATE(?,c.company_name)>0 OR LOCATE(?,i.contact_person)>0
+              OR EXISTS(SELECT 1 FROM quotation search_q WHERE search_q.inquiry_id=i.inquiry_id AND LOCATE(?,search_q.quotation_no)>0)
+              OR EXISTS(SELECT 1 FROM inquiry_item si WHERE si.inquiry_id=i.inquiry_id AND LOCATE(?,si.filter_name)>0)
+              OR EXISTS(SELECT 1 FROM purchase_order sp JOIN quotation sq ON sq.quotation_id=sp.quotation_id WHERE sq.inquiry_id=i.inquiry_id AND (LOCATE(?,sp.po_no)>0 OR LOCATE(?,${purchaseOrderReferenceSql('sp.po_id')})>0))
+              OR EXISTS(SELECT 1 FROM job_order sj JOIN purchase_order sp ON sp.po_id=sj.po_id JOIN quotation sq ON sq.quotation_id=sp.quotation_id WHERE sq.inquiry_id=i.inquiry_id AND (LOCATE(?,sj.jo_no)>0 OR LOCATE(?,${jobOrderReferenceSql('sj')})>0)))`);
+            values.push(...Array(10).fill(q.q));
+          }
         }
 
         if (q.cancellationStatus !== undefined) {
@@ -520,19 +609,20 @@ export function createOperationsOrdersService({db}) {
         const filter = where.join(' AND ');
 
         const count = await one(c, `
-          SELECT COUNT(*) total
+          SELECT COUNT(${navigation?'DISTINCT i.inquiry_id':'*'}) total
           FROM ${from}
           WHERE ${filter}
         `, values);
 
         const total = Number(count.total);
+        requireThat(Number.isSafeInteger(total)&&total>=0,'SERVICE_UNAVAILABLE');
 
         const page = Math.min(
           q.page,
           Math.max(1, Math.ceil(total / q.pageSize))
         );
 
-        const sort = {
+        const sort = navigation && q.section==='jobs' ? `(SELECT MAX(nj.created_at) FROM job_order nj JOIN purchase_order np ON np.po_id=nj.po_id JOIN quotation nq ON nq.quotation_id=np.quotation_id WHERE nq.inquiry_id=i.inquiry_id AND nj.archived_at IS NULL AND nj.status<>'cancelled') DESC,i.inquiry_id DESC` : {
           'submitted-asc': 'i.created_at ASC,i.inquiry_id ASC',
           'submitted-desc': 'i.created_at DESC,i.inquiry_id DESC',
           'client-asc': 'c.company_name ASC,i.inquiry_id ASC',
@@ -563,27 +653,13 @@ export function createOperationsOrdersService({db}) {
               FROM inquiry_item ii
               WHERE ii.inquiry_id=i.inquiry_id
             ) totalQuantity,
-            (
-              SELECT sq.status
-              FROM quotation sq
-              WHERE sq.inquiry_id=i.inquiry_id
-                AND sq.is_current=1
-              LIMIT 1
-            ) latestQuotationStatus,
+            ${quotationStatusSql} latestQuotationStatus,
             EXISTS (
               SELECT 1 FROM cancellation_request cr
               WHERE cr.inquiry_id=i.inquiry_id
                 AND cr.status='pending'
             ) pendingCancellation,
-            EXISTS (
-              SELECT 1 FROM job_order j
-              JOIN purchase_order p ON p.po_id=j.po_id
-              JOIN quotation sq
-                ON sq.quotation_id=p.quotation_id
-              WHERE sq.inquiry_id=i.inquiry_id
-                AND j.archived_at IS NULL
-                AND j.status<>'cancelled'
-            ) hasJobOrder,
+            ${hasJobOrderSql} hasJobOrder,
             ${readinessSql} readyForJobOrder,
             (
               SELECT GROUP_CONCAT(
@@ -602,57 +678,9 @@ export function createOperationsOrdersService({db}) {
                 ON sq.quotation_id=p.quotation_id
               WHERE sq.inquiry_id=i.inquiry_id
             ) purchaseOrderReferences,
-            (
-              SELECT GROUP_CONCAT(
-                DISTINCT ${jobOrderReferenceSql()}
-                SEPARATOR ' | '
-              )
-              FROM job_order j
-              JOIN purchase_order p ON p.po_id=j.po_id
-              JOIN quotation sq
-                ON sq.quotation_id=p.quotation_id
-              WHERE sq.inquiry_id=i.inquiry_id
-                AND j.archived_at IS NULL
-                AND j.status<>'cancelled'
-            ) jobOrderReferences,
-            EXISTS (
-              SELECT 1
-              FROM quotation_revision_request rr
-              JOIN quotation sq
-                ON sq.quotation_id=rr.quotation_id
-              WHERE sq.inquiry_id=i.inquiry_id
-                AND rr.status='pending'
-            ) pendingRevision,
-            (
-              SELECT COALESCE(
-                (
-                  SELECT CASE
-                    WHEN e.action='purchase_order.validated'
-                      AND e.occurred_at IS NOT NULL
-                      THEN 'validated'
-                    WHEN e.action='purchase_order.rejected'
-                      THEN 'rejected'
-                    ELSE 'pending'
-                  END
-                  FROM audit_event e
-                  WHERE e.subject_type='purchase_order'
-                    AND e.subject_id=p.po_id
-                    AND e.action IN (
-                      'purchase_order.validated',
-                      'purchase_order.rejected'
-                    )
-                  ORDER BY e.audit_event_id DESC
-                  LIMIT 1
-                ),
-                'pending'
-              )
-              FROM purchase_order p
-              JOIN quotation sq
-                ON sq.quotation_id=p.quotation_id
-              WHERE sq.inquiry_id=i.inquiry_id
-              ORDER BY p.po_id DESC
-              LIMIT 1
-            ) latestPOStatus
+            ${navigation && q.section==='jobs' ? "''" : jobOrderReferencesSql} jobOrderReferences,
+            ${pendingRevisionSql} pendingRevision,
+            ${latestPOStatusSql} latestPOStatus
           FROM ${from}
           WHERE ${filter}
           ORDER BY ${sort}
@@ -663,8 +691,17 @@ export function createOperationsOrdersService({db}) {
           String((page - 1) * q.pageSize)
         ]);
 
+        if(navigation && q.section==='jobs' && items.length){
+          const references=await rows(c,`SELECT CAST(sq.inquiry_id AS CHAR) inquiryId,CAST(j.jo_id AS CHAR) id,${jobOrderReferenceSql()} reference
+            FROM job_order j JOIN purchase_order p ON p.po_id=j.po_id JOIN quotation sq ON sq.quotation_id=p.quotation_id
+            WHERE sq.inquiry_id IN (${items.map(()=>'?').join(',')}) AND j.archived_at IS NULL AND j.status<>'cancelled'
+            ORDER BY j.created_at DESC,j.jo_id DESC`,items.map(item=>item.id));
+          for(const item of items){item.jobOrders=references.filter(row=>String(row.inquiryId)===String(item.id)).map(({id,reference})=>({id,reference}));item.jobOrderReferences=item.jobOrders.map(row=>row.reference).join(' | ');}
+        }
+
         return ok({
           items: items.map(item => ({
+            ...(navigation && q.section==='jobs'?{jobOrders:item.jobOrders??[]}:{}),
             id: item.id,
             reference: item.reference,
             companyName: item.companyName,
@@ -704,7 +741,9 @@ export function createOperationsOrdersService({db}) {
           page,
           pageSize: q.pageSize
         });
-      });
+      };
+      if(!navigation)return read(db,work);
+      try{return await readWarehouseSnapshot(db,work);}catch(error){return failure(error);}
     }
   };
 }

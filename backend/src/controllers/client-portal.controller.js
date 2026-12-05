@@ -38,6 +38,10 @@ export function createClientPortalController({ service }) {
       try { return respond(response, await service.profile(request.auth.clientId)); }
       catch { return respond(response, { success: false, code: 'SERVICE_UNAVAILABLE' }); }
     },
+    updateProfile: async (request, response) => {
+      try { return respond(response, await service.updateProfile(request.auth.clientId, request.auth.userId, request.body, { requestId: request.requestId })); }
+      catch { return respond(response, { success: false, code: 'SERVICE_UNAVAILABLE' }); }
+    },
     listOrders: async (request, response) => {
       try { return respond(response, await service.listOrders(request.auth.clientId, request.query)); }
       catch { return respond(response, { success: false, code: 'SERVICE_UNAVAILABLE' }); }

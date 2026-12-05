@@ -44,6 +44,16 @@ test('notification list supports filtering, stable pagination, sorting, and dupl
   assert.doesNotMatch(h.calls[1].sql, /JOIN notification_roles/);
 });
 
+test('Client notification reads restrict returned totals and rows to client-facing categories', async () => {
+  const h = database({ rows: [rows[0]], total: 1 });
+  const result = await createSalesNotificationsService(h).list('71', { status: 'all' }, { clientFacingOnly: true });
+  assert.equal(result.success, true);
+  assert.match(h.calls[0].sql, /user_id=\?/);
+  assert.match(h.calls[0].sql, /notification_type IN \('inquiry','quotation','purchase_order','cancellation','sales','payment','payments','receipt','invoice','delivery','logistics','waybill'\)/);
+  assert.match(h.calls[1].sql, /notification_type IN/);
+  assert.deepEqual(h.calls[0].params, ['71']);
+});
+
 test('empty notification results are safe and reads never issue mutations', async () => {
   const h = database({ rows: [], total: 0 });
   const result = await createSalesNotificationsService(h).list('71', {});

@@ -1324,11 +1324,17 @@ export function createDocumentWorkflowsService({
 
     requireThat(record, 'NOT_FOUND');
 
-    const saved = await objects.get({
-      bucketName: record.bucketName,
-      objectKey: record.objectKey,
-      generation: record.generation
-    });
+    let saved;
+    try {
+      saved = await objects.get({
+        bucketName: record.bucketName,
+        objectKey: record.objectKey,
+        generation: record.generation
+      });
+    } catch (error) {
+      if (error?.code === 'NOT_FOUND' || error?.code === 'ENOENT' || error?.code === 404) return fail('NOT_FOUND');
+      throw error;
+    }
 
     return ok({
       originalFilename: record.originalFilename,

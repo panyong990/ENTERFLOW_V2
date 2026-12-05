@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSalesClientsService } from './sales-clients.service.js';
+import { createClientPortalService } from '../phase2/workflows.js';
 
 function database(rows = []) {
   const calls = [];
@@ -50,6 +51,40 @@ test('Sales client detail returns not found for a valid missing ID', async () =>
   const h = database([]);
   const result = await createSalesClientsService(h).detail('999');
   assert.deepEqual(result, { success: false, code: 'NOT_FOUND' });
+});
+
+test('Client profile updates are visible through the existing Sales client directory projection', async () => {
+  const company = { id: '21', companyName: 'Alpha Company', industry: 'Old industry', contactPerson: 'Registered Representative', email: 'contact@example.test', phone: '555-0100', addressLine1: 'Old address', addressLine2: null, cityProvince: 'Laguna', postalCode: '4000', paymentTermCode: 'NET30', paymentTermLabel: '30-Day Terms', active: 1, status: 'active' };
+  const calls = [];
+  const connection = {
+    async beginTransaction() {}, async commit() {}, async rollback() {}, release() {},
+    async execute(sql, params = []) {
+      calls.push({ sql, params });
+      if (sql.includes('FROM user_account u JOIN role r') && sql.includes('FOR SHARE')) return [[{ userId: '9', roleCode: 'client', status: 'active', clientId: '21', clientStatus: 'active', mustChangePassword: 0 }]];
+      if (sql.includes('FROM client WHERE client_id=?')) return [[company]];
+      if (sql.startsWith('UPDATE client SET')) {
+        const fields = [...sql.matchAll(/\b(industry|address_line1|address_line2|city_province|zip_code|phone)=\?/g)].map(match => match[1]);
+        const keys = { industry: 'industry', address_line1: 'addressLine1', address_line2: 'addressLine2', city_province: 'cityProvince', zip_code: 'postalCode', phone: 'phone' };
+        fields.forEach((field, index) => { company[keys[field]] = params[index]; });
+        return [{ affectedRows: 1 }];
+      }
+      if (sql.startsWith('INSERT INTO audit_event')) return [{ affectedRows: 1, insertId: '991' }];
+      if (sql.startsWith('SELECT COUNT(*)')) return [[{ total: 1 }]];
+      if (sql.includes('FROM client c')) return [[{ id: company.id, companyName: company.companyName, industry: company.industry, contactPerson: company.contactPerson, email: company.email, phone: company.phone, addressLine1: company.addressLine1, addressLine2: company.addressLine2, cityProvince: company.cityProvince, postalCode: company.postalCode, paymentTermCode: company.paymentTermCode, paymentTermLabel: company.paymentTermLabel, active: company.active, updatedAt: null }]];
+      throw new Error(`Unexpected SQL: ${sql}`);
+    }
+  };
+  const db = { async getConnection() { return connection; } };
+  const updated = await createClientPortalService({ db }).updateProfile('21', '9', { industry: 'Food processing', addressLine1: 'New address', phone: '555-0199' });
+  assert.equal(updated.success, true);
+  const sales = await createSalesClientsService({ db }).list({ page: '1', pageSize: '10', sort: 'name-asc' });
+  const row = sales.data.items[0];
+  assert.equal(row.industry, 'Food processing');
+  assert.equal(row.addressLine1, 'New address');
+  assert.equal(row.phone, '555-0199');
+  assert.equal(row.contactPerson, 'Registered Representative');
+  assert.ok(calls.some(call => call.sql.includes('c.address_line1 addressLine1')));
+  assert.ok(calls.some(call => call.sql.includes('c.industry')));
 });
 
 test('Sales client validation rejects invalid IDs and unsupported query fields', async () => {

@@ -48,7 +48,7 @@ test("Client inquiry form validates API limits and keeps sketch retries within u
 
 test("Real Client Portal keeps populated sections while making unsupported writes explicit", () => {
   for (const marker of ["Order Status Tracker", "Delivery &amp; Tracking", "My Invoices", "Company Settings", "Transaction History"]) assert.match(portal, new RegExp(marker));
-  for (const marker of ["Resubmit Purchase Order", "Drop your PO here or click to browse", "Sales will review the uploaded PO document", "Payment methods are unavailable", "Profile details are read-only in Real Mode", "Change password", "Upload and submit the signed Delivery Receipt"]) assert.match(portal, new RegExp(marker));
+  for (const marker of ["Resubmit Purchase Order", "Drop your PO here or click to browse", "Sales will review the uploaded PO document", "Payment methods are unavailable", "Industry, address, and contact number are editable", "Change password", "Upload and submit the signed Delivery Receipt"]) assert.match(portal, new RegExp(marker));
   assert.doesNotMatch(portal, /Internal reference assigned after upload/);
   assert.match(portal, /changeClientPassword\(currentPwd, newPwd\)/);
   assert.match(portal, /Submit Inquiry/);

@@ -1,4 +1,5 @@
 const departments=new Set(['sales','production','warehouse','logistics','payments','system']);
+const clientFacingDepartments=new Set(['sales','logistics','payments']);
 export function notificationListState(totalCount,visibleCount) {
   if(totalCount===0)return 'empty-history';
   return visibleCount===0?'filtered-empty':'records';
@@ -14,6 +15,7 @@ export function notificationDepartment(type) {
   if(['inventory','stock_request'].includes(type))return 'warehouse';
   return 'system';
 }
+export function isClientFacingNotification(type) { return clientFacingDepartments.has(notificationDepartment(type)); }
 export function notificationTime(value, now=Date.now()) {
   const timestamp=Date.parse(value);
   if(!Number.isFinite(timestamp))return value;

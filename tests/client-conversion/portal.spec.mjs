@@ -1,22 +1,37 @@
 import { test, expect } from '@playwright/test';
 
-const profile = { id: '90071992547409931', companyName: 'Synthetic Client', contactPerson: 'Test Contact', industry: 'Synthetic industry', phone: '555-0100', email: 'fixture@example.invalid', addressLine1: 'Test address', postalCode: '1000', active: true };
+const profile = { id: '90071992547409931', companyName: 'Synthetic Client', contactPerson: 'Test Contact', industry: 'Synthetic industry', phone: '555-0100', email: 'fixture@example.invalid', addressLine1: 'Test address', addressLine2: null, cityProvince: 'Laguna', postalCode: '1000', active: true };
 const order = { id: '90071992547409932', reference: 'TEST-ORDER', stageLabel: 'Quotation Sent', paymentTermLabel: '30-Day Terms', submittedAt: '2026-11-17T00:00:00Z', itemCount: 1, items: [{ id: '90071992547409933', specificationId: '90071992547409934', lineNumber: 1, quantity: 20, filterTypeCode: 'AIRFIL', filterName: 'Test Filter', od1: '100', media: 'Test media' }] };
 const quotations = [1, 2].map(revisionNumber => ({ id: String(100 + revisionNumber), reference: `TEST-QUOTE-${revisionNumber}`, revisionNumber, status: revisionNumber === 1 ? 'superseded' : 'sent', totalAmount: '1234.56', downpaymentPercent: '30', downpaymentAmount: '370.37', lines: [{ id: String(200 + revisionNumber), lineNumber: 1, description: 'Test Filter', quantity: 20, unitPrice: '61.72', unitLabel: 'pcs' }] }));
 const jobOrders = [1, 2].map(i => ({ id: String(400+i), reference: `TEST-JOB-${i}`, quantity: i*10, status: 'In production', productionStageLabel: 'Cutting', productionDueDate: '2026-12-01', completed: false }));
-const deliveries = [1, 2].map(i => ({ id: String(500+i), jobOrderId: String(400+i), deliveryMethodLabel: 'Company Vehicle', status: 'In transit', statusCode: 'in_transit', trackingReference: `TRACK-${i}`, clientReceiptDocumentId: `${700+i}`, clientReceiptReference: `DR-${i}`, clientReceiptSentAt: '2026-11-17T00:00:00Z' }));
+const deliveries = [1, 2].map(i => ({ id: String(500+i), orderId: order.id, jobOrderId: String(400+i), deliveryMethodLabel: 'Company Vehicle', status: 'In transit', statusCode: 'in_transit', trackingReference: `TRACK-${i}`, clientReceiptDocumentId: `${700+i}`, clientReceiptReference: `DR-${i}`, clientReceiptSentAt: '2026-11-17T00:00:00Z' }));
 const payments = [{ id: '601', invoiceId: '301', paymentType: 'DOWNPAYMENT', submittedAmount: '370.37', verifiedAmount: '370.37', verificationStatus: 'verified', paidOn: '2026-11-17', submittedAt: '2026-11-17T00:00:00Z' }];
 const invoices = [1, 2].map(i => ({ id: String(300 + i), reference: `TEST-INVOICE-${i}`, amount: '1234.56', requiredDownpayment: '370.37', issuedOn: '2026-11-17', sentAt: '2026-11-17T00:00:00Z', paymentTermLabel: '30-Day Terms', dueOn: '2026-12-17' }));
 async function setup(page, options = {}) {
   const mutations = [], reads = [], errors = [], inquiryRequests = [];
   let committedInquiry = null;
-  let notificationRead = false;
+  let currentProfile = { ...profile };
+  let profileSaveFailures = options.profileSaveFailures ?? 0;
+  const readNotificationIds = new Set();
+  const notificationItems = options.notifications ?? [{id:'41', category:options.notificationCategory ?? 'sales', title:'Synthetic update', message:'Test notification', orderId:order.id, createdAt:'2026-11-17T00:00:00Z', isRead:false}];
   page.on('pageerror', error => errors.push(error.message));
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const request = route.request(), path = new URL(request.url()).pathname;
     if (request.method() === 'GET') reads.push(path);
+    if (request.method() === 'GET' && path.startsWith('/api/phase2/documents/deliveries/')) {
+      const status = options.receiptStatus ?? 200;
+      return route.fulfill({status, contentType:'application/pdf', body:Buffer.from('%PDF-1.7\nsynthetic receipt')});
+    }
     if (request.method() !== 'GET') {
       mutations.push(path);
+      if (path === '/api/client/profile' && request.method() === 'PATCH') {
+        if (profileSaveFailures > 0) {
+          profileSaveFailures -= 1;
+          return route.fulfill({ status: 503, json: { success:false, code:'SERVICE_UNAVAILABLE', message:'Synthetic profile save failure.' } });
+        }
+        currentProfile = { ...currentProfile, ...JSON.parse(request.postData() ?? '{}') };
+        return route.fulfill({ json: { success:true, data:currentProfile } });
+      }
       if (path === '/api/documents/client/inquiries' || path === '/api/client/orders') {
         inquiryRequests.push({ path, key: request.headers()['idempotency-key'], contentType: request.headers()['content-type'], body: request.postDataBuffer()?.toString() });
         if (!options.inquiryBehavior) return route.fulfill({ status: 503, json: { success: false, code: 'STORAGE_NOT_CONFIGURED', message: 'Document storage is not configured.' } });
@@ -25,8 +40,9 @@ async function setup(page, options = {}) {
         return route.fulfill({ status: 201, json: { success: true, data: committedInquiry } });
       }
       if (/\/notifications\/\d+\/read$/.test(path)) {
-        if (!options.markReadFails) notificationRead = true;
-        return route.fulfill({ json: options.markReadFails ? {success: false, message: 'Synthetic notification update forbidden'} : { success: true, data: {notificationId:'41',isRead: true} }, status: options.markReadFails ? 403 : 200 });
+        if (!options.markReadFails) readNotificationIds.add(path.match(/notifications\/(\d+)\/read$/)?.[1]);
+        const id=path.match(/notifications\/(\d+)\/read$/)?.[1] ?? '41';
+        return route.fulfill({ json: options.markReadFails ? {success: false, message: 'Synthetic notification update forbidden'} : { success: true, data: {notificationId:id,isRead: true} }, status: options.markReadFails ? 403 : 200 });
       }
       return route.fulfill({status: 500, json: {success: false, message: 'Unexpected mutation'}});
     }
@@ -36,22 +52,22 @@ async function setup(page, options = {}) {
     else if (path === '/api/auth/me') data = { userId: '9001', roleCode: 'client', accountType: 'client', displayName: 'Synthetic Client' };
     else if (path === '/api/client/profile') {
       if (options.unauthorized) return route.fulfill({status:401,json:{success:false,message:'Synthetic session expired'}});
-      data = profile;
+      data = currentProfile;
     }
     else if (path === '/api/client/orders') {
       if (options.failure) return route.fulfill({status: 503, json: {success:false, message:'Synthetic order outage'}});
       data = { items: options.empty ? [] : [order], total: options.empty ? 0 : 1, page: 1, pageSize: 100 };
     } else if (path === `/api/client/orders/${committedInquiry?.id}`) data = { ...committedInquiry, stageLabel: 'Inquiry', items: [], purchaseOrder: null, quotations: [], jobOrders: [], deliveries: [], invoices: [], payments: [] };
-    else if (path === '/api/client/notifications') data = { items: [{id:'41', category:options.notificationCategory ?? 'sales', title:'Synthetic update', message:'Test notification', orderId:order.id, createdAt:'2026-11-17T00:00:00Z', isRead:notificationRead}], total:1, page:1, pageSize:100 };
+    else if (path === '/api/client/notifications') data = { items: notificationItems.map(item=>({...item,isRead:item.isRead||readNotificationIds.has(item.id)})), total:notificationItems.length, page:1, pageSize:100 };
     else if (path.endsWith('/quotations')) data = options.quotationAccepted ? quotations.map(quote => ({...quote, status:'accepted'})) : quotations;
     else if (path.endsWith('/purchase-order')) data = null;
     else if (path.endsWith('/job-orders')) data = { jobOrders: [1, 2].map(i => ({id: String(400+i), reference:`TEST-JOB-${i}`, quantity: i*10, status:'In production', productionStageLabel:'Cutting', productionDueDate:'2026-12-01', completed:false})) };
-    else if (path.endsWith('/delivery')) data = { shipments: [1, 2].map(i => ({id:String(500+i), jobOrderId:String(400+i), deliveryMethodLabel:'Company Vehicle', status:'In transit', statusCode:options.dispatched ? 'in_transit' : 'ready_for_dispatch', trackingReference:`TRACK-${i}`, clientReceiptDocumentId:`${700+i}`, clientReceiptReference:`DR-${i}`, clientReceiptSentAt:'2026-11-17T00:00:00Z'})) };
-    else if (path.endsWith('/invoices')) data = invoices;
+    else if (path.endsWith('/delivery')) data = { shipments: [1, 2].map(i => ({id:String(500+i), orderId:order.id, jobOrderId:String(400+i), deliveryMethodLabel:'Company Vehicle', status:'In transit', statusCode:options.dispatched ? 'in_transit' : 'ready_for_dispatch', trackingReference:`TRACK-${i}`, clientReceiptDocumentId:`${700+i}`, clientReceiptReference:`DR-${i}`, clientReceiptSentAt:'2026-11-17T00:00:00Z', ...(options.signedDR ? {clientSignedReceiptDocumentId:'801',clientSignedReceiptReceivedAt:'2026-11-18T00:00:00Z',clientSignedReceiptFilename:'signed-DR-1.pdf'} : {})})) };
+    else if (path.endsWith('/invoices')) data = options.invoiceRecords ?? invoices;
     else if (path.endsWith('/payments')) data = [{id:'601', invoiceId:'301', paymentType:'DOWNPAYMENT', submittedAmount:'370.37', verifiedAmount:'370.37', verificationStatus:'verified', paidOn:'2026-11-17', submittedAt:'2026-11-17T00:00:00Z'}];
     else if (path === `/api/client/orders/${order.id}`) {
       if (options.missingTarget) return route.fulfill({ status: 404, json: { success: false, message: 'Synthetic target order unavailable' } });
-      data = { ...order, quotations: options.quotationAccepted ? quotations.map(quote => ({...quote, status:'accepted'})) : quotations, purchaseOrder: null, jobOrders, deliveries: options.dispatched ? deliveries : deliveries.map(delivery => ({...delivery, statusCode:'ready_for_dispatch'})), invoices, payments };
+      data = { ...order, quotations: options.quotationAccepted ? quotations.map(quote => ({...quote, status:'accepted'})) : quotations, purchaseOrder: null, jobOrders, deliveries: (options.dispatched ? deliveries : deliveries.map(delivery => ({...delivery, statusCode:'ready_for_dispatch'}))).map(delivery => options.signedDR ? {...delivery,clientSignedReceiptDocumentId:'801',clientSignedReceiptReceivedAt:'2026-11-18T00:00:00Z',clientSignedReceiptFilename:'signed-DR-1.pdf'} : delivery), invoices: options.invoiceRecords ?? invoices, payments };
     }
     else return route.fulfill({status:404, json:{success:false,message:`Unexpected API ${path}`}});
     return route.fulfill({json:{success:true,data}});
@@ -82,14 +98,116 @@ test('original Client tabs, related collections, settings drafts and notificatio
   await page.getByRole('button', { name: /TEST-JOB-2/ }).first().click();
   await expect(page.getByText(/TRACK-2/).first()).toBeVisible();
   await page.getByRole('button',{name:'Accounting',exact:true}).click();
-  await expect(page.getByText('TEST-INVOICE-1',{exact:true}).first()).toBeVisible();
   await expect(page.getByText('TEST-INVOICE-2',{exact:true}).first()).toBeVisible();
+  await expect(page.getByText('TEST-INVOICE-1',{exact:true}).first()).toBeVisible();
+  await expect(page.getByRole('tab',{name:/All 2/})).toHaveAttribute('aria-selected','true');
+  await page.getByRole('tab',{name:/Active Payment Cycle/}).click();
+  await expect(page.getByText('TEST-INVOICE-1',{exact:true}).first()).toBeVisible();
+  await expect(page.getByRole('button',{name:/Expand invoice TEST-INVOICE-1/})).toHaveAttribute('aria-expanded','false');
+  await page.getByRole('button',{name:/Expand invoice TEST-INVOICE-1/}).click();
+  await expect(page.getByRole('button',{name:/Collapse invoice TEST-INVOICE-1/})).toHaveAttribute('aria-expanded','true');
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   await expect(page.locator('input').filter({hasNot: page.locator('[type=password]')}).first()).toHaveValue('Synthetic Client');
   await expect(page.getByRole('button',{name:/Save Settings/})).toBeDisabled();
-  await expect(page.getByRole('status').filter({hasText:'Profile details are read-only in Real Mode'})).toBeVisible();
+  await expect(page.getByRole('status').filter({hasText:'Industry, address, and contact number are editable'})).toBeVisible();
   expect(mutations).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test('Accounting separates verified downpayment from balance cycle and keeps invoice actions from toggling rows', async ({page}) => {
+  const {mutations,errors}=await setup(page);
+  await page.getByRole('button',{name:'Accounting',exact:true}).click();
+  await expect(page.getByRole('tab',{name:/All 2/})).toHaveAttribute('aria-selected','true');
+  await expect(page.getByRole('button',{name:/Expand invoice TEST-INVOICE-1/})).toHaveAttribute('aria-expanded','false');
+  await expect(page.getByRole('button',{name:/Expand invoice TEST-INVOICE-2/})).toHaveAttribute('aria-expanded','false');
+  await expect(page.getByRole('tab',{name:/Downpayment 1/})).toBeVisible();
+  await expect(page.getByRole('tab',{name:/Active Payment Cycle 1/})).toBeVisible();
+  await page.getByRole('tab',{name:/Downpayment/}).click();
+  const downpaymentToggle=page.getByRole('button',{name:/Expand invoice TEST-INVOICE-2/});
+  await expect(downpaymentToggle).toHaveAttribute('aria-expanded','false');
+  await page.getByRole('button',{name:'VIEW INVOICE',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Invoice TEST-INVOICE-2',exact:true})).toBeVisible();
+  await expect(downpaymentToggle).toHaveAttribute('aria-expanded','false');
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByRole('tab',{name:/Active Payment Cycle/}).click();
+  const cycleToggle=page.getByRole('button',{name:/Expand invoice TEST-INVOICE-1/});
+  await expect(cycleToggle).toHaveAttribute('aria-expanded','false');
+  await cycleToggle.click();
+  await expect(page.getByRole('button',{name:/Collapse invoice TEST-INVOICE-1/})).toHaveAttribute('aria-expanded','true');
+  await page.getByRole('tab',{name:/Downpayment/}).click();
+  await expect(page.getByRole('button',{name:/Expand invoice TEST-INVOICE-2/})).toHaveAttribute('aria-expanded','false');
+  await page.getByRole('tab',{name:/Active Payment Cycle/}).click();
+  await expect(page.getByRole('button',{name:/Expand invoice TEST-INVOICE-1/})).toHaveAttribute('aria-expanded','false');
+  expect(mutations).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('Client Company Settings save profile fields, preserve failed edits, and remain responsive and read-only for account identity', async ({page}) => {
+  const {mutations, errors, reads} = await setup(page, { profileSaveFailures:1 });
+  await page.setViewportSize({ width:390, height:844 });
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  const settings = page.getByRole('heading',{name:'Company Settings'}).locator('xpath=..');
+  const company = accordionPanel(settings, 'Company Information');
+  await expect(settings.getByRole('button',{name:/Save Settings/})).toBeDisabled();
+  await expect(company.locator('input').nth(0)).toBeDisabled();
+  await expect(company.locator('input').nth(1)).toBeEnabled();
+  await expect(company.locator('input').nth(2)).toBeEnabled();
+  await company.locator('input').nth(1).fill('Synthetic updated industry');
+  await company.locator('input').nth(3).fill('Suite 200');
+  await accordionButton(settings, 'Contact Person').click();
+  const contact = accordionPanel(settings, 'Contact Person');
+  await expect(contact.locator('input').nth(0)).toBeDisabled();
+  await expect(contact.locator('input').nth(1)).toBeEnabled();
+  await expect(contact.locator('input').nth(2)).toBeDisabled();
+  await contact.locator('input').nth(1).fill('555-0199');
+  const save = settings.getByRole('button',{name:/Save Settings/});
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(settings.getByRole('alert')).toContainText('Synthetic profile save failure');
+  await accordionButton(settings, 'Company Information').click();
+  await expect(company.locator('input').nth(1)).toHaveValue('Synthetic updated industry');
+  await expect(company.locator('input').nth(3)).toHaveValue('Suite 200');
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(settings.getByRole('status').filter({hasText:'Company profile saved.'})).toBeVisible();
+  await expect(company.locator('input').nth(1)).toHaveValue('Synthetic updated industry');
+  await expect(company.locator('input').nth(3)).toHaveValue('Suite 200');
+  expect(mutations.filter(path=>path==='/api/client/profile')).toHaveLength(2);
+  expect(errors).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+  await page.reload();
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  const reloadedSettings = page.getByRole('heading',{name:'Company Settings'}).locator('xpath=..');
+  await expect(reloadedSettings.locator('input').nth(1)).toHaveValue('Synthetic updated industry');
+  await expect(reloadedSettings.locator('input').nth(3)).toHaveValue('Suite 200');
+  await accordionButton(reloadedSettings, 'Contact Person').click();
+  await expect(accordionPanel(reloadedSettings, 'Contact Person').locator('input').nth(1)).toHaveValue('555-0199');
+  expect(reads.filter(path=>path==='/api/client/profile').length).toBeGreaterThanOrEqual(3);
+});
+
+test('Transaction History keeps receipt references intact and scrolls its table inside the responsive modal', async ({page}) => {
+  const longReference = 'OR-2026-CLIENT-000000000123456789';
+  await setup(page, { invoiceRecords: [{ ...invoices[0], status:'paid', officialReceiptStatus:'issued', officialReceiptDocumentId:'777', officialReceiptReference:longReference }] });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.getByRole('button', { name:'Orders', exact:true }).click();
+    await page.getByRole('button', { name:'View Transaction History' }).click();
+    const title = page.getByRole('heading', { name:'Transaction History', exact:true });
+    await expect(title).toHaveCount(1);
+    await expect(page.getByText(longReference, { exact:true })).toBeVisible();
+    const reference = page.getByText(longReference, { exact:true });
+    await expect(reference).toHaveCSS('white-space', 'nowrap');
+    await expect(page.getByRole('button', { name:/View OR/ })).toBeVisible();
+    const modal = page.locator('.fixed.inset-0.z-50 > div');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+    const tableScroller = page.locator('table').filter({ has: reference }).locator('xpath=..');
+    expect(await tableScroller.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(width < 700);
+    expect(await modal.evaluate(el => el.getBoundingClientRect().width <= window.innerWidth - 16)).toBe(true);
+    await page.getByRole('button', { name:/View OR/ }).click();
+    await expect(page.getByRole('dialog', { name:`${longReference} Official Receipt` })).toBeVisible();
+    await page.getByRole('button', { name:'Close preview' }).click();
+    await page.getByRole('button', { name:'Close', exact:true }).click();
+  }
 });
 
 test('verified empty and failed reads are distinct; empty portal still opens the Wizard', async ({page}) => {
@@ -315,6 +433,15 @@ for (const width of [390, 320]) {
     expect(dimensions.document).toBeLessThanOrEqual(dimensions.viewport);
     expect(errors).toEqual([]);
   });
+
+  test(`Client Accounting avoids document-level horizontal overflow at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const { errors } = await setup(page);
+    await page.getByRole('button', { name: 'Accounting', exact: true }).click();
+    const dimensions = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth }));
+    expect(dimensions.document).toBeLessThanOrEqual(dimensions.viewport);
+    expect(errors).toEqual([]);
+  });
 }
 
 test('pre-dispatch signed receipt submission remains unavailable', async ({page}) => {
@@ -340,15 +467,101 @@ test('dispatched delivery exposes a local signed receipt draft without writing i
   expect(mutations).toEqual([]); expect(errors).toEqual([]);
 });
 
-test('explicit production notification navigation opens Status and expands its scoped order', async ({page}) => {
-  const {mutations,errors} = await setup(page,{notificationCategory:'production'});
+test('missing generated delivery receipt files are reported and no longer advertised as available', async ({page}) => {
+  const {mutations,errors}=await setup(page,{dispatched:true,receiptStatus:404});
+  await page.getByRole('button',{name:'Logistics',exact:true}).click();
+  await page.getByRole('button',{name:/TEST-JOB-1/}).first().click();
+  await page.getByRole('button',{name:'VIEW DELIVERY RECEIPT',exact:true}).click();
+  await expect(page.getByText('This receipt file is missing from document storage. Contact Logistics with the delivery receipt reference.')).toBeVisible();
+  await expect(page.getByText('File unavailable',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'RECEIPT FILE UNAVAILABLE',exact:true})).toBeDisabled();
+  expect(mutations).toEqual([]);expect(errors).toEqual([]);
+});
+
+test('available generated delivery receipt opens through its shipment and document identities', async ({page}) => {
+  const {mutations,reads,errors}=await setup(page,{dispatched:true});
+  await page.getByRole('button',{name:'Logistics',exact:true}).click();
+  await page.getByRole('button',{name:/TEST-JOB-1/}).first().click();
+  await page.getByRole('button',{name:'VIEW DELIVERY RECEIPT',exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'Delivery Receipt'})).toBeVisible();
+  expect(reads).toContain('/api/phase2/documents/deliveries/501/files/701');
+  expect(mutations).toEqual([]);expect(errors).toEqual([]);
+});
+
+test('temporary delivery document storage failure stays retryable and signed DR 404 is scoped to its file', async ({page}) => {
+  const {mutations,errors}=await setup(page,{dispatched:true,signedDR:true,receiptStatus:503});
+  await page.getByRole('button',{name:'Logistics',exact:true}).click();
+  await page.getByRole('button',{name:/TEST-JOB-1/}).first().click();
+  await page.getByRole('button',{name:'VIEW DELIVERY RECEIPT',exact:true}).click();
+  await expect(page.getByText('Receipt storage is temporarily unavailable. Please try again later.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'VIEW DELIVERY RECEIPT',exact:true})).toBeEnabled();
+  await expect(page.getByText('Available',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'VIEW SIGNED DR'})).toBeVisible();
+  await page.getByRole('button',{name:'VIEW SIGNED DR'}).click();
+  await expect(page.getByText('Receipt storage is temporarily unavailable. Please try again later.').last()).toBeVisible();
+  expect(mutations).toEqual([]);expect(errors).toEqual([]);
+});
+
+test('missing signed delivery receipt is not shown as an available download', async ({page}) => {
+  const {mutations,errors}=await setup(page,{dispatched:true,signedDR:true,receiptStatus:404});
+  await page.getByRole('button',{name:'Logistics',exact:true}).click();
+  await page.getByRole('button',{name:/TEST-JOB-1/}).first().click();
+  await page.getByRole('button',{name:'VIEW SIGNED DR'}).click();
+  await expect(page.getByText('File unavailable',{exact:true})).toBeVisible();
+  await expect(page.getByText('The signed receipt file is missing from storage. Contact Logistics with the delivery receipt reference.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'VIEW SIGNED DR'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'DOWNLOAD SIGNED DR'})).toHaveCount(0);
+  expect(mutations).toEqual([]);expect(errors).toEqual([]);
+});
+
+test('explicit client delivery notification opens Logistics and expands its scoped shipment', async ({page}) => {
+  const {mutations,errors} = await setup(page,{notificationCategory:'logistics',dispatched:true});
   await page.getByRole('button',{name:/Notifications \(1 unread\)/}).click();
   await page.getByRole('button',{name:/Synthetic update/}).click();
-  await expect(page.getByRole('heading',{name:'Order Status Tracker',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Delivery & Tracking',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:/TEST-JOB-1/})).toHaveAttribute('aria-expanded','true');
   await expect(page.getByText('TEST-ORDER',{exact:true}).first()).toBeVisible();
-  await expect(page.getByText(/TEST-JOB-1/).first()).toBeVisible();
   await expect(page.getByRole('button',{name:/Notifications \(0 unread\)/})).toBeVisible();
   expect(mutations).toEqual(['/api/client/notifications/41/read']); expect(errors).toEqual([]);
+});
+
+test('payment notification opens Accounting and consumes its invoice target once', async ({page}) => {
+  const {mutations,errors}=await setup(page,{notificationCategory:'payments'});
+  await page.getByRole('button',{name:/Notifications \(1 unread\)/}).click();
+  await page.getByRole('button',{name:/Synthetic update/}).click();
+  await expect(page.getByRole('tab',{name:/Active Payment Cycle/})).toHaveAttribute('aria-selected','true');
+  await expect(page.getByRole('button',{name:/Collapse invoice TEST-INVOICE-1/})).toHaveAttribute('aria-expanded','true');
+  await page.getByRole('button',{name:'Orders',exact:true}).click();
+  await page.getByRole('button',{name:'Accounting',exact:true}).click();
+  await expect(page.getByRole('tab',{name:/All 2/})).toHaveAttribute('aria-selected','true');
+  await expect(page.getByRole('button',{name:/Expand invoice TEST-INVOICE-2/})).toHaveAttribute('aria-expanded','false');
+  expect(mutations).toEqual(['/api/client/notifications/41/read']);
+  expect(errors).toEqual([]);
+});
+
+test('Client notification history excludes internal departments from totals, filters, and Mark All Read', async ({page}) => {
+  const notifications=[
+    {id:'41',category:'sales',title:'Client sales update',message:'Synthetic sales',orderId:order.id,createdAt:'2026-11-17T00:00:00Z',isRead:false},
+    {id:'42',category:'logistics',title:'Client delivery update',message:'Synthetic delivery',orderId:order.id,createdAt:'2026-11-17T00:00:00Z',isRead:false},
+    {id:'43',category:'payment',title:'Client payment update',message:'Synthetic payment',orderId:order.id,createdAt:'2026-11-17T00:00:00Z',isRead:false},
+    {id:'44',category:'production',title:'Internal production update',message:'Do not expose',createdAt:'2026-11-17T00:00:00Z',isRead:false},
+    {id:'45',category:'warehouse',title:'Internal warehouse update',message:'Do not expose',createdAt:'2026-11-17T00:00:00Z',isRead:false},
+    {id:'46',category:'system',title:'Internal system update',message:'Do not expose',createdAt:'2026-11-17T00:00:00Z',isRead:false},
+  ];
+  const {mutations,errors}=await setup(page,{notifications});
+  await page.getByRole('button',{name:/Notifications \(3 unread\)/}).click();
+  await page.getByRole('button',{name:/View all/}).click();
+  await expect(page.getByRole('heading',{name:'Notifications'})).toBeVisible();
+  await expect(page.getByText('Client sales update',{exact:true})).toBeVisible();
+  await expect(page.getByText('Client delivery update',{exact:true})).toBeVisible();
+  await expect(page.getByText('Client payment update',{exact:true})).toBeVisible();
+  for(const title of ['Internal production update','Internal warehouse update','Internal system update']) await expect(page.getByText(title,{exact:true})).toHaveCount(0);
+  for(const category of ['Production','Warehouse','System']) await expect(page.getByRole('button',{name:category,exact:true})).toHaveCount(0);
+  await expect(page.getByText('3',{exact:true}).first()).toBeVisible();
+  await page.getByRole('button',{name:/Mark all read/}).click();
+  await expect(page.getByRole('button',{name:/Notifications \(0 unread\)/})).toBeVisible();
+  expect(mutations.sort()).toEqual(['/api/client/notifications/41/read','/api/client/notifications/42/read','/api/client/notifications/43/read'].sort());
+  expect(errors).toEqual([]);
 });
 
 test('Sales notification waits for its scoped order detail before opening Orders', async ({page}) => {
@@ -408,7 +621,8 @@ for (const width of [1440, 1024, 768, 390, 320]) {
     await expect(triggers).toHaveCount(5);
     await expect(accordionButton(settings, 'Company Information')).toHaveAttribute('aria-expanded', 'true');
     await expect(settings.getByRole('region')).toHaveCount(1);
-    await expect(accordionPanel(settings, 'Company Information').locator('input:disabled')).toHaveCount(6);
+    await expect(accordionPanel(settings, 'Company Information').locator('input:disabled')).toHaveCount(1);
+    await expect(accordionPanel(settings, 'Company Information').locator('input:not(:disabled)')).toHaveCount(5);
     for (const name of sectionNames.slice(1)) {
       await expect(accordionButton(settings, name)).toHaveAttribute('aria-expanded', 'false');
       await expect(accordionPanel(settings, name)).toBeHidden();
@@ -423,7 +637,7 @@ for (const width of [1440, 1024, 768, 390, 320]) {
     await page.keyboard.press('Tab');
     await expect(accordionButton(settings, 'Contact Person')).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(accordionPanel(settings, 'Contact Person').locator('input:disabled')).toHaveCount(3);
+    await expect(accordionPanel(settings, 'Contact Person').locator('input:disabled')).toHaveCount(2);
 
     for (const name of sectionNames) {
       const trigger = accordionButton(settings, name);

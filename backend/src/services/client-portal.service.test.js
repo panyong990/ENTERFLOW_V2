@@ -70,6 +70,13 @@ function harness({ profileRows = [], orderRows = [], itemRows = [], quotationRow
       calls.push({sql,params});
       if(sql.includes('FROM user_account u JOIN role r')&&sql.includes('FOR SHARE'))return [[{userId:'9',roleCode:'client',status:'active',clientId:'21',clientStatus:'active',mustChangePassword:0}]];
       if(sql.includes('FROM user_account u JOIN role r'))return [[]];
+      if (sql.startsWith('UPDATE client SET')) {
+        const fields = [...sql.matchAll(/\b(industry|address_line1|address_line2|city_province|zip_code|phone)=\?/g)].map(match => match[1]);
+        const keys = { industry: 'industry', address_line1: 'addressLine1', address_line2: 'addressLine2', city_province: 'cityProvince', zip_code: 'postalCode', phone: 'phone' };
+        fields.forEach((field, index) => { profileRows[0][keys[field]] = params[index]; });
+        return [{ affectedRows: 1 }];
+      }
+      if (sql.startsWith('INSERT INTO audit_event')) return [{ affectedRows: 1, insertId: '990' }];
       if(sql.startsWith('UPDATE quotation SET'))return [{affectedRows:1}];
       if(sql.includes('FROM document WHERE'))return [[{document_id:'90'}]];
       if(sql.includes('FROM delivery_method WHERE'))return [[{delivery_method_id:'1'}]];
@@ -104,14 +111,48 @@ function harness({ profileRows = [], orderRows = [], itemRows = [], quotationRow
 }
 
 test('profile projection excludes internal notes and preserves BIGINT id', async () => {
-  const h = harness({ profileRows: [{ id: '9007199254740993', companyName: 'Acme', active: 1, internalNotes: 'private' }] });
+  const h = harness({ profileRows: [{ id: '9007199254740993', companyName: 'Acme', industry: 'Manufacturing', active: 1, internalNotes: 'private' }] });
   const result = await h.service.profile('9007199254740993');
   assert.equal(result.success, true);
   assert.equal(result.data.id, '9007199254740993');
   assert.equal(result.data.active, true);
+  assert.equal(result.data.industry, 'Manufacturing');
   assert.equal('internalNotes' in result.data, false);
   assert.doesNotMatch(h.calls[0].sql, /internal_notes/);
   assert.deepEqual(h.calls[0].params, ['9007199254740993']);
+});
+
+test('client profile updates persist authorized fields, preserve omissions, and are available on subsequent reads', async () => {
+  const h = harness({ profileRows: [{ id: '21', companyName: 'Acme', industry: 'Tools', contactPerson: 'Original Representative', email: 'client@example.test', phone: '555-0100', addressLine1: 'Old address', addressLine2: null, cityProvince: 'Laguna', postalCode: '4000', paymentTermCode: 'NET30', status: 'active' }] });
+  const result = await h.service.updateProfile('21', '9', { industry: 'Manufacturing', addressLine1: 'New address' }, { requestId: '11111111-1111-4111-8111-111111111111' });
+  assert.equal(result.success, true, JSON.stringify(result));
+  assert.equal(result.data.industry, 'Manufacturing');
+  assert.equal(result.data.addressLine1, 'New address');
+  assert.equal(result.data.addressLine2, null);
+  assert.equal(result.data.cityProvince, 'Laguna');
+  assert.equal(result.data.companyName, 'Acme');
+  assert.deepEqual(h.calls.find(call => call.sql.startsWith('UPDATE client SET')).params, ['Manufacturing', 'New address', '21']);
+  const audit = h.calls.find(call => call.sql.startsWith('INSERT INTO audit_event'));
+  assert.equal(audit.params[1], 'client.profile.updated');
+  assert.deepEqual(JSON.parse(audit.params[5]), { fields: ['industry', 'addressLine1'], requestId: '11111111-1111-4111-8111-111111111111' });
+  assert.doesNotMatch(JSON.stringify(audit.params), /Manufacturing|New address/);
+  const readback = await h.service.profile('21');
+  assert.equal(readback.data.industry, 'Manufacturing');
+  assert.equal(readback.data.addressLine1, 'New address');
+});
+
+test('client profile update is denied when request identity does not match the authorized membership', async () => {
+  const h = harness({ profileRows: [{ id: '21', companyName: 'Acme' }] });
+  const result = await h.service.updateProfile('22', '9', { industry: 'Manufacturing' });
+  assert.equal(result.code, 'FORBIDDEN');
+  assert.equal(h.calls.some(call => call.sql.startsWith('UPDATE client SET')), false);
+});
+
+test('client profile update rejects protected identity fields before database access', async () => {
+  const h = harness();
+  const result = await h.service.updateProfile('21', '9', { industry: 'Manufacturing', clientId: '22' });
+  assert.equal(result.code, 'VALIDATION_ERROR');
+  assert.equal(h.calls.length, 0);
 });
 test('client order exposes current quotation status without exposing quotation details', async () => {
   const h = harness({

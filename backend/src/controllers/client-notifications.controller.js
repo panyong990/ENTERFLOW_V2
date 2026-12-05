@@ -14,7 +14,7 @@ function respond(response, result) {
 export function createClientNotificationsController({ service }) {
   return {
     list: async (request, response) => {
-      try { return respond(response, await service.list(request.auth.userId, request.query)); }
+      try { return respond(response, await service.list(request.auth.userId, request.query, { clientFacingOnly: true })); }
       catch { return respond(response, { success: false, code: 'SERVICE_UNAVAILABLE' }); }
     },
     markRead: async (request, response) => {

@@ -8,6 +8,7 @@ import { PurchaseOrderHistory, purchaseOrderStatusLabel } from "./PurchaseOrderH
 import { CompanySettingsSection } from "./client/CompanySettingsSection";
 import { liveTrackerProjection, trackerProgress, trackerTone } from "./client/statusTracker";
 import { clientInvoiceActionState, clientStatusTone, latestPayment } from "./client/portalPresentation.mjs";
+import { clientPaymentSection } from "./client/paymentSection.mjs";
 import { Fragment, Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   ClipboardList, MapPin, Truck, CreditCard, Upload, CheckCircle2, Circle,
@@ -781,7 +782,7 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
         </ClientTableModal>
       )}
       {showTransactions && (
-        <ClientTableModal title="Transaction History" onClose={() => setShowTransactions(false)}>
+        <ClientTableModal title="Transaction History" onClose={() => setShowTransactions(false)} contentClassName="max-w-[1200px]">
           <TransactionsTab clientName={clientName} />
         </ClientTableModal>
       )}
@@ -790,10 +791,10 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
 }
 
 /* ─────────── JobOrdersTab — paid/delivered JOs derived from store with reorder support ─────────── */
-function ClientTableModal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+function ClientTableModal({ title, onClose, children, contentClassName = "max-w-6xl" }: { title: string; onClose: () => void; children: React.ReactNode; contentClassName?: string }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,0.55)" }} onClick={onClose}>
-      <div className="bg-white rounded-xl w-full max-w-6xl max-h-[90vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
+      <div className={`bg-white rounded-xl w-full ${contentClassName} max-h-[90vh] overflow-auto`} onClick={(e) => e.stopPropagation()}>
         <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-5 py-4 flex items-center justify-between">
           <h3 className="font-syne" style={{ fontSize: 18, fontWeight: 800, color: "#0F172A" }}>{title}</h3>
           <button onClick={onClose} className="w-8 h-8 rounded-md hover:bg-slate-100 flex items-center justify-center" aria-label="Close"><X size={16} /></button>
@@ -969,13 +970,13 @@ function TransactionsTab({ clientName }: { clientName: string }) {
   ).values());
 
   return (
-    <div className="px-8 py-8 flex flex-col gap-4">
-      <div>
-        <h1 className="font-syne" style={{ fontSize: 26, fontWeight: 800, color: "#0F172A" }}>Transaction History</h1>
-      </div>
-
-      <div className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
-        <table className="w-full">
+    <div className="px-4 py-4 sm:px-6 sm:py-5">
+      <div className="overflow-x-auto rounded-xl border border-slate-200/70 bg-white" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
+        <table className="w-full min-w-[1100px] table-fixed text-[12px]">
+          <colgroup>
+            <col style={{ width: "9%" }} /><col style={{ width: "13%" }} /><col style={{ width: "18%" }} />
+            <col style={{ width: "10%" }} /><col style={{ width: "12%" }} /><col style={{ width: "13%" }} /><col style={{ width: "25%" }} />
+          </colgroup>
           <thead style={{ backgroundColor: "#F4F6F9" }}>
             <tr>
               {["Date", "PO No.", "Item", "Amount", "Payment Terms", "Status", "Official Receipt"].map((h) => (
@@ -1016,22 +1017,22 @@ function TransactionsTab({ clientName }: { clientName: string }) {
                 .join(", ") || "—";
               return (
               <tr key={inq.id} className="border-t border-slate-200/70 hover:bg-slate-50">
-                <td className="px-4 py-3 font-dm" style={{ fontSize: 12, color: "#475569" }}>{"source" in inq ? formatWorkflowDate(inq.invoiceDate) : inq.invoiceDate ?? inq.deliveredDate ?? inq.submittedDate}</td>
-                <td className="px-4 py-3 font-mono-jb" style={{ fontSize: 11, fontWeight: 600, color: "#1A2B4A" }}>{poNumber}</td>
+                <td className="px-4 py-3 font-dm whitespace-nowrap" style={{ fontSize: 12, color: "#475569" }}>{"source" in inq ? formatWorkflowDate(inq.invoiceDate) : inq.invoiceDate ?? inq.deliveredDate ?? inq.submittedDate}</td>
+                <td className="px-4 py-3 font-mono-jb whitespace-nowrap" style={{ fontSize: 12, fontWeight: 600, color: "#1A2B4A" }}>{poNumber}</td>
                 <td className="px-4 py-3 font-dm" style={{ fontSize: 12, color: "#0F172A" }}>{itemDescription}</td>
-                <td className="px-4 py-3 font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>₱{invoiceTotal(inq).toLocaleString("en-PH")}</td>
+                <td className="px-4 py-3 font-syne" style={{ fontSize: 12, fontWeight: 700, color: "#0F172A" }}>₱{invoiceTotal(inq).toLocaleString("en-PH")}</td>
                 <td className="px-4 py-3 font-dm" style={{ fontSize: 12, color: "#475569" }}>{inq.paymentTerms}</td>
-                <td className="px-4 py-3">
-                  <span className="font-dm px-2.5 py-1 rounded-full" style={{ fontSize: 10, fontWeight: 700, backgroundColor: fullyPaid ? "#DCFCE7" : "#DBEAFE", color: fullyPaid ? "#15803D" : "#1D4ED8" }}>
+                <td className="px-4 py-3 whitespace-nowrap">
+                  <span className="inline-flex items-center font-dm whitespace-nowrap px-2.5 py-1 rounded-full" style={{ fontSize: 11, fontWeight: 700, backgroundColor: fullyPaid ? "#DCFCE7" : "#DBEAFE", color: fullyPaid ? "#15803D" : "#1D4ED8" }}>
                     {fullyPaid ? "✅ Paid" : `📦 ${stageLabel[inq.stage]}`}
                   </span>
                 </td>
-                <td className="px-4 py-3 font-dm" style={{ fontSize: 11, color: issuedReceipt ? "#15803D" : fullyPaid ? "#B45309" : "#94A3B8", fontWeight: 700 }}>
+                <td className="px-4 py-3 font-dm" style={{ fontSize: 12, color: issuedReceipt ? "#15803D" : fullyPaid ? "#B45309" : "#94A3B8", fontWeight: 500 }}>
                   {liveInvoice ? (
                     liveReceiptAvailable ? (
                       <button
                         type="button"
-                        className="text-left text-blue-700 underline"
+                        className="flex flex-col items-start gap-1 whitespace-nowrap text-left font-dm text-xs font-semibold text-[#C8102E] underline decoration-[#C8102E]/40 underline-offset-2 hover:text-[#991B1B]"
                         onClick={() => setLiveReceiptPreview({
                           url: "/api/phase2/documents/invoices/" +
                             encodeURIComponent(liveInvoice.id) +
@@ -1041,7 +1042,8 @@ function TransactionsTab({ clientName }: { clientName: string }) {
                           title: liveInvoice.officialReceiptReference + " Official Receipt"
                         })}
                       >
-                        View Official Receipt {"\u00b7"} {liveInvoice.officialReceiptReference}
+                        <span className="whitespace-nowrap font-mono-jb" style={{ color: "#15803D", fontSize: 12, textDecoration: "none" }}>{liveInvoice.officialReceiptReference}</span>
+                        <span>View OR</span>
                       </button>
                     ) : liveInvoice.officialReceiptStatus === "conflict" ||
                         liveInvoice.officialReceiptStatus === "unavailable" ||
@@ -1052,7 +1054,7 @@ function TransactionsTab({ clientName }: { clientName: string }) {
                         ? "OR Pending"
                         : "Not Issued"
                   ) : issuedReceipt ? (
-                    <button onClick={() => setReceiptToView(issuedReceipt)} className="text-left text-blue-700 underline">View Official Receipt · {issuedReceipt.orNumber}</button>
+                    <button onClick={() => setReceiptToView(issuedReceipt)} className="flex flex-col items-start gap-1 whitespace-nowrap text-left font-dm text-xs font-semibold text-[#C8102E] underline decoration-[#C8102E]/40 underline-offset-2 hover:text-[#991B1B]"><span className="whitespace-nowrap font-mono-jb" style={{ color: "#15803D", fontSize: 12, textDecoration: "none" }}>{issuedReceipt.orNumber}</span><span>View OR</span></button>
                   ) : eligibleForReceipt ? "OR Pending" : "Not Issued"}
                 </td>
               </tr>
@@ -3114,6 +3116,7 @@ function TimelineCard({ po, product, qty, client, badge, steps, action }: {
 type DeliveryMethod = NonNullable<Inquiry["deliveryMethod"]>;
 
 interface LogisticsRow {
+  orderId?: string;
   shipmentId?: string;
   receiptDocumentId?: string;
   signedReceiptDocumentId?: string;
@@ -3258,13 +3261,14 @@ function ClientDeliveryReceiptModal({ row, onClose }: { row: LogisticsRow; onClo
   );
 }
 
-function LogisticsTab({ clientName }: { clientName: string }) {
+function LogisticsTab({ clientName, focusOrderId, onTargetHandled }: { clientName: string; focusOrderId?: string; onTargetHandled?: () => void }) {
   const { realMode } = useClientData();
   const { byClient, savePendingSignedDeliveryReceipt, submitPendingSignedDeliveryReceipt, discardPendingSignedDeliveryReceipt } = useOrders("shipments");
   const [filter, setFilter] = useState<ClientDeliveryStatus | "All">("All");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [documentPreview, setDocumentPreview] =
     useState<ClientReceiptPreview | null>(null);
+  const [missingStoredDocuments, setMissingStoredDocuments] = useState<Record<string, true>>({});
 
   const [viewReceiptId, setViewReceiptId] = useState<string | null>(null);
   const [uploadingSignedDRId, setUploadingSignedDRId] = useState<string | null>(null);
@@ -3281,6 +3285,8 @@ function LogisticsTab({ clientName }: { clientName: string }) {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [sortBy, setSortBy] = useState<"date-desc" | "date-asc" | "status">("date-desc");
+  const storedDocumentKey = (row: LogisticsRow, signed: boolean) =>
+    `${row.shipmentId ?? ""}:${signed ? row.signedReceiptDocumentId ?? "" : row.receiptDocumentId ?? ""}`;
   const filters: (ClientDeliveryStatus | "All")[] = ["All", "PENDING DELIVERY", "IN TRANSIT", "DELIVERED"];
   const filterLabels: Record<ClientDeliveryStatus | "All", string> = {
     All: "All",
@@ -3337,6 +3343,7 @@ function LogisticsTab({ clientName }: { clientName: string }) {
 
     return {
       ...row,
+      orderId: shipment?.orderId,
       shipmentId: shipment?.id,
       paymentCycleStartedAt:
         signed && inquiry.sourceInvoice?.paymentCycleStartedAt &&
@@ -3394,6 +3401,16 @@ function LogisticsTab({ clientName }: { clientName: string }) {
       deliveryDate: shipment?.deliveredAt ?? undefined
     };
   });
+  const handledTargetOrderId = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focusOrderId) { handledTargetOrderId.current = null; return; }
+    if (handledTargetOrderId.current === focusOrderId) return;
+    const target = rows.find(row => row.orderId === focusOrderId);
+    if (!target) return;
+    setExpandedId(target.id);
+    handledTargetOrderId.current = focusOrderId;
+    onTargetHandled?.();
+  }, [focusOrderId, onTargetHandled, rows]);
   const receiptRow = rows.find((row) => row.id === viewReceiptId);
   const selectedInquiry = myInquiries.find(
     (inquiry) => inquiry.id === submitSignedDRId
@@ -3452,9 +3469,12 @@ function LogisticsTab({ clientName }: { clientName: string }) {
       );
 
       if (!response.ok) {
-        throw new Error(
-          "Receipt could not be retrieved: HTTP " + response.status
-        );
+        if (response.status === 404) {
+          setMissingStoredDocuments(previous => ({ ...previous, [storedDocumentKey(row, signed)]: true }));
+          throw new Error("This receipt file is missing from document storage. Contact Logistics with the delivery receipt reference.");
+        }
+        if (response.status === 503) throw new Error("Receipt storage is temporarily unavailable. Please try again later.");
+        throw new Error("Receipt could not be retrieved: HTTP " + response.status);
       }
 
       const blob = await response.blob();
@@ -3896,12 +3916,16 @@ function LogisticsTab({ clientName }: { clientName: string }) {
           const Icon = methodIcon(r.method);
           const receiptIsAvailable = Boolean(r.deliveryReceiptNumber && (r.clientHandoffSent || r.status === "DELIVERED"));
           const hasSignedDR = Boolean(r.signedDRFileName && r.signedDRNumber === r.deliveryReceiptNumber && r.signedDRReceivedAt);
+          const receiptFileMissing = Boolean(realMode && r.receiptDocumentId && missingStoredDocuments[storedDocumentKey(r, false)]);
+          const signedFileMissing = Boolean(realMode && r.signedReceiptDocumentId && missingStoredDocuments[storedDocumentKey(r, true)]);
           const trackUrl = trackingHref(r.trackingLink);
           return (
             <div key={r.id} className="overflow-hidden rounded-xl border border-slate-200/70 bg-white transition-[border-color,box-shadow] duration-200 hover:border-slate-300 hover:shadow-sm" style={{ borderColor: isExpanded ? "#CBD5E1" : undefined, boxShadow: isExpanded ? "0 2px 8px rgba(15,23,42,0.06)" : "0 1px 2px rgba(15,23,42,0.04)" }}>
               {/* Row Header */}
               <button
                 onClick={() => setExpandedId(isExpanded ? null : r.id)}
+                aria-expanded={isExpanded}
+                aria-controls={`client-delivery-details-${r.id}`}
                 className="group flex w-full items-center gap-3 px-4 py-4 text-left transition-colors hover:bg-slate-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1A2B4A] sm:gap-4 sm:px-5"
               >
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100">
@@ -3930,7 +3954,7 @@ function LogisticsTab({ clientName }: { clientName: string }) {
 
               {/* Expanded Detail */}
               {isExpanded && (
-                <div className="border-t border-slate-200/80 bg-slate-50/70 px-4 py-5 sm:px-5">
+                <div id={`client-delivery-details-${r.id}`} className="border-t border-slate-200/80 bg-slate-50/70 px-4 py-5 sm:px-5">
                   <section className="border-b border-slate-200/80 pb-3">
                       <div className="flex items-start gap-4">
                         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl" style={{ backgroundColor: r.statusBg, color: r.statusFg }}>
@@ -3999,19 +4023,19 @@ function LogisticsTab({ clientName }: { clientName: string }) {
                           <div className="font-syne text-sm font-extrabold text-slate-900">Delivery Receipt</div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-2">
                             <span className="font-mono-jb text-xs font-bold text-slate-700">{r.deliveryReceiptNumber}</span>
-                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-dm text-[10px] font-extrabold uppercase tracking-wide text-emerald-700">Available</span>
+                            <span className={`rounded-full px-2 py-0.5 font-dm text-[10px] font-extrabold uppercase tracking-wide ${receiptFileMissing ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"}`}>{receiptFileMissing ? "File unavailable" : "Available"}</span>
                           </div>
                         </div>
                       </div>
-                      <button type="button" disabled={realMode && !r.receiptDocumentId}
+                      <button type="button" disabled={(realMode && !r.receiptDocumentId) || receiptFileMissing}
                         onClick={() => {
                           if (realMode) {
                             void openStoredReceipt(r);
                           } else {
                             setViewReceiptId(r.id);
                           }
-                        }} className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-slate-300 px-3 py-2 font-dm text-[11px] font-extrabold tracking-wide text-[#1A2B4A] transition-colors hover:bg-slate-50">
-                        <FileCheck size={13} /> VIEW DELIVERY RECEIPT
+                        }} className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-slate-300 px-3 py-2 font-dm text-[11px] font-extrabold tracking-wide text-[#1A2B4A] transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
+                        <FileCheck size={13} /> {receiptFileMissing ? "RECEIPT FILE UNAVAILABLE" : "VIEW DELIVERY RECEIPT"}
                       </button>
                     </section>
                   )}
@@ -4026,10 +4050,11 @@ function LogisticsTab({ clientName }: { clientName: string }) {
                     </div>
                     {hasSignedDR ? (
                       <div className="mt-3">
-                        <div className="inline-flex items-center gap-2 font-dm text-xs font-extrabold uppercase tracking-wide text-emerald-800"><CheckCircle2 size={14} /> Received</div>
+                        <div className={`inline-flex items-center gap-2 font-dm text-xs font-extrabold uppercase tracking-wide ${signedFileMissing ? "text-red-700" : "text-emerald-800"}`}><CheckCircle2 size={14} /> {signedFileMissing ? "File unavailable" : "Received"}</div>
                         <div className="mt-1 font-dm text-xs text-slate-700">Delivery Date: {realMode ? formatWorkflowDate(r.deliveryDate) : formatWorkflowTimestamp(r.deliveryDate)}</div>
                         <div className="mt-0.5 break-all font-dm text-xs text-slate-600">{r.signedDRFileName}</div>
-                        {(realMode ? r.signedReceiptDocumentId : r.signedDRDataUrl) && (
+                        {signedFileMissing && <p role="status" className="mt-2 font-dm text-xs text-red-700">The signed receipt file is missing from storage. Contact Logistics with the delivery receipt reference.</p>}
+                        {(realMode ? r.signedReceiptDocumentId && !signedFileMissing : r.signedDRDataUrl) && (
                           <div className="mt-2 flex flex-wrap gap-2">
                             <a
                               href={realMode ? undefined : r.signedDRDataUrl}
@@ -4321,7 +4346,7 @@ function clientInvoiceStatus(row: ReturnType<typeof inquiryToClientInvoice>): Cl
 }
 
 /* ---------- Accounting Tab ---------- */
-function ClientAccountingTab({ clientName, focusInvoiceId }: { clientName: string; focusInvoiceId?: string | null }) {
+function ClientAccountingTab({ clientName, focusInvoiceId, onFocusHandled }: { clientName: string; focusInvoiceId?: string | null; onFocusHandled?: () => void }) {
   const { realMode } = useClientData();
   const { byClient, submitPayment } = useOrders("invoices");
   const { settings } = useSettings(realMode);
@@ -4330,20 +4355,45 @@ function ClientAccountingTab({ clientName, focusInvoiceId }: { clientName: strin
   const [receiptForm, setReceiptForm] = useState<Record<string, { amount: string; reference: string; note: string; file: string; receiptDataUrl?: string; sourceFile?: File; methodId?: string }>>({});
   const submittingPayments = useRef(new Set<string>());
   const [view, setView] = useState<"active" | "history">("active");
+  const [paymentSection, setPaymentSection] = useState<"all" | "downpayment" | "cycle">("all");
   const [statusFilter, setStatusFilter] = useState<ClientInvoiceStatusFilter>("All");
 
   /* DERIVED: pull this client's invoiced inquiries (delivered / overdue / paid). PO/quotation/in-production aren't yet billable. */
   const myInvoiced = byClient(clientName).filter((i) => !i.archived && invoiceAvailable(i));
   const [invoiceId, setInvoiceId] = useState<string | null>(null);
   const invoiceToView = myInvoiced.find((i) => i.id === invoiceId);
-  const rows = myInvoiced.map(inquiryToClientInvoice);
+  const rows = Array.from(new Map(myInvoiced.map(inquiryToClientInvoice).map((row) => [
+    row.inv && row.inv !== "Unavailable" ? row.inv.trim().toUpperCase() : row.id,
+    row,
+  ])).values());
 
-  const activeRows = rows.filter(r => r.paymentState.state !== "FULLY_PAID");
-  const historyRows = rows.filter(r => r.paymentState.state === "FULLY_PAID");
-  const visibleRows = (view === "active" ? activeRows : historyRows)
+  const activeRows = rows.filter(r => clientPaymentSection(r.paymentState) !== "paid");
+  const downpaymentRows = activeRows.filter(r => clientPaymentSection(r.paymentState) === "downpayment");
+  const cycleRows = activeRows.filter(r => clientPaymentSection(r.paymentState) === "cycle");
+  const historyRows = rows.filter(r => clientPaymentSection(r.paymentState) === "paid");
+  const sectionRows = paymentSection === "all" ? activeRows : paymentSection === "downpayment" ? downpaymentRows : cycleRows;
+  const visibleRows = (view === "active" ? sectionRows : historyRows)
     .filter((row) => statusFilter === "All" || clientInvoiceStatus(row) === statusFilter);
 
-  const [openId, setOpenId] = useState<string | null>(focusInvoiceId ?? activeRows[0]?.id ?? null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const handledFocusId = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!focusInvoiceId) { handledFocusId.current = null; return; }
+    if (handledFocusId.current === focusInvoiceId) return;
+    const targetInquiry = myInvoiced.find((inquiry) => inquiry.id === focusInvoiceId
+      || ("source" in inquiry && ((inquiry as ClientView).orderId === focusInvoiceId
+        || (inquiry as ClientView).sourceInvoice?.id === focusInvoiceId)));
+    const target = activeRows.find((row) => row.id === targetInquiry?.id);
+    if (!target) return;
+    const section = clientPaymentSection(target.paymentState);
+    if (section === "downpayment" || section === "cycle") setPaymentSection(section);
+    setView("active");
+    setStatusFilter("All");
+    setOpenId(target.id);
+    handledFocusId.current = focusInvoiceId;
+    onFocusHandled?.();
+  }, [activeRows, focusInvoiceId, myInvoiced, onFocusHandled]);
 
   const submitReceipt = async (rowId: string, invNo: string) => {
     if (submittingPayments.current.has(rowId)) return;
@@ -4435,11 +4485,11 @@ function ClientAccountingTab({ clientName, focusInvoiceId }: { clientName: strin
   );
 
   return (
-    <div className="px-8 py-8 flex flex-col gap-6">
+    <div className="px-4 py-6 sm:px-8 sm:py-8 flex flex-col gap-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           {view === "history" && (
-            <button onClick={() => { setView("active"); setStatusFilter("All"); }} className="font-dm flex items-center gap-1 hover:underline mb-1" style={{ fontSize: 12, color: "#64748B", fontWeight: 600 }}>
+              <button onClick={() => { setView("active"); setStatusFilter("All"); setOpenId(null); }} className="font-dm flex items-center gap-1 hover:underline mb-1" style={{ fontSize: 12, color: "#64748B", fontWeight: 600 }}>
               ← Back to active
             </button>
           )}
@@ -4451,37 +4501,59 @@ function ClientAccountingTab({ clientName, focusInvoiceId }: { clientName: strin
           </p>
         </div>
         {view === "active" && historyRows.length > 0 && (
-          <button onClick={() => { setView("history"); setStatusFilter("All"); }} className="flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-200 bg-white font-dm hover:bg-slate-50" style={{ fontSize: 12, fontWeight: 600, color: "#0F172A" }}>
+          <button onClick={() => { setView("history"); setStatusFilter("All"); setOpenId(null); }} className="flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-200 bg-white font-dm hover:bg-slate-50" style={{ fontSize: 12, fontWeight: 600, color: "#0F172A" }}>
             View Paid Transactions ({historyRows.length}) →
           </button>
         )}
       </div>
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
         {pill("Total Invoices", String(rows.length))}
         {pill("Paid", String(historyRows.length), "#16A34A")}
         {pill("Pending", String(activeRows.length), "#D97706")}
         {pill("Amount Due", `₱${activeRows.reduce((sum, row) => sum + row.paymentState.remainingInvoiceBalance, 0).toLocaleString("en-PH")}`, "#C8102E")}
       </div>
       {view === "active" && (
-        <div className="flex w-full items-start justify-end">
-          <label htmlFor="client-invoice-status-filter" className="sr-only">Filter invoices by payment status</label>
-          <select
-            id="client-invoice-status-filter"
-            value={statusFilter}
-            onChange={(event) => setStatusFilter(event.target.value as ClientInvoiceStatusFilter)}
-            aria-label="Filter invoices by payment status"
-            className="font-dm min-h-10 min-w-[220px] self-start rounded-md border border-slate-200 bg-white px-3 py-2 outline-none focus:border-slate-400"
-            style={{ fontSize: 12, color: "#475569" }}
-          >
-            <option value="All">All Statuses</option>
-            {clientInvoiceStatusFilters.map((status) => (
-              <option key={status} value={status}>{status}</option>
-            ))}
-          </select>
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div role="tablist" aria-label="Unpaid invoices by payment stage" className="flex flex-wrap items-center gap-2">
+            {([
+              ["all", "All", activeRows.length],
+              ["downpayment", "Downpayment", downpaymentRows.length],
+              ["cycle", "Active Payment Cycle", cycleRows.length],
+            ] as const).map(([section, label, count]) => {
+              const selected = paymentSection === section;
+              return <button
+                key={section}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => { setPaymentSection(section); setStatusFilter("All"); setOpenId(null); }}
+                className="min-h-9 rounded-full border px-3 py-1.5 text-left font-dm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600"
+                style={{ borderColor: selected ? "#C8102E" : "#E2E8F0", backgroundColor: selected ? "#C8102E" : "white", color: selected ? "white" : "#475569", fontSize: 12, fontWeight: selected ? 700 : 600 }}
+              >
+                {label} <span className="ml-1 rounded-full px-1.5 py-0.5 text-[11px]" style={{ backgroundColor: selected ? "rgba(255,255,255,.18)" : "#F1F5F9", color: selected ? "white" : "#64748B" }}>{count}</span>
+              </button>;
+            })}
+          </div>
+            <label htmlFor="client-invoice-status-filter" className="sr-only">Filter invoices by payment status</label>
+            <select
+              id="client-invoice-status-filter"
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value as ClientInvoiceStatusFilter)}
+              aria-label="Filter invoices by payment status"
+              className="font-dm min-h-10 min-w-[220px] self-start rounded-md border border-slate-200 bg-white px-3 py-2 outline-none focus:border-slate-400"
+              style={{ fontSize: 12, color: "#475569" }}
+            >
+              <option value="All">All Statuses</option>
+              {clientInvoiceStatusFilters.map((status) => (
+                <option key={status} value={status}>{status}</option>
+              ))}
+            </select>
+          </div>
         </div>
       )}
-      <div className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
-        <table className="w-full">
+      <div className="bg-white rounded-xl border border-slate-200/70 overflow-x-auto" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
+        <table className="w-full min-w-[760px]">
           <thead style={{ backgroundColor: "#F4F6F9" }}>
             <tr>
               {(view === "active"
@@ -4495,11 +4567,15 @@ function ClientAccountingTab({ clientName, focusInvoiceId }: { clientName: strin
           <tbody>
             {visibleRows.length === 0 && (
               <tr><td colSpan={7} className="px-6 py-8 text-center font-dm" style={{ fontSize: 13, color: "#94A3B8" }}>
-                {statusFilter !== "All"
-                  ? "No invoices match this status."
-                  : view === "active"
-                    ? "✅ No pending invoices · all caught up!"
-                    : "No paid transactions yet."}
+                {view === "history"
+                  ? "No paid transactions yet."
+                  : statusFilter !== "All"
+                    ? "No invoices match this status in this payment section."
+                    : paymentSection === "downpayment"
+                      ? "No invoices are awaiting or completing an initial payment."
+                      : paymentSection === "cycle"
+                        ? "No invoices have an outstanding active payment cycle."
+                        : "No unpaid invoices are available."}
               </td></tr>
             )}
             {visibleRows.map((r) => {
@@ -4936,7 +5012,7 @@ function Row({ label, value, mono }: { label: string; value: string; mono?: bool
 
 /* ---------- Settings Tab ---------- */
 function SettingsTab({ clientName }: { clientName: string }) {
-  const { realMode, profile, demo } = useClientData();
+  const { realMode, profile, demo, saveProfile } = useClientData();
   const [initialCompanySettings] = useState(() => realMode ? profile ? { ...profile, zip: profile.postalCode } : null : demo!.getCompanySettings(clientName));
   const [companyName, setCompanyName] = useState(initialCompanySettings?.companyName ?? clientName);
   const [industry, setIndustry] = useState(initialCompanySettings?.industry ?? (realMode ? "" : "Aerospace"));
@@ -4949,11 +5025,36 @@ function SettingsTab({ clientName }: { clientName: string }) {
   const [demoEmail] = useState(import.meta.env.DEV ? "procurement@be-aerospace.ph" : "");
   const email = realMode ? profile?.email ?? "" : demoEmail;
   const displayCompanyName = realMode ? profile?.companyName ?? "" : companyName;
-  const displayIndustry = realMode ? profile?.industry ?? "" : industry;
-  const displayAddress1 = realMode ? profile?.addressLine1 ?? "" : address1;
-  const displayAddress2 = realMode ? profile?.addressLine2 ?? "" : address2;
-  const displayCityProvince = realMode ? profile?.cityProvince ?? "" : cityProvince;
-  const displayZip = realMode ? profile?.postalCode ?? "" : zip;
+  const displayIndustry = industry;
+  const displayAddress1 = address1;
+  const displayAddress2 = address2;
+  const displayCityProvince = cityProvince;
+  const displayZip = zip;
+  const profileEdited = useRef(false);
+  const profileSaveLock = useRef(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileSaveError, setProfileSaveError] = useState("");
+  const [profileSaveNotice, setProfileSaveNotice] = useState("");
+  useEffect(() => {
+    if (!realMode || !profile || profileEdited.current) return;
+    setIndustry(profile.industry ?? "");
+    setAddress1(profile.addressLine1 ?? "");
+    setAddress2(profile.addressLine2 ?? "");
+    setCityProvince(profile.cityProvince ?? "");
+    setZip(profile.postalCode ?? "");
+    setPhone(profile.phone ?? "");
+  }, [realMode, profile]);
+  const profileDirty = Boolean(profile && (
+    industry !== (profile.industry ?? "") || address1 !== (profile.addressLine1 ?? "")
+    || address2 !== (profile.addressLine2 ?? "") || cityProvince !== (profile.cityProvince ?? "")
+    || zip !== (profile.postalCode ?? "") || phone !== (profile.phone ?? "")
+  ));
+  const editProfileField = (setter: (value: string) => void, value: string) => {
+    profileEdited.current = true;
+    setProfileSaveError("");
+    setProfileSaveNotice("");
+    setter(value);
+  };
   const [deliveryMethod, setDeliveryMethod] = useState<"Company Vehicle" | "Lalamove" | "AP Cargo" | "Fast Cargo" | "Client Pick-up">("Company Vehicle");
   /* Password change */
   const [currentPwd, setCurrentPwd] = useState("");
@@ -4995,8 +5096,31 @@ function SettingsTab({ clientName }: { clientName: string }) {
     overdueAlerts: true,
   });
 
-  const save = () => {
-    if (realMode) { unavailable(); return; }
+  const save = async () => {
+    if (realMode) {
+      if (!profileDirty || profileSaveLock.current) return;
+      profileSaveLock.current = true;
+      setProfileSaving(true);
+      setProfileSaveError("");
+      setProfileSaveNotice("");
+      try {
+        const confirmed = await saveProfile({ industry, addressLine1: address1, addressLine2: address2, cityProvince, postalCode: zip, phone });
+        profileEdited.current = false;
+        setIndustry(confirmed.industry ?? "");
+        setAddress1(confirmed.addressLine1 ?? "");
+        setAddress2(confirmed.addressLine2 ?? "");
+        setCityProvince(confirmed.cityProvince ?? "");
+        setZip(confirmed.postalCode ?? "");
+        setPhone(confirmed.phone ?? "");
+        setProfileSaveNotice("Company profile saved.");
+      } catch (cause) {
+        setProfileSaveError(cause instanceof Error ? cause.message : "Company profile could not be saved.");
+      } finally {
+        profileSaveLock.current = false;
+        setProfileSaving(false);
+      }
+      return;
+    }
     try {
       demo!.saveCompanySettings(clientName, {
         companyName,
@@ -5019,7 +5143,7 @@ function SettingsTab({ clientName }: { clientName: string }) {
   return (
     <div className="mx-auto w-full min-w-0 max-w-[1000px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <h1 className="font-syne mb-4" style={{ fontSize: 28, fontWeight: 800, color: "#0F172A", lineHeight: 1.1 }}>Company Settings</h1>
-      {realMode && <div role="status" className="mb-4 font-dm text-xs text-slate-500">Profile details are read-only in Real Mode. Delivery and notification preferences are not connected to the authenticated account.</div>}
+      {realMode && <div role="status" className="mb-4 font-dm text-xs text-slate-500">Industry, address, and contact number are editable. Registered company name, Contact Person, username, and login email are read-only. Contact Person remains read-only while AUTH-02 representative name fields are pending deployment; delivery and notification preferences are unavailable.</div>}
 
       <div className="flex flex-col gap-3">
         {/* Company Info */}
@@ -5030,21 +5154,21 @@ function SettingsTab({ clientName }: { clientName: string }) {
                 <input value={displayCompanyName} disabled={realMode} onChange={(e) => setCompanyName(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </SField>
               <SField label="Industry">
-                <input value={displayIndustry} disabled={realMode} onChange={(e) => setIndustry(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+                <input value={displayIndustry} maxLength={120} onChange={(e) => realMode ? editProfileField(setIndustry, e.target.value) : setIndustry(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </SField>
             </div>
             <SField label="Address Line 1">
-              <input value={displayAddress1} disabled={realMode} onChange={(e) => setAddress1(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              <input value={displayAddress1} maxLength={255} onChange={(e) => realMode ? editProfileField(setAddress1, e.target.value) : setAddress1(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
             </SField>
             <SField label="Address Line 2">
-              <input value={displayAddress2} disabled={realMode} onChange={(e) => setAddress2(e.target.value)} placeholder="Apt, suite, building (optional)" className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              <input value={displayAddress2} maxLength={255} onChange={(e) => realMode ? editProfileField(setAddress2, e.target.value) : setAddress2(e.target.value)} placeholder="Apt, suite, building (optional)" className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
             </SField>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <SField label="City / Province">
-                <input value={displayCityProvince} disabled={realMode} onChange={(e) => setCityProvince(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+                <input value={displayCityProvince} maxLength={160} onChange={(e) => realMode ? editProfileField(setCityProvince, e.target.value) : setCityProvince(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </SField>
               <SField label="ZIP Code">
-                <input value={displayZip} disabled={realMode} onChange={(e) => setZip(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+                <input value={displayZip} maxLength={20} onChange={(e) => realMode ? editProfileField(setZip, e.target.value) : setZip(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </SField>
             </div>
           </div>
@@ -5055,9 +5179,10 @@ function SettingsTab({ clientName }: { clientName: string }) {
           <div className="flex flex-col gap-4">
             <SField label="Full Name">
               <input value={realMode ? profile?.contactPerson ?? "" : contactName} disabled={realMode} onChange={(e) => setContactName(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              {realMode && <p className="font-dm mt-1 text-xs text-slate-500">This combined name is read-only to keep it consistent with the registered representative record.</p>}
             </SField>
             <SField label="Phone">
-              <input value={realMode ? profile?.phone ?? "" : phone} disabled={realMode} onChange={(e) => setPhone(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              <input value={phone} maxLength={40} onChange={(e) => realMode ? editProfileField(setPhone, e.target.value) : setPhone(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
             </SField>
             <SField label="Email">
               <input value={email} disabled className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 bg-slate-50" style={{ fontSize: 13, color: "#94A3B8" }} />
@@ -5186,13 +5311,17 @@ function SettingsTab({ clientName }: { clientName: string }) {
 
       <div className="mt-4 flex justify-end">
         <button
-          disabled={realMode} onClick={save}
-          className="w-full sm:w-auto px-6 py-3 rounded-md text-white font-dm hover:opacity-90"
+          disabled={realMode ? !profileDirty || profileSaving || !profile : false} onClick={() => void save()}
+          aria-busy={profileSaving}
+          className="w-full sm:w-auto px-6 py-3 rounded-md text-white font-dm hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700, letterSpacing: 0.5 }}
         >
           💾 Save Settings
         </button>
       </div>
+      {profileSaving && <p role="status" className="mt-2 text-right font-dm text-sm text-slate-600">Saving company profile…</p>}
+      {profileSaveError && <p role="alert" className="mt-2 text-right font-dm text-sm text-red-700">{profileSaveError} Your unsaved values have been preserved.</p>}
+      {profileSaveNotice && <p role="status" className="mt-2 text-right font-dm text-sm text-green-700">{profileSaveNotice}</p>}
     </div>
   );
 }
@@ -5251,7 +5380,8 @@ function ClientPortalPages({ onLogout, clientName = "Client" }: { onLogout?: () 
   const [targetInquiryId, setTargetInquiryId] = useState<string | undefined>();
   const navigateFromNotification = (id: string, inquiryId?: string) => {
     if (!isClientDestination(id)) return;
-    setTargetInquiryId(id === "orders" || id === "status" ? inquiryId : undefined);
+    setTargetInquiryId(id === "orders" || id === "status" || id === "logistics" ? inquiryId : undefined);
+    setPaymentInvoiceId(id === "accounting" ? inquiryId ?? null : null);
     if ((id === "orders" || id === "status") && tab !== id) data.refreshOnReturn();
     setTab(id);
   };
@@ -5261,8 +5391,8 @@ function ClientPortalPages({ onLogout, clientName = "Client" }: { onLogout?: () 
       {data.realMode && tab !== 'orders' && data.error && <div role="alert" className="px-8 py-3 font-dm text-sm">{data.error}<button className="ml-3 underline" onClick={data.refresh}>Retry</button></div>}
       {tab === "orders" && <OrdersTab clientName={clientName} targetInquiryId={targetInquiryId} onTargetHandled={() => setTargetInquiryId(undefined)} onSubmitted={() => setTab("status")} onPayInvoice={(id) => { setPaymentInvoiceId(id); setTab("accounting"); }} />}
       {tab === "status" && <StatusTab clientName={clientName} targetInquiryId={targetInquiryId} onTargetHandled={() => setTargetInquiryId(undefined)} />}
-      {tab === "logistics" && <LogisticsTab clientName={clientName} />}
-      {tab === "accounting" && <ClientAccountingTab clientName={clientName} focusInvoiceId={paymentInvoiceId} />}
+      {tab === "logistics" && <LogisticsTab clientName={clientName} focusOrderId={targetInquiryId} onTargetHandled={() => setTargetInquiryId(undefined)} />}
+      {tab === "accounting" && <ClientAccountingTab clientName={clientName} focusInvoiceId={paymentInvoiceId} onFocusHandled={() => setPaymentInvoiceId(null)} />}
       {tab === "notifications" && (
         <NotificationsCenter
           role="client"

@@ -11,7 +11,7 @@ export function createSalesNotificationsService({
   db
 }) {
   return {
-    list: (userId, query = {}) => read(db, async c => {
+    list: (userId, query = {}, { clientFacingOnly = false } = {}) => read(db, async c => {
       requireThat(id(userId), 'FORBIDDEN');
       object(query, ['page', 'pageSize', 'limit', 'unread', 'status', 'q', 'sort']);
       requireThat(query.unread === undefined || ['true', 'false', true, false].includes(query.unread));
@@ -25,6 +25,7 @@ export function createSalesNotificationsService({
         } = paging(query),
         params = [userId],
         where = ['user_id=?'];
+      if (clientFacingOnly) where.push("notification_type IN ('inquiry','quotation','purchase_order','cancellation','sales','payment','payments','receipt','invoice','delivery','logistics','waybill')");
       if (query.unread === true || query.unread === 'true' || query.status === 'unread') where.push('is_read=0');else if (query.status === 'read') where.push('is_read=1');
       if (query.q) {
         where.push(`(title LIKE ? OR message LIKE ? OR EXISTS(SELECT 1 FROM inquiry ni WHERE ${inquiryReferenceSql('ni.inquiry_id')} LIKE ? AND (LOCATE(ni.inquiry_no,title)>0 OR LOCATE(ni.inquiry_no,message)>0)) OR EXISTS(SELECT 1 FROM purchase_order np WHERE (np.po_no LIKE ? OR ${purchaseOrderReferenceSql('np.po_id')} LIKE ?) AND (LOCATE(np.po_no,title)>0 OR LOCATE(np.po_no,message)>0 OR LOCATE(${purchaseOrderReferenceSql('np.po_id')},title)>0 OR LOCATE(${purchaseOrderReferenceSql('np.po_id')},message)>0)) OR EXISTS(SELECT 1 FROM job_order nj WHERE (nj.jo_no LIKE ? OR ${jobOrderReferenceSql('nj')} LIKE ?) AND (LOCATE(nj.jo_no,title)>0 OR LOCATE(nj.jo_no,message)>0 OR LOCATE(${jobOrderReferenceSql('nj')},title)>0 OR LOCATE(${jobOrderReferenceSql('nj')},message)>0)))`);

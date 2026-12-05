@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { createClientRouter } from './client.routes.js';
+import { validateClientProfileUpdate } from '../validation/client-profile.validation.js';
 
 const token = 'b'.repeat(64);
 
@@ -11,6 +12,11 @@ async function harness(t, { accountType = 'client', roleCode = 'client', clientI
     appOrigin: 'http://localhost:5173',
     service: service ?? {
       async profile(id) { calls.push(['profile', id]); return { success: true, data: { id, companyName: 'Example' } }; },
+      async updateProfile(id, userId, body, context) {
+        calls.push(['profile-update', id, userId, body, context]);
+        const validation = validateClientProfileUpdate(body);
+        return validation.success ? { success: true, data: { id, ...validation.data } } : validation;
+      },
       async listOrders(id, query) { calls.push(['list', id, query]); return { success: true, data: { items: [], total: 0, page: 1, pageSize: 25 } }; },
       async detailOrder(client, id) {
         calls.push(['detail', client, id]);
@@ -83,6 +89,20 @@ test('profile and orders use authenticated clientId, not caller-supplied ownersh
   assert.equal(h.calls[1][0], 'list');
   assert.equal(h.calls[1][1], '21');
   assert.deepEqual(h.calls[2], ['detail', '21', '9007199254740993']);
+});
+
+test('client profile updates use authenticated membership, existing client read permission, and same-origin protection', async t => {
+  const h = await harness(t);
+  const body = { industry: 'Manufacturing', addressLine1: 'Synthetic address' };
+  const response = await h.request('/profile', true, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal(response.status, 200);
+  assert.deepEqual(h.calls.at(-1), ['profile-update', '21', '9', body, { requestId: undefined }]);
+  const forged = await h.request('/profile', true, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, clientId: '22' }) });
+  assert.equal(forged.status, 400);
+  assert.equal((await (await harness(t, { allowed: false })).request('/profile', true, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).status, 403);
+  assert.equal((await (await harness(t, { accountType: 'employee', roleCode: 'sales' })).request('/profile', true, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).status, 403);
+  const badOrigin = await h.request('/profile', true, { method: 'PATCH', headers: { 'Content-Type': 'application/json', Origin: 'http://untrusted.invalid' }, body: JSON.stringify(body) });
+  assert.equal(badOrigin.status, 403);
 });
 
 test('cross-client and nonexistent orders share the same public not-found response', async t => {

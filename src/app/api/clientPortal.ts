@@ -6,6 +6,7 @@ export interface ClientProfile {
   cityProvince: string | null; postalCode: string | null; paymentTermCode: string | null;
   paymentTermLabel: string | null; active: boolean; joinedOn: string | null;
 }
+export type ClientProfileUpdate = Partial<Pick<ClientProfile, 'industry' | 'phone' | 'addressLine1' | 'addressLine2' | 'cityProvince' | 'postalCode'>>;
 
 export interface ClientOrder {
   legacyReference?: string;
@@ -87,6 +88,7 @@ function withQuery(path: string, values: Record<string, string | number | undefi
 
 export const clientPortalApi = {
   profile: (signal?: AbortSignal) => api<ClientProfile>("/api/client/profile", { signal }),
+  updateProfile: (input: ClientProfileUpdate, signal?: AbortSignal) => api<ClientProfile>("/api/client/profile", { method: "PATCH", body: input, signal }),
   dashboard: (signal?: AbortSignal) => api<ClientDashboard>("/api/client/dashboard", { signal }),
   orders: (params: { page?: number; pageSize?: number; q?: string; status?: string; stage?: string; sort?: string } = {}, signal?: AbortSignal) => api<Page<ClientOrder>>(withQuery("/api/client/orders", params), { signal }),
   createInquiry: (input: ClientInquiryInput, signal?: AbortSignal, idempotencyKey?: string) => api<ClientInquiryCreated>("/api/client/orders", { method: "POST", body: input, signal, idempotencyKey }),

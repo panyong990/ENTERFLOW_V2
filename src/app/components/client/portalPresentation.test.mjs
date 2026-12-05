@@ -61,18 +61,21 @@ test("order details start collapsed and explicit notification targets expand the
 test("historical invoice and official receipt access remain in the invoice workflow", async () => {
   const source = await readFile(new URL("../ClientPortal.tsx", import.meta.url), "utf8");
   assert.match(source, /onClick=\{\(\) => setShowInvoice\(invoice\)\}>VIEW INVOICE/);
-  assert.match(source, /View Official Receipt/);
+  assert.match(source, /View OR/);
   assert.match(source, /invoiceActionsFor\(inquiry, invoice\)\.showPaymentAction/);
   assert.match(source, /const fulfilled = Boolean\(source\?\.order\.fulfillmentCompletedAt\)/);
   assert.doesNotMatch(source, /source\?\.shipments\.every/);
 });
 
-test("Real Company Settings use live profile values and do not present unsaved preferences as editable", async () => {
+test("Real Company Settings save only supported profile fields and keep identity and preferences read-only", async () => {
   const source = await readFile(new URL("../ClientPortal.tsx", import.meta.url), "utf8");
   assert.match(source, /const displayCompanyName = realMode \? profile\?\.companyName/);
   assert.match(source, /Preferred delivery settings are unavailable for this account/);
   assert.match(source, /Notification preferences are unavailable for this account/);
-  assert.match(source, /disabled=\{realMode\} onClick=\{save\}/);
+  assert.match(source, /saveProfile\(\{ industry, addressLine1: address1, addressLine2: address2, cityProvince, postalCode: zip, phone \}\)/);
+  assert.match(source, /Contact Person remains read-only/);
+  assert.match(source, /disabled=\{realMode \? !profileDirty \|\| profileSaving \|\| !profile : false\}/);
+  assert.match(source, /disabled=\{realMode\} onChange=\{\(e\) => setContactName/);
 });
 
 test("authenticated Client data is read from scoped APIs without Demo data adapters", async () => {

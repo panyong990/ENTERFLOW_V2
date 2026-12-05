@@ -122,6 +122,8 @@ for (const width of [1440, 390]) {
   test(`Batch B Client displays the current rejection and preserves submission labels at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const { writes } = await fixtures(page, 'client');
+    const targetOrder = page.getByText('INQ-081', { exact: true }).first().locator('xpath=ancestor::article[1]');
+    await targetOrder.getByRole('button').first().click();
     await expect(page.getByText('Please attach the signed copy', { exact: false }).first()).toBeVisible();
     await expect(page.getByText('Original signature was missing', { exact: false })).not.toBeVisible();
     await page.getByText('PO submission history', { exact: false }).click();

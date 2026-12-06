@@ -78,6 +78,7 @@ const PERMISSIONS = Object.freeze({
     orders: ['read'],
     invoices: ['read'],
     deliveries: ['read'],
+    notifications: ['read', 'update'],
     deliveryReceipts: ['read', 'create', 'update'],
     payments: ['read', 'create', 'update', 'verify'],
     reports: ['read']

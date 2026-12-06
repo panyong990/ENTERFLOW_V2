@@ -101,7 +101,8 @@ test('D07 Accounting preserves equal-value payments, status masking and payment-
 
 test('D07 invoice list/detail keep the payment-only verified sum and exact totals', async () => {
   const row = { id: '601', orderId: '91', quotationId:'9', businessPurchaseOrderReference:'PO-001', purchaseOrderId:'2',
-    companyName:'Fixture Client', itemNames:'Air Filter', amount: '100.00', requiredDownpayment: '20.00', verifiedAmount: '20.00',outstandingAmount:'80.00',paymentTermLabel:null,isOverdue:false };
+    companyName:'Fixture Client', itemNames:'Air Filter', amount: '100.00', requiredDownpayment: '20.00', verifiedAmount: '20.00',outstandingAmount:'80.00',paymentTermLabel:null,isOverdue:false,
+    officialReceiptDocumentId:null, officialReceiptReference:null, officialReceiptIssuedAt:null, officialReceiptStatus:'not_issued' };
   const h = harness([row]);
   const listed = await h.service.listInvoices(actor);
   const detail = await h.service.getInvoice(actor, row.id);
@@ -112,7 +113,7 @@ test('D07 invoice list/detail keep the payment-only verified sum and exact total
   for (const { sql } of h.calls.filter(({sql}) => sql.includes('FROM sales_invoice'))) {
     assert.match(sql, /SELECT SUM\(t.amount\) FROM payment_transaction t WHERE t.invoice_id=v.invoice_id AND t.approval_status='approved'/);
     assert.doesNotMatch(sql, /payment_files|SUM\(DISTINCT/i);
-    assert.match(sql, /first_q.inquiry_id=i.inquiry_id ORDER BY first_po.po_id LIMIT 1/);
+    assert.match(sql, /first_q.inquiry_id=q.inquiry_id ORDER BY first_po.po_id LIMIT 1/);
     assert.match(sql, /JOIN client c ON c.client_id=i.client_id/);
     assert.match(sql, /rp.invoice_id=v.invoice_id AND rp.review_status='pending'/);
   }

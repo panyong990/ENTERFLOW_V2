@@ -20,6 +20,8 @@ export interface Notification {
   recipients: Role[];  /* which roles see this */
   clientName?: string;
   inquiryId?: string;
+  invoiceId?: string;
+  deliveryId?: string;
   resourceType?: "official-receipt";
   resourceId?: string;
   clientLink?: string;
@@ -154,7 +156,7 @@ function addScopeValue(values: string[] | undefined, key: string): string[] {
 }
 
 const approvedNotificationRoles = new Set<Role>([
-  "production", "warehouse", "operations", "owner"
+  "production", "warehouse", "operations", "owner", "accounting"
 ]);
 
 export function NotificationsProvider({
@@ -217,6 +219,8 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
             category?:string;
             type?:string;
             orderId?:string | null;
+            invoiceId?:string | null;
+            deliveryId?:string | null;
             createdAt:string;
             isRead:boolean;
             searchText?:string;
@@ -247,6 +251,7 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
               typeof item.message !== "string" ||
               typeof item.createdAt !== "string" ||
               typeof item.isRead !== "boolean" ||
+              item.deliveryId != null && (typeof item.deliveryId !== 'string' || !/^[1-9]\d{0,19}$/.test(item.deliveryId)) ||
               records.some(row => row.id === item.id)) {
             throw new Error("Notification records are incomplete. Refresh to retry.");
           }
@@ -273,6 +278,8 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
             searchText:item.searchText,
             inquiryId:session.role === "sales"
               ? item.orderId ?? undefined : undefined,
+            invoiceId: item.invoiceId ?? undefined,
+            deliveryId: item.deliveryId ?? undefined,
             link,
             recipients:[session.role],
             read:item.isRead

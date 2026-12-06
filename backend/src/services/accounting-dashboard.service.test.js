@@ -124,23 +124,31 @@ function database({ fail = false } = {}) {
       calls.push({ sql, params });
       assert.match(sql.trim(), /^SELECT/);
       if (fail) throw Error('Private database details');
+      if (sql.includes('totalInvoices')) return [[{ totalInvoices: 3, totalBilled: '250.00', pendingCollection: '80.00', paidAndClosed: '100.00', pendingInvoiceCount: 1, overdueAmount: '0.00', overdueCount: 0, partialPaymentsCount: 1 }]];
+      if (sql.includes('fulfillmentCompletedCount')) return [[{ fulfillmentCompletedCount: 7 }]];
+      if (sql.includes('collectedThisMonth')) return [[{ collectedThisMonth: '20.00', collectedPaymentCount: 1 }]];
       return [sql.includes('FROM sales_invoice') ? [invoice] : [payment]];
     },
     async rollback() { calls.push({ sql: 'ROLLBACK' }); }, release() {}, destroy() {}
   };
   return { calls, async getConnection() { return connection; } };
 }
-test('Service uses exactly two SELECTs in one read-only snapshot, aggregates payments independently', async () => {
+test('Service uses bounded previews and independent global aggregates in one read-only snapshot', async () => {
   const db = database();
   const result = await createAccountingDashboardService({ db, now: () => now }).dashboard(actor);
   assert.equal(result.success, true);
   assert.equal(result.data.totalReceivables, '80.00');
+  assert.equal(result.data.totalInvoices, 3);
+  assert.equal(result.data.pendingInvoiceCount, 1);
+  assert.equal(result.data.fulfillmentCompletedCount, 7);
+  assert.equal(result.data.partialPaymentsCount, 1);
   const selects = db.calls.filter(call => /^SELECT/.test(call.sql));
-  assert.equal(selects.length, 2);
+  assert.equal(selects.length, 4);
   assert.match(selects[0].sql, /WHERE approval_status='approved' GROUP BY invoice_id/);
-  assert.match(selects[0].sql, /v.status IN \('issued','partially_paid'\)/);
-  assert.doesNotMatch(selects[0].sql, /proof_of_payment|delivery_item|quotation_item|SUM\(DISTINCT/);
-  assert.deepEqual(selects[1].params, ['2026-12-01','2027-01-01']);
+  assert.match(selects[0].sql, /overdueAmount/);
+  assert.match(selects[2].sql, /ORDER BY invoice_id DESC LIMIT 200/);
+  assert.deepEqual(selects[0].params, ['2026-12-04','2026-12-04']);
+  assert.deepEqual(selects[3].params, ['2026-12-01','2027-01-01']);
   assert.ok(db.calls.some(call => call.sql === 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY'));
   assert.equal(db.calls.at(-1).sql, 'ROLLBACK');
 });

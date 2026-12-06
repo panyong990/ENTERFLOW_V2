@@ -40,7 +40,7 @@ test('notification list supports filtering, stable pagination, sorting, and dupl
   assert.equal(result.data.total, 25);
   assert.equal(result.data.page, 2);
   assert.deepEqual(h.calls[1].params.slice(-2), ['10', '10']);
-  assert.match(h.calls[1].sql, /ORDER BY created_at ASC,notification_id ASC/);
+  assert.match(h.calls[1].sql, /ORDER BY n\.created_at ASC,n\.notification_id ASC/);
   assert.doesNotMatch(h.calls[1].sql, /JOIN notification_roles/);
 });
 
@@ -52,6 +52,40 @@ test('Client notification reads restrict returned totals and rows to client-faci
   assert.match(h.calls[0].sql, /notification_type IN \('inquiry','quotation','purchase_order','cancellation','sales','payment','payments','receipt','invoice','delivery','logistics','waybill'\)/);
   assert.match(h.calls[1].sql, /notification_type IN/);
   assert.deepEqual(h.calls[0].params, ['71']);
+});
+
+test('invoice reminder links resolve through the authenticated client membership', async () => {
+  const h = database({ rows: [{ ...rows[0], invoiceId: '91', invoiceOrderId: '8' }], total: 1 });
+  const result = await createSalesNotificationsService(h).list('71', { status: 'all' }, { clientFacingOnly: true });
+  const select = h.calls[1];
+  assert.equal(result.data.items[0].invoiceId, '91');
+  assert.equal(result.data.items[0].orderId, '8');
+  assert.match(select.sql, /EXISTS\(SELECT 1 FROM client_user cu WHERE cu\.client_id=ii\.client_id AND cu\.client_user_id=\?\)/);
+  assert.deepEqual(select.params.slice(0, 3), ['71', '71', '71']);
+});
+
+test('Warehouse handover notifications expose the matching delivery ID for record navigation',async()=>{
+  const h=database({rows:[{...rows[0],title:'Delivery Receipt ready for issuance',type:'delivery',category:'logistics',deliveryId:'9007199254740993'}],total:1});
+  const result=await createSalesNotificationsService(h).list('71',{status:'all'},{accountingFacingOnly:true});
+  assert.equal(result.data.items[0].deliveryId,'9007199254740993');
+  const select=h.calls[1].sql;
+  assert.match(select,/n\.title='Delivery Receipt ready for issuance'/);
+  assert.match(select,/CONCAT\('Delivery #',CAST\(d\.delivery_id AS CHAR\),':'\)/);
+  assert.match(select,/notification_type IN \('payment','payments','receipt','invoice','delivery','logistics'\)/);
+});
+
+test('Accounting notification totals and rows share payment and logistics category scope', async () => {
+  const h = database({ rows: [rows[0]], total: 1 });
+  await createSalesNotificationsService(h).list('71', { status: 'all' }, { accountingFacingOnly: true });
+  for (const call of h.calls) assert.match(call.sql, /notification_type IN \('payment','payments','receipt','invoice','delivery','logistics'\)/);
+});
+
+test('Accounting mark-read is restricted to the same payment and logistics categories', async () => {
+  const calls = [];
+  const db = { async getConnection() { return { release() {}, async execute(sql, params) { calls.push({ sql, params }); return [{ affectedRows: 0 }]; } }; } };
+  const result = await createSalesNotificationsService({ db }).markRead('71', '9007199254740993', { accountingFacingOnly: true });
+  assert.equal(result.code, 'NOT_FOUND');
+  assert.match(calls[0].sql, /notification_type IN \('payment','payments','receipt','invoice','delivery','logistics'\)/);
 });
 
 test('empty notification results are safe and reads never issue mutations', async () => {

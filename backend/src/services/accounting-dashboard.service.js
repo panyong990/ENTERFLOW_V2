@@ -22,7 +22,7 @@ export function accountingPeriod(now = new Date()) {
     monthEndExclusive: new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10), timeZone: 'Asia/Manila' };
 }
 
-export function buildAccountingDashboard(invoices, payments, period) {
+export function buildAccountingDashboard(invoices, payments, period, global = null) {
   let receivables = 0n, overdue = 0n, collected = 0n;
   let overdueCount = 0, collectedPaymentCount = 0;
   const upcomingDueDates = [], partialPayments = [], invoiceIds = new Set(), paymentIds = new Set();
@@ -62,9 +62,31 @@ export function buildAccountingDashboard(invoices, payments, period) {
   upcomingDueDates.sort((a, b) => a.dueOn.localeCompare(b.dueOn) || compareIds(a, b));
   partialPayments.sort((a, b) => Number(b.isOverdue) - Number(a.isOverdue) ||
     (a.dueOn ?? '9999-12-31').localeCompare(b.dueOn ?? '9999-12-31') || compareIds(a, b));
-  return { period, totalReceivables: format(receivables, 2), collectedThisMonth: format(collected, 2),
-    overdueAmount: format(overdue, 2), partialPaymentsCount: partialPayments.length, overdueCount,
-    collectedPaymentCount, upcomingDueDates, partialPayments };
+  const financials = global ? {
+    totalInvoices: Number(global.totalInvoices),
+    totalBilled: format(aggregateCents(global.totalBilled), 2),
+    pendingCollection: format(aggregateCents(global.pendingCollection), 2),
+    paidAndClosed: format(aggregateCents(global.paidAndClosed), 2),
+    pendingInvoiceCount: Number(global.pendingInvoiceCount),
+    fulfillmentCompletedCount: Number(global.fulfillmentCompletedCount),
+    overdueAmount: format(aggregateCents(global.overdueAmount), 2),
+    overdueCount: Number(global.overdueCount),
+    partialPaymentsCount: Number(global.partialPaymentsCount),
+    collectedThisMonth: format(aggregateCents(global.collectedThisMonth), 2),
+    collectedPaymentCount: Number(global.collectedPaymentCount)
+  } : {
+    totalInvoices: null,
+    totalBilled: null,
+    pendingCollection: format(receivables, 2),
+    paidAndClosed: null,
+    pendingInvoiceCount: null,
+    fulfillmentCompletedCount: null,
+    collectedThisMonth: format(collected, 2),
+    collectedPaymentCount
+  };
+  return { period, ...financials, totalReceivables: global ? financials.pendingCollection : format(receivables, 2),
+    overdueAmount: global ? financials.overdueAmount : format(overdue, 2), partialPaymentsCount: global ? financials.partialPaymentsCount : partialPayments.length, overdueCount: global ? financials.overdueCount : overdueCount,
+    upcomingDueDates, partialPayments };
 }
 
 export function createAccountingDashboardService({ db, now = () => new Date() }) {
@@ -74,21 +96,58 @@ export function createAccountingDashboardService({ db, now = () => new Date() })
     try {
       return await readWarehouseSnapshot(db, async connection => {
         const period = accountingPeriod(now());
+        const [[global]] = await connection.execute(`SELECT
+          COUNT(*) totalInvoices,
+          CAST(COALESCE(SUM(v.total_amount),0) AS CHAR) totalBilled,
+          CAST(COALESCE(SUM(CASE WHEN v.status IN ('issued','partially_paid')
+            THEN GREATEST(v.total_amount-COALESCE(paid.verifiedAmount,0),0) ELSE 0 END),0) AS CHAR) pendingCollection,
+          CAST(COALESCE(SUM(CASE WHEN v.status='paid' AND COALESCE(paid.verifiedAmount,0)>=v.total_amount
+            AND NOT EXISTS(SELECT 1 FROM proof_of_payment pending WHERE pending.invoice_id=v.invoice_id AND pending.review_status='pending')
+            THEN v.total_amount ELSE 0 END),0) AS CHAR) paidAndClosed,
+          COALESCE(SUM(v.status IN ('issued','partially_paid')),0) pendingInvoiceCount,
+          CAST(COALESCE(SUM(CASE WHEN v.status IN ('issued','partially_paid') AND COALESCE(paid.verifiedAmount,0)<v.total_amount
+            AND v.delivered_date IS NOT NULL AND v.payment_terms IN ('NET15','NET30') AND v.due_date < ?
+            THEN v.total_amount-COALESCE(paid.verifiedAmount,0) ELSE 0 END),0) AS CHAR) overdueAmount,
+          COALESCE(SUM(v.status IN ('issued','partially_paid') AND COALESCE(paid.verifiedAmount,0)<v.total_amount
+            AND v.delivered_date IS NOT NULL AND v.payment_terms IN ('NET15','NET30') AND v.due_date < ?),0) overdueCount,
+          COALESCE(SUM(v.status IN ('issued','partially_paid') AND COALESCE(paid.verifiedAmount,0)>0
+            AND COALESCE(paid.verifiedAmount,0)<v.total_amount),0) partialPaymentsCount
+          FROM sales_invoice v
+          LEFT JOIN (SELECT invoice_id,SUM(amount) verifiedAmount FROM payment_transaction
+            WHERE approval_status='approved' GROUP BY invoice_id) paid ON paid.invoice_id=v.invoice_id
+          WHERE v.status IN ('issued','partially_paid','paid')`, [period.today, period.today]);
+        const [[fulfillment]] = await connection.execute(`SELECT COUNT(*) fulfillmentCompletedCount
+          FROM job_order j
+          WHERE EXISTS(SELECT 1 FROM job_order_item oi WHERE oi.jo_id=j.jo_id)
+            AND NOT EXISTS(SELECT 1 FROM job_order_item oi WHERE oi.jo_id=j.jo_id AND oi.quantity>COALESCE((
+              SELECT SUM(di.quantity) FROM delivery_item di JOIN delivery d ON d.delivery_id=di.delivery_id
+              WHERE di.jo_item_id=oi.jo_item_id AND d.jo_id=j.jo_id AND d.status IN ('delivered','picked_up')
+                AND EXISTS(SELECT 1 FROM delivery_receipt dr JOIN signed_delivery_receipt sr ON sr.delivery_receipt_id=dr.delivery_receipt_id
+                  JOIN document doc ON doc.document_id=sr.document_id AND doc.storage_status='available' WHERE dr.delivery_id=d.delivery_id)
+            ),0))`);
         const invoices = await rows(connection, `SELECT CAST(v.invoice_id AS CHAR) id,
           CONCAT('INV-',LPAD(CAST(v.invoice_id AS CHAR),GREATEST(3,CHAR_LENGTH(CAST(v.invoice_id AS CHAR))),'0')) reference,
           c.company_name client, v.total_amount amount, v.status, v.payment_terms paymentTermCode,
           DATE_FORMAT(v.due_date,'%Y-%m-%d') dueOn,
           DATE_FORMAT(v.delivered_date,'%Y-%m-%d') paymentCycleStartedAt,
-          COALESCE(approved.verifiedAmount,0.00) verifiedAmount
+          CAST(COALESCE(approved.verifiedAmount,0.00) AS CHAR) verifiedAmount
           FROM ${invoiceFrom} JOIN client c ON c.client_id=i.client_id
           LEFT JOIN (SELECT invoice_id,SUM(amount) verifiedAmount FROM payment_transaction
             WHERE approval_status='approved' GROUP BY invoice_id) approved ON approved.invoice_id=v.invoice_id
-          WHERE v.status IN ('issued','partially_paid') ORDER BY v.invoice_id`);
-        const payments = await rows(connection, `SELECT CAST(payment_id AS CHAR) id, amount,
-          approval_status approvalStatus, DATE_FORMAT(date_paid,'%Y-%m-%d') paidOn
-          FROM payment_transaction WHERE approval_status='approved' AND date_paid >= ? AND date_paid < ?`,
+          JOIN (SELECT invoice_id FROM sales_invoice WHERE status IN ('issued','partially_paid') ORDER BY invoice_id DESC LIMIT 200) recent
+            ON recent.invoice_id=v.invoice_id
+          WHERE v.status IN ('issued','partially_paid')
+          ORDER BY v.invoice_id DESC`);
+        const [[payments]] = await connection.execute(`SELECT CAST(COALESCE(SUM(amount),0) AS CHAR) collectedThisMonth,
+          COUNT(*) collectedPaymentCount FROM payment_transaction
+          WHERE approval_status='approved' AND date_paid >= ? AND date_paid < ?`,
           [period.monthStart, period.monthEndExclusive]);
-        return ok(buildAccountingDashboard(invoices, payments, period));
+        return ok(buildAccountingDashboard(invoices, [], period, {
+          ...global,
+          fulfillmentCompletedCount: fulfillment.fulfillmentCompletedCount,
+          collectedThisMonth: payments.collectedThisMonth,
+          collectedPaymentCount: payments.collectedPaymentCount
+        }));
       });
     } catch (error) { return failure(error); }
   } };

@@ -98,7 +98,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
     }
     const destination = notificationDestination(notification, role);
     if (destination) {
-      if (canNavigateToNotification(role, destination)) navigate?.(destination, notification.inquiryId);
+      if (canNavigateToNotification(role, destination)) navigate?.(destination, notification.invoiceId ?? notification.inquiryId);
       else toast.info("This notification has no destination available to your role.");
     }
     setOpen(false);

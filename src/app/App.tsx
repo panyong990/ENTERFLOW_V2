@@ -78,7 +78,7 @@ function Shell({session,onLogout}: {session:Session;onLogout:()=>void}) {
     active === "logistics" && role === "operations" ? <OperationsLogistics /> :
     active === "logistics" ? <Logistics /> :
     active === "dashboard" && role === "admin" ? <AdminDashboard /> :
-    active === "delivery-receipts" ? <DeliveryReceipts /> :
+    active === "delivery-receipts" ? <DeliveryReceipts targetDeliveryId={targetInquiryId} /> :
     active === "accounting" ? <Accounting /> :
     active === "users" ? <UserManagementView /> :
     active === "employee-management" ? <EmployeeManagement /> :

@@ -35,7 +35,8 @@ for(const [role,path,method]of mutations){
   test(path+' reaches its service only for the authorized role and origin',async t=>{const h=await harness(t,{role});assert.equal((await h.request(path,{method,body:{}})).status,503);assert.equal(h.connections,1);});
 }
 test('Existing notification permissions cannot be bypassed through the new router',async t=>{
-  for(const role of ['sales','accounting','logistics','admin']){const h=await harness(t,{role});assert.equal((await h.request('/notifications/49/read',{method:'PATCH',body:{}})).status,403);assert.equal(h.connections,0);}
+  for(const role of ['sales','logistics','admin']){const h=await harness(t,{role});assert.equal((await h.request('/notifications/49/read',{method:'PATCH',body:{}})).status,403);assert.equal(h.connections,0);}
+  const accounting=await harness(t,{role:'accounting'});assert.equal((await accounting.request('/notifications/49/read',{method:'PATCH',body:{}})).status,503);assert.equal(accounting.connections,1);
   const client=await harness(t);assert.equal((await client.request('/notifications/49/read',{method:'PATCH',body:{}})).status,503);assert.equal(client.connections,1);
 });
 test('Proof review rejects forged body identities rather than silently accepting them',async t=>{const h=await harness(t,{role:'accounting'});const response=await h.request('/accounting/proofs/99/review',{method:'POST',body:{decision:'verified',actorId:'7'}});assert.equal(response.status,400);assert.equal((await response.json()).code,'VALIDATION_ERROR');assert.equal(h.connections,0);});
@@ -46,7 +47,7 @@ test('Origin, session and initial-password guards run before Phase 2 business op
 test('Client cannot use company-wide reports or an unknown role read reference data',async t=>{const h=await harness(t);assert.equal((await h.request('/reports/summary')).status,403);assert.equal(h.connections,0);const unknown=await harness(t,{role:'unknown'});assert.equal((await unknown.request('/reference-data')).status,403);assert.equal(unknown.connections,0);});
 
 
-for (const role of ['production','warehouse','operations','owner']) {
+for (const role of ['production','warehouse','operations','owner','accounting']) {
   test(`${role} can access only the approved notification operations`, async t => {
     const reader = await harness(t,{role});
     assert.equal((await reader.request('/notifications')).status,503);
@@ -82,7 +83,7 @@ for (const role of ['production','warehouse','operations','owner']) {
   });
 }
 
-for (const role of ['accounting','logistics','admin']) {
+for (const role of ['logistics','admin']) {
   test(`${role} receives no additional notification permissions`, async t => {
     const h = await harness(t,{role});
 

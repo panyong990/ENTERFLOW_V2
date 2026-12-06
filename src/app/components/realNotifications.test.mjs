@@ -24,6 +24,33 @@ test("General Notifications Center preserves its original interface", () => {
   assert.match(source,/History totals cover all loaded notifications/);
 });
 
+test("Accounting notifications omit the manual refresh button while retaining load errors and automatic refresh",()=>{
+  const center=read("NotificationsCenter.tsx");
+  const provider=read("../store/notifications.tsx");
+  assert.match(center,/role !== 'accounting' && <button disabled=\{loading\} onClick=\{refresh\}/);
+  assert.match(center,/error \? <p role="alert">\{error\}<\/p>/);
+  assert.match(provider,/watchNotificationRefresh\(\(\) =>/);
+});
+
+test("Accounting logistics notifications pass their delivery identity to the opened record",()=>{
+  const bell=read("NotificationBell.tsx");
+  const center=read("NotificationsCenter.tsx");
+  const app=fs.readFileSync(new URL("../App.tsx",import.meta.url),"utf8");
+  const deliveries=read("DeliveryReceipts.tsx");
+  assert.match(bell,/notificationTargetId\(notification\)/);
+  assert.match(center,/notificationTargetId\(notification\)/);
+  assert.match(app,/<DeliveryReceipts targetDeliveryId=\{targetInquiryId\}/);
+  assert.match(deliveries,/setExpandedDeliveryId\(target\.id\)/);
+  assert.match(deliveries,/delivery-record-\$\{inquiry\.id\}/);
+});
+
+test("Finance receivable and collection cards use visible peso symbols",()=>{
+  const sections=fs.readFileSync(new URL("./accounting/AccountingDashboardSections.tsx",import.meta.url),"utf8");
+  const card=read("KPICard.tsx");
+  assert.equal((sections.match(/icon="₱"/g)??[]).length,2);
+  assert.match(card,/<span aria-label="Philippine peso"[\s\S]*?>₱<\/span>/);
+});
+
 test("notification history distinguishes empty, filtered, and visible records", () => {
   assert.equal(notificationListState(0, 0), "empty-history");
   assert.equal(notificationListState(37, 0), "filtered-empty");
@@ -57,7 +84,7 @@ test("Sales retains its existing authenticated notification endpoint", () => {
 test("Approved employee roles use authenticated account-scoped notification state", () => {
   const provider = read("../store/notifications.tsx");
 
-  assert.match(provider,/new Set<Role>\(\[\s*"production", "warehouse", "operations", "owner"\s*\]\)/);
+  assert.match(provider,/new Set<Role>\(\[\s*"production", "warehouse", "operations", "owner", "accounting"\s*\]\)/);
   assert.match(provider,/ScopedNotificationsProvider key=\{scope\}/);
   assert.match(provider,/realMode && role !== session\.role/);
   assert.match(provider,/\/api\/phase2\/notifications\?/);

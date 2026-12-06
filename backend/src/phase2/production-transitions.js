@@ -360,7 +360,7 @@ async function applyTransition(
 
     await audit(c, actor,
       'delivery.created', 'delivery', deliveryId, null,
-      { jobOrderId: target, inquiryId }
+      { jobOrderId: target, inquiryId, warehouseHandover: true }
     );
 
     await notifyProductionEvent(

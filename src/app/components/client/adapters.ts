@@ -1,3 +1,4 @@
+import { normalizeClientStage as sharedNormalizeClientStage } from '../../../../shared/orderWorkflowStatus.mjs';
 import { quotationRevisionState } from '../../../../shared/quotationValidity.mjs';
 import { formatWorkflowTimestamp, purchaseOrderFileUploadedAt } from "../../workflowTimestamps.mjs";
 import type { ClientProfile, ClientOrderDetail, ClientQuotation, ClientPurchaseOrder, ClientJobOrder, ClientShipment, ClientInvoice, ClientPayment } from '../../api/clientPortal';
@@ -73,12 +74,12 @@ function quote(q: ClientQuotation): QuotationDoc {
   } as QuotationDoc;
 }
 // Public Client contracts expose labels rather than internal stage codes. Unknown labels stay unknown.
-const stages: Record<string, Stage> = { Inquiry: 'inquiry', 'New Inquiry': 'inquiry', Quotation: 'quotation', 'Quotation Sent': 'quotation', 'Purchase Order': 'po', 'PO Received': 'po', 'Job Order': 'jo', 'In Production': 'in_production', 'Quality Inspection': 'quality_inspection', 'Ready for Dispatch': 'ready_for_dispatch', Dispatched: 'dispatched', Delivered: 'delivered', Paid: 'paid', Overdue: 'overdue' };
-const normalizedStages = new Map(Object.entries({ ...stages, 'PO Validation': 'po', 'PO Submitted': 'po' } as Record<string, Stage>)
-  .map(([label, stage]) => [label.toLowerCase(), stage]));
-export function normalizeClientStage(label: string | null | undefined): Stage {
-  return normalizedStages.get(label?.trim().replace(/\s+/g, ' ').toLowerCase() ?? '') ?? 'unavailable';
+export function normalizeClientStage(
+  label: string | null | undefined
+): Stage {
+  return sharedNormalizeClientStage(label) as Stage;
 }
+
 export function project(bundle: OrderBundle, profile: ClientProfile, surface: Surface): ClientView[] {
   const { order, quotations, purchaseOrder } = bundle;
   const latest = quotations.at(-1);

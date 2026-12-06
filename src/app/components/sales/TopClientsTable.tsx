@@ -15,7 +15,7 @@ export function TopClientsTable() {
   }, [retry]);
   return <div className="overflow-x-auto"><table className="w-full min-w-[540px]">
     <thead style={{ backgroundColor: '#F4F6F9' }}><tr>
-      {['Rank', 'Client', 'Total Orders', 'Revenue', 'Last Order', 'Status'].map(heading =>
+      {['Rank', 'Client', 'Total Orders', 'Collections', 'Last Order', 'Status'].map(heading =>
         <th key={heading} className="font-dm text-left px-4 py-2.5" style={{ fontSize: 11, fontWeight: 600, color: '#64748B', letterSpacing: 0.4, textTransform: 'uppercase' }}>{heading}</th>)}
     </tr></thead>
     <tbody>

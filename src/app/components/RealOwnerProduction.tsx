@@ -525,7 +525,9 @@ export function RealOwnerProduction({month}: {month:string}) {
 
             {report.chartTotal===0 && (
               <p className="text-center font-dm text-xs text-slate-500">
-                No scheduled job orders in this period.
+                {report.scheduled === 0
+                  ? "No scheduled job orders in this period."
+                  : "No job orders can be displayed in the chart for this period. Review the schedule exceptions below."}
               </p>
             )}
 

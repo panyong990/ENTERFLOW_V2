@@ -184,6 +184,22 @@ export function createOwnerEmployeeDirectoryRouter({
     ...salesAnalyticsReads,
     createOwnerClientsController(req =>
       analyticsSalesService.records(req.query)));
+  router.get('/analytics/sales/workflow-records',
+    ...salesAnalyticsReads,
+    permission('payments', 'read'),
+    permission('production', 'read'),
+    permission('deliveries', 'read'),
+    createOwnerClientsController(req =>
+      analyticsSalesService.workflowRecords(req.query)));
+
+  router.get('/analytics/sales/inquiries/:id/summary',
+    ...salesAnalyticsReads,
+    permission('payments', 'read'),
+    permission('production', 'read'),
+    permission('deliveries', 'read'),
+    createOwnerClientsController(req =>
+      analyticsSalesService.inquirySummary(req.params.id)));
+
   router.get('/employees', controller);
   const clientReads = [permission('clients', 'read'), permission('orders', 'read'), permission('production', 'read')];
   router.get('/clients', ...clientReads, createOwnerClientsController(req => clientsService.list(req.query)));

@@ -10,9 +10,10 @@ interface Props {
   icon: LucideIcon;
   accent?: string;
   liveValue?: string;
+  exactValue?: boolean;
 }
 
-export function KPICard({ label, value, delta, trend = "up", showTrend = true, icon: Icon, accent = "#C8102E", liveValue }: Props) {
+export function KPICard({ label, value, delta, trend = "up", showTrend = true, icon: Icon, accent = "#C8102E", liveValue, exactValue = false }: Props) {
   const { mode } = useSession();
   const TrendIcon = trend === "up" ? TrendingUp : TrendingDown;
   const trendColor = trend === "up" ? "#16A34A" : "#C8102E";
@@ -32,7 +33,7 @@ export function KPICard({ label, value, delta, trend = "up", showTrend = true, i
           <Icon size={18} />
         </div>
       </div>
-      <div className="font-syne" style={{ fontSize: 28, fontWeight: 800, color: "#0F172A", lineHeight: 1 }}>
+      <div className="font-syne" title={exactValue ? liveValue : undefined} tabIndex={exactValue && liveValue != null ? 0 : undefined} aria-label={exactValue && liveValue != null ? `${label}: ${liveValue}` : undefined} style={{ fontSize: exactValue ? 'clamp(18px, 2vw, 28px)' : 28, fontWeight: 800, color: "#0F172A", lineHeight: exactValue ? 1.2 : 1, ...(exactValue ? { overflowWrap: 'anywhere', minWidth: 0 } : {}) }}>
         {liveValue ?? (mode === "real" ? "—" : value)}
       </div>
       {delta && (

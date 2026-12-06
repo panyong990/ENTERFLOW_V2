@@ -7,6 +7,7 @@ import { createSalesTopClientsService, loadSalesTopClients } from './sales-top-c
 import { mergeCompletedSalesGoods, includeCompletedSalesGoods } from './sales-finished-goods-activity.js';
 import { assembleOrderHistory, buildFinishedGoodsResponse, validateFinishedGoodsFilters } from './finished-goods-read.service.js';
 
+const clock=()=>new Date('2026-12-04T06:00:00Z');
 const actor = { accountType: 'employee', roleCode: 'sales' };
 const good = { id: '9007199254740993', itemCode: 'FG-A', enterFilPN: 'PN', itemName: 'Filter', clientId: '10', client: 'Client', filterTypeId: '2', qtyInStock: 99, bufferMin: 3, demand: 'high', quantityStatus: 'known', thresholdStatus: 'known' };
 const line = { orderId: '20', orderCode: 'INQ-020', clientId: '10', status: 'ready_for_dispatch', submittedDate: '2026-12-04', lineId: '30', oem: 'PN', filterName: 'Filter', filterTypeId: '2', filterTypeLabel: 'Air', quantity: 2 };
@@ -17,15 +18,17 @@ function database({ goods = [good], lines = [line, line], clients = [] } = {}) {
     async query(sql) { calls.push(sql); return [[], []]; },
     async execute(sql, params) {
       calls.push(sql);
-      assert.match(sql.trim(), /^SELECT\b/);
+      assert.match(sql.trim(), /^(SELECT|WITH)\b/);
       if (sql.includes('FROM finished_good')) return [goods];
       if (sql.includes('FROM inquiry i')) return [lines];
       if (sql.includes('FROM filter_type')) return [[]];
-      if (sql.includes('endExclusive')) return [[period]];
-      if (sql.includes('FROM client c')) {
-        assert.deepEqual(params, [period.startDate, period.endExclusive, period.startDate, period.endExclusive]);
-        return [clients];
-      }
+      if (sql.includes('invoice_events')) return [[
+        ...clients.map((r,index)=>({kind:'invoice',payload:{id:String(index+1),poId:String(index+1),clientId:r.clientId,clientName:r.client,amount:r.revenue,status:'paid',issuedAt:'2026-01-01T00:00:00.000Z',eventCount:'1',auditAmount:r.revenue}})),
+        ...clients.map((r,index)=>({kind:'payment',payload:{id:String(index+1),invoiceId:String(index+1),amount:r.revenue,status:'approved',approvedAt:'2026-12-04T00:00:00.000Z',eventCount:'1',auditAmount:r.revenue}})),
+        {kind:'guard',payload:{invalidEvents:'0'}}
+      ]];
+      if (sql.includes('FROM purchase_order p')) return [clients.flatMap((r,index)=>Array.from({length:Number(r.totalOrders)},(_,n)=>({id:String(index*100+n+1),quotationId:'1',inquiryId:'1',clientId:r.clientId,eventQuotationId:'1',eventInquiryId:'1',eventCount:1,receivedAt:'2026-12-04T00:00:00.000Z'})))];
+      if (sql.includes('FROM client')) return [clients.map(({clientId,client,status})=>({clientId,client,status}))];
       if (sql.includes('FROM job_order j')) return [[]];
       throw Error('Unexpected SQL');
     },
@@ -68,41 +71,35 @@ test('Sales finished goods search covers all five required fields and date/type 
 });
 test('Top clients preserve exact decimal strings, BIGINT IDs, last dates and stored statuses', async () => {
   const clients = [{ clientId: '9007199254740993', client: 'A', totalOrders: '2', revenue: '9007199254740993.11', lastOrder: '2026-12-04', status: 'inactive' }];
-  const result = await createSalesTopClientsService({ db: database({ clients }) }).list(actor);
+  const result = await createSalesTopClientsService({ clock, db: database({ clients }) }).list(actor);
   assert.equal(result.success, true);
   assert.deepEqual(result.data.items, [{ ...clients[0], totalOrders: 2, rank: 1 }]);
   assert.deepEqual(result.data.period, { ...period, timeZone: 'Asia/Manila' });
 });
-test('Top clients SQL separates order and revenue aggregates and uses Manila 12-month bounds', async () => {
-  const db = database();
-  await loadSalesTopClients(await db.getConnection());
-  assert.match(db.calls[0], /UTC_TIMESTAMP\(\) \+ INTERVAL 8 HOUR/);
-  assert.match(db.calls[0], /INTERVAL 12 MONTH/);
-  const sql = db.calls[1];
-  assert.match(sql, /COUNT\(\*\) totalOrders/);
-  assert.match(sql, /SUM\(t.amount\) revenue/);
-  assert.match(sql, /t.approval_status='approved'/);
-  assert.match(sql, /ORDER BY o.totalOrders DESC, c.company_name, c.client_id/);
-  assert.equal((sql.match(/GROUP BY i.client_id/g) ?? []).length, 2);
-  assert.doesNotMatch(sql, /job_order|quotation_item|delivery|SUM\(DISTINCT/);
+test('Top clients reuses verified financial and receipt source, excluding stored UTC business dates', async () => {
+  const db = database(); await loadSalesTopClients(await db.getConnection(),clock());
+  assert.ok(db.calls.some(sql=>sql.includes('invoice_events')));
+  assert.ok(db.calls.some(sql=>sql.includes("action='purchase_order.received'")));
+  assert.doesNotMatch(db.calls.join(' '),/date_paid|received_date|SUM\(DISTINCT/);
 });
+
 test('Top clients empty database stays empty', async () => {
-  const result = await createSalesTopClientsService({ db: database() }).list(actor);
+  const result = await createSalesTopClientsService({ clock, db: database() }).list(actor);
   assert.deepEqual(result.data.items, []);
   assert.equal(result.data.total, 0);
 });
 test('Both services reject unauthorized actors before database checkout', async () => {
   const db = { getConnection() { throw Error('Must not access DB'); } };
   for (const roleCode of ['admin','owner','operations','accounting','production','warehouse','logistics','client']) {
-    for (const service of [createSalesTopClientsService({ db }), createFinishedGoodsReadService({ db, audience: 'sales' })]) {
+    for (const service of [createSalesTopClientsService({ db, clock }), createFinishedGoodsReadService({ db, audience: 'sales' })]) {
       const result = await (service.list ?? service.listFinishedGoods)({ ...actor, roleCode });
       assert.equal(result.code, 'FORBIDDEN');
     }
   }
-  assert.equal((await createSalesTopClientsService({ db }).list({ ...actor, accountType: 'client' })).code, 'FORBIDDEN');
+  assert.equal((await createSalesTopClientsService({ db, clock }).list({ ...actor, accountType: 'client' })).code, 'FORBIDDEN');
 });
 test('Top clients rejects unsupported filters before database checkout', async () => {
-  assert.equal((await createSalesTopClientsService({ db: null }).list(actor, { year: '2020' })).code, 'VALIDATION_ERROR');
+  assert.equal((await createSalesTopClientsService({ clock, db: null }).list(actor, { year: '2020' })).code, 'VALIDATION_ERROR');
 });
 
 async function harness(t, { role = 'sales', accountType = 'employee', denied = '', failure = false, throws = false } = {}) {
@@ -111,7 +108,7 @@ async function harness(t, { role = 'sales', accountType = 'employee', denied = '
   const db = database();
   app.use('/api/sales', createSalesRouter({
     finishedGoodsService: createFinishedGoodsReadService({ db, audience: 'sales' }),
-    topClientsService: failure || throws ? { async list() { if (throws) throw Error('private details'); return { success: false, code: 'DATABASE_ERROR' }; } } : createSalesTopClientsService({ db }),
+    topClientsService: failure || throws ? { async list() { if (throws) throw Error('private details'); return { success: false, code: 'DATABASE_ERROR' }; } } : createSalesTopClientsService({ db, clock }),
     validateSessionService: async value => value === token ? { userId: '1', sessionId: '2', active: 1, roleCode: role, accountType } : null,
     updateSessionActivityService: async () => true,
     permissionChecker: (roleCode, resource) => roleCode === 'sales' && resource !== denied

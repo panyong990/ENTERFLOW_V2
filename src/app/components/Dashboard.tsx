@@ -13,11 +13,12 @@ import {
 import { useMemo, useRef, useState } from "react";
 import { useProductionJobOrders } from "./useProductionJobOrders";
 import { useSalesOrders, useSalesOrderDetail } from "./useSalesOrders";
+import { formatSalesRevenue } from "../api/salesTopClients";
 import { useSalesWorkspaceData, type SalesDashboardData } from "./sales/useSalesWorkspaceData";
 import { shipmentStatus } from "./RealLogisticsShipments";
 import { useLogisticsDashboard } from './logistics/useLogisticsDashboard';
 import { LogisticsDashboardStatus, LogisticsJobRows, logisticsStateMessage } from './logistics/LogisticsDashboardSections';
-import { ShoppingCart, Factory, AlertTriangle, DollarSign, Search, Sparkles, Inbox, ArrowRight, CheckCircle2, Truck, Boxes, Clock3, ArrowUpRight } from "lucide-react";
+import { ShoppingCart, Factory, AlertTriangle, DollarSign, Wallet, Search, Sparkles, Inbox, ArrowRight, CheckCircle2, Truck, Boxes, Clock3, ArrowUpRight } from "lucide-react";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   LineChart, Line, PieChart, Pie, Cell, Legend,
@@ -77,11 +78,12 @@ function buildLiveRevenueTrend(
 }
 
 function buildLiveWeeklyOrders(
-  records: SalesDashboardData["weeklyOrders"]
+  records: SalesDashboardData["weeklyOrders"],
+  now = Date.now()
 ) {
   if (!records) return [];
 
-  const manilaNow = new Date(Date.now() + 8 * 60 * 60 * 1000);
+  const manilaNow = new Date(now + 8 * 60 * 60 * 1000);
   const today = new Date(Date.UTC(
     manilaNow.getUTCFullYear(),
     manilaNow.getUTCMonth(),
@@ -1265,7 +1267,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
           </div>
         )}
         {/* KPI Row — role-specific */}
-        <div className={role === "production" ? "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6" : role === "operations" ? "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-6 mb-8" : "grid grid-cols-4 gap-6 mb-8"}>
+        <div className={role === "production" ? "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6" : role === "operations" || role === "sales" ? "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-6 mb-8" : "grid grid-cols-4 gap-6 mb-8"}>
           {role === "owner" && (
             <>
               <KPICard label={realMode ? 'Pending Inquiries' : 'Active Orders'} value={String(activeOrdersCount)} liveValue={summary.data ? String(summary.data.pendingInquiries) : undefined} delta="Owner overview" trend="up" icon={ShoppingCart} accent="#C8102E" />
@@ -1285,9 +1287,9 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
           {role === "sales" && (
             <>
               <KPICard label="Pending Inquiries" value={String(pendingInquiries.length)} liveValue={summary.data ? String(summary.data.pendingInquiries) : undefined} delta="awaiting review" trend="up" showTrend={!realMode} icon={Inbox} accent="#C8102E" />
-              <KPICard label="Quotations Sent" value={String(quotationsSent)} liveValue={summary.data ? String(summary.data.quotationsSent) : undefined} delta="awaiting PO" trend="up" showTrend={!realMode} icon={ShoppingCart} accent="#1A2B4A" />
+              <KPICard label="Quotations Sent" value={String(quotationsSent)} liveValue={summary.data ? String(summary.data.quotationsSent) : undefined} delta={realMode ? "Current quotations with Sent status" : "awaiting PO"} trend="up" showTrend={!realMode} icon={ShoppingCart} accent="#1A2B4A" />
               <KPICard label={realMode ? "Active POs" : "POs Received"} value={String(posReceived)} liveValue={summary.data?.activePurchaseOrders != null ? String(summary.data.activePurchaseOrders) : undefined} delta={realMode ? 'Orders currently at PO stage' : 'ready for JO'} trend="up" showTrend={!realMode} icon={Factory} accent="#C9A84C" />
-              <KPICard label={realMode ? 'Monthly Verified Revenue' : 'Monthly Revenue'} value={formatPeso(revenueTotal)} liveValue={summary.data?.currentMonthVerifiedRevenue != null ? formatPeso(Number(summary.data.currentMonthVerifiedRevenue)) : undefined} delta={realMode ? 'Approved payments this month' : 'paid orders'} trend="up" showTrend={!realMode} icon={DollarSign} accent="#16A34A" />
+              <KPICard label={realMode ? 'Monthly Collections' : 'Monthly Revenue'} value={formatPeso(revenueTotal)} liveValue={summary.data?.currentMonthVerifiedRevenue != null ? `₱${formatSalesRevenue(summary.data.currentMonthVerifiedRevenue)}` : undefined} exactValue={realMode} delta={realMode ? `Approved payments · ${summary.data?.reportingMonth ?? 'current month'} · Manila` : 'paid orders'} trend="up" showTrend={!realMode} icon={Wallet} accent="#16A34A" />
             </>
           )}
           {role === "accounting" && (
@@ -1429,9 +1431,9 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
         {/* Charts row — Owner / Sales only */}
         {(role === "owner" || role === "sales") && (
         <div className="grid grid-cols-12 gap-6 mb-8">
-          <Card title="Weekly Orders" className="relative col-span-5">
+          <Card title="Weekly Orders" className={role === "sales" ? "relative col-span-12 xl:col-span-5 min-w-0" : "relative col-span-5"}>
             <ResponsiveContainer width="100%" height={240}>
-              <BarChart data={realMode ? (role === "sales" && !summary.loading && !summary.error ? buildLiveWeeklyOrders(summary.data?.weeklyOrders) : []) : weekly} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+              <BarChart data={realMode ? (role === "sales" && !summary.loading && !summary.error ? buildLiveWeeklyOrders(summary.data?.weeklyOrders, summary.data ? Date.parse(summary.data.generatedAt) : undefined) : []) : weekly} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                 <XAxis dataKey="day" tick={{ fontSize: 11, fill: "#64748B", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif" }} axisLine={false} tickLine={false} />
                 <YAxis tick={{ fontSize: 11, fill: "#64748B", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif" }} axisLine={false} tickLine={false} />
@@ -1453,9 +1455,9 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
     )}
           </Card>
 
-          <Card title={realMode && role === "sales" ? "Verified Revenue - 6 months" : (realMode ? 'Verified Revenue · Server Months' : 'Revenue Trend · 6 months')} className="relative col-span-4">
+          <Card title={realMode && role === "sales" ? "Collections - 6 months" : (realMode ? 'Verified Revenue · Server Months' : 'Revenue Trend · 6 months')} className={role === "sales" ? "relative col-span-12 xl:col-span-4 min-w-0" : "relative col-span-4"}>
             <ResponsiveContainer width="100%" height={240}>
-              <LineChart data={realMode && role === "sales" ? (!summary.loading && !summary.error ? buildLiveRevenueTrend(summary.data?.monthlyVerifiedRevenue) : []) : (realMode ? (summary.data?.monthlyVerifiedRevenue ?? []).filter(record => Number.isFinite(Number(record.amount))).map(record => ({ m: record.month, v: Number(record.amount), exactAmount: record.amount })) : revenueTrend)} margin={{ top: 8, right: 8, left: realMode && role === "sales" ? 0 : -16, bottom: 0 }}>
+              <LineChart data={realMode && role === "sales" ? (!summary.loading && !summary.error ? buildLiveRevenueTrend(summary.data?.monthlyVerifiedRevenue, summary.data ? Date.parse(summary.data.generatedAt) : undefined) : []) : (realMode ? (summary.data?.monthlyVerifiedRevenue ?? []).filter(record => Number.isFinite(Number(record.amount))).map(record => ({ m: record.month, v: Number(record.amount), exactAmount: record.amount })) : revenueTrend)} margin={{ top: 8, right: 8, left: realMode && role === "sales" ? 0 : -16, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                 <XAxis dataKey="m" tick={{ fontSize: 11, fill: "#64748B", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif" }} axisLine={false} tickLine={false} />
                 <YAxis width={realMode && role === "sales" ? 76 : 60} tickFormatter={realMode && role === "sales" ? (value) => {
@@ -1476,7 +1478,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
       (amount / divisor).toFixed(3)
     ) + suffix;
   } : undefined} tick={{ fontSize: 11, fill: "#64748B", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif" }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={{ borderRadius: 8, border: "1px solid #E2E8F0", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif", fontSize: 12 }} formatter={(v: number, _name: string, entry: {payload?: {exactAmount?: string}}) => [realMode ? `₱${entry.payload?.exactAmount ?? v}` : `₱${v}K`, "Revenue"]} />
+                <Tooltip contentStyle={{ borderRadius: 8, border: "1px solid #E2E8F0", fontFamily: "Inter, Segoe UI, Roboto, Helvetica, Arial, sans-serif", fontSize: 12 }} formatter={(v: number, _name: string, entry: {payload?: {exactAmount?: string}}) => [realMode ? `₱${entry.payload?.exactAmount ?? v}` : `₱${v}K`, realMode && role === "sales" ? "Collections" : "Revenue"]} />
                 <Line type="monotone" dataKey="v" stroke="#1A2B4A" strokeWidth={2.5} dot={{ r: 4, fill: "#C8102E", strokeWidth: 0 }} activeDot={{ r: 6 }} />
               </LineChart>
             </ResponsiveContainer>
@@ -1485,8 +1487,8 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
         !summary.data?.monthlyVerifiedRevenue) && (
         <p className="absolute inset-x-0 top-1/2 text-center text-xs text-slate-500">
           {summary.loading
-            ? "Loading revenue..."
-            : "Revenue data unavailable."}
+            ? "Loading collections..."
+            : "Collections data unavailable."}
         </p>
       )
     ) : (
@@ -1498,7 +1500,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
     )}
           </Card>
 
-          <Card title="Production Stages" className="relative col-span-3">
+          <Card title="Production Stages" className={role === "sales" ? "relative col-span-12 xl:col-span-3 min-w-0" : "relative col-span-3"}>
             <ResponsiveContainer width="100%" height={240}>
               <PieChart>
                 <Pie data={realMode ? (role === "sales" && !summary.loading && !summary.error ? buildLiveProductionStages(summary.data?.productionStages) : []) : stages} dataKey="value" innerRadius={48} outerRadius={72} paddingAngle={2}>
@@ -1534,7 +1536,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
         {/* Pending Inquiries + Frequent Orders (Owner / Sales) */}
         {(role === "owner" || role === "sales") && (
           <div className="grid grid-cols-12 gap-6 mb-8">
-            <Card title="Pending Client Inquiries" className="col-span-5"
+            <Card title="Pending Client Inquiries" className={role === "sales" ? "col-span-12 xl:col-span-5 min-w-0" : "col-span-5"}
               action={
                 <button onClick={() => onNavigate?.("sales")} className="font-dm flex items-center gap-1 px-3 py-1 rounded-md hover:bg-slate-100" style={{ fontSize: 11, fontWeight: 700, color: "#C8102E" }}>
                   Review in Sales <ArrowRight size={11} />
@@ -1577,7 +1579,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
             </Card>
 
             {role === "sales" ? (
-              <SalesFinishedGoodsOrderActivity className="col-span-7" />
+              <SalesFinishedGoodsOrderActivity className="col-span-12 xl:col-span-7 min-w-0" />
             ) : (
               <FinishedGoodsOrderActivity className="col-span-7" />
             )}

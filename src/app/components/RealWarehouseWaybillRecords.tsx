@@ -195,7 +195,7 @@ export function RealWarehouseWaybillRecords({onScanTargetChange,search='',dateFi
       <div className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{boxShadow:'0 1px 2px rgba(15,23,42,0.04)'}}>
         <table className="w-full" aria-label="Real dispatch shipments" aria-busy={loading||itemsLoading}>
           <thead style={{backgroundColor:'#F4F6F9'}}><tr>
-            {['JO No.','Client','Item','Qty','Method','Status'].map(label=><th key={label} className="font-dm text-left px-4 py-3" style={{fontSize:11,fontWeight:600,color:'#64748B',letterSpacing:0.4,textTransform:'uppercase'}}>{label}</th>)}
+            {['JO No.','Client','Item','Qty','Method','Status'].map(label=><th scope="col" role="columnheader" key={label} className="font-dm text-left px-4 py-3" style={{fontSize:11,fontWeight:600,color:'#64748B',letterSpacing:0.4,textTransform:'uppercase'}}>{label}</th>)}
           </tr></thead>
           <tbody>
             {loading ? <tr><td colSpan={6} className="px-4 py-6 text-center font-dm" style={{fontSize:12,color:'#94A3B8'}}>Loading authenticated dispatch shipments...</td></tr>

@@ -59,3 +59,13 @@ test('page reads have a fixed bulk-query count and receipt metadata is not fabri
   const id=h.visible[0].id,receipt={invoiceId:id,paymentCount:2,linkedCount:1,documentCount:1,documentId:'55'};
   const conflict=fixture({}, {receipts:[receipt]}),c=await conflict.service.ledgerPage(actor,{section:'downpayment'});assert.equal(c.data.items[0].officialReceiptStatus,'conflict');
 });
+
+test('incoming fulfillment scope remains physical and includes financially closed records',()=>{
+  const q=validateLedgerQuery({section:'fulfillment',page:'14',pageSize:'10'});
+  assert.equal(q.page,14);const filter=ledgerFilter(q);
+  assert.match(filter.sql,/fulfillmentStatus='completed'/);
+  assert.match(filter.sql,/signedDeliveryReceiptReceivedAt IS NOT NULL/);
+  assert.doesNotMatch(filter.sql,/NOT .*status='paid'|paymentType IN/);
+  assert.throws(()=>validateLedgerQuery({section:'fulfillment',status:'VERIFIED'}));
+  assert.match(ledgerFilter(validateLedgerQuery({section:'downpayment'})).sql,/NOT .*outstandingAmount=0 AND e.hasPendingProof=0/);
+});

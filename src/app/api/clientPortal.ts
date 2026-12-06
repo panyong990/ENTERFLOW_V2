@@ -6,6 +6,7 @@ export interface ClientProfile {
   cityProvince: string | null; postalCode: string | null; paymentTermCode: string | null;
   paymentTermLabel: string | null; active: boolean; joinedOn: string | null;
 }
+export type ClientProfileUpdate = Partial<Pick<ClientProfile, 'industry' | 'phone' | 'addressLine1' | 'addressLine2' | 'cityProvince' | 'postalCode'>>;
 
 export interface ClientOrder {
   legacyReference?: string;
@@ -64,7 +65,7 @@ export interface ClientInvoice {
       officialReceiptStatus?: "issued" | "not_issued" | "conflict" | "unavailable";
      orderId?: string; quotationId?: string; quotationReference?: string; quotationDisplayReference?: string; issuedAt?: string | null; purchaseOrderId?: string; purchaseOrderReference?: string; status?: string; verifiedDownpaymentAmount?: string; verifiedAmount?: string; outstandingAmount?: string; id: string; reference: string; issuedOn: string; dueOn: string | null; paymentTermLabel: string; amount: string; requiredDownpayment: string; paymentCycleStartedAt: string | null; sentAt?: string | null }
 export interface ClientPayment { id: string; invoiceId: string | null; paymentType: string; submittedAmount: string; verifiedAmount: string | null; method: string | null; referenceNumber: string | null; rejectionReason?: string | null; proofFileId?: string | null; proofFilename?: string | null; paidOn: string; verificationStatus: string; submittedAt: string | null; reviewedAt?: string | null; files?: { fileId: string; uploadedAt?: string | null }[] }
-export interface ClientNotification { id: string; category: string; title: string; message: string; searchText?: string; type: string | null; orderId: string | null; clientId: string | null; createdAt: string; readAt: string | null; isRead: boolean }
+export interface ClientNotification { id: string; category: string; title: string; message: string; searchText?: string; type: string | null; orderId: string | null; invoiceId?: string | null; clientId: string | null; createdAt: string; readAt: string | null; isRead: boolean }
 export interface ClientDashboard { activeOrders: number; pendingInquiries: number; sentQuotations: number; openInvoices: number; recentOrderActivity: Pick<ClientOrder, "id" | "reference" | "stageLabel" | "updatedAt" | "submittedAt">[]; upcomingDeliveries: ClientShipment[] }
 export interface ClientInquiryProductInput {
   type: string; filterName: string; quantity: number;
@@ -87,6 +88,7 @@ function withQuery(path: string, values: Record<string, string | number | undefi
 
 export const clientPortalApi = {
   profile: (signal?: AbortSignal) => api<ClientProfile>("/api/client/profile", { signal }),
+  updateProfile: (input: ClientProfileUpdate, signal?: AbortSignal) => api<ClientProfile>("/api/client/profile", { method: "PATCH", body: input, signal }),
   dashboard: (signal?: AbortSignal) => api<ClientDashboard>("/api/client/dashboard", { signal }),
   orders: (params: { page?: number; pageSize?: number; q?: string; status?: string; stage?: string; sort?: string } = {}, signal?: AbortSignal) => api<Page<ClientOrder>>(withQuery("/api/client/orders", params), { signal }),
   createInquiry: (input: ClientInquiryInput, signal?: AbortSignal, idempotencyKey?: string) => api<ClientInquiryCreated>("/api/client/orders", { method: "POST", body: input, signal, idempotencyKey }),

@@ -58,7 +58,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
     }
     const destination = notificationDestination(notification, role);
     if (destination) {
-      if (canNavigateToNotification(role, destination)) navigate?.(destination, notification.inquiryId);
+      if (canNavigateToNotification(role, destination)) navigate?.(destination, notification.invoiceId ?? notification.inquiryId);
       else toast.info("This notification has no destination available to your role.");
     }
   };
@@ -132,7 +132,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
           <div className="flex items-center gap-2">
             <Filter size={13} style={{ color: "#94A3B8" }} />
             <span className="font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>Department:</span>
-            {(["all", "sales", "production", "warehouse", "logistics", "payments", "system"] as const).map((d) => {
+            {(role === "client" ? ["all", "sales", "logistics", "payments"] as const : ["all", "sales", "production", "warehouse", "logistics", "payments", "system"] as const).map((d) => {
               const active = filterDept === d;
               const s = d === "all" ? null : notificationStyle(d);
               return (

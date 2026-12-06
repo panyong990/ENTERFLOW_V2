@@ -83,12 +83,73 @@ async function loadStages(c, ids) {
       js.started_at startedAt,
       js.completed_at completedAt,
       CAST(js.marked_by_user_id AS CHAR) markedBy,
-      js.reverted_count revertedCount
+      js.reverted_count revertedCount,
+      latest.action latestStageAction,
+      latest.reason latestStageReason,
+      latest.occurred_at latestStageOccurredAt,
+      CAST(latest.performed_by_user_id AS CHAR) latestStageActor
     FROM job_order_stage js JOIN production_stage s
       ON s.stage_id=js.stage_id
+    LEFT JOIN production_stage_event latest
+      ON latest.stage_event_id=(
+        SELECT e.stage_event_id
+        FROM production_stage_event e
+        WHERE e.jo_stage_id=js.jo_stage_id
+        ORDER BY e.occurred_at DESC,e.stage_event_id DESC
+        LIMIT 1
+      )
     WHERE js.jo_id IN (${ids.map(() => '?').join(',')})
     ORDER BY js.jo_id,s.stage_order
   `, ids);
+}
+
+export function presentManualHold(job, stages) {
+  const empty = {
+    manualHold:false,
+    manualHoldStageId:null,
+    manualHoldSince:null,
+    manualHoldReason:null,
+    manualHoldBy:null
+  };
+
+  if (!['prepared','in_production'].includes(job.status)) {
+    return empty;
+  }
+
+  const held = stages.filter(
+    stage => stage.latestStageAction === 'held'
+  );
+
+  if (!held.length) return empty;
+
+  requireThat(
+    job.status === 'in_production' &&
+    held.length === 1 &&
+    held[0].status === 'in_progress' &&
+    progress(stages).stageCoverage === 'valid' &&
+    Number(held[0].position) ===
+      progress(stages).currentStageCursor,
+    'SERVICE_UNAVAILABLE'
+  );
+
+  const stage = held[0];
+
+  requireThat(
+    id(stage.id) &&
+    id(stage.latestStageActor) &&
+    stage.latestStageOccurredAt != null &&
+    typeof stage.latestStageReason === 'string' &&
+    stage.latestStageReason.trim().length > 0,
+    'SERVICE_UNAVAILABLE'
+  );
+
+  return {
+    manualHold:true,
+    manualHoldStageId:stage.id,
+    manualHoldSince:stage.latestStageOccurredAt,
+    manualHoldReason:stage.latestStageReason,
+    manualHoldBy:stage.latestStageActor
+  };
 }
 
 function present(job, stages) {
@@ -113,6 +174,7 @@ function present(job, stages) {
       ? 'Unresolved material shortage'
       : null,
     ...progress(stages),
+    ...presentManualHold(job,stages),
     stages
   };
 }

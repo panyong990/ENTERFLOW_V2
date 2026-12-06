@@ -928,3 +928,42 @@ test('Custom comparison remains read only',async t=>{
 
   assert.equal(h.calls.length,0);
 });
+
+
+// CEO_DAILY_REVENUE_HTTP_TESTS
+
+test('Authenticated Revenue API returns verified daily totals', async t => {
+  const h = await harness(t);
+
+  const result = await h.request(
+    endpoint + '?month=2026-12'
+  );
+
+  assert.equal(result.status, 200);
+
+  const data = result.json.data;
+
+  assert.equal(data.dailySeries.length, 4);
+
+  assert.deepEqual(
+    data.dailySeries.map(row => row.invoicedSales),
+    ['0.00','80000.00','0.00','0.00']
+  );
+
+  assert.equal(data.summary.invoicedSales, '80000.00');
+  assert.equal(h.calls.length, 1);
+
+  const filtered = await h.request(
+    endpoint + '?month=2026-12&search=nonexistent'
+  );
+
+  assert.equal(filtered.status, 200);
+
+  assert.deepEqual(
+    filtered.json.data.dailySeries,
+    data.dailySeries
+  );
+
+  assert.equal(filtered.json.data.records.total, 0);
+  assert.equal(h.calls.length, 2);
+});

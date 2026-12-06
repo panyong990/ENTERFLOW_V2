@@ -8,14 +8,17 @@ import {createSalesRouter} from './sales.routes.js';
 import {createSalesNotificationsService} from '../phase2/notifications.js';
 const legacy='JO-642aac8c-cef0-47a5-b59d-b31775ff2eaa';
 async function harness(t,role='production',surface='phase2') {
-  const calls=[],records=[{id:'9007199254740993',userId:'9',title:'Job order prepared',message:legacy,type:'production',isRead:0,createdAt:'2026-11-29T00:00:00Z',readAt:null},
+  const calls=[],records=[{id:'9007199254740993',userId:'9',title:role==='client'?'Delivery update':'Job order prepared',message:legacy,type:role==='client'?'delivery':'production',isRead:0,createdAt:'2026-11-29T00:00:00Z',readAt:null},
     {id:'92',userId:'10',title:'Other recipient',message:'Private',type:'system',isRead:0,createdAt:'2026-11-29T00:00:00Z',readAt:null}];
+  const visible=(sql,r)=>r.userId==='9'
+    &&(!sql.includes("notification_type IN ('payment','payments','receipt','invoice','delivery','logistics')")||['payment','payments','receipt','invoice','delivery','logistics'].includes(r.type))
+    &&(!sql.includes("notification_type IN ('inquiry','quotation','purchase_order','cancellation','sales','payment','payments','receipt','invoice','delivery','logistics','waybill')")||['inquiry','quotation','purchase_order','cancellation','sales','payment','payments','receipt','invoice','delivery','logistics','waybill'].includes(r.type));
   const db={async getConnection(){return {release(){},async execute(sql,p){
     calls.push({sql,p});
-    if(sql.startsWith('SELECT COUNT(*)')){const visible=records.filter(r=>r.userId===p[0]);return [[{total:visible.length,unread:visible.filter(r=>!r.isRead).length}]];}
-    if(sql.startsWith('SELECT CAST(notification_id'))return [records.filter(r=>r.userId===p[0]).map(r=>({...r}))];
+    if(sql.startsWith('SELECT COUNT(*)')){const selected=records.filter(r=>r.userId===p[0]&&visible(sql,r));return [[{total:selected.length,unread:selected.filter(r=>!r.isRead).length}]];}
+    if(sql.startsWith('SELECT CAST(n.notification_id'))return [records.filter(r=>r.userId===p[0]&&visible(sql,r)).map(r=>({...r}))];
     if(sql.includes('FROM job_order WHERE jo_no IN'))return [[{id:'1',referenceYear:2026,legacyReference:legacy}]];
-    if(sql.startsWith('UPDATE notification')){const r=records.find(r=>r.id===p[0]&&r.userId===p[1]);if(r){r.isRead=1;r.readAt??='2026-11-30T00:00:00Z';}return [{affectedRows:r?1:0}];}
+    if(sql.startsWith('UPDATE notification')){const r=records.find(r=>r.id===p[0]&&r.userId===p[1]&&visible(sql,r));if(r){r.isRead=1;r.readAt??='2026-11-30T00:00:00Z';}return [{affectedRows:r?1:0}];}
     throw new Error('Unhandled isolated notification SQL');
   }};}};
   const options={db,notificationsService:createSalesNotificationsService({db}),appOrigin:'http://localhost:3107',
@@ -29,10 +32,10 @@ async function harness(t,role='production',surface='phase2') {
   }};
 }
 for(const role of ['owner','operations','sales','production','warehouse','logistics','accounting','admin','client'])test(`${role} notification endpoints preserve actual RBAC and recipient scope`,async t=>{
-  const h=await harness(t,role);const read=['owner','operations','sales','production','warehouse','client'].includes(role);
+  const h=await harness(t,role);const read=['owner','operations','sales','production','warehouse','accounting','client'].includes(role);
   const response=await h.request();assert.equal(response.status,read?200:403);
-  if(read){const {data}=await response.json();assert.equal(data.unreadCount,1);assert.equal(data.items.length,1);assert.equal(data.items[0].message,'JO-2026-0001');assert.equal(data.items[0].id,'9007199254740993');}
-  const update=read&&role!=='sales';assert.equal((await h.request('/9007199254740993/read',{method:'PATCH'})).status,update?200:403);
+  if(read){const {data}=await response.json();assert.equal(data.unreadCount,role==='accounting'?0:1);assert.equal(data.items.length,role==='accounting'?0:1);if(role!=='accounting'){assert.equal(data.items[0].message,'JO-2026-0001');assert.equal(data.items[0].id,'9007199254740993');}}
+  const update=read&&role!=='sales'&&role!=='accounting';assert.equal((await h.request('/9007199254740993/read',{method:'PATCH'})).status,role==='accounting'?404:update?200:403);
   if(update){assert.equal((await (await h.request()).json()).data.unreadCount,0);const at=h.records[0].readAt;await h.request('/9007199254740993/read',{method:'PATCH'});assert.equal(h.records[0].readAt,at);assert.equal((await h.request('/92/read',{method:'PATCH'})).status,404);assert.equal(h.records[1].isRead,0);}
   assert.ok(!h.calls.some(c=>/^INSERT INTO notification/.test(c.sql)));
 });

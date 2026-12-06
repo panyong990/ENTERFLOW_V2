@@ -1,30 +1,31 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
 import {build} from 'esbuild';
 import {chromium} from 'playwright';
 import {installAccountingClock} from './revalidationClock.mjs';
-let server,browser,base;
+let browser,bundle,base='http://gitc-delivery.test';
 before(async()=>{
-  const bundle=await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import{DeliveryReceipts}from'./src/app/components/DeliveryReceipts.tsx';import{enableRealRequests}from'./src/app/api/client.ts';enableRealRequests(location.search!=='?demo');createRoot(document.getElementById('root')).render(<DeliveryReceipts/>);`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',loader:{'.css':'empty','.png':'dataurl','.svg':'dataurl'},define:{'import.meta.env.DEV':'true'},plugins:[{name:'isolated-contexts',setup(b){
+  bundle=await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import{DeliveryReceipts}from'./src/app/components/DeliveryReceipts.tsx';import{enableRealRequests}from'./src/app/api/client.ts';enableRealRequests(location.search!=='?demo');createRoot(document.getElementById('root')).render(<DeliveryReceipts targetDeliveryId={new URLSearchParams(location.search).get('target')??undefined}/>);`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',loader:{'.css':'empty','.png':'dataurl','.svg':'dataurl'},define:{'import.meta.env.DEV':'true'},plugins:[{name:'isolated-contexts',setup(b){
     b.onResolve({filter:/\/store\/(session|orders)$/},a=>({path:a.path,namespace:'fixture'}));
     b.onLoad({filter:/.*/,namespace:'fixture'},a=>({resolveDir:process.cwd(),loader:'js',contents:a.path.endsWith('/session')?`import{useState,useEffect}from'react';export function useSession(){const[userId,setUserId]=useState('9');useEffect(()=>{const f=()=>setUserId('10');window.addEventListener('test-session',f);return()=>window.removeEventListener('test-session',f);},[]);return {mode:location.search==='?demo'?'demo':'real',role:'accounting',userId};}`:`export const useOrders=()=>({inquiriesByStage:()=>[{id:'demo',code:'DEMO-JO',clientName:'Demo Client',stage:'ready_for_dispatch',products:[{type:'Demo filter',qty:2}],waybillPrintedAt:'2026-12-01'}],generateDeliveryReceipt:()=> 'DEMO-DR',sendDeliveryReceiptToLogistics:()=>true});export const hasValidSignedDeliveryReceipt=()=>false;export const paymentState=()=>({state:'UNPAID',remainingInvoiceBalance:0});`}));
     b.onResolve({filter:/\/NotificationBell$/},()=>({path:'bell',namespace:'bell'}));b.onLoad({filter:/.*/,namespace:'bell'},()=>({contents:'export const NotificationBell=()=>null;'}));
   }}]});
-  server=createServer((req,res)=>{res.setHeader('Content-Type','text/html');res.end('<div id="root"></div><script>'+bundle.outputFiles[0].text+'</script>');});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${server.address().port}`;browser=await chromium.launch({headless:true});
+  browser=await chromium.launch({headless:true});
 });
-after(async()=>{await browser?.close();await new Promise(resolve=>server?.close(resolve));});
+after(async()=>{await browser?.close();});
 const row=n=>({id:String(n),orderId:'1',jobOrderId:'1',orderReference:'INQ-'+n,jobOrderReference:'JO-'+n,purchaseOrderReference:'PO-'+n,companyName:'Client '+n,deliveryMethodLabel:'AP Cargo',status:n%2?'delivered':'picked_up',dispatchedAt:'2026-12-01',waybills:[{id:String(n),reference:'WB-'+n,printedAt:'2026-12-01'}],deliveryReceipts:n%3?[{id:String(n),reference:'DR-'+n,generatedAt:'2026-12-02'}]:[],receiptDocumentId:'1001',signedReceiptDocumentId:n%3?'2001':null,signedReceiptReceivedAt:n%3?'2026-12-03':null,waybillItems:[{name:n===125?'Beyond first hundred':'Filter '+n,quantity:'2',unitPrice:'10.00',lineAmount:'20.00'}]});
 const summary={ready:44,generated:88,signed:88,fulfilled:88};
 const send=(route,data,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(status===200?{success:true,data}:{success:false,message:'Delivery unavailable'})});
-async function open(t,{custom,demo=false,controlled=false}={}){
-  const page=await browser.newPage({viewport:{width:1440,height:1100}});page.setDefaultTimeout(6000);t.after(()=>page.close());const calls=[],records=Array.from({length:132},(_,i)=>row(i+1));
+async function open(t,{custom,demo=false,controlled=false,target}={}){
+  const page=await browser.newPage({viewport:{width:1440,height:1100}});page.setDefaultTimeout(6000);page.on('pageerror',error=>console.error('DR fixture page error:',error.message));t.after(()=>page.close());const calls=[],records=Array.from({length:132},(_,i)=>row(i+1));
   if(controlled)await installAccountingClock(page);
+  await page.route('**/*',route=>new URL(route.request().url()).pathname==='/bundle.js'?route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text}):route.fulfill({contentType:'text/html',body:'<div id="root"></div><script src="/bundle.js"></script>'}));
   await page.route('**/api/**',async route=>{
-    const req=route.request(),url=new URL(req.url()),call={path:url.pathname,query:Object.fromEntries(url.searchParams),method:req.method()};calls.push(call);
+    const req=route.request(),url=new URL(req.url());if(url.pathname==='/api/accounting/dashboard')return send(route,{period:{today:'2026-12-06',monthStart:'2026-12-01',monthEndExclusive:'2027-01-01',timeZone:'Asia/Manila'},totalInvoices:0,totalBilled:'0.00',pendingCollection:'0.00',paidAndClosed:'0.00',pendingInvoiceCount:0,fulfillmentCompletedCount:77,totalReceivables:'0.00',collectedThisMonth:'0.00',overdueAmount:'0.00',partialPaymentsCount:0,overdueCount:0,collectedPaymentCount:0,upcomingDueDates:[],partialPayments:[]});const call={path:url.pathname,query:Object.fromEntries(url.searchParams),method:req.method()};calls.push(call);
     if(custom&&await custom(route,{records,calls,call}))return;
     if(call.path.endsWith('/delivery-receipts')){
       const q=call.query;assert.equal(q.view,'page');assert.equal(q.pageSize,'6');let items=records.filter(r=>q.filter==='ready'?!r.deliveryReceipts.length:q.filter==='generated'?r.deliveryReceipts.length:q.filter==='signed'?r.signedReceiptDocumentId:true);
+      if(q.deliveryId)items=items.filter(r=>r.id===q.deliveryId);
       if(q.q)items=items.filter(r=>JSON.stringify(r).toLowerCase().includes(q.q.toLowerCase()));if(q.sort==='oldest')items=[...items].reverse();const total=items.length,pageNumber=Math.min(Number(q.page),Math.max(1,Math.ceil(total/6)));return send(route,{items:items.slice((pageNumber-1)*6,pageNumber*6),total,page:pageNumber,pageSize:6,summary});
     }
     const match=/delivery-receipts\/(\d+)$/.exec(call.path);if(match)return send(route,records.find(r=>r.id===match[1]));
@@ -32,7 +33,7 @@ async function open(t,{custom,demo=false,controlled=false}={}){
     if(call.path.endsWith('/handoff-receipt')){const id=call.path.split('/').at(-2);records.find(r=>r.id===id).deliveryReceiptSentToLogisticsAt='2026-12-04';return send(route,{id});}
     if(call.path.includes('/files/'))return route.fulfill({contentType:'application/pdf',body:Buffer.from('%PDF-1.4\n%%EOF')});
     return send(route,null,404);
-  });await page.goto(base+(demo?'?demo':''));return {page,calls,records};
+  });await page.goto(base+(demo?'?demo':target?'?target='+target:''));return {page,calls,records};
 }
 const cards=p=>p.locator('article');
 const ready=p=>p.getByText('Showing 1–6 of 132 records.').waitFor();
@@ -90,4 +91,13 @@ test('failed periodic detail refresh retains expanded snapshot, blocks stale act
   await page.evaluate(()=>{window.accountingAdvance(61_000);window.accountingTick();});await page.getByRole('button',{name:'Retry details',exact:true}).waitFor();await page.getByText('PO-1',{exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'SEND TO LOGISTICS',exact:true}).isDisabled(),true);assert.equal(await cards(page).count(),6);assert.match(await page.getByRole('region',{name:'Delivery Receipt summaries'}).textContent(),/88/);
   const before=calls.length;fail=false;await page.getByRole('button',{name:'Retry details',exact:true}).click();await page.getByRole('button',{name:'Retry details',exact:true}).waitFor({state:'hidden'});await page.getByText('Loading delivery details...', {exact:true}).waitFor({state:'hidden'});assert.equal(calls.length,before+1);assert.equal(await page.getByRole('button',{name:'SEND TO LOGISTICS',exact:true}).isDisabled(),false);
+});
+
+test('incoming notification opens an exact delivery beyond page one and retains global fulfilled-JO count',async t=>{
+  const {page,calls}=await open(t,{target:'126'});
+  await page.getByText('Showing 1\u20131 of 1 records.').waitFor();
+  assert.equal(await cards(page).count(),1);assert.match(await cards(page).textContent(),/Client 126/);
+  assert.ok(calls.some(c=>c.query.deliveryId==='126'));
+  assert.match(await page.getByRole('region',{name:'Delivery Receipt summaries'}).textContent(),/77/);
+  await page.getByRole('button',{name:'Show all Delivery Receipts',exact:true}).click();await ready(page);assert.equal(await cards(page).count(),6);
 });

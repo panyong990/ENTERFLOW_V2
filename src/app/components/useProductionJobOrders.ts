@@ -29,6 +29,11 @@ export interface ProductionJobOrder {
   deliveryMethodLabel?: string | null; createdAt: string | null; status: string; currentStageCursor: number | null;
   currentStageLabel: string | null; paused: boolean | null; pauseReason: string | null; acceptedQuotationId: string | null;
   purchaseOrderId: string | null; purchaseOrderReference: string | null; poDocumentAvailable: boolean;
+  manualHold?: boolean;
+  manualHoldStageId?: string | null;
+  manualHoldSince?: string | null;
+  manualHoldReason?: string | null;
+  manualHoldBy?: string | null;
   stageCoverage?: string;
   allStagesCompleted?: boolean;
   productSummary?: string | null;

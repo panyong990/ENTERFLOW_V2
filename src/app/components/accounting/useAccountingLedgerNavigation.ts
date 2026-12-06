@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useState} from 'react';
 import {getAccountingLedgerPage,getAccountingLedgerSummary,type AccountingLedgerQuery,type AccountingLedgerPage,type AccountingLedgerSummary} from '../../api/accounting';
 
-export interface LedgerNavigation {section:'overview'|'downpayment'|'active-cycle';q:string;from:string;to:string;downpaymentStatus:string;cycleStatus:string;downpaymentPage:number;cyclePage:number}
+export interface LedgerNavigation {section:'overview'|'downpayment'|'active-cycle'|'fulfillment';q:string;from:string;to:string;downpaymentStatus:string;cycleStatus:string;downpaymentPage:number;cyclePage:number;fulfillmentPage?:number}
 function useSection(enabled:boolean,query:AccountingLedgerQuery,version:number){
   const [attempt,setAttempt]=useState(0);
   const key=JSON.stringify([query,enabled]);
@@ -25,6 +25,7 @@ export function useAccountingLedgerNavigation(enabled:boolean,options:LedgerNavi
   const common={q:navigation.q,from:navigation.from,to:navigation.to};
   const downpayment=useSection(enabled&&(preview||navigation.section==='downpayment'),{...common,section:'downpayment',status:navigation.downpaymentStatus,page:preview?1:navigation.downpaymentPage,pageSize:preview?5:10},version);
   const cycle=useSection(enabled&&(preview||navigation.section==='active-cycle'),{...common,section:'active-cycle',status:navigation.cycleStatus,page:preview?1:navigation.cyclePage,pageSize:preview?5:10},version);
+  const fulfillment=useSection(enabled&&(preview||navigation.section==='fulfillment'),{...common,section:'fulfillment',status:'ALL',page:preview?1:navigation.fulfillmentPage??1,pageSize:preview?5:10},version);
   const [summaryState,setSummary]=useState<{data:AccountingLedgerSummary|null;error:string;loading:boolean}>({data:null,error:'',loading:true});
   useEffect(()=>{
     if(!enabled)return;
@@ -34,8 +35,8 @@ export function useAccountingLedgerNavigation(enabled:boolean,options:LedgerNavi
     return()=>controller.abort();
   },[enabled,version]);
   const snapshot=useMemo(()=>{
-    const pages=[downpayment.data,cycle.data].filter((p):p is AccountingLedgerPage=>!!p);
-    return {invoices:pages.flatMap(p=>p.items),payments:pages.flatMap(p=>p.payments),proofs:pages.flatMap(p=>p.proofs),proofError:'',summary:summaryState.data,summaryError:summaryState.error};
-  },[downpayment.data,cycle.data,summaryState.data,summaryState.error]);
-  return {snapshot,loading:downpayment.loading||cycle.loading||summaryState.loading&&!summaryState.data,refreshing:downpayment.refreshing||cycle.refreshing||summaryState.loading&&!!summaryState.data,error:downpayment.error||cycle.error,sections:{downpayment,'active-cycle':cycle}};
+    const pages=[downpayment.data,cycle.data,fulfillment.data].filter((p):p is AccountingLedgerPage=>!!p);
+    return {invoices:[...new Map(pages.flatMap(p=>p.items).map(r=>[r.id,r])).values()],payments:[...new Map(pages.flatMap(p=>p.payments).map(r=>[r.id,r])).values()],proofs:[...new Map(pages.flatMap(p=>p.proofs).map(r=>[r.id,r])).values()],proofError:'',summary:summaryState.data,summaryError:summaryState.error};
+  },[downpayment.data,cycle.data,fulfillment.data,summaryState.data,summaryState.error]);
+  return {snapshot,loading:downpayment.loading||cycle.loading||fulfillment.loading||summaryState.loading&&!summaryState.data,refreshing:downpayment.refreshing||cycle.refreshing||fulfillment.refreshing||summaryState.loading&&!!summaryState.data,error:downpayment.error||cycle.error||fulfillment.error,sections:{downpayment,'active-cycle':cycle,fulfillment}};
 }

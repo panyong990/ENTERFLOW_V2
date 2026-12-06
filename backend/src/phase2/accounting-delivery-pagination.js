@@ -1,4 +1,4 @@
-import {object,requireThat,paging,text,rows,ok} from './core.js';
+import {object,requireThat,paging,text,rows,ok,id} from './core.js';
 import {purchaseOrderReferenceSql} from './purchase-order-reference.js';
 import {jobOrderReferenceSql} from './job-order-reference.js';
 import {inquiryReferenceSql} from './inquiry-reference.js';
@@ -10,7 +10,7 @@ const signed = `EXISTS(SELECT 1 FROM delivery_receipt r JOIN signed_delivery_rec
 const recorded = `COALESCE(d.dispatch_date,(SELECT MAX(w.printed_at) FROM waybill w WHERE w.delivery_id=d.delivery_id),d.delivered_date,(SELECT MAX(r.generated_at) FROM delivery_receipt r WHERE r.delivery_id=d.delivery_id),'1970-01-01')`;
 
 export async function pagedAccountingDeliveries(c,query,{from,columns}) {
-  object(query,['view','page','pageSize','q','filter','sort']);
+  object(query,['view','page','pageSize','q','filter','sort','deliveryId']);
   requireThat(query.view==='page');
   requireThat(query.page===undefined || typeof query.page==='string' && /^[1-9]\d*$/.test(query.page));
   requireThat(query.pageSize===undefined || query.pageSize==='6');
@@ -20,6 +20,7 @@ export async function pagedAccountingDeliveries(c,query,{from,columns}) {
   requireThat(['newest','oldest'].includes(sort));
   const q=query.q===undefined?'':text(query.q,254,false);
   const where=[accountingDeliveryEligibility],params=[];
+  if(query.deliveryId!==undefined){requireThat(id(query.deliveryId));where.push('d.delivery_id=?');params.push(query.deliveryId);}
   if(filter==='ready')where.push(`NOT ${generated}`);
   if(filter==='generated')where.push(generated);
   if(filter==='signed')where.push(signed);

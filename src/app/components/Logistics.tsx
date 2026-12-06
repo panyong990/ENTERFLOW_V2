@@ -3216,7 +3216,7 @@ function LiveSendReceiptToClient({ shipment, revalidationProtection }: {
 }
 
 
-function LiveDeliveryStatusAction({shipment,className,revalidationProtection}:{shipment:{id:string;status:string;deliveryReceiptSentToClientAt?:string|null};className:string;revalidationProtection?:LogisticsRevalidationProtection}) {
+function LiveDeliveryStatusAction({shipment,className,revalidationProtection}:{shipment:{id:string;status:string;deliveryReceiptSentToClientAt?:string|null;deliveryMethodLabel?:string|null;estimatedDeliveryDate?:string|null};className:string;revalidationProtection?:LogisticsRevalidationProtection}) {
   const [busy,setBusy]=useState(false);
   const [confirming,setConfirming]=useState(false);
   const [receivedBy,setReceivedBy]=useState('');
@@ -3225,16 +3225,30 @@ function LiveDeliveryStatusAction({shipment,className,revalidationProtection}:{s
   const [uncertain,setUncertain]=useState(false);
   const submitting=useRef(false);
   useLogisticsRevalidationLock(revalidationProtection, busy || confirming && !uncertain, "delivery-status-confirmation");
+  const method=shipment.deliveryMethodLabel;
+  const companyVehicle=method==="Company Vehicle";
+  const showEstimate=Boolean(method)&&method!=="Client Pick-up";
+  const savedEstimate=shipment.estimatedDeliveryDate?.slice(0,10)??"";
+  const [estimate,setEstimate]=useState(savedEstimate);
+  const today=new Date(Date.now()+28800000).toISOString().slice(0,10);
+
+  const validEstimate=Boolean(method)&&
+    (!showEstimate||(
+      (!companyVehicle||Boolean(estimate))&&
+      (!estimate||estimate===savedEstimate||estimate>=today)
+    ));
+
   const pending=shipment.status==='pending';
   if(!pending&&shipment.status!=='in_transit')return null;
   const next=pending?'in_transit':completion;
   async function submit(){
     if(submitting.current||uncertain||!shipment.deliveryReceiptSentToClientAt)return;
+    if(pending&&!validEstimate)return;
     if(!pending&&(!receivedBy.trim()||receivedBy.trim().length>160)){setMessage('Enter the recipient name (up to 160 characters).');return;}
     submitting.current=true;setBusy(true);setMessage('');
     try{
-      const result=await api<{id:string;status:string}>('/api/phase2/logistics/deliveries/'+encodeURIComponent(shipment.id),{method:'PATCH',body:{status:next,...(pending?{}:{receivedBy:receivedBy.trim()})}});
-      if(result.id!==shipment.id||result.status!==next){setUncertain(true);throw Error('Delivery update could not be confirmed.');}
+      const result=await api<{id:string;status:string;estimatedDeliveryDate?:string|null}>('/api/phase2/logistics/deliveries/'+encodeURIComponent(shipment.id),{method:'PATCH',body:{status:next,...(pending?(showEstimate&&estimate?{estimatedDeliveryDate:estimate}:{}):{receivedBy:receivedBy.trim()})}});
+      if(result.id!==shipment.id||result.status!==next||(pending&&showEstimate&&estimate&&result.estimatedDeliveryDate!==estimate)){setUncertain(true);throw Error('Delivery update could not be confirmed.');}
       setConfirming(false);toast.success('Delivery status updated');
       window.dispatchEvent(new Event('enterflow:logistics-changed'));
     }catch(error){
@@ -3247,9 +3261,32 @@ function LiveDeliveryStatusAction({shipment,className,revalidationProtection}:{s
     {confirming&&<div role="dialog" aria-modal="true" aria-label="Confirm delivery status" className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-4"><div className="w-full max-w-sm space-y-4 rounded-xl bg-white p-5 shadow-xl">
       <h3 className="font-syne font-bold">{pending?'Confirm Dispatch':'Confirm Delivery'}</h3>
       <p className="font-dm text-sm text-slate-600">Confirm the actual shipment status. Payment terms begin after the signed receipt is submitted.</p>
+
+      {pending&&showEstimate&&(
+        <label className="block font-dm text-sm font-semibold text-slate-700">
+          Estimated Delivery Date {companyVehicle?"*":"(Optional)"}
+          <input
+            type="date"
+            aria-label="Estimated Delivery Date"
+            value={estimate}
+            min={savedEstimate&&savedEstimate<today?savedEstimate:today}
+            required={companyVehicle}
+            disabled={busy||uncertain}
+            onChange={event=>setEstimate(event.target.value)}
+            className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm"
+          />
+        </label>
+      )}
+
+      {pending&&!method&&(
+        <p role="alert" className="text-sm text-red-700">
+          Delivery method unavailable. Refresh before dispatching.
+        </p>
+      )}
+
       {!pending&&<><select aria-label="Completion status" value={completion} disabled={busy} onChange={e=>setCompletion(e.target.value)} className="w-full rounded border p-2"><option value="delivered">Delivered</option><option value="picked_up">Picked up</option></select><input aria-label="Received by" maxLength={160} value={receivedBy} disabled={busy} onChange={e=>setReceivedBy(e.target.value)} placeholder="Received by" className="w-full rounded border p-2"/></>}
       {message&&<p role="alert" className="text-sm text-red-700">{message}</p>}
-      <div className="flex justify-end gap-2"><button disabled={busy} onClick={()=>setConfirming(false)} className="rounded border px-3 py-2 text-xs font-bold">CANCEL</button><button disabled={busy||uncertain} onClick={()=>void submit()} className="rounded bg-[#1A2B4A] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{busy?'UPDATING...':'CONFIRM'}</button></div>
+      <div className="flex justify-end gap-2"><button disabled={busy} onClick={()=>setConfirming(false)} className="rounded border px-3 py-2 text-xs font-bold">CANCEL</button><button disabled={busy||uncertain||(pending&&!validEstimate)} onClick={()=>void submit()} className="rounded bg-[#1A2B4A] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{busy?'UPDATING...':'CONFIRM'}</button></div>
       {uncertain&&<button className="text-xs underline" onClick={()=>window.dispatchEvent(new Event('enterflow:logistics-changed'))}>Verify delivery status</button>}
     </div></div>}
   </>;

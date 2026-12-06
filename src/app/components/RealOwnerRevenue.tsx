@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle, ArrowRight, ChevronLeft,
   ChevronRight, Info, FileText
@@ -12,7 +12,6 @@ import { OwnerRevenueComparison } from "./OwnerRevenueComparison";
 import { useOwnerReadResource } from "./owner/useOwnerReadResource";
 
 type TrendMode = "monthly" | "cumulative";
-type Range = "3" | "6" | "12";
 
 type Bucket = {
   month: string;
@@ -61,6 +60,12 @@ type Report = {
     clientCount: number;
   };
   series: Bucket[];
+  dailySeries: {
+    date: string;
+    invoicedSales: string;
+    invoiceCount: number;
+    partial: boolean;
+  }[];
   comparison: {
     basis: string;
     current: Bucket;
@@ -171,7 +176,7 @@ export function RealOwnerRevenue({
   month: string;
   onMonthChange: (month: string) => void;
 }) {
-  const [range, setRange] = useState<Range>("6");
+  const range = "12";
 
   const [trendMode, setTrendMode] =
     useState<TrendMode>("monthly");
@@ -226,7 +231,81 @@ export function RealOwnerRevenue({
         throw new Error("Revenue report scope mismatch");
       }
 
-        return report;
+        const yearRows = report.series.filter(
+          row => row.month.startsWith(month.slice(0, 4) + "-")
+        );
+
+        const expectedMonths = Array.from(
+          { length: Number(month.slice(5)) },
+          (_, index) =>
+            month.slice(0, 4) + "-" +
+            String(index + 1).padStart(2, "0")
+        );
+
+        if (
+          yearRows.length !== expectedMonths.length ||
+          yearRows.some(
+            (row, index) => row.month !== expectedMonths[index]
+          )
+        ) {
+          throw new Error("Incomplete calendar-year revenue series");
+        }
+
+        const daily = report.dailySeries;
+        const cutoff = report.period.asOfDate;
+        const dayCount = Number(cutoff.slice(8, 10));
+
+        function exactCents(value: string) {
+          if (
+            typeof value !== "string" ||
+            !/^\d+\.\d{2}$/.test(value)
+          ) {
+            throw new Error("Invalid revenue amount");
+          }
+
+          return BigInt(value.replace(".", ""));
+        }
+
+        if (
+          !Array.isArray(daily) ||
+          !cutoff.startsWith(month + "-") ||
+          !Number.isInteger(dayCount) ||
+          dayCount < 1 ||
+          dayCount > 31 ||
+          daily.length !== dayCount ||
+          daily.some((row, index) =>
+            row.date !== month + "-" +
+              String(index + 1).padStart(2, "0") ||
+            !Number.isSafeInteger(row.invoiceCount) ||
+            row.invoiceCount < 0 ||
+            typeof row.partial !== "boolean"
+          )
+        ) {
+          throw new Error("Invalid daily revenue series");
+        }
+
+        if (
+          daily.reduce(
+            (sum, row) => sum + exactCents(row.invoicedSales),
+            0n
+          ) !== exactCents(report.summary.invoicedSales) ||
+          daily.reduce(
+            (sum, row) => sum + row.invoiceCount, 0
+          ) !== report.summary.invoiceCount
+        ) {
+          throw new Error("Daily revenue reconciliation failed");
+        }
+
+        if (
+          yearRows.reduce(
+            (sum, row) => sum + exactCents(row.invoicedSales),
+            0n
+          ) !== exactCents(report.summary.yearToDateInvoicedSales)
+        ) {
+          throw new Error("Cumulative revenue reconciliation failed");
+        }
+
+      return report;
     },
     { fallbackError: "Revenue records could not be loaded or verified." },
   );
@@ -260,34 +339,109 @@ export function RealOwnerRevenue({
 
   let runningTotal = 0n;
 
-  const chartData = chartReport?.series.map(bucket => {
-    const [whole,fraction=""] =
-      bucket.invoicedSales.split(".");
+  const dailyData = chartReport?.dailySeries.map(bucket => ({
+    month,
+    date: bucket.date,
+    label: new Date(bucket.date + "T00:00:00Z")
+      .toLocaleDateString("en-PH", {
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC"
+      }) + (bucket.partial ? "*" : ""),
+    monthToDate: bucket.partial,
+    invoicedSales: bucket.invoicedSales,
+    invoiceCount: bucket.invoiceCount,
+    displayedAmount: bucket.invoicedSales,
+    chartValue: Number(bucket.invoicedSales)
+  })) ?? [];
 
-    const amount =
-      BigInt(whole)*100n +
-      BigInt(fraction.padEnd(2,"0"));
+  const cumulativeData = chartReport?.series
+    .filter(bucket =>
+      bucket.month.startsWith(month.slice(0, 4) + "-")
+    )
+    .map(bucket => {
+      const [whole, fraction = ""] =
+        bucket.invoicedSales.split(".");
 
-    runningTotal += amount;
+      runningTotal +=
+        BigInt(whole) * 100n +
+        BigInt(fraction.padEnd(2, "0"));
 
-    const cumulativeSales =
-      String(runningTotal/100n) + "." +
-      String(runningTotal%100n).padStart(2,"0");
+      const cumulativeSales =
+        String(runningTotal / 100n) + "." +
+        String(runningTotal % 100n).padStart(2, "0");
 
-    const displayedAmount =
-      trendMode === "monthly"
-        ? bucket.invoicedSales
-        : cumulativeSales;
+      return {
+        ...bucket,
+        date: null,
+        label: monthLabel(bucket.month) +
+          (bucket.monthToDate ? "*" : ""),
+        displayedAmount: cumulativeSales,
+        chartValue: Number(cumulativeSales)
+      };
+    }) ?? [];
 
-    return {
-      ...bucket,
-      label: monthLabel(bucket.month) +
-        (bucket.monthToDate ? "*" : ""),
-      cumulativeSales,
-      displayedAmount,
-      chartValue: Number(displayedAmount)
-    };
-  }) ?? [];
+  const chartData = trendMode === "monthly"
+    ? dailyData
+    : cumulativeData;
+
+  const pointWidth = trendMode === "monthly" ? 96 : 176;
+
+  const revenueViewportRef = useRef<HTMLDivElement>(null);
+
+  const revenueDragRef = useRef<{
+    pointerId: number;
+    x: number;
+    scroll: number;
+  } | null>(null);
+
+  const movedRef = useRef(false);
+  const [dragging, setDragging] = useState(false);
+
+  const chartHeight = 380;
+
+  const maximum = Math.max(
+    0, ...chartData.map(row => row.chartValue)
+  );
+
+  const rawStep = Math.max(1, maximum / 4);
+  const magnitude = Math.pow(
+    10, Math.floor(Math.log10(rawStep))
+  );
+
+  const tickStep = (
+    [1, 2, 2.5, 5, 10].find(
+      value => value * magnitude >= rawStep
+    ) ?? 10
+  ) * magnitude;
+
+  const axisMax = tickStep * 4;
+
+  const axisTicks = Array.from(
+    { length: 5 },
+    (_, index) => index * tickStep
+  );
+
+  function axisMoney(value: number) {
+    return "\u20B1" + new Intl.NumberFormat("en-PH", {
+      notation: "compact",
+      maximumFractionDigits: 1
+    }).format(value);
+  }
+
+  useEffect(() => {
+    const element = revenueViewportRef.current;
+
+    if (element) {
+      element.scrollLeft =
+        element.scrollWidth - element.clientWidth;
+    }
+  }, [month, trendMode, chartData.length]);
+
+  function stopRevenueDrag() {
+    revenueDragRef.current = null;
+    setDragging(false);
+  }
 
   function selectClient(row: Client) {
     setClient(row);
@@ -295,11 +449,28 @@ export function RealOwnerRevenue({
     setSearchDraft("");
     setPage(1);
 
-    document.getElementById("owner-revenue-records")
-      ?.scrollIntoView({ block: "start" });
+    window.requestAnimationFrame(() => {
+      const target = document.getElementById(
+        "owner-revenue-records"
+      );
+
+      if (!target) return;
+
+      target.focus({ preventScroll: true });
+
+      target.scrollIntoView({
+        behavior: window.matchMedia(
+          "(prefers-reduced-motion: reduce)"
+        ).matches ? "auto" : "smooth",
+        block: "start",
+        inline: "nearest"
+      });
+    });
   }
 
   function selectMonth(entry: unknown) {
+    if (movedRef.current || trendMode !== "cumulative") return;
+
     if (!entry || typeof entry !== "object") return;
 
     const value = entry as {
@@ -417,7 +588,8 @@ export function RealOwnerRevenue({
 
                     <div className="absolute left-0 top-full z-20 mt-2 w-[min(24rem,80vw)] rounded-xl border border-slate-200 bg-white p-4 font-dm text-xs leading-relaxed text-slate-600 shadow-lg">
                       Invoiced sales use verified issuance timestamps.
-                      Cumulative sales use the displayed chart range.
+                      Monthly view shows daily invoiced sales.
+                      Cumulative sales begin in January of the reporting year.
                       All reporting periods follow Philippine time.
                       Invoiced sales do not represent profit or recognized accounting revenue.
                     </div>
@@ -429,42 +601,27 @@ export function RealOwnerRevenue({
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Financial trend range"
-                  value={range}
-                  className={controlClass}
-                  onChange={event =>
-                    setRange(event.target.value as Range)
-                  }
-                >
-                  <option value="3">Last 3 months</option>
-                  <option value="6">Last 6 months</option>
-                  <option value="12">Last 12 months</option>
-                </select>
+              <div className="inline-flex rounded-lg bg-slate-100 p-1">
+                {([
+                  ["monthly", "Monthly"],
+                  ["cumulative", "Cumulative"]
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={trendMode === key}
+                    onClick={() => setTrendMode(key)}
+                    className={
+                      "rounded-md px-4 py-1.5 font-dm text-xs font-semibold transition-colors " +
+                      (trendMode === key
+                        ? "bg-white text-slate-900 shadow-sm"
+                        : "text-slate-500 hover:text-slate-900")
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
-            </div>
-
-            <div className="mt-4 flex flex-wrap items-center gap-2">
-              {([
-                ["monthly","Monthly"],
-                ["cumulative","Cumulative"]
-              ] as const).map(([key,label])=>(
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={trendMode===key}
-                  onClick={()=>setTrendMode(key)}
-                  className={
-                    "rounded-lg px-3 py-2 font-dm text-xs font-semibold focus-visible:ring-2 " +
-                    (trendMode===key
-                      ? "bg-slate-800 text-white"
-                      : "border border-slate-200 text-slate-600 hover:bg-slate-50")
-                  }
-                >
-                  {label}
-                </button>
-              ))}
             </div>
 
             {!chartReport ? (
@@ -473,11 +630,113 @@ export function RealOwnerRevenue({
               </p>
             ) : (
               <>
-                <div className="mt-4 h-[260px] w-full min-w-0 lg:h-[300px]">
+                <div className="mt-6 flex min-w-0 items-start">
+                  <svg
+                    width="88"
+                    height={chartHeight}
+                    className="shrink-0 font-dm"
+                    aria-hidden="true"
+                  >
+                    {axisTicks.map(tick => (
+                      <text
+                        key={tick}
+                        x="78"
+                        y={338 - tick / axisMax * 322 + 4}
+                        textAnchor="end"
+                        fontSize="13"
+                        fontWeight="700"
+                        fill="#1E293B"
+                      >
+                        {axisMoney(tick)}
+                      </text>
+                    ))}
+                  </svg>
+
+                  <div
+                    ref={revenueViewportRef}
+                    tabIndex={0}
+                    aria-label="Revenue timeline. Drag or use arrow keys to navigate."
+                    className="w-0 min-w-0 flex-1 overflow-x-auto select-none rounded focus-visible:ring-2 [&::-webkit-scrollbar]:hidden"
+                    style={{
+                      scrollbarWidth: "none",
+                      cursor: dragging ? "grabbing" : "grab"
+                    }}
+
+                    onPointerDownCapture={event => {
+                      movedRef.current = false;
+
+                      if (
+                        event.pointerType !== "mouse" ||
+                        event.button !== 0
+                      ) return;
+
+                      revenueDragRef.current = {
+                        pointerId: event.pointerId,
+                        x: event.clientX,
+                        scroll: event.currentTarget.scrollLeft
+                      };
+                    }}
+
+                    onPointerMoveCapture={event => {
+                      const drag = revenueDragRef.current;
+
+                      if (!drag ||
+                          drag.pointerId !== event.pointerId) return;
+
+                      if ((event.buttons & 1) === 0) {
+                        stopRevenueDrag();
+                        return;
+                      }
+
+                      const distance = event.clientX - drag.x;
+
+                      if (!movedRef.current &&
+                          Math.abs(distance) < 5) return;
+
+                      if (!movedRef.current) {
+                        movedRef.current = true;
+                        event.currentTarget.setPointerCapture(
+                          event.pointerId
+                        );
+                        setDragging(true);
+                      }
+
+                      event.preventDefault();
+                      event.currentTarget.scrollLeft =
+                        drag.scroll - distance;
+                    }}
+
+                    onPointerUp={stopRevenueDrag}
+                    onPointerCancel={stopRevenueDrag}
+                    onLostPointerCapture={stopRevenueDrag}
+
+                    onPointerLeave={() => {
+                      if (!movedRef.current) stopRevenueDrag();
+                    }}
+
+                    onKeyDown={event => {
+                      if (
+                        event.key === "ArrowLeft" ||
+                        event.key === "ArrowRight"
+                      ) {
+                        event.preventDefault();
+
+                        event.currentTarget.scrollBy({
+                          left: event.key === "ArrowLeft"
+                            ? -pointWidth : pointWidth
+                        });
+                      }
+                    }}
+                  >
+                    <div style={{
+                      height: chartHeight,
+                      width: "100%",
+                      minWidth: chartData.length * pointWidth + 64
+                    }}>
                   <ResponsiveContainer width="100%" height="100%">
                     <AreaChart
                       data={chartData}
-                      margin={{ top: 12, right: 18, bottom: 8, left: 4 }}
+                      margin={{ top: 16, right: 36, bottom: 12, left: 36 }}
                     >
                       <defs>
                         <linearGradient id="revenueInvoiceFill" x1="0" y1="0" x2="0" y2="1">
@@ -487,34 +746,30 @@ export function RealOwnerRevenue({
 
                       </defs>
                       <CartesianGrid
-                        stroke="#E2E8F0"
+                        stroke="#B8C4D4"
                         strokeDasharray="4 4"
                         vertical={false}
                       />
 
                       <XAxis
                         dataKey="label"
-                        tick={{ fontSize: 12, fill: "#64748B" }}
+                        height={30}
+                        tick={{ fontSize: 13, fill: "#1E293B", fontWeight: 600 }}
                         tickLine={false}
                         axisLine={false}
-                        interval={range === "12" ? 1 : 0}
+                        interval={0}
                       />
 
                       <YAxis
-                        width={76}
-                        domain={[0, "auto"]}
-                        tick={{ fontSize: 12, fill: "#64748B" }}
-                        tickLine={false}
-                        axisLine={false}
-                        tickFormatter={value =>
-                          "\u20B1" + new Intl.NumberFormat("en-PH", {
-                            notation: "compact",
-                            maximumFractionDigits: 1
-                          }).format(Number(value))
-                        }
+                        hide
+                        width={0}
+                        domain={[0, axisMax]}
+                        ticks={axisTicks}
+                        allowDataOverflow
                       />
 
                       <Tooltip
+                        active={dragging ? false : undefined}
                         cursor={{
                           stroke:"#94A3B8",
                           strokeDasharray:"4 4"
@@ -528,15 +783,19 @@ export function RealOwnerRevenue({
                           return (
                             <div className="rounded-lg border border-slate-200 bg-white p-3 font-dm text-xs shadow-lg">
                               <p className="font-semibold text-slate-900">
-                                {monthLabel(bucket.month)}
+                                {bucket.date
+                                  ? dateLabel(bucket.date)
+                                  : monthLabel(bucket.month)}
                                 {bucket.monthToDate
-                                  ? " (Month to date)"
+                                  ? (bucket.date
+                                    ? " (Today to date)"
+                                    : " (Month to date)")
                                   : ""}
                               </p>
 
                               <p className="mt-2 text-slate-500">
                                 {trendMode==="monthly"
-                                  ? "Invoiced sales"
+                                  ? "Daily invoiced sales"
                                   : "Cumulative invoiced sales"}
                               </p>
 
@@ -551,7 +810,11 @@ export function RealOwnerRevenue({
                               )}
 
                               <p className="mt-2 text-slate-500">
-                                {bucket.invoiceCount} invoices issued this month
+                                {bucket.invoiceCount} invoices issued {
+                                  trendMode === "monthly"
+                                    ? "this day"
+                                    : "this month"
+                                }
                               </p>
                             </div>
                           );
@@ -573,7 +836,7 @@ export function RealOwnerRevenue({
                         }}
                         activeDot={{
                           r:6,
-                          cursor:"pointer",
+                          cursor:trendMode === "cumulative" ? "pointer" : "default",
                           onClick:(
                             _event:unknown,
                             entry:unknown
@@ -583,6 +846,8 @@ export function RealOwnerRevenue({
                       />
                     </AreaChart>
                   </ResponsiveContainer>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-3 font-dm text-xs text-slate-500">
@@ -593,20 +858,16 @@ export function RealOwnerRevenue({
                     />
 
                     {trendMode==="monthly"
-                      ? "Monthly invoiced sales"
+                      ? "Daily invoiced sales"
                       : "Cumulative invoiced sales"}
                   </span>
 
                   {chartReport.period.monthToDate && (
-                    <span>* Month to date</span>
+                    <span>{trendMode === "monthly"
+                      ? "* Today to date"
+                      : "* Month to date"}</span>
                   )}
                 </div>
-
-                {trendMode==="cumulative" && (
-                  <p className="mt-2 font-dm text-xs text-slate-500">
-                    Running total within the displayed chart range.
-                  </p>
-                )}
               </>
             )}
           </section>
@@ -622,7 +883,7 @@ export function RealOwnerRevenue({
                 </h3>
 
                 <span className="font-dm text-xs text-slate-500">
-                  {report.summary.clientCount} clients
+                  {report.summary.clientCount} {report.summary.clientCount === 1 ? "client" : "clients"}
                 </span>
               </div>
 
@@ -637,6 +898,7 @@ export function RealOwnerRevenue({
                       key={row.clientId}
                       type="button"
                       aria-pressed={clientId === row.clientId}
+                      aria-label={"View invoices for " + row.clientName}
                       onClick={() => selectClient(row)}
                       className={"w-full rounded-lg px-3 py-4 text-left focus-visible:ring-2 focus-visible:ring-slate-500 " +
                         (clientId === row.clientId ? "bg-slate-100" : "hover:bg-slate-50")}
@@ -648,7 +910,7 @@ export function RealOwnerRevenue({
 
                         <span className="flex min-w-0 flex-wrap items-center gap-2 break-words font-syne text-lg font-bold tabular-nums text-slate-900">
                           {money(row.invoicedSales)}
-                          <ArrowRight size={14} className="text-slate-400" />
+                          
                         </span>
                       </div>
 
@@ -663,6 +925,11 @@ export function RealOwnerRevenue({
                         <span>{row.invoiceCount} invoices</span>
                         <span>{row.contributionPercentage.toFixed(1)}%</span>
                       </div>
+
+                      <div className="mt-3 flex items-center justify-end gap-1.5 font-dm text-xs font-semibold text-slate-700">
+                        View invoices
+                        <ArrowRight size={14} />
+                      </div>
                     </button>
                   ))}
                 </div>
@@ -670,7 +937,7 @@ export function RealOwnerRevenue({
             </section>
           </div>
 
-          <section id="owner-revenue-records" className={panelClass} aria-label="Invoice Records">
+          <section id="owner-revenue-records" tabIndex={-1} className={panelClass + " scroll-mt-4"} aria-label="Invoice Records">
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="font-syne text-lg font-bold text-slate-900">

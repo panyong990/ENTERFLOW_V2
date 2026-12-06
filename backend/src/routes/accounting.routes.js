@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, json } from 'express';
 import { pool } from '../config/database.js';
 import { hasPermission } from '../config/permissions.js';
 import { createAuthenticationMiddleware } from '../middleware/auth.middleware.js';
@@ -8,13 +8,17 @@ import { validateSession, updateSessionActivity } from '../services/session.serv
 import { createAccountingService } from '../services/accounting.service.js';
 import { createAccountingController } from '../controllers/accounting.controller.js';
 import { createAccountingDashboardService } from '../services/accounting-dashboard.service.js';
+import { createAccountingRemindersService } from '../services/accounting-reminders.service.js';
+import { createOriginMiddleware } from '../middleware/origin.middleware.js';
 
 export function createAccountingRouter({
   service = createAccountingService({ db: pool }),
   dashboardService = createAccountingDashboardService({ db: pool }),
+  remindersService = createAccountingRemindersService({ db: pool }),
   validateSessionService = validateSession,
   updateSessionActivityService = updateSessionActivity,
-  permissionChecker = hasPermission
+  permissionChecker = hasPermission,
+  appOrigin = process.env.APP_ORIGIN
 } = {}) {
   const router = Router();
   const permission = createPermissionMiddleware({ permissionChecker });
@@ -25,6 +29,7 @@ export function createAccountingRouter({
   router.use(createAuthenticationMiddleware({ validateSession: validateSessionService, updateSessionActivity: updateSessionActivityService }));
   router.use(createRoleMiddleware(['accounting']));
   const controller = createAccountingController({ service });
+  const requireSameOrigin = createOriginMiddleware({ appOrigin });
 
   router.get('/dashboard', permission('invoices', 'read'), permission('payments', 'read'), async (request, response) => {
     try {
@@ -88,6 +93,17 @@ export function createAccountingRouter({
   router.get('/invoices/:id', permission('invoices', 'read'), controller.getInvoice);
   router.get('/payments', permission('payments', 'read'), controller.listPayments);
   router.get('/payments/:id', permission('payments', 'read'), controller.getPayment);
+  router.post('/reminders', permission('payments', 'create'), requireSameOrigin, json({ limit: '16kb' }), async (request, response) => {
+    try {
+      const result = await remindersService.send(request.auth, request.body);
+      if (result.success) return response.status(200).json({ success: true, data: result.data });
+      const status = result.code === 'FORBIDDEN' ? 403 : result.code === 'VALIDATION_ERROR' ? 400 : 503;
+      return response.status(status).json({ success: false, code: status === 503 ? 'SERVICE_UNAVAILABLE' : result.code,
+        message: status === 503 ? 'Payment reminders are temporarily unavailable.' : 'Invalid payment reminder request.' });
+    } catch {
+      return response.status(503).json({ success: false, code: 'SERVICE_UNAVAILABLE', message: 'Payment reminders are temporarily unavailable.' });
+    }
+  });
   router.use((request, response) => response.status(404).json({ success: false, message: 'Accounting endpoint was not found.' }));
   return router;
 }

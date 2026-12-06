@@ -1,6 +1,6 @@
 import { RecordPagination } from "./RecordPagination";
 import { useDeliveryReceiptNavigation } from "./accounting/useDeliveryReceiptNavigation";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -506,12 +506,12 @@ function LiveReceiptDocument({
   );
 }
 
-export function DeliveryReceipts() {
+export function DeliveryReceipts({ targetDeliveryId }: { targetDeliveryId?: string } = {}) {
   const session = useSession();
-  return <DeliveryReceiptsWorkspace key={JSON.stringify([session.mode,session.role,session.userId])} />;
+  return <DeliveryReceiptsWorkspace targetDeliveryId={targetDeliveryId} key={JSON.stringify([session.mode,session.role,session.userId])} />;
 }
 
-function DeliveryReceiptsWorkspace() {
+function DeliveryReceiptsWorkspace({targetDeliveryId}:{targetDeliveryId?:string}) {
   const { inquiriesByStage, generateDeliveryReceipt, sendDeliveryReceiptToLogistics } = useOrders();
   const { mode } = useSession();
   const realMode = mode === "real";
@@ -528,7 +528,10 @@ function DeliveryReceiptsWorkspace() {
   const generationInProgress = useRef(false);
   const logisticsSendInProgress = useRef(false);
 
-  const navigation = useDeliveryReceiptNavigation(realMode,query,filter,sortOrder,expandedDeliveryId,Boolean(pendingGenerationId||pendingLogisticsSendId||isGenerating||isSendingToLogistics));
+  const [targetScope,setTargetScope]=useState(targetDeliveryId);
+  const openedTarget=useRef<string|undefined>(undefined);
+  useEffect(()=>{setTargetScope(targetDeliveryId);},[targetDeliveryId]);
+  const navigation = useDeliveryReceiptNavigation(realMode,query,filter,sortOrder,expandedDeliveryId,Boolean(pendingGenerationId||pendingLogisticsSendId||isGenerating||isSendingToLogistics),targetScope);
   const liveDeliveries = useMemo(()=>navigation.items.map(adaptLiveReceipt),[navigation.items]);
   const liveLoading = navigation.loading;
   const liveError = navigation.error;
@@ -541,6 +544,20 @@ function DeliveryReceiptsWorkspace() {
       .sort((a, b) => timestampValue(deliveryTimestamp(b)) - timestampValue(deliveryTimestamp(a))),
     [realMode,liveDeliveries,inquiriesByStage],
   );
+
+  useEffect(() => {
+    if (!realMode || liveLoading || !targetScope || openedTarget.current===targetScope) return;
+    const target = deliveries.find(delivery => delivery.id === targetScope);
+    if (!target) return;
+    openedTarget.current=targetScope;
+    setFilter('all');
+    setQuery('');
+    setExpandedDeliveryId(target.id);
+    const timer = window.setTimeout(() => {
+      document.getElementById(`delivery-record-${target.id}`)?.scrollIntoView?.({ behavior:'smooth', block:'center' });
+    },0);
+    return () => window.clearTimeout(timer);
+  },[realMode,liveLoading,deliveries,targetScope]);
 
   const demoCounts = useMemo(() => ({
     ready: deliveries.filter((inquiry) => !inquiry.deliveryReceiptNumber).length,
@@ -705,12 +722,14 @@ function DeliveryReceiptsWorkspace() {
         <NotificationBell />
       </header>
 
+      {realMode && targetScope && <div role="status" className="px-8 py-3 text-sm">Delivery opened from notification. <button className="underline" onClick={()=>{setTargetScope(undefined);setExpandedDeliveryId(null);navigation.setPage(1);}}>Show all Delivery Receipts</button></div>}
+      {realMode && navigation.dashboardError && <div role="alert" className="px-8 py-2 text-sm">{navigation.dashboardError} <button className="underline" onClick={()=>void refreshLive()}>Retry fulfillment count</button></div>}
       <div className="flex flex-col gap-6 px-5 py-6 sm:px-8 sm:py-8">
         <section aria-label="Delivery Receipt summaries" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           <SummaryCard label="Ready for DR" count={counts?.ready ?? "-"} icon={FileText} tone="bg-amber-50 text-amber-700" />
           <SummaryCard label="DR Generated" count={counts?.generated ?? "-"} icon={Receipt} tone="bg-blue-50 text-blue-700" />
           <SummaryCard label="Signed DR Received" count={counts?.signed ?? "-"} icon={FileCheck2} tone="bg-green-50 text-green-700" />
-          <SummaryCard label="Fulfillment Completed" count={counts?.fulfilled ?? "-"} icon={ClipboardCheck} tone="bg-emerald-50 text-emerald-700" />
+          <SummaryCard label="Fulfillment Completed" count={realMode ? navigation.fulfillmentCompletedCount ?? "-" : counts?.fulfilled ?? "-"} icon={ClipboardCheck} tone="bg-emerald-50 text-emerald-700" />
         </section>
 
         <section className="overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-sm">
@@ -737,7 +756,7 @@ function DeliveryReceiptsWorkspace() {
                 <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   value={query}
-                  onChange={(event) => { setQuery(event.target.value); navigation.setPage(1); setExpandedDeliveryId(null); }}
+                  onChange={(event) => { setTargetScope(undefined); setQuery(event.target.value); navigation.setPage(1); setExpandedDeliveryId(null); }}
                   placeholder="Search DR, JO, PO, or client..."
                   aria-label="Search DR, JO, PO, or client"
                   className="w-full rounded-lg border border-slate-200 bg-white py-2.5 pl-9 pr-3 font-dm text-[13px] outline-none transition focus:border-[#1A2B4A] focus:ring-2 focus:ring-[#1A2B4A]/10"
@@ -745,7 +764,7 @@ function DeliveryReceiptsWorkspace() {
               </label>
               <label className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 font-dm text-xs text-slate-500">
                 <span className="shrink-0 font-bold">SORT</span>
-                <select value={sortOrder} onChange={(event) => { setSortOrder(event.target.value as SortOrder); navigation.setPage(1); setExpandedDeliveryId(null); }} className="min-w-0 flex-1 bg-transparent py-2.5 font-semibold text-slate-800 outline-none">
+                <select value={sortOrder} onChange={(event) => { setTargetScope(undefined); setSortOrder(event.target.value as SortOrder); navigation.setPage(1); setExpandedDeliveryId(null); }} className="min-w-0 flex-1 bg-transparent py-2.5 font-semibold text-slate-800 outline-none">
                   <option value="newest">Newest First</option>
                   <option value="oldest">Oldest First</option>
                 </select>
@@ -786,7 +805,7 @@ function DeliveryReceiptsWorkspace() {
                 const detailsId = `delivery-details-${inquiry.id}`;
 
                 return (
-                  <article key={inquiry.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+                  <article id={`delivery-record-${inquiry.id}`} key={inquiry.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
                     <button
                       type="button"
                       onClick={() => setExpandedDeliveryId(isExpanded ? null : inquiry.id)}

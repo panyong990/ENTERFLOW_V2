@@ -1,7 +1,15 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { RealOwnerOverview } from "./RealOwnerOverview";
+import {RealOwnerReports} from "./RealOwnerReports";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { RealOwnerExecutiveOverview } from "./RealOwnerExecutiveOverview";
 import { RealOwnerPayments } from "./RealOwnerPayments";
 import { RealOwnerRevenue } from "./RealOwnerRevenue";
+import { RealOwnerSales } from "./RealOwnerSales";
+import { RealOwnerProduction } from "./RealOwnerProduction";
+import { RealOwnerStagePerformance } from "./RealOwnerStagePerformance";
+import { RealOwnerInventory } from "./RealOwnerInventory";
+import { RealOwnerInventoryMovements } from "./RealOwnerInventoryMovements";
+import { RealOwnerInventoryShortages } from "./RealOwnerInventoryShortages";
+import { RealOwnerLogistics } from "./RealOwnerLogistics";
 import type { LucideIcon } from "lucide-react";
 import {
   AlertTriangle, Boxes, Calculator, CheckCircle2, ChevronDown,
@@ -25,12 +33,18 @@ import {
 } from "../store/orders";
 import { useSession } from "../store/session";
 
-type ViewKey = "all" | "revenue" | "sales" | "production" | "inventory" | "logistics" | "payments" | "reports";
+export type ViewKey = "all" | "revenue" | "sales" | "production" | "inventory" | "logistics" | "payments" | "reports";
 type ReportKey = "executive" | "sales" | "production" | "delivery" | "financial";
 type ReportMonth = `${number}-${string}`;
 type StockStatus = "critical" | "low" | "ok";
 
+export type OwnerAnalyticsNavigation = {
+  view: ViewKey;
+  onSelect: (view: ViewKey) => void;
+};
+
 interface Props {
+  ownerAnalytics?: OwnerAnalyticsNavigation;
   initialView?: ViewKey;
 }
 
@@ -278,8 +292,10 @@ function downloadCsv(filename: string, rows: (string | number)[][]): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function AnalyticsFullView({ initialView = "all" }: Props) {
-  const [view, setView] = useState<ViewKey>(initialView);
+export function AnalyticsFullView({ initialView = "all", ownerAnalytics }: Props) {
+  const [localView, setLocalView] = useState<ViewKey>(initialView);
+  const view = ownerAnalytics?.view ?? localView;
+  const setView = ownerAnalytics?.onSelect ?? setLocalView;
   const [reportMonth, setReportMonth] = useState<ReportMonth>(localMonth);
   const [periodOpen, setPeriodOpen] = useState(false);
   const [draftMonth, setDraftMonth] = useState(Number(localMonth().slice(5)));
@@ -291,7 +307,20 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
   const realOverview = realMode && role === "owner" && view === "all";
   const realPayments = realMode && role === "owner" && view === "payments";
   const realRevenue = realMode && role === "owner" && view === "revenue";
+  const realSales = realMode && role === "owner" && view === "sales";
+  const realProduction = realMode && role === "owner" && view === "production";
+  const realInventory = realMode && role === "owner" && view === "inventory";
+  const realLogistics = realMode && role === "owner" && view === "logistics";
+
+  const [productionMonth,setProductionMonth] = useState(
+    () => new Date(Date.now() + 8 * 3600000)
+      .toISOString().slice(0,7)
+  );
   const latestMonth = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 7);
+  const sidebarNavigation = Boolean(ownerAnalytics);
+  useEffect(() => {
+    if (sidebarNavigation) setProductionMonth(reportMonth);
+  }, [reportMonth, sidebarNavigation]);
 
   const allOrders = useMemo(() => {
     const unique = new Map<string, Inquiry>();
@@ -598,7 +627,31 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
           </div>
 
           <div className="flex items-center gap-3">
-            {(realOverview || realPayments || realRevenue) ? (
+            {realProduction ? (
+              <label className="flex min-w-[210px] flex-col rounded-lg border border-slate-200 bg-white px-3 py-2 font-dm">
+                <span className="text-[10px] font-semibold text-slate-500">
+                  Reporting Period
+                </span>
+                <input
+                  type="month"
+                  aria-label="Production schedule reporting period"
+                  min="2000-01"
+                  max="2099-12"
+                  value={productionMonth}
+                  onChange={event => {
+                    const value = event.target.value;
+
+                    if (/^20\d{2}-(0[1-9]|1[0-2])$/.test(value)) {
+                      setProductionMonth(value);
+                      if (sidebarNavigation && value <= latestMonth) {
+                        setReportMonth(value as ReportMonth);
+                      }
+                    }
+                  }}
+                  className="mt-1 w-full bg-transparent text-sm font-semibold text-slate-800 focus:outline-none focus-visible:ring-2"
+                />
+              </label>
+            ) : ((realOverview || realPayments || realRevenue || realSales) || realInventory || realLogistics || (realMode && role === "owner" && view === "reports")) ? (
               <label className="flex min-w-[210px] flex-col rounded-lg border border-slate-200 bg-white px-3 py-2 font-dm">
                 <span className="text-[10px] font-semibold text-slate-500">Reporting Period</span>
                 <input
@@ -696,6 +749,7 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
         </div>
       </header>
 
+      {!sidebarNavigation && (
       <nav aria-label="Analytics sections" className="sticky top-0 z-10 overflow-x-auto border-b border-slate-200/70 bg-white">
         <div className={`flex min-w-max ${ownerGutters}`} role="tablist" aria-label="CEO analytics views">
           {navItems.map((item, index) => {
@@ -726,21 +780,23 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
           })}
         </div>
       </nav>
+      )}
 
       <main
         id="analytics-panel"
-        role="tabpanel"
-        aria-labelledby={`analytics-tab-${view}`}
+        role={sidebarNavigation ? undefined : "tabpanel"}
+        aria-labelledby={sidebarNavigation ? undefined : `analytics-tab-${view}`}
+        aria-label={sidebarNavigation ? "CEO analytics content" : undefined}
         className={`flex w-full flex-col gap-6 ${ownerContent}`}
       >
-        {realMode && view !== "all" && !realPayments && !realRevenue && <p className="font-dm text-sm text-slate-600">Detailed reporting for this section is not yet connected.</p>}
+        {realMode && view !== "all" && !(role === "owner" && view === "reports") && !realPayments && !realRevenue && !realSales && !realProduction && !realInventory && !realLogistics && <p className="font-dm text-sm text-slate-600">Detailed reporting for this section is not yet connected.</p>}
         {!realMode && !periodAvailable && (
           <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 font-dm" style={{ fontSize: 12, color: "#92400E" }}>
             {`No transaction records are available for ${periodDisplay(reportMonth)}. Current workflow and inventory indicators reflect the latest available system status.`}
           </div>
         )}
         {realOverview && (
-          <RealOwnerOverview key={reportMonth} month={reportMonth} onNavigate={setView} />
+          <RealOwnerExecutiveOverview key={reportMonth} month={reportMonth} onNavigate={department=>{if(department==="production")setProductionMonth(reportMonth);setView(department);}} />
         )}
         {view === "all" && !realMode && (
           <>
@@ -882,7 +938,10 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
           </>
         )}
 
-        {view === "sales" && (
+        {realSales && (
+          <RealOwnerSales key={reportMonth} month={reportMonth} />
+        )}
+        {view === "sales" && !realMode && (
           <>
             <SectionHeading title="Sales Monitoring" description="Order pipeline and client activity · no operational controls." />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -904,7 +963,9 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
           </>
         )}
 
-        {view === "production" && (
+        {realProduction && <RealOwnerProduction key={productionMonth} month={productionMonth} />}
+        {realProduction && <RealOwnerStagePerformance key={"stage-"+productionMonth} month={productionMonth} />}
+        {view === "production" && !realMode && (
           <>
             <SectionHeading title="Production Monitoring" description="Stage progress, completed JOs, and schedule risks." />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -926,7 +987,11 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
           </>
         )}
 
-        {view === "inventory" && (
+        {realInventory && <RealOwnerInventory />}
+        {realInventory && <RealOwnerInventoryMovements key={reportMonth} month={reportMonth} />}
+        {realInventory && <RealOwnerInventoryShortages key={"shortage-"+reportMonth} month={reportMonth} />}
+
+        {!realMode && view === "inventory" && (
           <>
             <SectionHeading title="Inventory Health" description="Stock condition and inventory value · monitoring only." />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -946,7 +1011,9 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
           </>
         )}
 
-        {view === "logistics" && (
+        {realLogistics && <RealOwnerLogistics key={reportMonth} month={reportMonth} />}
+
+        {view === "logistics" && !realMode && (
           <>
             <SectionHeading title="Logistics Performance" description={`Dispatch readiness, delivery progress, and on-time performance · ${periodDisplay(reportMonth)}.`} />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -999,7 +1066,11 @@ export function AnalyticsFullView({ initialView = "all" }: Props) {
           </>
         )}
 
-        {view === "reports" && (
+        {realMode && role === "owner" && view === "reports" && (
+          <RealOwnerReports key={reportMonth} month={reportMonth} />
+        )}
+
+        {view === "reports" && (!realMode || role !== "owner") && (
           <>
             <SectionHeading
               title="Executive Reports"

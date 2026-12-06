@@ -27,6 +27,7 @@ export function createClientRouter({ service = createClientPortalService({ db: p
   router.use(createAuthenticationMiddleware({ validateSession: validateSessionService, updateSessionActivity: updateSessionActivityService }));
   router.use(createClientAccountMiddleware());
   router.get('/profile', permission('clients', 'read'), controller.profile);
+  router.patch('/profile', permission('clients', 'read'), createOriginMiddleware({ appOrigin }), express.json({ limit: '16kb' }), controller.updateProfile);
   router.get('/dashboard', permission('dashboard', 'read'), controller.dashboard);
   router.post('/orders', permission('inquiries', 'create'), createOriginMiddleware({ appOrigin }), express.json({ limit: '256kb' }), async (req, res, next) => {
     // Optional header adds durable retries without changing legacy JSON bodies/results.

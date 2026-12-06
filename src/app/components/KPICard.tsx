@@ -7,7 +7,7 @@ interface Props {
   delta?: string;
   trend?: "up" | "down";
   showTrend?: boolean;
-  icon: LucideIcon;
+  icon: LucideIcon | "₱";
   accent?: string;
   liveValue?: string;
 }
@@ -29,7 +29,7 @@ export function KPICard({ label, value, delta, trend = "up", showTrend = true, i
           className="w-9 h-9 rounded-lg flex items-center justify-center"
           style={{ backgroundColor: `${accent}15`, color: accent }}
         >
-          <Icon size={18} />
+          {Icon === "₱" ? <span aria-label="Philippine peso" className="font-syne" style={{ fontSize: 22, fontWeight: 800, lineHeight: 1 }}>₱</span> : <Icon size={18} />}
         </div>
       </div>
       <div className="font-syne" style={{ fontSize: 28, fontWeight: 800, color: "#0F172A", lineHeight: 1 }}>

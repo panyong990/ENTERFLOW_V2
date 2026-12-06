@@ -17,6 +17,7 @@ function fixture(query={}){
     if(sql.includes('FROM waybill WHERE'))return [p.map(id=>({shipmentId:id,id,reference:'WB-'+id,printedAt:'2026-12-01'}))];
     if(sql.includes('FROM delivery_receipt WHERE'))return [all.filter(r=>p.includes(r.id)&&r.receipt).map(r=>({shipmentId:r.id,id:r.id,reference:'DR-'+r.id}))];
     if(sql.includes('FROM delivery_item di JOIN delivery d'))return [p.map(id=>({shipmentId:id,name:'Filter',quantity:'2'}))];
+    if(query.deliveryId){assert.match(sql,/d.delivery_id=\?/);assert.ok(p.includes(query.deliveryId));all=all.filter(r=>r.id===query.deliveryId);}
     if(query.filter==='ready'){assert.match(sql,/NOT EXISTS\(SELECT 1 FROM delivery_receipt/);all=all.filter(r=>!r.receipt);}
     if(query.filter==='generated')all=all.filter(r=>r.receipt);
     if(query.filter==='signed')all=all.filter(signed);
@@ -60,4 +61,13 @@ test('validation and authorization fail before projection SQL',async()=>{
 test('KPI projection avoids item/receipt join fanout and treats deliveries sharing one JO independently',async()=>{
   const h=fixture(),r=await h.service.listShipments(actor,{view:'page'});assert.ok(r.data.summary.fulfilled>1);
   const sql=h.calls[0].sql;assert.equal((sql.match(/COUNT\(DISTINCT CASE/g)||[]).length,4);assert.match(sql,/THEN d\.delivery_id END\) AS `fulfilled`/);assert.ok(!sql.includes('SUM(di.quantity)'));assert.match(sql,/d.status<>'cancelled'/);
+});
+
+test('notification selects an exact eligible delivery beyond page one using bound SQL and global summary',async()=>{
+  const query={view:'page',deliveryId:'126'},h=fixture(query),r=await h.service.listShipments(actor,query);
+  assert.equal(r.success,true);assert.equal(r.data.total,1);assert.equal(r.data.items[0].id,'126');assert.deepEqual(h.calls[0].p,[]);
+  for(const deliveryId of ['0','1 OR 1=1','18446744073709551616']){
+    const bad=fixture(),result=await bad.service.listShipments(actor,{view:'page',deliveryId});
+    assert.equal(result.code,'VALIDATION_ERROR');assert.equal(bad.calls.length,0);
+  }
 });

@@ -7,6 +7,8 @@ export interface AccountingInvoiceActivity {
 }
 export interface AccountingDashboardData {
   period: { today: string; monthStart: string; monthEndExclusive: string; timeZone: 'Asia/Manila' };
+  totalInvoices: number; totalBilled: string; pendingCollection: string; paidAndClosed: string;
+  pendingInvoiceCount: number; fulfillmentCompletedCount: number;
   totalReceivables: string; collectedThisMonth: string; overdueAmount: string;
   partialPaymentsCount: number; overdueCount: number; collectedPaymentCount: number;
   upcomingDueDates: AccountingInvoiceActivity[]; partialPayments: AccountingInvoiceActivity[];
@@ -25,11 +27,11 @@ export async function getAccountingDashboard(signal?: AbortSignal): Promise<Acco
     Number.isFinite(r.progressPercent) && r.progressPercent >= 0 && r.progressPercent <= 100;
   if (!result || result.period?.timeZone !== 'Asia/Manila' ||
     ![result.period.today, result.period.monthStart, result.period.monthEndExclusive].every(date) ||
-    ![result.totalReceivables, result.collectedThisMonth, result.overdueAmount].every(money) ||
-    ![result.partialPaymentsCount, result.overdueCount, result.collectedPaymentCount].every(count) ||
+    ![result.totalBilled, result.pendingCollection, result.paidAndClosed, result.totalReceivables, result.collectedThisMonth, result.overdueAmount].every(money) ||
+    ![result.totalInvoices, result.pendingInvoiceCount, result.fulfillmentCompletedCount, result.partialPaymentsCount, result.overdueCount, result.collectedPaymentCount].every(count) ||
     !Array.isArray(result.upcomingDueDates) || !result.upcomingDueDates.every(row) ||
     !Array.isArray(result.partialPayments) || !result.partialPayments.every(row) ||
-    result.partialPaymentsCount !== result.partialPayments.length ||
+    result.partialPayments.length > result.partialPaymentsCount || result.partialPayments.length > 200 || result.upcomingDueDates.length > 200 ||
     new Set(result.upcomingDueDates.map(r => r.id)).size !== result.upcomingDueDates.length ||
     new Set(result.partialPayments.map(r => r.id)).size !== result.partialPayments.length) {
     throw new Error('Invalid Finance dashboard response.');

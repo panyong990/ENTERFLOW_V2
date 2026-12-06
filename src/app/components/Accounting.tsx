@@ -8,7 +8,7 @@ import { useSession } from "../store/session";
 import { NotificationBell } from "./NotificationBell";
 import { OfficialReceiptPreviewModal } from "./OfficialReceiptPreviewModal";
 import { accountingInvoicePreview, accountingMoney, useRealAccounting } from "./RealAccounting";
-import { getAccountingInvoice, issueAccountingOfficialReceipt } from "../api/accounting";
+import { getAccountingInvoice, issueAccountingOfficialReceipt, sendAccountingPaymentReminders } from "../api/accounting";
 import ClientReceiptViewer, { type ClientReceiptPreview } from "./ClientReceiptViewer";
 import { SalesIssuedInvoice } from "./sales/SalesIssuedInvoice";
 import { ModalShell } from "./sales/QuotationModalShell";
@@ -50,6 +50,8 @@ export interface Invoice {
   paymentCycleStartedAt?: string;
   dueDate?: string;
   fulfillmentCompleted: boolean | null;
+  deliveryReceiptStatus?: 'not_generated' | 'generated';
+  signedDeliveryReceiptStatus?: 'not_generated' | 'awaiting_signature' | 'received';
   backend?: { invoice: AccountingInvoice; payments: AccountingPayment[] };
   signedDeliveryReceiptFileName?: string;
   signedDeliveryReceiptSubmittedBy?: string;
@@ -60,6 +62,40 @@ export interface Invoice {
 
 type ReminderCategory = "dueSoon" | "overdue" | "remainingBalance";
 type ReminderFilter = "all" | "remainingBalance" | "dueSoon" | "overdue";
+type LedgerSectionFilter = "all" | "downpayment" | "active-cycle" | "fulfillment";
+type LedgerPageKey = "downpayment" | "active-cycle" | "fulfillment";
+const LEDGER_PAGE_SIZE = 5;
+
+export function paginateLedgerRecords<T>(records: T[], requestedPage: number) {
+  const pageCount = Math.max(1, Math.ceil(records.length / LEDGER_PAGE_SIZE));
+  const page = Math.min(Math.max(1, requestedPage), pageCount);
+  const startIndex = records.length === 0 ? 0 : (page - 1) * LEDGER_PAGE_SIZE;
+  const endIndex = Math.min(startIndex + LEDGER_PAGE_SIZE, records.length);
+  return { records: records.slice(startIndex, endIndex), page, pageCount,
+    start: records.length === 0 ? 0 : startIndex + 1, end: endIndex, total: records.length };
+}
+
+function LedgerPagination({ label, page, pageCount, start, end, total, onPageChange }: {
+  label: string; page: number; pageCount: number; start: number; end: number; total: number; onPageChange: (page: number) => void;
+}) {
+  if (total <= LEDGER_PAGE_SIZE) return null;
+  return (
+    <nav aria-label={`${label} pagination`} className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3">
+      <span className="font-dm text-xs text-slate-600">Showing {start}–{end} of {total}</span>
+      <div className="flex items-center gap-1">
+        <button type="button" onClick={() => onPageChange(page - 1)} disabled={page <= 1}
+          className="rounded-md border border-slate-200 px-2.5 py-1.5 font-dm text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-40">Previous</button>
+        {Array.from({ length: pageCount }, (_, index) => index + 1).map(number => (
+          <button key={number} type="button" onClick={() => onPageChange(number)} aria-current={page === number ? "page" : undefined}
+            aria-label={`${label} page ${number}`} className="min-w-8 rounded-md border px-2.5 py-1.5 font-dm text-xs font-semibold"
+            style={{ borderColor: page === number ? "#1A2B4A" : "#E2E8F0", backgroundColor: page === number ? "#1A2B4A" : "#FFFFFF", color: page === number ? "#FFFFFF" : "#475569" }}>{number}</button>
+        ))}
+        <button type="button" onClick={() => onPageChange(page + 1)} disabled={page >= pageCount}
+          className="rounded-md border border-slate-200 px-2.5 py-1.5 font-dm text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-40">Next</button>
+      </div>
+    </nav>
+  );
+}
 const DUE_SOON_WINDOW_DAYS = 7;
 const REMINDER_COOLDOWN_MS = 3 * 24 * 60 * 60 * 1000;
 const REMINDER_HISTORY_STORAGE_KEY = "enterflow.paymentReminderHistory.v1";
@@ -105,8 +141,19 @@ function formatReminderDate(value: string | number): string {
   });
 }
 
-function isEligibleReminder(invoice: Invoice): boolean {
+export function isEligibleReminder(invoice: Invoice): boolean {
   const balance = invoice.paymentState.remainingInvoiceBalance;
+  if (invoice.backend) {
+    const record = invoice.backend.invoice;
+    if (!['issued', 'partially_paid'].includes(record.status ?? '') || !hasNoPendingPaymentProof(record.hasPendingProof) ||
+        invoice.paymentRecords.some(payment => payment.verificationStatus === 'pending')) return false;
+    if (!record.paymentCycleStartedAt) {
+      const required = moneyStringCents(record.requiredDownpayment);
+      const verified = moneyStringCents(record.verifiedDownpaymentAmount);
+      return Boolean(invoice.id && invoice.inv && invoice.client && required > verified);
+    }
+    return Boolean(invoice.id && invoice.inv && invoice.client && balance > 0 && record.dueOn && ['NET15', 'NET30'].includes(record.paymentTermCode));
+  }
   return Boolean(
     invoice.id
     && invoice.inv
@@ -116,6 +163,26 @@ function isEligibleReminder(invoice: Invoice): boolean {
     && balance > 0
     && (!invoice.dueDate || paymentDaysRemaining(invoice.dueDate) !== undefined)
   );
+}
+
+function hasNoPendingPaymentProof(value: unknown): boolean {
+  return value === false || value === 0 || value === "0";
+}
+
+function moneyStringCents(value: unknown): bigint {
+  if (typeof value !== 'string' && typeof value !== 'number') return 0n;
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value));
+  return match ? BigInt(match[1]) * 100n + BigInt((match[2] ?? '').padEnd(2, '0')) : 0n;
+}
+
+function reminderAmount(invoice: Invoice): string {
+  const row = invoice.backend?.invoice;
+  if (row && !row.paymentCycleStartedAt) {
+    const due = moneyStringCents(row.requiredDownpayment) - moneyStringCents(row.verifiedDownpaymentAmount);
+    const value = due > 0n ? due : 0n;
+    return `${value / 100n}.${String(value % 100n).padStart(2, '0')}`;
+  }
+  return row?.outstandingAmount ?? String(invoice.paymentState.remainingInvoiceBalance);
 }
 
 function reminderCategory(invoice: Invoice, now: Date): ReminderCategory {
@@ -129,6 +196,23 @@ function filterReminderRows(rows: Invoice[], filter: ReminderFilter, now: Date):
   return rows.filter((invoice) => (
     filter === "all" || reminderCategory(invoice, now) === filter
   ));
+}
+
+export function reminderEmptyState(invoices: Invoice[], reminderCandidates: Invoice[], sendableInvoices: Invoice[]): string {
+  const pendingProofs = invoices.filter((invoice) => {
+    if (invoice.backend?.invoice.status === "paid" || invoice.status === "paid") return false;
+    const pendingProof = invoice.backend
+      ? !hasNoPendingPaymentProof(invoice.backend.invoice.hasPendingProof)
+      : invoice.paymentRecords.some((payment) => payment.verificationStatus === "pending");
+    return pendingProof || invoice.paymentRecords.some((payment) => payment.verificationStatus === "pending");
+  }).length;
+  if (pendingProofs > 0) {
+    return `${pendingProofs} invoice${pendingProofs === 1 ? " has" : "s have"} a payment proof awaiting review. Reminders are blocked until pending proofs are reviewed.`;
+  }
+  if (reminderCandidates.length > 0 && sendableInvoices.length === 0) {
+    return "All otherwise eligible reminders are within the 72-hour cooldown.";
+  }
+  return "No invoices currently meet reminder eligibility. An outstanding downpayment or active payment cycle and no pending proof are required.";
 }
 
 /* Derive an Invoice row from an Inquiry. Anything in delivered/paid/overdue stage is invoiced. */
@@ -180,11 +264,20 @@ function hasActivePaymentCycle(inquiry: Inquiry): boolean {
     && inquiry.paymentCycleStartedAt === inquiry.signedDeliveryReceiptReceivedAt;
 }
 
+export function hasBackendPaymentCycle(invoice: Invoice): boolean {
+  const record = invoice.backend?.invoice;
+  if (!record || !['issued', 'partially_paid'].includes(record.status ?? '') ||
+      !record.paymentCycleStartedAt || !record.dueOn || !['NET15', 'NET30'].includes(record.paymentTermCode)) return false;
+  const signedAt = record.signedDeliveryReceiptReceivedAt;
+  if (typeof signedAt !== 'string' || signedAt.slice(0, 10) !== record.paymentCycleStartedAt) return false;
+  return typeof record.outstandingAmount === 'string' && moneyStringCents(record.outstandingAmount) > 0n;
+}
+
 type GranularStatus = "Paid" | "Partial" | "Overdue" | "Pending" | "Awaiting Verification" | "Awaiting Downpayment" | "Payment Required" | "Rejected" | "Verified" | "Paid/Completed" | "Unavailable";
 function granularStatus(inv: Invoice, totalPaid: number, now = new Date()): GranularStatus {
   if (inv.backend) {
     const row = inv.backend.invoice;
-    if (row.hasPendingProof || inv.paymentRecords.some(payment => payment.verificationStatus === "pending")) return "Awaiting Verification";
+    if (!hasNoPendingPaymentProof(row.hasPendingProof) || inv.paymentRecords.some(payment => payment.verificationStatus === "pending")) return "Awaiting Verification";
     if (row.status === "paid") return "Paid";
     if (row.latestProofStatus === "rejected") return "Rejected";
     if (row.status === "partially_paid") return "Partial";
@@ -235,14 +328,15 @@ function StatusPill({ status }: { status: GranularStatus }) {
   );
 }
 
-function downpaymentDisplayStatus(inv: Invoice): GranularStatus {
+export function downpaymentDisplayStatus(inv: Invoice): GranularStatus {
   if (inv.backend) {
     const row = inv.backend.invoice;
     const status = granularStatus(inv, inv.paymentState.totalVerifiedPayments);
     if (status === "Awaiting Verification" || status === "Paid") return status;
     const required = inv.paymentState.requiredDownpaymentAmount;
     if (required > 0 && moneyAtLeast(row.verifiedDownpaymentAmount, row.requiredDownpayment)) return "Verified";
-    if (status === "Rejected") return status;
+    if (inv.paymentRecords.some(payment => payment.paymentType === 'DOWNPAYMENT' && payment.verificationStatus === 'pending')) return "Awaiting Verification";
+    if (inv.paymentRecords.some(payment => payment.paymentType === 'DOWNPAYMENT' && payment.verificationStatus === 'rejected')) return "Rejected";
     return (row.status === "issued" || row.status === "partially_paid") && required > 0 ? "Awaiting Downpayment" : status;
   }
   const downpaymentRecords = inv.paymentRecords.filter((payment) => payment.paymentType === "DOWNPAYMENT");
@@ -252,11 +346,11 @@ function downpaymentDisplayStatus(inv: Invoice): GranularStatus {
   return inv.paymentState.downpaymentStatus === "COMPLETE" ? "Paid/Completed" : "Awaiting Verification";
 }
 
-function KPI({ label, value, accent = "#0F172A" }: { label: string; value: string; accent?: string }) {
+function KPI({ label, value, unavailable = false, accent = "#0F172A" }: { label: string; value: string; unavailable?: boolean; accent?: string }) {
   return (
     <div className="bg-white rounded-xl border border-slate-200/70 p-5" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
       <div className="font-dm" style={{ fontSize: 11, fontWeight: 600, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>{label}</div>
-      <div className="font-syne mt-2" style={{ fontSize: 28, fontWeight: 800, color: accent, lineHeight: 1.1 }}>{value}</div>
+      <div className="font-syne mt-2" style={{ fontSize: 28, fontWeight: 800, color: accent, lineHeight: 1.1 }}>{unavailable ? "—" : value}</div>
     </div>
   );
 }
@@ -275,6 +369,9 @@ function AccountingLedger() {
   const [expandedClientPayments, setExpandedClientPayments] = useState<Set<string>>(() => new Set());
   const [downpaymentFilter, setDownpaymentFilter] = useState<"ALL" | "AWAITING VERIFICATION" | "VERIFIED" | "REJECTED" | "PAID/COMPLETED">("ALL");
   const [activeCycleFilter, setActiveCycleFilter] = useState<"ALL" | "PENDING" | "PARTIAL" | "PAID/COMPLETED" | "OVERDUE" | "AWAITING VERIFICATION" | "REJECTED">("ALL");
+  const [ledgerSectionFilter, setLedgerSectionFilter] = useState<LedgerSectionFilter>("all");
+  const [sectionPages, setSectionPages] = useState<Record<LedgerPageKey, number>>({ downpayment: 1, "active-cycle": 1, fulfillment: 1 });
+  const [expandedFulfillmentInvoices, setExpandedFulfillmentInvoices] = useState<Set<string>>(() => new Set());
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [editingReceipt, setEditingReceipt] = useState<{ invoiceId: string; receipt: PaymentEntry } | null>(null);
@@ -287,22 +384,21 @@ function AccountingLedger() {
   const { push: pushNotif } = useNotifications();
   const { name: issuingStaff, mode = "demo" } = useSession();
   const realMode = mode === "real";
-  const [paymentPage,setPaymentPage]=useState<'overview'|'downpayment'|'active-cycle'>('overview');
-  const [sectionPages,setSectionPages]=useState({'downpayment':1,'active-cycle':1});
+  const [paymentPage,setPaymentPage]=useState<'overview'|'downpayment'|'active-cycle'|'fulfillment'>('overview');
   const [scope,setScope]=useState({q:'',from:'',to:''});
   const overviewScope=useRef({query:'',dateFrom:'',dateTo:'',downpaymentFilter,activeCycleFilter});
   useEffect(()=>{
     if(scope.q===query.trim()&&scope.from===dateFrom&&scope.to===dateTo)return;
-    const timer=setTimeout(()=>{setScope({q:query.trim(),from:dateFrom,to:dateTo});setSectionPages(p=>paymentPage==='overview'?{'downpayment':1,'active-cycle':1}:{...p,[paymentPage]:1});},300);
+    const timer=setTimeout(()=>{setScope({q:query.trim(),from:dateFrom,to:dateTo});setSectionPages(p=>paymentPage==='overview'?{'downpayment':1,'active-cycle':1,fulfillment:1}:{...p,[paymentPage]:1});},300);
     return()=>clearTimeout(timer);
   },[query,dateFrom,dateTo,scope,paymentPage]);
-  const remote = useRealAccounting(realMode,realMode&&view==='active'?{section:paymentPage,...scope,downpaymentStatus:downpaymentFilter,cycleStatus:activeCycleFilter,downpaymentPage:sectionPages.downpayment,cyclePage:sectionPages['active-cycle']}:undefined,Boolean(paymentToReject||receiptToIssue||editingReceipt));
-  const sectionState=(key:string)=>remote.sections?.[key as 'downpayment'|'active-cycle'];
+  const remote = useRealAccounting(realMode,realMode&&view==='active'?{section:paymentPage,...scope,downpaymentStatus:downpaymentFilter,cycleStatus:activeCycleFilter,downpaymentPage:sectionPages.downpayment,cyclePage:sectionPages['active-cycle'],fulfillmentPage:sectionPages.fulfillment}:undefined,Boolean(paymentToReject||receiptToIssue||editingReceipt));
+  const sectionState=(key:string)=>remote.sections?.[key as LedgerPageKey];
   const currentPageState=paymentPage==='overview'?undefined:sectionState(paymentPage);
   useEffect(()=>{
     if(paymentPage!=='overview'&&currentPageState?.data&&!currentPageState.loading&&!currentPageState.error&&sectionPages[paymentPage]!==currentPageState.data.page)setSectionPages(p=>({...p,[paymentPage]:currentPageState.data!.page}));
   },[paymentPage,currentPageState?.data,currentPageState?.loading,currentPageState?.error,sectionPages]);
-  const enterPaymentSection=(key:'downpayment'|'active-cycle')=>{
+  const enterPaymentSection=(key:LedgerPageKey)=>{
     overviewScope.current={query,dateFrom,dateTo,downpaymentFilter,activeCycleFilter};
     setScope({q:query.trim(),from:dateFrom,to:dateTo});setPaymentPage(key);setSectionPages(p=>({...p,[key]:1}));setOpenId(null);
   };
@@ -361,10 +457,12 @@ function AccountingLedger() {
   );
   const rows = useMemo(() => realMode ? remote.rows : invoiceInquiries.map(inquiryToInvoice), [realMode, remote.rows, invoiceInquiries]);
   const fulfillmentRows = useMemo(
-    () => realMode ? [] : trackedInquiries
-      .filter((inquiry) => hasValidSignedDeliveryReceipt(inquiry) && !inquiry.invoiceSentAt && !hasActivePaymentCycle(inquiry))
-      .map(inquiryToInvoice),
-    [realMode, trackedInquiries]
+    () => realMode
+      ? rows.filter((invoice) => invoice.fulfillmentCompleted === true && Boolean(invoice.signedDeliveryReceiptReceivedAt))
+      : trackedInquiries
+        .filter((inquiry) => hasValidSignedDeliveryReceipt(inquiry) && !inquiry.invoiceSentAt && !hasActivePaymentCycle(inquiry))
+        .map(inquiryToInvoice),
+    [realMode, rows, trackedInquiries]
   );
   const [openId, setOpenId] = useState<string | null>(() =>
     rows.find((row) => row.paymentRecords.some((payment) => payment.verificationStatus === "pending"))?.id ?? null
@@ -395,9 +493,6 @@ function AccountingLedger() {
     return true;
   };
 
-const hasNoPendingPaymentProof = (value: unknown): boolean =>
-  value === false || value === 0 || value === "0";
-
   const isSettledInvoice = (r: Invoice) => {
     if (!r.backend) return r.status === "paid";
 
@@ -412,31 +507,33 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
       );
   };
 
-  const activeInvoices = rows.filter(
+  const activeInvoices = useMemo(() => rows.filter(
     r => !isSettledInvoice(r) && matchesSearch(r) && inDateRange(r)
-  );
+  ), [rows, query, dateFrom, dateTo]);
 
-  const historyInvoices = rows.filter(
+  const historyInvoices = useMemo(() => rows.filter(
     r => isSettledInvoice(r) && matchesSearch(r) && inDateRange(r)
-  );
-  const visible = view === "active" ? activeInvoices : historyInvoices;
-  const isActivePaymentCycle = (r: Invoice) => Boolean(r.signedDeliveryReceiptReceivedAt && r.paymentCycleStartedAt);
+  ), [rows, query, dateFrom, dateTo]);
+  const visible = useMemo(() => view === "active" ? activeInvoices : historyInvoices, [view, activeInvoices, historyInvoices]);
+  const isActivePaymentCycle = (r: Invoice) => r.backend
+    ? hasBackendPaymentCycle(r)
+    : Boolean(r.signedDeliveryReceiptReceivedAt && r.paymentCycleStartedAt);
   const isActiveBalancePaymentCycle = (r: Invoice) =>
     isActivePaymentCycle(r)
     && (r.paymentState.currentPaymentType === "BALANCE_PAYMENT" || r.paymentState.currentPaymentType === null);
-  const downpaymentRows = visible.filter((r) =>
-    r.backend ? !r.paymentRecords.some(payment => payment.paymentType === "BALANCE_PAYMENT" || payment.paymentType === "FULL_PAYMENT") : !isActiveBalancePaymentCycle(r)
+  const downpaymentRows = useMemo(() => visible.filter((r) =>
+    r.backend ? !isActivePaymentCycle(r) : !isActiveBalancePaymentCycle(r)
     && (r.paymentState.currentPaymentType === "DOWNPAYMENT"
       || r.paymentRecords.some((payment) => payment.paymentType === "DOWNPAYMENT"))
-  );
-  const activePaymentCycleRows = visible.filter((r) =>
-    r.backend ? r.paymentRecords.some(payment => payment.paymentType === "BALANCE_PAYMENT" || payment.paymentType === "FULL_PAYMENT") : isActiveBalancePaymentCycle(r)
-  );
-  const fullyPaidHistoryRows = realMode ? historyInvoices : activePaymentCycleRows.filter((r) =>
+  ), [visible]);
+  const activePaymentCycleRows = useMemo(() => visible.filter((r) =>
+    r.backend ? isActivePaymentCycle(r) : isActiveBalancePaymentCycle(r)
+  ), [visible]);
+  const fullyPaidHistoryRows = useMemo(() => realMode ? historyInvoices : activePaymentCycleRows.filter((r) =>
     r.paymentState.state === "FULLY_PAID"
     && r.paymentState.remainingInvoiceBalance === 0
     && !r.paymentRecords.some((payment) => payment.verificationStatus === "pending")
-  );
+  ), [realMode, historyInvoices, activePaymentCycleRows]);
   const downpaymentRowsForFilter = (filter: typeof downpaymentFilter) => downpaymentRows.filter((r) => {
     if (filter === "ALL") return true;
     const records = r.paymentRecords.filter((payment) => payment.paymentType === "DOWNPAYMENT");
@@ -464,12 +561,23 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
     };
     return status === statusMap[filter as keyof typeof statusMap];
   });
+  const filteredDownpaymentRows = useMemo(() => downpaymentRowsForFilter(downpaymentFilter), [downpaymentRows, downpaymentFilter]);
+  const filteredActiveCycleRows = useMemo(() => activePaymentCycleRowsForFilter(activeCycleFilter,
+    view === "history" ? fullyPaidHistoryRows : activePaymentCycleRows),
+  [activeCycleFilter, view, fullyPaidHistoryRows, activePaymentCycleRows, now]);
+  const filteredFulfillmentRows = useMemo(() => fulfillmentRows.filter((r) => matchesSearch(r) && inDateRange(r)),
+    [fulfillmentRows, query, dateFrom, dateTo]);
+  const downpaymentPage = paginateLedgerRecords(filteredDownpaymentRows, sectionPages.downpayment);
+  const activeCyclePage = paginateLedgerRecords(filteredActiveCycleRows, sectionPages["active-cycle"]);
+  const fulfillmentPage = paginateLedgerRecords(filteredFulfillmentRows, sectionPages.fulfillment);
+  const changeSectionPage = (section: LedgerPageKey, page: number) => setSectionPages((current) => ({ ...current, [section]: page }));
+
   const paymentSections = [
     {
       key: "downpayment",
       label: "DOWNPAYMENT / PAYMENT SETUP",
       description: "Invoices awaiting downpayment and submitted proofs under review.",
-      rows: downpaymentRowsForFilter(downpaymentFilter),
+      rows: filteredDownpaymentRows,
     },
     {
       key: "active-cycle",
@@ -478,19 +586,22 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
         : view === "history"
         ? "Invoices with fully verified payments and zero outstanding balance."
         : "Orders with a received signed Delivery Receipt and an active balance-payment cycle.",
-      rows: activePaymentCycleRowsForFilter(
-        activeCycleFilter,
-        view === "history" ? fullyPaidHistoryRows : activePaymentCycleRows,
-      ),
+      rows: filteredActiveCycleRows,
     },
-  ].filter((section) => (view !== "history" || section.key !== "downpayment") && (paymentPage==='overview'||section.key===paymentPage))
+    {
+      key: "fulfillment",
+      label: "FULFILLMENT COMPLETED · PAYMENT CYCLE",
+      description: "Completed fulfillment, signed Delivery Receipts, and payment-cycle details.",
+      rows: filteredFulfillmentRows,
+    },
+  ].filter((section) => (view !== "history" || section.key === "active-cycle") && (paymentPage==='overview'||section.key===paymentPage) && (view==='history'||ledgerSectionFilter==='all'||section.key===ledgerSectionFilter))
     .map(section=>{
       const state=sectionState(section.key),data=state?.data;
       const records=realMode&&view==='active'&&remote.sections
         ? rows.filter(row=>data?.items.some(invoice=>invoice.id===row.id))
         : section.rows;
       const total=realMode&&view==='active'&&remote.sections?data?.total??0:records.length;
-      const page=realMode&&view==='active'&&data?data.page:sectionPages[section.key as 'downpayment'|'active-cycle'];
+      const page=realMode&&view==='active'&&data?data.page:sectionPages[section.key as LedgerPageKey];
       return {...section,total,page,rows:view==='history'?records:realMode&&remote.sections?records:paymentPage==='overview'?records.slice(0,5):records.slice((page-1)*10,page*10)};
     });
 
@@ -767,10 +878,23 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
   };
 
   const sendInvoiceReminder = (invoice: Invoice) => {
-    if (realMode) { unavailableFinancialOperation("Payment reminders"); return; }
     if (sendingAllRemindersRef.current || sendingReminderIdsRef.current.has(invoice.id) || isReminderCoolingDown(invoice)) return;
+    const amount = reminderAmount(invoice);
+    const due = invoice.backend?.invoice.paymentCycleStartedAt && invoice.backend.invoice.dueOn
+      ? ` Due ${invoice.backend.invoice.dueOn}.` : ' This is for the required downpayment; no invoice due date is recorded yet.';
+    if (realMode && !window.confirm(`Send a payment reminder for ${invoice.inv} requesting PHP ${accountingMoney(amount)}?${due}`)) return;
     sendingReminderIdsRef.current.add(invoice.id);
     setSendingReminderIds(new Set(sendingReminderIdsRef.current));
+    if (realMode) {
+      void sendAccountingPaymentReminders([invoice.id]).then(result => {
+        const sent = result.sent.find(row => row.invoiceId === invoice.id);
+        if (sent) toast.success("Payment reminder sent", { description: `${sent.reference} · ${sent.recipientCount} client recipient notified in the Client Portal.` });
+        else toast.info("Payment reminder not sent", { description: result.skipped[0]?.reason.replaceAll('_', ' ').toLowerCase() ?? "Invoice is no longer eligible." });
+        remote.refresh();
+      }).catch(cause => toast.error("Payment reminder could not be sent", { description: cause instanceof Error ? cause.message : "Retry after reviewing the invoice." }))
+        .finally(() => { sendingReminderIdsRef.current.delete(invoice.id); setSendingReminderIds(new Set(sendingReminderIdsRef.current)); });
+      return;
+    }
     try {
       createReminderNotification(invoice);
       const sentAt = new Date().toISOString();
@@ -790,15 +914,29 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
   };
 
   const sendFilteredReminders = () => {
-    if (realMode) { unavailableFinancialOperation("Payment reminders"); return; }
     const eligibleInvoices = filteredReminderRows.filter((invoice) => !isReminderCoolingDown(invoice));
     if (sendingAllRemindersRef.current || eligibleInvoices.length === 0) return;
+    if (realMode && !window.confirm(`Send payment reminders for ${eligibleInvoices.length} eligible invoice${eligibleInvoices.length === 1 ? '' : 's'}? Eligibility and recipients will be checked again before delivery.`)) return;
     sendingAllRemindersRef.current = true;
     const invoicesToSend = [...eligibleInvoices];
     const skippedCount = filteredReminderRows.length - invoicesToSend.length;
     invoicesToSend.forEach((invoice) => sendingReminderIdsRef.current.add(invoice.id));
     setSendingAllReminders(true);
     setSendingReminderIds(new Set(sendingReminderIdsRef.current));
+    if (realMode) {
+      void sendAccountingPaymentReminders(eligibleInvoices.map(invoice => invoice.id)).then(result => {
+        if (result.sentCount) toast.success(`${result.sentCount} payment reminder${result.sentCount === 1 ? '' : 's'} sent`, {
+          description: `${result.skippedCount} invoice${result.skippedCount === 1 ? '' : 's'} skipped after server-side eligibility checks.`
+        });
+        else toast.info("No payment reminders sent", { description: `${result.skippedCount} invoice${result.skippedCount === 1 ? '' : 's'} were not eligible or are still on cooldown.` });
+        remote.refresh();
+      }).catch(cause => toast.error("Payment reminders could not be sent", { description: cause instanceof Error ? cause.message : "Refresh records and retry." }))
+        .finally(() => {
+          eligibleInvoices.forEach(invoice => sendingReminderIdsRef.current.delete(invoice.id));
+          sendingAllRemindersRef.current = false; setSendingAllReminders(false); setSendingReminderIds(new Set(sendingReminderIdsRef.current));
+        });
+      return;
+    }
     let sentCount = 0;
     const failedInvoices: string[] = [];
     try {
@@ -1003,13 +1141,13 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
           <div className="flex items-center gap-3">
             {paymentPage!=='overview'&&<button onClick={backToLedger} className="mb-2 font-dm text-xs font-semibold text-slate-500 hover:underline">Back to Payments Ledger</button>}
             {view === "history" && (
-              <button onClick={() => setView("active")} className="font-dm flex items-center gap-1 hover:underline" style={{ fontSize: 12, color: "#64748B", fontWeight: 600 }}>
+              <button onClick={() => { setLedgerSectionFilter("all"); setView("active"); }} className="font-dm flex items-center gap-1 hover:underline" style={{ fontSize: 12, color: "#64748B", fontWeight: 600 }}>
                 ← Back to active
               </button>
             )}
           </div>
           <h1 className="font-syne" style={{ fontSize: 28, fontWeight: 800, color: "#0F172A", lineHeight: 1.1 }}>
-            {paymentPage!=='overview'?(paymentPage==='downpayment'?'Downpayment / Payment Setup':'Active Payment Cycle'):view === "active" ? "Payments Ledger" : "Paid & Closed History"}
+            {paymentPage!=='overview'?(paymentPage==='downpayment'?'Downpayment / Payment Setup':paymentPage==='fulfillment'?'Fulfillment Completed':'Active Payment Cycle'):view === "active" ? "Payments Ledger" : "Paid & Closed History"}
           </h1>
           <p className="font-dm mt-1" style={{ fontSize: 13, color: "#64748B" }}>
             {view === "active"
@@ -1021,7 +1159,7 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
           {view === "active" && paymentPage==='overview' && (
             <>
               <button
-                onClick={() => { setActiveCycleFilter("ALL"); setOpenId(null); setView("history"); }}
+                onClick={() => { setActiveCycleFilter("ALL"); setLedgerSectionFilter("all"); setOpenId(null); setView("history"); }}
                 className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white font-dm hover:bg-slate-50"
                 style={{ fontSize: 12, fontWeight: 600, color: "#0F172A" }}
               >
@@ -1034,7 +1172,7 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
                 <FileText size={14} /> {realMode ? (remote.summary?.pendingInvoices ?? "—") : rows.filter(r => r.status === "pending").length} Pending Invoices
               </button>
               <button
-                disabled={realMode} title={realMode ? "Payment reminders are unavailable." : undefined} onClick={() => setShowOverdueModal(true)}
+                onClick={() => setShowOverdueModal(true)}
                 className="flex items-center gap-2 px-4 py-2.5 rounded-lg border-2 bg-white font-dm hover:bg-slate-50"
                 style={{ borderColor: "#C8102E", color: "#C8102E", fontSize: 12, fontWeight: 700 }}
               >
@@ -1114,76 +1252,30 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
           )}
         </div>
 
-        {paymentPage==='overview' && view === "active" && (fulfillmentRows.length > 0 || realMode) && (
-          <section className="rounded-xl border border-slate-200 bg-white p-5">
-            <div className="font-syne mb-1" style={{ fontSize: 15, fontWeight: 800, color: "#0F172A" }}>FULFILLMENT COMPLETED · PAYMENT CYCLE</div>
-            <p className="font-dm mb-4" style={{ fontSize: 12, color: "#64748B" }}>{realMode ? "Fulfillment completion, signed Delivery Receipts, and payment-cycle start are unavailable from the accounting records." : "Signed-receipt orders awaiting payment-cycle start. Invoice and payment verification controls are unchanged."}</p>
-            <div className="flex flex-col gap-3">
-              {fulfillmentRows.map((r) => {
-                const daysRemaining = r.dueDate ? paymentDaysRemaining(r.dueDate, now) : undefined;
-                const isOverdue = r.status !== "paid"
-                  && daysRemaining !== undefined
-                  && daysRemaining < 0
-                  && r.paymentState.remainingInvoiceBalance > 0;
-                const status = r.status === "paid"
-                  ? "FULLY PAID"
-                  : isOverdue
-                    ? "PAYMENT OVERDUE"
-                    : "PAYMENT CYCLE ACTIVE";
-                return (
-                  <div key={r.id} className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <div className="font-syne" style={{ fontSize: 14, fontWeight: 800, color: "#0F172A" }}>{r.joNumber ?? r.po} · {r.deliveryReceiptNumber}</div>
-                        <div className="font-dm mt-1" style={{ fontSize: 12, color: "#64748B" }}>{r.client} · {r.po}</div>
-                      </div>
-                      <span className="rounded-full bg-green-100 px-3 py-1.5 font-dm text-xs font-extrabold text-green-800">FULFILLMENT COMPLETED</span>
-                    </div>
-                    <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                      <div>
-                        <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Signed DR Received</div>
-                        <div className="font-dm mt-1" style={{ fontSize: 12, color: "#0F172A" }}>{r.signedDeliveryReceiptReceivedAt ? new Date(r.signedDeliveryReceiptReceivedAt).toLocaleString() : "—"}</div>
-                      </div>
-                      <div>
-                        <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Payment Terms</div>
-                        <div className="font-dm mt-1" style={{ fontSize: 12, color: "#0F172A" }}>{r.payment}</div>
-                      </div>
-                      <div>
-                        <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Payment Cycle Started</div>
-                        <div className="font-dm mt-1" style={{ fontSize: 12, color: "#0F172A" }}>{r.paymentCycleStartedAt ? new Date(r.paymentCycleStartedAt).toLocaleString() : "—"}</div>
-                      </div>
-                      <div>
-                        <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Payment Due</div>
-                        <div className="font-dm mt-1" style={{ fontSize: 12, color: "#0F172A" }}>{r.dueDate ?? "—"}</div>
-                      </div>
-                      <div>
-                        <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Payment Status</div>
-                        <div className="font-dm mt-1" style={{ fontSize: 12, fontWeight: 800, color: isOverdue ? "#C8102E" : r.status === "paid" ? "#15803D" : "#1D4ED8" }}>{status}</div>
-                      </div>
-                      <div>
-                        <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Remaining Balance</div>
-                        <div className="font-dm mt-1" style={{ fontSize: 12, fontWeight: 700, color: r.paymentState.remainingInvoiceBalance > 0 ? "#C8102E" : "#15803D" }}>
-                          ₱{r.paymentState.remainingInvoiceBalance.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </div>
-                      </div>
-                    </div>
-                    {r.signedDeliveryReceiptDataUrl && (
-                      <button
-                        onClick={() => setProofToView({
-                          filename: r.signedDeliveryReceiptFileName ?? "Signed Delivery Receipt",
-                          dataUrl: r.signedDeliveryReceiptDataUrl!,
-                        })}
-                        className="mt-3 inline-flex items-center gap-2 rounded-md border border-green-200 bg-green-50 px-3 py-2 font-dm hover:bg-green-100"
-                        style={{ fontSize: 11, fontWeight: 700, color: "#166534" }}
-                      >
-                        <Eye size={13} /> VIEW SIGNED DR
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+        {view === "active" && (
+          <div role="group" aria-label="Payments Ledger sections" className="flex flex-wrap items-center gap-2">
+            {([
+              ["all", "All"],
+              ["downpayment", "Downpayment"],
+              ["active-cycle", "Active Payment Cycle"],
+              ["fulfillment", "Fulfillment Completed"],
+            ] as const).map(([filter, label]) => {
+              const selected = ledgerSectionFilter === filter;
+              return (
+                <button
+                  key={filter}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => { setLedgerSectionFilter(filter); if(paymentPage!=='overview')backToLedger(); }}
+                  className="rounded-md border px-3 py-2 font-dm transition-colors"
+                  style={{ fontSize: 12, fontWeight: 700, borderColor: selected ? "#1A2B4A" : "#CBD5E1",
+                    backgroundColor: selected ? "#1A2B4A" : "#FFFFFF", color: selected ? "#FFFFFF" : "#475569" }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
         )}
 
         {realMode && <div className="flex flex-wrap items-center gap-3 font-dm text-xs text-slate-600">
@@ -1202,8 +1294,8 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="font-syne" style={{ fontSize: 13, fontWeight: 800, color: "#0F172A", letterSpacing: 0.4 }}>{section.label}</div>
                         <div className="flex items-center gap-3">
-                        {view==='active'&&paymentPage==='overview'&&<button type="button" onClick={()=>enterPaymentSection(section.key as 'downpayment'|'active-cycle')} className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-dm text-xs font-semibold">View All</button>}
-                        <select
+                        {view==='active'&&paymentPage==='overview'&&<button type="button" onClick={()=>enterPaymentSection(section.key as LedgerPageKey)} className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-dm text-xs font-semibold">View All</button>}
+                        {section.key === "fulfillment" ? <span className="font-dm text-xs text-slate-600">{section.total} records</span> : <select
                           value={section.key === "downpayment" ? downpaymentFilter : activeCycleFilter}
                           onChange={(event) => {
                             if(section.key==='downpayment')setDownpaymentFilter(event.target.value as typeof downpaymentFilter);
@@ -1218,7 +1310,7 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
                             ? ["ALL", "AWAITING VERIFICATION", "VERIFIED", "REJECTED", "PAID/COMPLETED"]
                             : ["ALL", "PENDING", "PARTIAL", "PAID/COMPLETED", "OVERDUE", "AWAITING VERIFICATION", "REJECTED"]
                           ).map((filter) => <option key={filter} value={filter} disabled={realMode && (section.key === "downpayment" ? filter === "PAID/COMPLETED" : ["PENDING", "PARTIAL", "OVERDUE"].includes(filter))}>{filter === "ALL" ? "All" : filter}</option>)}
-                        </select>
+                        </select>}
                         </div>
                       </div>
                       <div className="font-dm mt-1" style={{ fontSize: 11, color: "#64748B" }}>{section.description}</div>
@@ -1267,13 +1359,30 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
                     </tr>
                   )}
                   {section.rows.map((r) => {
-                const isOpen = openId === r.id;
+                const isFulfillment = section.key === "fulfillment";
+                const isOpen = isFulfillment ? expandedFulfillmentInvoices.has(r.id) : openId === r.id;
+                const daysRemaining = r.dueDate ? paymentDaysRemaining(r.dueDate, now) : undefined;
+                const isOverdue = r.status !== "paid" && daysRemaining !== undefined && daysRemaining < 0 && r.paymentState.remainingInvoiceBalance > 0;
+                const cycleStarted = r.backend ? Boolean(r.backend.invoice.paymentCycleStartedAt) : true;
+                const fulfillmentStatus = r.backend?.invoice.status === "paid" || r.status === "paid"
+                  ? "FULLY PAID"
+                  : isOverdue ? "PAYMENT OVERDUE"
+                    : cycleStarted ? "PAYMENT CYCLE ACTIVE" : "AWAITING PAYMENT CYCLE";
                 return (
                   <Fragment key={r.id}>
                     <tr
+                      aria-expanded={isOpen}
+                      aria-controls={`invoice-details-${r.id}`}
                       className="border-t border-slate-200/70 hover:bg-slate-50 transition-colors"
                       style={{ cursor: "pointer" }}
-                      onClick={() => setOpenId(isOpen ? null : r.id)}
+                      onClick={() => {
+                        if (isFulfillment) setExpandedFulfillmentInvoices((previous) => {
+                          const next = new Set(previous);
+                          if (next.has(r.id)) next.delete(r.id); else next.add(r.id);
+                          return next;
+                        });
+                        else setOpenId(isOpen ? null : r.id);
+                      }}
                     >
                       <td className="px-4 py-3 font-mono-jb" style={{ fontSize: 12, color: "#475569" }}>{r.date || "—"}</td>
                       <td className="px-4 py-3 font-mono-jb" style={{ fontSize: 12, fontWeight: 600, color: "#1A2B4A" }}>{r.inv}</td>
@@ -1287,7 +1396,11 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
                       </td>
                       <td className="px-3 py-3 align-middle">
                         <div className="flex min-w-0 items-center justify-between gap-2">
-                          {(view !== "history" && (<StatusPill status={section.key === "downpayment" ? downpaymentDisplayStatus(r) : granularStatus(r, r.paymentState.totalVerifiedPayments, now)} />))}
+                          {isFulfillment ? <div className="flex flex-col items-start gap-1">
+                            <span className="rounded-full bg-green-100 px-2.5 py-1 font-dm text-[10px] font-extrabold text-green-800">FULFILLMENT COMPLETED</span>
+                            <span className={`rounded-full px-2.5 py-1 font-dm text-[10px] font-extrabold ${isOverdue ? "bg-red-100 text-red-800" : fulfillmentStatus === "FULLY PAID" ? "bg-green-100 text-green-800" : "bg-blue-100 text-blue-800"}`}>{fulfillmentStatus}</span>
+                          </div> : view !== "history" && (<StatusPill status={section.key === "downpayment" ? downpaymentDisplayStatus(r) : granularStatus(r, r.paymentState.totalVerifiedPayments, now)} />)}
+                          {isFulfillment && (isOpen ? <ChevronUp size={16} color="#64748B" /> : <ChevronDown size={16} color="#64748B" />)}
 
                         </div>
 
@@ -1394,7 +1507,7 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
                             ? granularStatus(r, r.paymentState.totalVerifiedPayments, now).toUpperCase()
                             : "NOT ACTIVE — SIGNED DR NOT RECEIVED";
                       return (
-                        <tr style={{ backgroundColor: "#FAFBFC" }}>
+                         <tr id={`invoice-details-${r.id}`} style={{ backgroundColor: "#FAFBFC" }}>
                           <td colSpan={8} className={view === "history" ? "px-6 py-7" : "px-6 py-5"}>
                             {/* Header: client ledger info */}
                             <div className="flex flex-wrap items-start justify-between gap-4 mb-4 pb-4 border-b border-slate-200">
@@ -1439,13 +1552,17 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
 (view !== "history" && (<div className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
                               <div className="font-syne mb-3" style={{ fontSize: 13, fontWeight: 800, color: "#0F172A" }}>DELIVERY &amp; PAYMENT CYCLE</div>
                               <div className="mb-3 flex flex-wrap items-center gap-2">
+                                {realMode && <>
+                                  <span className="rounded-full bg-slate-100 px-3 py-1.5 font-dm text-[11px] font-extrabold text-slate-700">DR {r.deliveryReceiptStatus?.replaceAll('_', ' ').toUpperCase() ?? 'UNAVAILABLE'}</span>
+                                  <span className="rounded-full bg-slate-100 px-3 py-1.5 font-dm text-[11px] font-extrabold text-slate-700">SIGNED DR {r.signedDeliveryReceiptStatus?.replaceAll('_', ' ').toUpperCase() ?? 'UNAVAILABLE'}</span>
+                                </>}
                                 <span className="rounded-full px-3 py-1.5 font-dm" style={{
                                   fontSize: 11,
                                   fontWeight: 800,
                                   backgroundColor: signedDRReceived ? "#DCFCE7" : "#E2E8F0",
                                   color: signedDRReceived ? "#166534" : "#475569",
                                 }}>
-                                  {realMode ? "FULFILLMENT UNAVAILABLE" : r.fulfillmentCompleted ? "FULFILLMENT COMPLETED" : "FULFILLMENT NOT COMPLETED"}
+                                  {realMode ? (r.fulfillmentCompleted === true ? "FULFILLMENT COMPLETED" : r.fulfillmentCompleted === false ? "FULFILLMENT NOT COMPLETED" : "FULFILLMENT UNAVAILABLE") : r.fulfillmentCompleted ? "FULFILLMENT COMPLETED" : "FULFILLMENT NOT COMPLETED"}
                                 </span>
                                 <span className="rounded-full px-3 py-1.5 font-dm" style={{
                                   fontSize: 11,
@@ -1482,7 +1599,7 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
                                     <div>
                                       <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Remaining Balance</div>
                                       <div className="font-dm mt-1" style={{ fontSize: 12, fontWeight: 700, color: r.paymentState.remainingInvoiceBalance > 0 ? "#C8102E" : "#15803D" }}>
-                                        ₱{r.paymentState.remainingInvoiceBalance.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        {realMode ? accountingMoney(reminderAmount(r)) : `₱${r.paymentState.remainingInvoiceBalance.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                                       </div>
                                     </div>
                                   </div>
@@ -2005,7 +2122,7 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
               {filteredReminderRows.length === 0 ? (
                 <div className="rounded-lg p-5 text-center font-dm" style={{ fontSize: 13, color: "#16A34A", backgroundColor: "#F0FDF4", border: "1px solid #BBF7D0" }}>
                   {eligibleReminderRows.length === 0
-                    ? "✅ No eligible reminders — all invoices are cleared or have no outstanding balance."
+                    ? reminderEmptyState(rows, reminderCandidates, eligibleReminderRows)
                     : "No eligible invoices match this reminder filter."}
                 </div>
               ) : filteredReminderRows.map(r => {

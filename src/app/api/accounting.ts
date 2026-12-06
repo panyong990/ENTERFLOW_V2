@@ -26,16 +26,23 @@ export interface AccountingInvoice {
   paymentTermCode: string | null;
   paymentTermLabel?: string | null;
   dueOn: string | null;
+  paymentCycleStartedAt: string | null;
   sentAt: string | null;
   verifiedAmount: string;
   verifiedDownpaymentAmount?: string;
   outstandingAmount?: string;
-  hasPendingProof?: number | boolean;
+  hasPendingProof?: number | boolean | string | null;
   officialReceiptDocumentId?: string | null;
   officialReceiptReference?: string | null;
   officialReceiptIssuedAt?: string | null;
   officialReceiptStatus?: 'not_issued' | 'issued' | 'conflict' | 'unavailable';
   latestProofStatus?: string | null;
+  deliveryReceiptStatus?: 'not_generated' | 'generated';
+  signedDeliveryReceiptStatus?: 'not_generated' | 'awaiting_signature' | 'received';
+  signedDeliveryReceiptReceivedAt?: string | null;
+  signedDeliveryReceiptSubmittedBy?: string | null;
+  fulfillmentCompletedAt?: string | null;
+  fulfillmentStatus?: 'completed' | 'incomplete' | 'unavailable';
   lines?: { id: string; lineNumber: number; description: string; subDescription?: string | null; quantity: number; unitPrice: string; lineTotal: string }[];
 }
 
@@ -56,7 +63,7 @@ export interface AccountingPayment {
   proofFileId: string | null;
 }
 
-export type AccountingLedgerSection='downpayment'|'active-cycle';
+export type AccountingLedgerSection='downpayment'|'active-cycle'|'fulfillment';
 export interface AccountingLedgerQuery {section:AccountingLedgerSection;q:string;status:string;from:string;to:string;page:number;pageSize:number}
 export interface AccountingLedgerPage {items:AccountingInvoice[];payments:AccountingPayment[];proofs:PaymentProofQueueRow[];total:number;page:number;pageSize:number}
 export async function getAccountingLedgerPage(query:AccountingLedgerQuery,signal?:AbortSignal){
@@ -86,6 +93,19 @@ export function listAccountingPayments(limit = 100, signal?: AbortSignal) {
 
 export function getAccountingPayment(id: string, signal?: AbortSignal) {
   return api<AccountingPayment>(`/api/accounting/payments/${encodeURIComponent(id)}`, { signal });
+}
+
+export interface PaymentReminderResult {
+  sent: { invoiceId: string; reference: string; recipientCount: number }[];
+  skipped: { invoiceId: string; reason: string }[];
+  sentCount: number;
+  skippedCount: number;
+}
+
+export function sendAccountingPaymentReminders(invoiceIds: string[], signal?: AbortSignal) {
+  return api<PaymentReminderResult>('/api/accounting/reminders', {
+    method: 'POST', body: { invoiceIds }, signal
+  });
 }
 
 

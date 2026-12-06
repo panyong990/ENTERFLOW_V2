@@ -6,6 +6,7 @@ import {
   notificationStyle,
   type Department,
 } from "../store/notifications";
+import { notificationTargetId } from "../notificationModel.mjs";
 import { useSession } from "../store/session";
 import type { Role } from "./Login";
 import { useOrders } from "../store/orders";
@@ -99,7 +100,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
     }
     const destination = notificationDestination(notification, role);
     if (destination) {
-      if (canNavigateToNotification(role, destination)) navigate?.(destination, notification.inquiryId);
+      if (canNavigateToNotification(role, destination)) navigate?.(destination, notificationTargetId(notification));
       else toast.info("This notification has no destination available to your role.");
     }
     setOpen(false);

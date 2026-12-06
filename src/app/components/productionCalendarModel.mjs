@@ -53,7 +53,7 @@ export function productionStatus(job, today) {
   if (["ready_for_dispatch", "delivered"].includes(job.status) && job.completedAt) return "completed";
   if (!activeProductionJob(job)) return "unknown";
   if (job.productionDueDate && job.productionDueDate < today) return "overdue";
-  if (job.paused === true) return "hold";
+  if (job.paused === true || job.manualHold === true) return "hold";
   return job.status === "in_production" ? "progress" : "prepared";
 }
 

@@ -8,6 +8,8 @@ import { NotificationBell } from "./NotificationBell";
 import { toast, Toaster } from "sonner";
 import { useSession } from "../store/session";
 import { getSalesClient } from "../api/salesClients.js";
+import { getSalesOrderJobOrders, listSalesOrders } from "../api/salesOrders.js";
+import { filterClientOrderHistory, loadClientOrderHistory, paginateClientOrderHistory } from "../clientInfoHistory.mjs";
 import { getOwnerClient, listOwnerClients, type ClientDirectoryProfile } from "../api/ownerClients";
 import { formatWorkflowDate, formatWorkflowTimestamp } from "../workflowTimestamps.mjs";
 import { useClientDirectory } from "./useClientDirectory";
@@ -18,8 +20,8 @@ import { useOwnerReadResource } from "./owner/useOwnerReadResource";
 
 interface LinkedDoc { type: string; ref: string }
 interface Transaction {
-  id: string; date: string; po: string; item: string; amount: number;
-  status: "Paid" | "Pending" | "In Production";
+  id: string; date: string; po: string; item: string; amount: number | string | null;
+  status: string;
   specs?: string; paymentInfo?: string; deliveryInfo?: string;
   docs?: LinkedDoc[];
 }
@@ -29,13 +31,13 @@ interface JobSpecs {
 }
 interface JobOrder {
   id: string; jo: string; product: string; qty: number; stage: string;
-  status: "active" | "completed"; specs?: JobSpecs; progress?: number;
+  status: string; specs?: JobSpecs; progress?: number;
   docs?: LinkedDoc[];
 }
 interface Client {
   id: string; name: string; industry: string; contact: string;
   email: string; phone: string; address: string; since: string;
-  totalOrders: number; totalRevenue: number; status: "active" | "inactive" | null;
+  totalOrders: number | null; totalRevenue: number; status: "active" | "inactive" | null;
   ownerCounts?: { totalOrders?: number | null; activeJobs?: number | null };
   paymentTerms?: string; lastOrder?: string; notes?: string;
   transactions: Transaction[]; jobs: JobOrder[];
@@ -199,11 +201,11 @@ export function Clients() {
     address: [row.addressLine1, row.addressLine2, row.cityProvince, row.postalCode]
       .map(value => ownerReal ? value?.trim() : value).filter(Boolean).join(", "),
     since: ownerReal ? formatWorkflowDate(row.joinedOn, "—") : row.joinedOn ?? row.createdAt.slice(0, 10),
-    totalOrders: 0,
+    totalOrders: row.totalOrders ?? null,
     totalRevenue: 0,
     status: row.status,
     paymentTerms: row.paymentTermLabel ?? (!ownerReal ? row.paymentTermCode ?? undefined : undefined),
-    ...(ownerReal && {
+    ...(realMode && {
       ownerCounts: { totalOrders: row.totalOrders, activeJobs: row.activeJobs },
       lastOrder: formatWorkflowTimestamp(row.lastOrderAt, "—"),
     }),
@@ -283,7 +285,7 @@ export function Clients() {
       <header className={`bg-white border-b border-slate-200/70 sticky top-0 z-10 flex items-start justify-between ${ownerWorkspace ? ownerHeader : "px-8 py-5"}`}>
         <div>
           <h1 className="font-syne" style={{ fontSize: 28, fontWeight: 800, color: "#0F172A", lineHeight: 1.1 }}>
-            Client Management
+            {role === "sales" ? "Client Info Management" : "Client Management"}
           </h1>
           <p className="font-dm mt-1" style={{ fontSize: 13, color: "#64748B" }}>
             Customer directory · transaction history · associated job orders
@@ -298,9 +300,9 @@ export function Clients() {
         <div aria-label={ownerReal ? "Client directory summary" : undefined} role={ownerReal ? "region" : undefined} className={ownerWorkspace ? "grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" : "grid grid-cols-4 gap-6"}>
           {[
             { label: "Total Clients", value: ownerReal ? summary?.total ?? "—" : realMode ? totalClients : clients.length },
-            { label: ownerReal ? "Active Clients" : "Active", value: ownerReal ? summary?.active ?? "—" : realMode ? "—" : clients.filter((c) => c.status === "active").length, color: "#16A34A" },
-            { label: "Active Job Orders", value: ownerReal ? summary?.activeJobs ?? "—" : "—", color: "#2563EB" },
-            { label: ownerReal ? "Inactive Clients" : "Inactive", value: ownerReal ? summary?.inactive ?? "—" : realMode ? "—" : clients.filter((c) => c.status === "inactive").length, color: "#94A3B8" },
+            { label: ownerReal || role === "sales" ? "Active Clients" : "Active", value: ownerReal || role === "sales" && realMode ? summary?.active ?? "—" : realMode ? "—" : clients.filter((c) => c.status === "active").length, color: "#16A34A" },
+            { label: "Active Job Orders", value: ownerReal || role === "sales" && realMode ? summary?.activeJobs ?? "—" : "—", color: "#2563EB" },
+            { label: ownerReal || role === "sales" ? "Inactive Clients" : "Inactive", value: ownerReal || role === "sales" && realMode ? summary?.inactive ?? "—" : realMode ? "—" : clients.filter((c) => c.status === "inactive").length, color: "#94A3B8" },
           ].map((k) => (
             <div key={k.label} className="bg-white rounded-xl border border-slate-200/70 p-5" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
               <div className="font-dm" style={{ fontSize: 11, fontWeight: 600, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>{k.label}</div>
@@ -380,13 +382,13 @@ export function Clients() {
                   </td>
                   <td className="px-4 py-3 font-dm" style={{ fontSize: 13, color: "#475569" }}>{c.industry}</td>
                   <td className="px-4 py-3 font-dm" style={{ fontSize: 13, color: "#475569" }}>{ownerReal ? c.contact || "—" : c.contact}</td>
-                  <td className="px-4 py-3 font-dm" style={{ fontSize: 13, color: "#0F172A", fontWeight: 600 }}>{ownerReal ? c.ownerCounts?.totalOrders ?? "—" : c.totalOrders}</td>
+                  <td className="px-4 py-3 font-dm" style={{ fontSize: 13, color: "#0F172A", fontWeight: 600 }}>{realMode ? c.ownerCounts?.totalOrders ?? "—" : c.totalOrders}</td>
                   <td className="px-4 py-3">
                     <span
                       className="font-dm px-2.5 py-1 rounded-full"
                       style={{ fontSize: 11, fontWeight: 600, backgroundColor: realMode ? "#E2E8F0" : (c.jobs.filter((j) => j.status === "active").length > 0 ? "#DBEAFE" : "#E2E8F0"), color: realMode ? "#475569" : (c.jobs.filter((j) => j.status === "active").length > 0 ? "#1D4ED8" : "#475569") }}
                     >
-                      {ownerReal ? c.ownerCounts?.activeJobs ?? "—" : realMode ? "—" : `${c.jobs.filter((j) => j.status === "active").length} active`}
+                      {realMode ? c.ownerCounts?.activeJobs ?? "—" : `${c.jobs.filter((j) => j.status === "active").length} active`}
                     </span>
                   </td>
                   <td className="px-4 py-3">
@@ -453,7 +455,40 @@ function ClientDetailDrawer({
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [pendingTab, setPendingTab] = useState<"overview" | "transactionsOrders" | null>(null);
   const [formError, setFormError] = useState("");
+  const [salesHistory, setSalesHistory] = useState<{ clientId: string; transactions: Transaction[]; jobs: JobOrder[] } | null>(null);
+  const [salesHistoryLoading, setSalesHistoryLoading] = useState(false);
+  const [salesHistoryError, setSalesHistoryError] = useState<{ clientId: string; message: string } | null>(null);
+  const [salesHistoryVersion, setSalesHistoryVersion] = useState(0);
+  const [transactionPage, setTransactionPage] = useState(1);
+  const currentSalesHistory = salesHistory?.clientId === client.id ? salesHistory : null;
+  const transactionSource = readOnly ? currentSalesHistory?.transactions ?? [] : client.transactions;
+  const filteredTransactions = filterClientOrderHistory(transactionSource, transactionQuery);
+  const transactionPageData = paginateClientOrderHistory(filteredTransactions, transactionPage, 5);
   const hasUnsavedChanges = clientInfoChanged(client, draft);
+
+  useEffect(() => {
+    setTransactionPage(1);
+    setTransactionQuery("");
+    setExpandedTx(null);
+  }, [client.id]);
+
+  useEffect(() => {
+    setTransactionPage(current => Math.min(current, transactionPageData.pageCount));
+  }, [transactionPageData.pageCount]);
+
+  useEffect(() => {
+    if (role !== "sales" || !readOnly || ownerReal || tab !== "transactionsOrders") return;
+    const controller = new AbortController();
+    setSalesHistoryLoading(true);
+    setSalesHistoryError(null);
+    loadClientOrderHistory(client.id, listSalesOrders, getSalesOrderJobOrders, controller.signal)
+      .then(history => setSalesHistory({ clientId: client.id, ...history }))
+      .catch(error => {
+        if (!controller.signal.aborted) setSalesHistoryError({ clientId: client.id, message: error instanceof Error ? error.message : "Unable to load client orders." });
+      })
+      .finally(() => { if (!controller.signal.aborted) setSalesHistoryLoading(false); });
+    return () => controller.abort();
+  }, [client.id, ownerReal, readOnly, role, salesHistoryVersion, tab]);
 
   const requestClose = () => {
     if (editing && hasUnsavedChanges) {
@@ -675,10 +710,10 @@ function ClientDetailDrawer({
               <section>
                 <div className="font-syne mb-3" style={{ fontSize: 13, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Quick Stats</div>
                 <div className={ownerReal ? "grid grid-cols-2 gap-3" : "grid grid-cols-3 gap-3"}>
-                  <StatCard label={ownerReal ? "Total Inquiries & Orders" : "Total Orders"} value={ownerReal ? String(client.ownerCounts?.totalOrders ?? "—") : readOnly ? "—" : String(client.totalOrders)} />
+                  <StatCard label={ownerReal ? "Total Inquiries & Orders" : "Total Orders"} value={readOnly ? String(client.ownerCounts?.totalOrders ?? "—") : String(client.totalOrders ?? "—")} />
                   {ownerReal && <StatCard label="Active Job Orders" value={String(client.ownerCounts?.activeJobs ?? "—")} />}
                   <StatCard label={ownerReal ? "Latest Inquiry" : "Last Order"} value={client.lastOrder ?? "—"} />
-                  <StatCard label={ownerReal ? "Default Payment Terms" : "Payment Terms"} value={client.paymentTerms ?? "—"} />
+                  {role === "sales" ? <StatCard label="Active Job Orders" value={String(readOnly ? client.ownerCounts?.activeJobs ?? "—" : client.jobs.filter(job => job.status === "active").length)} /> : <StatCard label={ownerReal ? "Default Payment Terms" : "Payment Terms"} value={client.paymentTerms ?? "—"} />}
                 </div>
               </section>
 
@@ -706,23 +741,12 @@ function ClientDetailDrawer({
           {/* ─── TRANSACTIONS & ORDERS TAB ─── */}
           {tab === "transactionsOrders" && (() => {
             if (ownerReal) return <OwnerClientHistory clientId={client.id} />;
-            if (readOnly) {
-              return <section className="rounded-lg border border-slate-200 bg-slate-50 p-4 font-dm text-sm text-slate-600">
-                Transaction and job-order summaries are provided by separate Sales order APIs and are not included in this client-directory response.
-              </section>;
-            }
-            const normalizedQuery = transactionQuery.trim().toLocaleLowerCase();
-            const transactions = client.transactions.filter((transaction) => {
-              if (!normalizedQuery) return true;
-              const searchable = [
-                transaction.po,
-                transaction.item,
-                transaction.status,
-                transaction.date,
-                ...(transaction.docs ?? []).map((doc) => doc.ref),
-              ];
-              return searchable.some((value) => value.toLocaleLowerCase().includes(normalizedQuery));
-            });
+            if (readOnly && role !== "sales") return <section className="rounded-lg border border-slate-200 bg-slate-50 p-4 font-dm text-sm text-slate-600">Transaction and job-order summaries are provided by separate Sales order APIs and are not included in this client-directory response.</section>;
+            if (readOnly && salesHistoryLoading) return <div role="status" className="p-8 text-center font-dm text-sm text-slate-500">Loading client transactions and job orders…</div>;
+            if (readOnly && salesHistoryError?.clientId === client.id) return <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 font-dm text-sm text-red-800">Client transactions could not be loaded. {salesHistoryError.message}<button type="button" onClick={() => setSalesHistoryVersion(value => value + 1)} className="ml-2 underline">Retry</button></div>;
+            const displayTransactions = transactionSource;
+            const displayJobs = readOnly ? currentSalesHistory?.jobs ?? [] : client.jobs;
+            const transactions = filteredTransactions;
             return (
               <section className="flex flex-col gap-0">
                 <div className="relative mb-4 max-w-md">
@@ -732,27 +756,28 @@ function ClientDetailDrawer({
                     aria-label="Search transactions or orders"
                     placeholder="Search transactions or orders..."
                     value={transactionQuery}
-                    onChange={(event) => setTransactionQuery(event.target.value)}
+                    onChange={(event) => { setTransactionQuery(event.target.value); setTransactionPage(1); }}
                     className="w-full rounded-md border border-slate-200 bg-white py-2 pl-9 pr-3 font-dm outline-none focus:border-slate-400"
                     style={{ fontSize: 12 }}
                   />
                 </div>
-                {client.transactions.length === 0 && (
+                {readOnly && !currentSalesHistory && !salesHistoryLoading && <div role="status" className="p-8 text-center font-dm rounded-lg border border-slate-200 text-slate-500">No order history has been returned.</div>}
+                {displayTransactions.length === 0 && (!readOnly || currentSalesHistory) && (
                   <div className="p-8 text-center font-dm rounded-lg border border-slate-200" style={{ fontSize: 13, color: "#64748B" }}>
                     No transactions available.
                   </div>
                 )}
-                {client.transactions.length > 0 && transactions.length === 0 && (
+                {displayTransactions.length > 0 && transactions.length === 0 && (
                   <div className="p-8 text-center font-dm rounded-lg border border-slate-200" style={{ fontSize: 13, color: "#64748B" }}>
                     No transactions found.
                   </div>
                 )}
-                {transactions.map((t) => {
+                {transactionPageData.items.map((t) => {
                   const transactionRefs = new Set([
                     t.po,
                     ...(t.docs ?? []).filter((doc) => doc.type === "PO" || doc.type === "JO").map((doc) => doc.ref),
                   ]);
-                  const relatedJobs = client.jobs.filter((job) => {
+                  const relatedJobs = displayJobs.filter((job) => {
                     const jobRefs = [job.jo, ...(job.docs ?? []).filter((doc) => doc.type === "PO" || doc.type === "JO").map((doc) => doc.ref)];
                     return jobRefs.some((ref) => transactionRefs.has(ref));
                   });
@@ -770,8 +795,8 @@ function ClientDetailDrawer({
                           <div className="font-dm" style={{ fontSize: 11, color: "#64748B" }}>{t.date}</div>
                           <div className="font-mono-jb" style={{ fontSize: 11, fontWeight: 600, color: "#1A2B4A" }}>{t.po}</div>
                           <div className="font-dm" style={{ fontSize: 12, color: "#0F172A", fontWeight: 500 }}>{t.item}</div>
-                          <div className="font-dm" style={{ fontSize: 12, fontWeight: 700, color: "#0F172A" }}>₱{t.amount.toLocaleString("en-PH")}</div>
-                          <span className="font-dm px-2 py-0.5 rounded-full justify-self-start" style={{ fontSize: 10, fontWeight: 700, backgroundColor: t.status === "Paid" ? "#DCFCE7" : t.status === "Pending" ? "#FEF3C7" : "#DBEAFE", color: t.status === "Paid" ? "#15803D" : t.status === "Pending" ? "#B45309" : "#1D4ED8" }}>{t.status}</span>
+                          <div className="font-dm" style={{ fontSize: 12, fontWeight: 700, color: "#0F172A" }}>{formatPesoAmount(t.amount)}</div>
+                          <span className="font-dm px-2 py-0.5 rounded-full justify-self-start" style={{ fontSize: 10, fontWeight: 700, backgroundColor: transactionStatusStyle(t.status).bg, color: transactionStatusStyle(t.status).fg }}>{t.status}</span>
                         </div>
                         {isOpen ? <ChevronUp size={14} style={{ color: "#64748B" }} /> : <ChevronDown size={14} style={{ color: "#64748B" }} />}
                       </button>
@@ -781,7 +806,7 @@ function ClientDetailDrawer({
                             {relatedJobs.map((job) => (
                               <div key={job.id} className="col-span-3">
                                 <div className="font-dm mb-2" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>Job Order · {job.jo}</div>
-                                <div className="font-dm" style={{ fontSize: 12, color: "#475569", lineHeight: 1.6 }}>{job.product} · Qty {job.qty} · {job.status === "active" ? "Active" : "Completed"} · {job.stage}{job.progress !== undefined ? ` · ${job.progress}%` : ""}</div>
+                                <div className="font-dm" style={{ fontSize: 12, color: "#475569", lineHeight: 1.6 }}>{job.product} · Qty {job.qty} · {job.status === "active" ? "Active" : job.status === "completed" ? "Completed" : job.status} · {job.stage}{job.progress !== undefined ? ` · ${job.progress}%` : ""}</div>
                                 {job.specs && <div className="rounded-md p-3 mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5" style={{ backgroundColor: "#F4F6F9" }}>
                                   {job.specs.od1 && <SpecRow k="OD 1" v={`${job.specs.od1}mm`} />}
                                   {job.specs.od2 && <SpecRow k="OD 2" v={`${job.specs.od2}mm`} />}
@@ -805,7 +830,7 @@ function ClientDetailDrawer({
                             )}
                             {t.paymentInfo && (
                               <div>
-                                <div className="font-dm mb-1" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>Payment</div>
+                                <div className="font-dm mb-1" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>Payment Terms</div>
                                 <div className="font-dm" style={{ fontSize: 12, color: "#475569", lineHeight: 1.6 }}>{t.paymentInfo}</div>
                               </div>
                             )}
@@ -833,6 +858,18 @@ function ClientDetailDrawer({
                     </div>
                   );
                 })}
+                {transactionPageData.total > 5 && (
+                  <div aria-label="Transactions pagination" className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 font-dm text-xs text-slate-500">
+                    <span>Showing {transactionPageData.start}–{transactionPageData.end} of {transactionPageData.total}</span>
+                    <div className="flex items-center gap-1">
+                      <button type="button" aria-label="Previous transaction page" disabled={transactionPageData.page <= 1} onClick={() => setTransactionPage(page => Math.max(1, page - 1))} className="rounded border border-slate-200 px-2.5 py-1.5 disabled:opacity-50">Previous</button>
+                      {Array.from({ length: transactionPageData.pageCount }, (_, index) => index + 1).map(page => (
+                        <button key={page} type="button" aria-label={`Transaction page ${page}`} aria-current={page === transactionPageData.page ? "page" : undefined} onClick={() => setTransactionPage(page)} className={`rounded border px-2.5 py-1.5 ${page === transactionPageData.page ? "border-slate-700 bg-slate-100 text-slate-900" : "border-slate-200"}`}>{page}</button>
+                      ))}
+                      <button type="button" aria-label="Next transaction page" disabled={transactionPageData.page >= transactionPageData.pageCount} onClick={() => setTransactionPage(page => Math.min(transactionPageData.pageCount, page + 1))} className="rounded border border-slate-200 px-2.5 py-1.5 disabled:opacity-50">Next</button>
+                    </div>
+                  </div>
+                )}
               </section>
             );
           })()}
@@ -895,6 +932,21 @@ function clientInfoChanged(client: Client, draft: Client): boolean {
     || client.email !== draft.email
     || client.address !== draft.address
     || (client.notes ?? "") !== (draft.notes ?? "");
+}
+
+function formatPesoAmount(value: number | string | null): string {
+  if (value == null || value === "") return "—";
+  const match = /^(-?\d+)(?:\.(\d+))?$/.exec(String(value));
+  if (!match) return "—";
+  const whole = BigInt(match[1]).toLocaleString("en-PH");
+  return `₱${whole}${match[2] ? `.${match[2]}` : ""}`;
+}
+
+function transactionStatusStyle(status: string) {
+  const value = status.toLowerCase();
+  if (value === "paid") return { bg: "#DCFCE7", fg: "#15803D" };
+  if (value.includes("pending") || value === "inquiry" || value === "quotation") return { bg: "#FEF3C7", fg: "#B45309" };
+  return { bg: "#DBEAFE", fg: "#1D4ED8" };
 }
 
 function ReadOnlyField({

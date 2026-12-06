@@ -73,14 +73,15 @@ export function getProductionDashboard(signal) {
   return api('/api/production/dashboard', { signal });
 }
 
-export function updateProductionStage(jobOrderId, stageId, action, reason) {
+export function updateProductionStage(jobOrderId, stageId, action, reason, holdReason) {
   return api(
     `/api/phase2/production/job-orders/${encodeURIComponent(jobOrderId)}/stages`,
     {
       method: 'POST',
       body: {
         stageId, action,
-        ...(reason === undefined ? {} : { reason })
+        ...(reason === undefined ? {} : { reason }),
+        ...(holdReason === undefined ? {} : { holdReason })
       }
     }
   );
@@ -93,7 +94,7 @@ export function completeProductionJobOrder(jobOrderId) {
   );
 }
 
-export function productionMutationReady(record, role, readOnly) {
+export function productionMutationReady(record, role, readOnly, resume = false) {
   return Boolean(
     !readOnly &&
     ['production','admin'].includes(role) &&
@@ -101,6 +102,7 @@ export function productionMutationReady(record, role, readOnly) {
     ['prepared','in_production'].includes(record.status) &&
     record.stageCoverage === 'valid' &&
     record.paused === false &&
+    record.manualHold === resume &&
     Number.isInteger(record.currentStageCursor) &&
     record.currentStageCursor >= 0 &&
     record.currentStageCursor <= 9 &&
@@ -128,7 +130,9 @@ export function productionMutationReady(record, role, readOnly) {
 }
 
 export function productionStageAction(record, position, action, role, readOnly) {
-  if (!productionMutationReady(record, role, readOnly)) return null;
+  if (!productionMutationReady(
+    record, role, readOnly, action === 'resume'
+  )) return null;
 
   if (action === 'complete_jo') {
     return record.status === 'in_production' &&
@@ -145,6 +149,24 @@ export function productionStageAction(record, position, action, role, readOnly) 
   }
 
   if (position !== record.currentStageCursor) return null;
+
+  if (action === 'start') {
+    return stage.status === 'pending'
+      ? {action,stageId:stage.id} : null;
+  }
+
+  if (action === 'hold' || action === 'complete') {
+    return record.status === 'in_production' &&
+      stage.status === 'in_progress'
+      ? {action,stageId:stage.id} : null;
+  }
+
+  if (action === 'resume') {
+    return record.status === 'in_production' &&
+      stage.status === 'in_progress' &&
+      record.manualHoldStageId === stage.id
+      ? {action,stageId:stage.id} : null;
+  }
 
   if (action === 'advance') {
     return {

@@ -243,3 +243,131 @@ test('Invalid queries never access the database',async()=>{
     });
   }
 });
+
+
+// CEO_DAILY_REVENUE_TESTS
+
+test('Daily Revenue reconciles with the monthly KPI', () => {
+  const result = report();
+
+  assert.deepEqual(
+    result.dailySeries.map(row => row.date),
+    [
+      '2026-12-01',
+      '2026-12-02',
+      '2026-12-03',
+      '2026-12-04'
+    ]
+  );
+
+  assert.deepEqual(
+    result.dailySeries.map(row => row.invoicedSales),
+    ['500.00', '0.00', '0.00', '200.00']
+  );
+
+  assert.deepEqual(
+    result.dailySeries.map(row => row.invoiceCount),
+    [1, 0, 0, 1]
+  );
+
+  assert.equal(result.summary.invoicedSales, '700.00');
+  assert.equal(result.dailySeries.at(-1).partial, true);
+});
+
+test('Historical months contain every calendar day', () => {
+  const result = report({month:'2026-11'});
+
+  assert.equal(result.dailySeries.length, 30);
+
+  assert.equal(
+    result.dailySeries[0].invoicedSales,
+    '100.00'
+  );
+
+  assert.equal(
+    result.dailySeries[28].invoicedSales,
+    '300.00'
+  );
+
+  // Philippine midnight belongs to December.
+  assert.equal(
+    result.dailySeries[29].invoicedSales,
+    '0.00'
+  );
+
+  assert.ok(
+    result.dailySeries.every(row => !row.partial)
+  );
+
+  assert.equal(result.summary.invoicedSales, '400.00');
+});
+
+test('Empty months and leap years have valid daily buckets', () => {
+  for (const [month, days] of [
+    ['2024-02',29],
+    ['2025-02',28],
+    ['2026-04',30],
+    ['2026-01',31]
+  ]) {
+    const result = report({month}, {
+      invoices:[],
+      payments:[]
+    });
+
+    assert.equal(result.dailySeries.length, days);
+
+    assert.ok(result.dailySeries.every(row =>
+      row.invoicedSales === '0.00' &&
+      row.invoiceCount === 0
+    ));
+  }
+});
+
+test('Record filters do not change daily company totals', () => {
+  const baseline = report();
+
+  const filtered = report({
+    search:'alpha',
+    pageSize:'1'
+  });
+
+  assert.deepEqual(
+    filtered.dailySeries,
+    baseline.dailySeries
+  );
+});
+
+test('Daily aggregation preserves exact centavo amounts', () => {
+  const result = report({}, {
+    invoices:[
+      ...invoices,
+      {
+        ...invoices[3],
+        id:'5',
+        poId:'5',
+        amount:'0.01'
+      },
+      {
+        ...invoices[3],
+        id:'6',
+        poId:'6',
+        amount:'0.02'
+      }
+    ]
+  });
+
+  assert.equal(
+    result.dailySeries.at(-1).invoicedSales,
+    '200.03'
+  );
+
+  assert.equal(
+    result.dailySeries.at(-1).invoiceCount,
+    3
+  );
+
+  assert.equal(
+    result.summary.invoicedSales,
+    '700.03'
+  );
+});

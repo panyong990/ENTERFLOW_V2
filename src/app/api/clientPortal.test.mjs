@@ -39,6 +39,14 @@ test("client portal adapter submits an authenticated inquiry to the client order
   assert.equal(result.options.body.paymentTermCode, "NET30");
 });
 
+test("client portal adapter updates only explicitly supplied company profile fields", () => {
+  const input = { industry: "Manufacturing", addressLine2: "Suite 200", phone: "555-0199" };
+  const result = adapter().updateProfile(input);
+  assert.equal(result.path, "/api/client/profile");
+  assert.equal(result.options.method, "PATCH");
+  assert.deepEqual(result.options.body, input);
+});
+
 test("client portal adapter posts quotation decisions without client-controlled ownership", () => {
   const result = adapter().decideQuotation("21", "34", { decision: "rejected", reason: "Price changed" });
   assert.equal(result.path, "/api/client/orders/21/quotations/34/decision");

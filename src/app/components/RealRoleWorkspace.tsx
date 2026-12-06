@@ -14,14 +14,14 @@ import { DeliveryReceipts } from "./DeliveryReceipts";
 import { UserManagementView } from "./UserManagementView";
 import { Clients } from "./Clients";
 import { NotificationsCenter } from "./NotificationsCenter";
-import { AnalyticsFullView } from "./AnalyticsFullView";
+import { AnalyticsFullView, type OwnerAnalyticsNavigation } from "./AnalyticsFullView";
 import { Settings } from "./Settings";
 import { AdminDashboard } from "./AdminDashboard";
 import { EmployeeManagement } from "./EmployeeManagement";
 import { ClientManagement } from "./ClientManagement";
 import { RolesPermissions } from "./RolesPermissions";
 
-function OriginalRoleScreen({ role, route, onNavigate, targetInquiryId }: { role: EmployeeRole; route: string; onNavigate: (id: string, inquiryId?: string) => void; targetInquiryId?: string }) {
+function OriginalRoleScreen({ role, route, onNavigate, targetInquiryId, ownerAnalytics }: { ownerAnalytics?: OwnerAnalyticsNavigation; role: EmployeeRole; route: string; onNavigate: (id: string, inquiryId?: string) => void; targetInquiryId?: string }) {
   if (route === "dashboard" && role === "admin") return <AdminDashboard />;
   if (route === "dashboard") return <Dashboard variant={role} onNavigate={onNavigate} />;
   if (route === "sales") return <SalesOrders targetInquiryId={targetInquiryId} />;
@@ -47,7 +47,7 @@ function OriginalRoleScreen({ role, route, onNavigate, targetInquiryId }: { role
   if (route === "logistics-active-jobs") return <LogisticsActiveJobs onBack={() => onNavigate("dashboard")} />;
   if (route === "logistics" && role === "operations") return <OperationsLogistics />;
   if (route === "logistics") return <Logistics />;
-  if (route === "delivery-receipts") return <DeliveryReceipts />;
+  if (route === "delivery-receipts") return <DeliveryReceipts targetDeliveryId={targetInquiryId} />;
   if (route === "accounting") return <Accounting />;
   if (route === "users") return <UserManagementView />;
   if (route === "clients" && role === "admin") return <ClientManagement />;
@@ -56,16 +56,18 @@ function OriginalRoleScreen({ role, route, onNavigate, targetInquiryId }: { role
   if (route === "roles" && role === "admin") return <RolesPermissions />;
   if (route === "clients") return <Clients />;
   if (route === "notifications") return <NotificationsCenter />;
+  if (route === "analytics" && role === "owner" && ownerAnalytics)
+    return <AnalyticsFullView ownerAnalytics={ownerAnalytics} />;
   if (route === "analytics") return <AnalyticsFullView />;
   if (route === "settings" && role === "owner") return <Settings />;
   return <main className="flex-1 p-8" role="status">This role has no workspace for this route.</main>;
 }
 
-export function RealRoleWorkspace({ role, route, onNavigate, targetInquiryId }: { role: EmployeeRole; route: string; onNavigate: (id: string, inquiryId?: string) => void; targetInquiryId?: string }) {
+export function RealRoleWorkspace({ role, route, onNavigate, targetInquiryId, ownerAnalytics }: { ownerAnalytics?: OwnerAnalyticsNavigation; role: EmployeeRole; route: string; onNavigate: (id: string, inquiryId?: string) => void; targetInquiryId?: string }) {
 
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     <div className="min-h-0 flex-1 overflow-hidden" aria-label="Existing role workspace">
-      <OriginalRoleScreen role={role} route={resolveWorkspaceRoute(role, route)} onNavigate={onNavigate} targetInquiryId={targetInquiryId} />
+      <OriginalRoleScreen ownerAnalytics={ownerAnalytics} role={role} route={resolveWorkspaceRoute(role, route)} onNavigate={onNavigate} targetInquiryId={targetInquiryId} />
     </div>
   </div>;
 }

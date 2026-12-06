@@ -1,4 +1,4 @@
-import { AlertTriangle, DollarSign, ShoppingCart } from 'lucide-react';
+import { AlertTriangle, ShoppingCart } from 'lucide-react';
 import { KPICard } from '../KPICard';
 import { accountingMoney } from '../../api/accountingDashboard';
 import type { AccountingDashboardState } from './useAccountingDashboard';
@@ -14,8 +14,8 @@ export function AccountingDashboardMetrics({ state }: { state: AccountingDashboa
   const data = state.data;
   const fallback = state.loading ? 'Loading...' : 'Unavailable';
   return <>
-    <KPICard label="Total Receivables" value="" liveValue={data ? accountingMoney(data.totalReceivables) : fallback} delta={data ? 'open balance' : undefined} trend="down" icon={DollarSign} accent="#C8102E" />
-    <KPICard label="Collected This Month" value="" liveValue={data ? accountingMoney(data.collectedThisMonth) : fallback} delta={data ? `${data.collectedPaymentCount} approved payments` : undefined} trend="up" icon={DollarSign} accent="#16A34A" />
+    <KPICard label="Total Receivables" value="" liveValue={data ? accountingMoney(data.totalReceivables) : fallback} delta={data ? 'open balance' : undefined} trend="down" icon="₱" accent="#C8102E" />
+    <KPICard label="Collected This Month" value="" liveValue={data ? accountingMoney(data.collectedThisMonth) : fallback} delta={data ? `${data.collectedPaymentCount} approved payments` : undefined} trend="up" icon="₱" accent="#16A34A" />
     <KPICard label="Overdue Amount" value="" liveValue={data ? accountingMoney(data.overdueAmount) : fallback} delta={data ? `${data.overdueCount} invoices` : undefined} trend="down" icon={AlertTriangle} accent="#D97706" />
     <KPICard label="Partial Payments" value="" liveValue={data ? String(data.partialPaymentsCount) : fallback} delta={data ? 'active' : undefined} trend="up" icon={ShoppingCart} accent="#1A2B4A" />
   </>;

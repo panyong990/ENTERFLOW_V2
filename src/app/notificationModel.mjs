@@ -1,4 +1,5 @@
 const departments=new Set(['sales','production','warehouse','logistics','payments','system']);
+const clientFacingDepartments=new Set(['sales','logistics','payments']);
 export function notificationListState(totalCount,visibleCount) {
   if(totalCount===0)return 'empty-history';
   return visibleCount===0?'filtered-empty':'records';
@@ -14,6 +15,7 @@ export function notificationDepartment(type) {
   if(['inventory','stock_request'].includes(type))return 'warehouse';
   return 'system';
 }
+export function isClientFacingNotification(type) { return clientFacingDepartments.has(notificationDepartment(type)); }
 export function notificationTime(value, now=Date.now()) {
   const timestamp=Date.parse(value);
   if(!Number.isFinite(timestamp))return value;
@@ -25,10 +27,14 @@ export function notificationTime(value, now=Date.now()) {
 }
 export function notificationLink(dept,role) {
   if(role==='client')return ({sales:'orders',payments:'accounting',production:'status',warehouse:'status',logistics:'logistics'})[dept];
+  if(role==='accounting')return ({payments:'accounting',logistics:'delivery-receipts'})[dept];
   if(role==='sales')return dept==='sales'?'sales':undefined;
   if(dept==='production'&&['production','operations','owner'].includes(role))return 'production';
   if(dept==='warehouse'&&role==='warehouse')return 'inventory';
   return undefined;
+}
+export function notificationTargetId(notification) {
+  return notification.deliveryId ?? notification.invoiceId ?? notification.inquiryId;
 }
 // Validate complete pagination before replacing a snapshot. Never silently
 // truncate, duplicate records across pages, or use Demo data on a failed read.

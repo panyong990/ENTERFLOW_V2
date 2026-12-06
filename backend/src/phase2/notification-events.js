@@ -11,11 +11,16 @@ const policies={
   'payment.proof_submitted':{roles:['owner','operations','accounting'],title:'Payment proof submitted',type:'payment',table:'proof_of_payment'},
   'quotation.sent':{roles:['owner','operations','sales'],title:'Quotation sent',type:'quotation',table:'quotation',column:'quotation_no'},
   'invoice.issued':{roles:['owner','operations','accounting'],title:'Invoice issued',type:'invoice',table:'sales_invoice'},
-  'payment.proof_verified':{roles:['owner','operations','sales'],title:'Payment verified',type:'payment',table:'proof_of_payment'},
+  'payment.proof_verified':{roles:['owner','operations','sales','accounting'],title:'Payment verified',type:'payment',table:'proof_of_payment'},
+  'delivery.created':{roles:['owner','operations','accounting'],title:'Delivery ready for Receipt',type:'delivery'},
+  'delivery_receipt.signed':{roles:['owner','operations','accounting'],title:'Signed Delivery Receipt received',type:'delivery'},
 };
 
 export async function dispatchNotificationEvent(c,{action,subject,after,actorRole}) {
-  const policy=policies[action];
+  const handoverReady=action==='delivery.created'&&after?.warehouseHandover===true;
+  const policy=handoverReady
+    ? {...policies[action],title:'Delivery Receipt ready for issuance'}
+    : policies[action];
   if(!policy||policy.clientDecision&&actorRole!=='client')return;
   const [recipients]=await c.execute(`SELECT CAST(u.user_id AS CHAR) id FROM user_account u JOIN role r ON r.role_id=u.role_id WHERE LOWER(r.role_name) IN (${policy.roles.map(()=>'?').join(',')}) AND u.status='active' AND NOT EXISTS(SELECT 1 FROM client_user cu WHERE cu.client_user_id=u.user_id)`,policy.roles);
   const ids=new Set(recipients.map(row=>row.id));
@@ -24,7 +29,7 @@ export async function dispatchNotificationEvent(c,{action,subject,after,actorRol
     for(const row of clients)ids.add(row.id);
   }
   if(!ids.size)return;
-  let reference;
+  let reference,details;
   if(action==='inquiry.submitted')reference=inquiryReference(subject);
   else if(action==='job_order.created') {
     const [[row]]=await c.execute('SELECT YEAR(jo_date) referenceYear FROM job_order WHERE jo_id=?',[subject]);
@@ -33,6 +38,24 @@ export async function dispatchNotificationEvent(c,{action,subject,after,actorRol
   }
   else if(action==='purchase_order.received')reference=`PO-${subject.padStart(3,'0')}`;
   else if(action==='invoice.issued')reference=`INV-${subject.padStart(3,'0')}`;
+  else if(action==='delivery.created') {
+    const query=handoverReady
+      ? `SELECT CAST(j.jo_id AS CHAR) jobId,YEAR(j.jo_date) referenceYear,dm.method_name deliveryMethod,
+          (SELECT COUNT(*) FROM delivery_item di WHERE di.delivery_id=d.delivery_id) itemLines
+          FROM delivery d JOIN job_order j ON j.jo_id=d.jo_id
+          JOIN delivery_method dm ON dm.delivery_method_id=d.delivery_method_id WHERE d.delivery_id=?`
+      : 'SELECT CAST(j.jo_id AS CHAR) jobId,YEAR(j.jo_date) referenceYear FROM delivery d JOIN job_order j ON j.jo_id=d.jo_id WHERE d.delivery_id=?';
+    const [[row]]=await c.execute(query,[subject]);
+    if(!row)throw new Error('Notification delivery identity unavailable');
+    details=row;
+    reference=jobOrderReference(row.jobId,row.referenceYear);
+    if(handoverReady) reference=`Delivery #${subject}: ${reference}`;
+  }
+  else if(action==='delivery_receipt.signed') {
+    const [[row]]=await c.execute('SELECT CAST(j.jo_id AS CHAR) jobId,YEAR(j.jo_date) referenceYear FROM signed_delivery_receipt sr JOIN delivery_receipt dr ON dr.delivery_receipt_id=sr.delivery_receipt_id JOIN delivery d ON d.delivery_id=dr.delivery_id JOIN job_order j ON j.jo_id=d.jo_id WHERE sr.signed_dr_id=?',[subject]);
+    if(!row)throw new Error('Notification signed receipt identity unavailable');
+    reference=jobOrderReference(row.jobId,row.referenceYear);
+  }
   else if(policy.column) {
     const [[row]]=await c.execute('SELECT quotation_no reference FROM quotation WHERE quotation_id=?',[subject]);
     if(!row)throw new Error('Notification quotation identity unavailable');
@@ -43,7 +66,9 @@ export async function dispatchNotificationEvent(c,{action,subject,after,actorRol
     reference=`INV-${row.invoiceId.padStart(3,'0')}`;
   }
   // Subject identity makes independent proof uploads distinct even on one invoice.
-  const message=policy.type==='payment'?`${reference}: ${policy.title} (submission ${subject}).`:`${reference}: ${policy.title}.`;
+  const message=handoverReady
+    ? `${reference}: Delivery Receipt ready for issuance. Production handed over to Warehouse; ${details.itemLines} item lines via ${details.deliveryMethod}.`
+    : policy.type==='payment'?`${reference}: ${policy.title} (submission ${subject}).`:`${reference}: ${policy.title}.`;
   for(const userId of ids) {
     // Same subject transitions already hold business locks. Keep retries and
     // duplicate event dispatch idempotent without altering historical messages.

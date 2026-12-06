@@ -1,17 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { clientPortalApi, type ClientProfile, type ClientNotification, type ClientInquiryInput, type ClientInquiryCreated, type ClientOrder, type ClientOrderDetail, type ClientQuotationDecision, type InquirySketchInput } from '../../api/clientPortal';
+import { clientPortalApi, type ClientProfile, type ClientProfileUpdate, type ClientNotification, type ClientInquiryInput, type ClientInquiryCreated, type ClientOrder, type ClientOrderDetail, type ClientQuotationDecision, type InquirySketchInput } from '../../api/clientPortal';
 import { ApiError } from '../../api/client';
 import type { Inquiry } from './model';
 import { project, type OrderBundle, type Surface } from './adapters';
 import { getReferenceData } from '../../api/referenceData';
-import { loadNotificationPages, notificationDepartment, notificationTime, notificationLink, watchNotificationRefresh } from '../../notificationModel.mjs';
+import { loadNotificationPages, notificationDepartment, notificationTime, notificationLink, watchNotificationRefresh, isClientFacingNotification } from '../../notificationModel.mjs';
 import { createRevalidationController } from '../../lib/revalidationController.mjs';
 
 export const unavailableMessage = 'This feature is not yet connected to the backend. Your draft has not been submitted.';
 export function unavailable(..._args: unknown[]) { toast.info(unavailableMessage); return false; }
 const blocked = (..._args: unknown[]): never => { throw new Error(unavailableMessage); };
-export type State = { profile: ClientProfile | null; bundles: OrderBundle[]; notifications: ClientNotification[]; loading: boolean; error: string; refresh: () => void; refreshOnReturn: () => void; refreshOrder: (id: string) => Promise<boolean>; markRead: (id: string) => Promise<void>; realMode: true;
+export type State = { profile: ClientProfile | null; bundles: OrderBundle[]; notifications: ClientNotification[]; loading: boolean; error: string; refresh: () => void; refreshOnReturn: () => void; refreshOrder: (id: string) => Promise<boolean>; saveProfile: (input: ClientProfileUpdate) => Promise<ClientProfile>; markRead: (id: string) => Promise<void>; realMode: true;
   notificationLoading?: boolean; notificationError?: string; refreshNotifications?: () => void; markingNotifications?: boolean; markAllNotificationsRead?: () => Promise<void> };
 const Context = createContext<State | null>(null);
 export function useOptionalClientData() { return useContext(Context); }
@@ -232,6 +232,12 @@ export function ClientDataProvider({ children }: { children: ReactNode }) {
     setNotificationRevision(value => value + 1);
     return available;
   };
+  const saveProfile = async (input: ClientProfileUpdate) => {
+    await clientPortalApi.updateProfile(input);
+    const confirmed = await clientPortalApi.profile();
+    setProfile(confirmed);
+    return confirmed;
+  };
   const error = listError || (bundles.some(bundle => bundle.errors.length) ? PARTIAL_ORDER_ERROR : '');
   useEffect(() => {
     if (document.visibilityState === 'hidden') return;
@@ -241,15 +247,16 @@ export function ClientDataProvider({ children }: { children: ReactNode }) {
     void loadNotificationPages((page:number,signal:AbortSignal)=>clientPortalApi.notifications({page,pageSize:100,status:'all',sort:'created-desc'},signal),controller.signal)
       .then(rows => {
         if (controller.signal.aborted || !rows) return;
+        const clientRows = rows.filter(row => isClientFacingNotification(row.category ?? row.type));
         const previous = knownNotifications.current;
-        knownNotifications.current = new Set(rows.map(row => row.id));
+        knownNotifications.current = new Set(clientRows.map(row => row.id));
         if (previous) {
-          const affected = new Set(rows.filter(row => !previous.has(row.id) && row.orderId).map(row => row.orderId!));
+          const affected = new Set(clientRows.filter(row => !previous.has(row.id) && row.orderId).map(row => row.orderId!));
           if (affected.size > 3) refresh();
           else for (const id of affected) void readOrder(id);
         }
         notificationSnapshot.current = true;
-        setNotifications(rows);
+        setNotifications(clientRows);
       })
       .catch(cause=>{if(!controller.signal.aborted)setNotificationError(cause instanceof Error?cause.message:'Notifications are unavailable.');})
       .finally(()=>{if(!controller.signal.aborted){notificationLoadPending.current=false;setNotificationLoading(false);}});
@@ -273,7 +280,7 @@ export function ClientDataProvider({ children }: { children: ReactNode }) {
   };
   const markRead=async(id:string)=>{if(notifications.some(item=>item.id===id&&!item.isRead))await persistNotificationRead([id]);};
   const markAllNotificationsRead=()=>persistNotificationRead(notifications.filter(item=>!item.isRead).map(item=>item.id));
-  return <Context.Provider value={{ profile, bundles, notifications, loading, error, refresh, refreshOnReturn, refreshOrder, markRead, realMode: true,
+  return <Context.Provider value={{ profile, bundles, notifications, loading, error, refresh, refreshOnReturn, refreshOrder, saveProfile, markRead, realMode: true,
     notificationLoading,notificationError,markingNotifications,markAllNotificationsRead,refreshNotifications:()=>setNotificationRevision(value=>value+1) }}>{children}</Context.Provider>;
 }
 export function useOrders(surface: Surface = 'orders') {
@@ -417,7 +424,9 @@ export function useNotifications() {
   return useNotificationAdapter(useClientData());
 }
 export function useNotificationAdapter({ notifications, markRead, notificationLoading,notificationError,refreshNotifications,markingNotifications,markAllNotificationsRead }: State) {
-  const rows = notifications.map(n => ({ ...n, dept: notificationDepartment(n.category??n.type), body: n.message, read: n.isRead, inquiryId: n.orderId ?? undefined, ts: n.createdAt, time: notificationTime(n.createdAt) }));
+  const rows = notifications
+    .filter(n => isClientFacingNotification(n.category??n.type))
+    .map(n => ({ ...n, dept: notificationDepartment(n.category??n.type), body: n.message, read: n.isRead, inquiryId: n.orderId ?? undefined, invoiceId: n.invoiceId ?? undefined, ts: n.createdAt, time: notificationTime(n.createdAt) }));
   return { unreadFor: (..._args: unknown[]) => rows, isReadFor: (n: {read: boolean}, ..._args: unknown[]) => n.read,
     markRead: (id: string, ..._args: unknown[]) => markRead(id), markAllRead: (..._args:unknown[])=>markAllNotificationsRead?.(), remove: unavailable, removeAllRead: unavailable, push: blocked,
     loading:notificationLoading,error:notificationError,refresh:refreshNotifications,marking:markingNotifications,canMarkRead:true,available:true };

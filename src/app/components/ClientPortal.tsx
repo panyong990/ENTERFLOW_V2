@@ -8,11 +8,13 @@ import { PurchaseOrderHistory, purchaseOrderStatusLabel } from "./PurchaseOrderH
 import { CompanySettingsSection } from "./client/CompanySettingsSection";
 import { liveTrackerProjection, trackerProgress, trackerTone } from "./client/statusTracker";
 import { clientInvoiceActionState, clientStatusTone, latestPayment } from "./client/portalPresentation.mjs";
+import { copyTrackingLink, inspectTrackingLink, trackingAvailability } from "./client/trackingLink.mjs";
+import { clientPaymentSection } from "./client/paymentSection.mjs";
 import { Fragment, Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   ClipboardList, MapPin, Truck, CreditCard, Upload, CheckCircle2, Circle,
   Building2, User as UserIcon, Info, Camera, Send, Plus, Trash2, ChevronDown,
-  ChevronUp, FileCheck, X, Settings, ExternalLink, RotateCcw, Printer,
+  ChevronUp, FileCheck, File, FileText, Image as ImageIcon, Copy, X, Settings, ExternalLink, RotateCcw, Printer,
 } from "lucide-react";
 import { Toaster, toast } from "sonner";
 import {
@@ -781,7 +783,7 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
         </ClientTableModal>
       )}
       {showTransactions && (
-        <ClientTableModal title="Transaction History" onClose={() => setShowTransactions(false)}>
+        <ClientTableModal title="Transaction History" onClose={() => setShowTransactions(false)} contentClassName="max-w-[1200px]">
           <TransactionsTab clientName={clientName} />
         </ClientTableModal>
       )}
@@ -790,10 +792,10 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
 }
 
 /* ─────────── JobOrdersTab — paid/delivered JOs derived from store with reorder support ─────────── */
-function ClientTableModal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+function ClientTableModal({ title, onClose, children, contentClassName = "max-w-6xl" }: { title: string; onClose: () => void; children: React.ReactNode; contentClassName?: string }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,0.55)" }} onClick={onClose}>
-      <div className="bg-white rounded-xl w-full max-w-6xl max-h-[90vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
+      <div className={`bg-white rounded-xl w-full ${contentClassName} max-h-[90vh] overflow-auto`} onClick={(e) => e.stopPropagation()}>
         <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-5 py-4 flex items-center justify-between">
           <h3 className="font-syne" style={{ fontSize: 18, fontWeight: 800, color: "#0F172A" }}>{title}</h3>
           <button onClick={onClose} className="w-8 h-8 rounded-md hover:bg-slate-100 flex items-center justify-center" aria-label="Close"><X size={16} /></button>
@@ -969,13 +971,13 @@ function TransactionsTab({ clientName }: { clientName: string }) {
   ).values());
 
   return (
-    <div className="px-8 py-8 flex flex-col gap-4">
-      <div>
-        <h1 className="font-syne" style={{ fontSize: 26, fontWeight: 800, color: "#0F172A" }}>Transaction History</h1>
-      </div>
-
-      <div className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
-        <table className="w-full">
+    <div className="px-4 py-4 sm:px-6 sm:py-5">
+      <div className="overflow-x-auto rounded-xl border border-slate-200/70 bg-white" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
+        <table className="w-full min-w-[1100px] table-fixed text-[12px]">
+          <colgroup>
+            <col style={{ width: "9%" }} /><col style={{ width: "13%" }} /><col style={{ width: "18%" }} />
+            <col style={{ width: "10%" }} /><col style={{ width: "12%" }} /><col style={{ width: "13%" }} /><col style={{ width: "25%" }} />
+          </colgroup>
           <thead style={{ backgroundColor: "#F4F6F9" }}>
             <tr>
               {["Date", "PO No.", "Item", "Amount", "Payment Terms", "Status", "Official Receipt"].map((h) => (
@@ -1016,22 +1018,22 @@ function TransactionsTab({ clientName }: { clientName: string }) {
                 .join(", ") || "—";
               return (
               <tr key={inq.id} className="border-t border-slate-200/70 hover:bg-slate-50">
-                <td className="px-4 py-3 font-dm" style={{ fontSize: 12, color: "#475569" }}>{"source" in inq ? formatWorkflowDate(inq.invoiceDate) : inq.invoiceDate ?? inq.deliveredDate ?? inq.submittedDate}</td>
-                <td className="px-4 py-3 font-mono-jb" style={{ fontSize: 11, fontWeight: 600, color: "#1A2B4A" }}>{poNumber}</td>
+                <td className="px-4 py-3 font-dm whitespace-nowrap" style={{ fontSize: 12, color: "#475569" }}>{"source" in inq ? formatWorkflowDate(inq.invoiceDate) : inq.invoiceDate ?? inq.deliveredDate ?? inq.submittedDate}</td>
+                <td className="px-4 py-3 font-mono-jb whitespace-nowrap" style={{ fontSize: 12, fontWeight: 600, color: "#1A2B4A" }}>{poNumber}</td>
                 <td className="px-4 py-3 font-dm" style={{ fontSize: 12, color: "#0F172A" }}>{itemDescription}</td>
-                <td className="px-4 py-3 font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>₱{invoiceTotal(inq).toLocaleString("en-PH")}</td>
+                <td className="px-4 py-3 font-syne" style={{ fontSize: 12, fontWeight: 700, color: "#0F172A" }}>₱{invoiceTotal(inq).toLocaleString("en-PH")}</td>
                 <td className="px-4 py-3 font-dm" style={{ fontSize: 12, color: "#475569" }}>{inq.paymentTerms}</td>
-                <td className="px-4 py-3">
-                  <span className="font-dm px-2.5 py-1 rounded-full" style={{ fontSize: 10, fontWeight: 700, backgroundColor: fullyPaid ? "#DCFCE7" : "#DBEAFE", color: fullyPaid ? "#15803D" : "#1D4ED8" }}>
+                <td className="px-4 py-3 whitespace-nowrap">
+                  <span className="inline-flex items-center font-dm whitespace-nowrap px-2.5 py-1 rounded-full" style={{ fontSize: 11, fontWeight: 700, backgroundColor: fullyPaid ? "#DCFCE7" : "#DBEAFE", color: fullyPaid ? "#15803D" : "#1D4ED8" }}>
                     {fullyPaid ? "✅ Paid" : `📦 ${stageLabel[inq.stage]}`}
                   </span>
                 </td>
-                <td className="px-4 py-3 font-dm" style={{ fontSize: 11, color: issuedReceipt ? "#15803D" : fullyPaid ? "#B45309" : "#94A3B8", fontWeight: 700 }}>
+                <td className="px-4 py-3 font-dm" style={{ fontSize: 12, color: issuedReceipt ? "#15803D" : fullyPaid ? "#B45309" : "#94A3B8", fontWeight: 500 }}>
                   {liveInvoice ? (
                     liveReceiptAvailable ? (
                       <button
                         type="button"
-                        className="text-left text-blue-700 underline"
+                        className="flex flex-col items-start gap-1 whitespace-nowrap text-left font-dm text-xs font-semibold text-[#C8102E] underline decoration-[#C8102E]/40 underline-offset-2 hover:text-[#991B1B]"
                         onClick={() => setLiveReceiptPreview({
                           url: "/api/phase2/documents/invoices/" +
                             encodeURIComponent(liveInvoice.id) +
@@ -1041,7 +1043,8 @@ function TransactionsTab({ clientName }: { clientName: string }) {
                           title: liveInvoice.officialReceiptReference + " Official Receipt"
                         })}
                       >
-                        View Official Receipt {"\u00b7"} {liveInvoice.officialReceiptReference}
+                        <span className="whitespace-nowrap font-mono-jb" style={{ color: "#15803D", fontSize: 12, textDecoration: "none" }}>{liveInvoice.officialReceiptReference}</span>
+                        <span>View OR</span>
                       </button>
                     ) : liveInvoice.officialReceiptStatus === "conflict" ||
                         liveInvoice.officialReceiptStatus === "unavailable" ||
@@ -1052,7 +1055,7 @@ function TransactionsTab({ clientName }: { clientName: string }) {
                         ? "OR Pending"
                         : "Not Issued"
                   ) : issuedReceipt ? (
-                    <button onClick={() => setReceiptToView(issuedReceipt)} className="text-left text-blue-700 underline">View Official Receipt · {issuedReceipt.orNumber}</button>
+                    <button onClick={() => setReceiptToView(issuedReceipt)} className="flex flex-col items-start gap-1 whitespace-nowrap text-left font-dm text-xs font-semibold text-[#C8102E] underline decoration-[#C8102E]/40 underline-offset-2 hover:text-[#991B1B]"><span className="whitespace-nowrap font-mono-jb" style={{ color: "#15803D", fontSize: 12, textDecoration: "none" }}>{issuedReceipt.orNumber}</span><span>View OR</span></button>
                   ) : eligibleForReceipt ? "OR Pending" : "Not Issued"}
                 </td>
               </tr>
@@ -1903,28 +1906,98 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
     } finally { setDecisionSubmitting(false); }
   };
 
+  const prioritizeInvoicePanel =
+    ["invoiceSent", "awaitingPaymentVerification", "balanceDue"].includes(status.id)
+    || latestSubmittedPayment?.verificationStatus === "rejected"
+    || primaryInvoiceActions.paymentActionLabel === "MAKE PAYMENT" && primaryInvoiceActions.showPaymentAction
+    || invoiceViews.some(invoice => {
+      const action = invoiceActionsFor(inquiry, invoice);
+      return action.showPaymentAction && ["MAKE PAYMENT", "RESUBMIT PAYMENT"].includes(action.paymentActionLabel);
+    });
+
+  const invoicePanel = (invoiceAvailable(inquiry) || invoiceViews.length > 0) && (
+    <section className="mt-4 flex flex-col gap-3">
+      <h3 className="font-syne text-base font-bold text-slate-900">Invoice &amp; Payment</h3>
+      {invoiceAvailable(inquiry) && (
+            <section className="rounded-xl border border-slate-200 bg-white p-4 flex flex-wrap items-start gap-4" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
+              <div className="min-w-0 flex-1 basis-[180px]">
+                <div className="font-dm" style={{ fontSize: 10, fontWeight: 800, color: "#64748B", letterSpacing: 0.6, textTransform: "uppercase" }}>Issued Invoice</div>
+                <div className="font-dm mt-1" style={{ fontSize: 11, fontWeight: 800, color: status.fg, letterSpacing: 0.4 }}>{status.label}</div>
+                <div className="font-mono-jb mt-1" style={{ fontSize: 13, fontWeight: 700, color: "#1A2B4A" }}>{inquiry.invoiceNo}</div>
+                <div className="font-dm mt-1" style={{ fontSize: 12, color: "#475569" }}>{poNumberForDisplay(inquiry) ?? inquiry.code} · {inquiry.paymentTerms}</div>
+              </div>
+              <div className="flex flex-col items-end gap-3">
+                <div className="text-right">
+                  <div className="font-dm text-xs text-slate-500">Invoice Amount</div>
+                  <div className="font-syne text-lg font-bold tabular-nums text-slate-900">{peso(invoicePayment.invoiceTotal)}</div>
+                </div>
+                <div className="flex flex-wrap justify-end gap-2">
+                <button onClick={() => setShowInvoice(inquiry)} className="rounded-md px-3 py-2 font-dm" style={{ backgroundColor: "#FFFFFF", border: "1px solid #CBD5E1", color: "#1A2B4A", fontSize: 11, fontWeight: 800 }}>VIEW INVOICE</button>
+                {primaryInvoiceActions.showPaymentAction && <button onClick={onPayInvoice} className="rounded-md px-3 py-2 font-dm text-white" style={{ backgroundColor: "#1A2B4A", fontSize: 11, fontWeight: 800 }}>{primaryInvoiceActions.paymentActionLabel}</button>}</div>
+              </div>
+            </section>
+          )}
+      {invoiceViews.map(invoice => <section key={invoice.id} className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex w-full flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="font-dm text-xs text-slate-500">Issued Invoice</div>
+                  <div className="mt-1 font-syne text-base font-bold text-slate-900">{invoice.invoiceNo}</div>
+                </div>
+                <div className="text-right">
+                  <div className="font-dm text-xs text-slate-500">Invoice Amount</div>
+                  <div className="mt-1 font-syne text-lg font-bold tabular-nums text-slate-900">{quotationMoney(invoice.sourceInvoice?.amount)}</div>
+                </div>
+                <div className="w-full border-t border-slate-200 pt-3 font-dm">
+                  <div className="text-xs text-slate-500">Payment Due Date</div>
+                  <div className="mt-1 text-sm font-medium text-slate-700">{invoice.sourceInvoice?.paymentCycleStartedAt ? `Due ${formatWorkflowDate(invoice.sourceInvoice.dueOn)}` : 'Due date pending signed delivery receipt'}</div>
+                </div>
+              </div>
+              <div className="flex w-full flex-wrap justify-end gap-2"><button className="rounded-lg border border-slate-300 bg-white px-3 py-2.5 font-dm text-xs font-semibold text-slate-700 hover:bg-slate-50" onClick={() => setShowInvoice(invoice)}>VIEW INVOICE</button>{invoiceActionsFor(inquiry, invoice).showPaymentAction && <button className="rounded-md bg-[#1A2B4A] px-3 py-2 text-xs font-bold text-white" onClick={() => onPayInvoice(invoice.id)}>{invoiceActionsFor(inquiry, invoice).paymentActionLabel}</button>}</div>
+            </div>
+          </section>)}
+    </section>
+  );
+
+
   return (
-    <article className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
-      <button aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex w-full flex-col items-start justify-between gap-3 px-5 py-4 hover:bg-slate-50 sm:flex-row sm:items-center">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-left">
+    <article className="mb-3 overflow-hidden rounded-xl border border-slate-400 border-t-4 border-t-[#1A2B4A] bg-slate-100" style={{ boxShadow: "0 3px 8px rgba(15,23,42,0.09)" }}>
+      <button aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex w-full flex-col items-start justify-between gap-4 bg-slate-100 px-5 py-5 text-left transition-colors hover:bg-slate-200 sm:flex-row sm:items-start sm:px-6">
+        <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5 text-left">
           <OrderReferenceHeading reference={primaryOrderReference(inquiry)} documentReference={currentOrderDocumentReference(inquiry)} />
-          <span className="font-dm" style={{ fontSize: 13, color: "#0F172A", fontWeight: 600 }}>{orderProductSummary(inquiry)}</span>
-          <span className="font-dm" style={{ fontSize: 12, color: "#64748B" }}>· {inquiry.submittedDate}</span>
+          <span className="font-dm text-sm font-medium text-slate-700">{orderProductSummary(inquiry)}</span>
+          <span className="font-dm" style={{ fontSize: 12, color: "#64748B" }}>{inquiry.submittedDate}</span>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex shrink-0 flex-wrap items-center gap-3 sm:justify-end"><div className="flex flex-col items-start gap-2 sm:items-end">
           {inquiry.urgent && <span className="font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 10, fontWeight: 800, backgroundColor: "#FEE2E2", color: "#C8102E", letterSpacing: 0.3 }}>🚨 RUSH</span>}
           <span className="font-dm px-2.5 py-1 rounded-full" style={{ fontSize: 11, fontWeight: 600, backgroundColor: status.bg, color: status.fg }}>{status.label}</span>
-          {total > 0 && <span className="font-syne" style={{ fontSize: 14, fontWeight: 700, color: "#0F172A" }}>{peso(total)}</span>}
+          {total > 0 && <span className="font-syne text-lg font-bold tabular-nums text-slate-900">{peso(total)}</span>}</div>
           {open ? <ChevronUp size={16} style={{ color: "#64748B" }} /> : <ChevronDown size={16} style={{ color: "#64748B" }} />}
         </div>
       </button>
 
       {open && (
-        <div className="px-5 pb-5 border-t border-slate-200" style={{ backgroundColor: "#FAFBFC" }}>
-          <div className="mt-4 rounded-md px-3 py-2.5 font-dm" style={{ backgroundColor: status.bg, color: status.fg, fontSize: 12, fontWeight: 700 }}>
-            {status.message}
+        <div className="border-t border-slate-300 px-5 pb-5" style={{ backgroundColor: "#E2E8F0" }}>
+          <div className="mt-4 flex items-center gap-3 border-b border-slate-300 pb-4 font-dm">
+            <div
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-300"
+              style={{ color: status.fg }}
+              aria-hidden="true"
+            >
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 11v5" />
+                <path d="M12 8h.01" />
+              </svg>
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="mb-1 text-xs font-medium text-slate-500">Current Status</div>
+              <div className="text-sm font-medium leading-relaxed text-slate-800">
+                {status.message}
+              </div>
+            </div>
           </div>
-          <div className="flex flex-wrap gap-x-4 font-dm text-xs text-slate-600 [&:not(:empty)]:mt-3">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 font-dm text-xs font-semibold text-slate-600 [&:not(:empty)]:mt-4 [&:not(:empty)]:border-b [&:not(:empty)]:border-slate-300 [&:not(:empty)]:pb-4">
             {orderDocumentReferences(inquiry).map(reference => <span key={reference}>{reference}</span>)}
           </div>
           {latestSubmittedPayment?.verificationStatus === "rejected" && (
@@ -1936,29 +2009,8 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
             </div>
           )}
 
-          {invoiceAvailable(inquiry) && (
-            <section className="mt-3 rounded-xl border border-emerald-200 bg-white p-4 flex flex-wrap items-center gap-4" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
-              <div className="flex-1 min-w-[220px]">
-                <div className="font-dm" style={{ fontSize: 10, fontWeight: 800, color: "#64748B", letterSpacing: 0.6, textTransform: "uppercase" }}>Issued Invoice</div>
-                <div className="font-dm mt-1" style={{ fontSize: 11, fontWeight: 800, color: status.fg, letterSpacing: 0.4 }}>{status.label}</div>
-                <div className="font-mono-jb mt-1" style={{ fontSize: 13, fontWeight: 700, color: "#1A2B4A" }}>{inquiry.invoiceNo}</div>
-                <div className="font-dm mt-1" style={{ fontSize: 12, color: "#475569" }}>{poNumberForDisplay(inquiry) ?? inquiry.code} · {inquiry.paymentTerms}</div>
-              </div>
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <div className="font-syne mr-1" style={{ fontSize: 16, fontWeight: 800, color: "#0F172A" }}>{peso(invoicePayment.invoiceTotal)}</div>
-                <button onClick={() => setShowInvoice(inquiry)} className="rounded-md px-3 py-2 font-dm" style={{ backgroundColor: "#FFFFFF", border: "1px solid #86EFAC", color: "#166534", fontSize: 11, fontWeight: 800 }}>VIEW INVOICE</button>
-                {primaryInvoiceActions.showPaymentAction && <button onClick={onPayInvoice} className="rounded-md px-3 py-2 font-dm text-white" style={{ backgroundColor: "#1A2B4A", fontSize: 11, fontWeight: 800 }}>{primaryInvoiceActions.paymentActionLabel}</button>}
-              </div>
-            </section>
-          )}
-
+          {prioritizeInvoicePanel && invoicePanel}
           {realMode && inquiry.products.map(item => <EngineerSketchSection key={item.id} orderId={(inquiry as ClientView).orderId} itemId={item.id} label={item.filterName || item.type} />)}
-          {invoiceViews.map(invoice => <section key={invoice.id} className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div><div className="font-syne text-sm font-bold text-emerald-900">{invoice.invoiceNo}</div><div className="font-dm mt-1 text-xs text-emerald-800">Amount: {quotationMoney(invoice.sourceInvoice?.amount)} · {invoice.sourceInvoice?.paymentCycleStartedAt ? `Due ${formatWorkflowDate(invoice.sourceInvoice.dueOn)}` : 'Due date pending signed delivery receipt'}</div></div>
-              <div className="flex flex-wrap gap-2"><button className="rounded-md border border-emerald-200 bg-white px-3 py-2 text-xs font-bold" onClick={() => setShowInvoice(invoice)}>VIEW INVOICE</button>{invoiceActionsFor(inquiry, invoice).showPaymentAction && <button className="rounded-md bg-[#1A2B4A] px-3 py-2 text-xs font-bold text-white" onClick={() => onPayInvoice(invoice.id)}>{invoiceActionsFor(inquiry, invoice).paymentActionLabel}</button>}</div>
-            </div>
-          </section>)}
           {realMode && inquiry.stage === "quotation" && !inquiry.quotationDoc && (
             <div role="status" className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 font-dm text-xs text-slate-600">
               No sent quotation is available for this order.
@@ -1966,16 +2018,14 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
           )}
           {(realMode ? inquiry.quotationDoc : inquiry.quotation) && (
             <div className="py-4 flex flex-col gap-3">
-              <div className="font-dm flex items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-3 py-2" style={{ fontSize: 12 }}>
-                <span style={{ color: "#64748B", fontWeight: 700 }}>Quotation status</span>
-                <span style={{ color: "#1D4E8A", fontWeight: 800 }}>{inquiry.quotationStatus?.toUpperCase() ?? "AVAILABLE"}</span>
-              </div>
-              <div className="rounded-lg border border-slate-200 overflow-hidden bg-white">
-                <table className="w-full">
+
+              <h3 className="font-syne text-base font-bold text-slate-900">Products &amp; Pricing</h3>
+              <div className="rounded-lg border border-slate-200 overflow-x-auto bg-white">
+                <table className="w-full min-w-[540px]">
                   <thead style={{ backgroundColor: "#F4F6F9" }}>
                     <tr>
-                      {["Product", "Qty", "Unit Price", "Subtotal"].map((h) => (
-                        <th key={h} className="font-dm text-left px-3 py-2" style={{ fontSize: 11, fontWeight: 600, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>{h}</th>
+                      {["Product", "Qty", "Unit Price", "Subtotal"].map((h, columnIndex) => (
+                        <th key={h} className={`font-dm px-4 py-3 whitespace-nowrap ${columnIndex === 0 ? "text-left" : "text-right"}`} style={{ fontSize: 11, fontWeight: 600, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>{h}</th>
                       ))}
                     </tr>
                   </thead>
@@ -1986,25 +2036,40 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                       return (
                         <tr key={docLine.no} className="border-t border-slate-200">
                           <td className="px-3 py-3 font-dm" style={{ fontSize: 13, color: "#0F172A" }}>
-                            <span style={{ fontWeight: 700 }}>#{i + 1}</span> {docLine.description}{docLine.subDescription && <span className="font-mono-jb ml-1" style={{ fontSize: 11, color: "#64748B" }}>· {docLine.subDescription}</span>}
+                            <div className="font-dm font-semibold leading-relaxed text-slate-900 break-words">
+                              <span className="mr-1">#{i + 1}</span>
+                              {docLine.description}
+                            </div>
+                            {docLine.subDescription && (
+                              <details className="group mt-1.5">
+                                <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded text-xs font-medium text-blue-700 hover:text-blue-900 focus-visible:outline focus-visible:outline-2 [&::-webkit-details-marker]:hidden">
+                                  <span className="group-open:hidden">View specifications</span>
+                                  <span className="hidden group-open:inline">Hide specifications</span>
+                                  <ChevronDown size={13} aria-hidden="true" className="transition-transform group-open:rotate-180" />
+                                </summary>
+                                <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 p-3 font-dm text-xs leading-relaxed text-slate-600 whitespace-pre-wrap break-words">
+                                  {docLine.subDescription}
+                                </div>
+                              </details>
+                            )}
                           </td>
-                          <td className="px-3 py-3 font-dm" style={{ fontSize: 13, color: "#475569" }}>{rowQty}</td>
-                          <td className="px-3 py-3 font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{quotationMoney(docLine.recordedUnitPrice ?? docLine.unitPrice, 4)}</td>
-                          <td className="px-3 py-3 font-syne" style={{ fontSize: 14, fontWeight: 800, color: "#C8102E" }}>{quotationMoney(docLine.recordedLineTotal ?? docLine.lineTotal)}</td>
+                          <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, color: "#475569" }}>{rowQty}</td>
+                          <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{quotationMoney(docLine.recordedUnitPrice ?? docLine.unitPrice, 4)}</td>
+                          <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{quotationMoney(docLine.recordedLineTotal ?? docLine.lineTotal)}</td>
                         </tr>
                       );
                     })}
                     {inquiry.quotationDoc.packaging && !inquiry.quotationDoc.packaging.includeInUnit && <tr className="border-t border-slate-200">
                       <td className="px-3 py-3" colSpan={3}>Packaging · {inquiry.quotationDoc.packaging.materialName}</td>
-                      <td className="px-3 py-3">{quotationMoney((inquiry.quotationDoc.packaging.qty * inquiry.quotationDoc.packaging.unitPrice).toFixed(2))}</td>
+                      <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap font-dm text-sm">{quotationMoney((inquiry.quotationDoc.packaging.qty * inquiry.quotationDoc.packaging.unitPrice).toFixed(2))}</td>
                     </tr>}
                     {inquiry.quotationDoc.shipping && !inquiry.quotationDoc.shipping.includeInUnit && <tr className="border-t border-slate-200">
                       <td className="px-3 py-3" colSpan={3}>Freight · {inquiry.quotationDoc.shipping.label}</td>
-                      <td className="px-3 py-3">{quotationMoney(inquiry.quotationDoc.shipping.amount)}</td>
+                      <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap font-dm text-sm">{quotationMoney(inquiry.quotationDoc.shipping.amount)}</td>
                     </tr>}
                     <tr style={{ backgroundColor: "#1A2B4A" }}>
                       <td colSpan={3} className="px-3 py-3 font-dm text-white/70" style={{ fontSize: 12, fontWeight: 600, letterSpacing: 0.5, textTransform: "uppercase" }}>Total</td>
-                      <td className="px-3 py-3 font-syne text-white" style={{ fontSize: 18, fontWeight: 800 }}>{quotationMoney(inquiry.quotationDoc.recordedTotal ?? total)}</td>
+                      <td className="px-4 py-3 font-syne text-white text-right tabular-nums whitespace-nowrap" style={{ fontSize: 18, fontWeight: 800 }}>{quotationMoney(inquiry.quotationDoc.recordedTotal ?? total)}</td>
                     </tr>
                     </>) : (<>
                     {inquiry.products.map((p, i) => {
@@ -2018,22 +2083,30 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                           <td className="px-3 py-3 font-dm" style={{ fontSize: 13, color: "#0F172A" }}>
                             <span style={{ fontWeight: 700 }}>#{i + 1}</span> {p.type}{p.oem && <span className="font-mono-jb ml-1" style={{ fontSize: 11, color: "#64748B" }}>· {p.oem}</span>}
                           </td>
-                          <td className="px-3 py-3 font-dm" style={{ fontSize: 13, color: "#475569" }}>{rowQty}</td>
-                          <td className="px-3 py-3 font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{peso(u)}</td>
-                          <td className="px-3 py-3 font-syne" style={{ fontSize: 14, fontWeight: 800, color: "#C8102E" }}>{peso(u * rowQty)}</td>
+                          <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, color: "#475569" }}>{rowQty}</td>
+                          <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{peso(u)}</td>
+                          <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{peso(u * rowQty)}</td>
                         </tr>
                       );
                     })}
                     <tr style={{ backgroundColor: "#1A2B4A" }}>
                       <td colSpan={3} className="px-3 py-3 font-dm text-white/70" style={{ fontSize: 12, fontWeight: 600, letterSpacing: 0.5, textTransform: "uppercase" }}>Total</td>
-                      <td className="px-3 py-3 font-syne text-white" style={{ fontSize: 18, fontWeight: 800 }}>{peso(total)}</td>
+                      <td className="px-4 py-3 font-syne text-white text-right tabular-nums whitespace-nowrap" style={{ fontSize: 18, fontWeight: 800 }}>{peso(total)}</td>
                     </tr>
                     </>)}
                   </tbody>
                 </table>
               </div>
-              <div className="font-dm" style={{ fontSize: 12, color: "#64748B" }}>
-                {!realMode && "Pricing based on Raw Materials + Labor + Markup. "}Lead time: <span style={{ fontWeight: 700, color: "#0F172A" }}>{realMode ? inquiry.quotationDoc?.timeOfDelivery || 'Unavailable' : `${inquiry.quotation?.leadTimeDays} business days`}</span>. MOQ: 10 pcs per product.
+              <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-white p-4 font-dm sm:grid-cols-2">
+                {!realMode && <div className="text-xs text-slate-500 sm:col-span-2">Pricing based on Raw Materials + Labor + Markup.</div>}
+                <div className="flex flex-col gap-1">
+                  <span className="text-xs text-slate-500">Lead Time</span>
+                  <span className="text-sm font-semibold text-slate-900">{realMode ? inquiry.quotationDoc?.timeOfDelivery || 'Unavailable' : `${inquiry.quotation?.leadTimeDays} business days`}</span>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <span className="text-xs text-slate-500">MOQ</span>
+                  <span className="text-sm font-semibold text-slate-900">10 pcs per product</span>
+                </div>
               </div>
               {inquiry.quotationDoc?.discounts?.map((discount) => (
                 <div key={`${discount.label}-${discount.percent}`} className="font-dm" style={{ fontSize: 12, color: "#15803D", fontWeight: 700 }}>
@@ -2041,26 +2114,48 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                 </div>
               ))}
 
-              {currentQuotation && <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
-                {currentQuotation.displayReference && <span>Quotation {currentQuotation.displayReference}</span>}
-                <span>Revision created {formatWorkflowTimestamp(currentQuotation.createdAt)}</span>
-                <span>Sent {formatWorkflowTimestamp(currentQuotation.sentAt)}</span>
-                {currentQuotation.decision && <span>Decision recorded {formatWorkflowTimestamp(currentQuotation.decidedAt)}</span>}
-              </div>}
+              <h3 className="mt-2 font-syne text-base font-bold text-slate-900">Order Documents</h3>
+              <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4">
+                <div className="font-syne text-sm font-bold text-slate-900">Quotation</div>
+                <div className="font-dm flex items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-3 py-2" style={{ fontSize: 12 }}>
+                <span style={{ color: "#64748B", fontWeight: 700 }}>Quotation status</span>
+                <span style={{ color: "#1D4E8A", fontWeight: 800 }}>{inquiry.quotationStatus?.toUpperCase() ?? "AVAILABLE"}</span>
+              </div>
+              {currentQuotation && (
+                <div className="font-dm">
+                  {currentQuotation.displayReference && (
+                    <div className="mb-2 text-sm font-semibold text-slate-700">
+                      Quotation {currentQuotation.displayReference}
+                    </div>
+                  )}
+                  <details className="group rounded-lg border border-slate-200">
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-xs font-medium text-slate-700 [&::-webkit-details-marker]:hidden">
+                      <span className="group-open:hidden">View quotation details</span>
+                      <span className="hidden group-open:inline">Hide quotation details</span>
+                      <ChevronDown size={15} className="group-open:rotate-180" />
+                    </summary>
+                    <div className="grid gap-3 border-t border-slate-200 bg-slate-50 p-3 text-xs text-slate-600 sm:grid-cols-2">
+                      <div>Revision created <div className="mt-1 font-semibold text-slate-800">{formatWorkflowTimestamp(currentQuotation.createdAt)}</div></div>
+                      <div>Sent <div className="mt-1 font-semibold text-slate-800">{formatWorkflowTimestamp(currentQuotation.sentAt)}</div></div>
+                      {currentQuotation.decision && <div>Decision recorded <div className="mt-1 font-semibold text-slate-800">{formatWorkflowTimestamp(currentQuotation.decidedAt)}</div></div>}
+                    </div>
+                  </details>
+                </div>
+              )}
               {/* View Full Quotation Document — available when quotationDoc is set */}
               {inquiry.quotationDoc && (
                 <div className="flex items-center gap-2 flex-wrap">
                   <button
                     onClick={() => setShowQuotationDoc(true)}
-                    className="flex items-center gap-2 px-4 py-2 rounded-md font-dm hover:bg-blue-50"
-                    style={{ fontSize: 12, fontWeight: 700, color: "#1D4ED8", border: "1px solid #BFDBFE", backgroundColor: "#EFF6FF" }}
+                    className="flex flex-wrap items-center gap-2 rounded-lg px-4 py-2.5 font-dm transition-colors hover:bg-slate-50"
+                    style={{ fontSize: 12, fontWeight: 700, color: "#1A2B4A", border: "1px solid #CBD5E1", backgroundColor: "#FFFFFF" }}
                   >
                     📄 View Full Quotation Document ({inquiry.quotationDoc.revisionDisplayReference || inquiry.quotationDoc.quotationNo})
                   </button>
                   <button
                     onClick={() => setShowTerms((v) => !v)}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-md font-dm hover:bg-amber-50 transition-colors"
-                    style={{ fontSize: 12, fontWeight: 700, color: "#92400E", border: "1px solid #FDE68A", backgroundColor: showTerms ? "#FEF3C7" : "#FFFBEB" }}
+                    style={{ fontSize: 12, fontWeight: 600, color: "#475569", border: "1px solid #CBD5E1", backgroundColor: showTerms ? "#F1F5F9" : "#FFFFFF" }}
                   >
                     📋 {showTerms ? "Hide" : "View"} Terms &amp; Conditions
                     {showTerms ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
@@ -2177,22 +2272,19 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                   </>)}
                 </>
               )}
+              </div>
               {inquiry.stage === "po" && (inquiry.poFileName || liveView?.source.purchaseOrder) && !isInvoiceSent && (
-                <div className="rounded-md p-3 font-dm" style={{
-                  backgroundColor: status.id === "poRejected" ? "#FEF2F2" : status.id === "poReceived" ? "#F0FDF4" : "#EFF6FF",
-                  border: `1px solid ${status.id === "poRejected" ? "#FECACA" : status.id === "poReceived" ? "#86EFAC" : "#BFDBFE"}`,
-                  fontSize: 12,
-                  color: status.fg,
-                }}>
+                <div className="rounded-xl border border-slate-200 bg-white p-4 font-dm text-xs text-slate-600">
+                  <div className="mb-3 font-syne text-sm font-bold text-slate-900">Purchase Order</div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="min-w-0 break-all"><strong>{status.label}</strong> · {inquiry.poFileName}</span>
+                    <span className="min-w-0 break-words"><strong style={{ color: status.fg }}>{status.label}</strong> · {inquiry.poFileName}</span>
                     <span>Uploaded {formatWorkflowTimestamp(inquiry.poUploadedAt)}</span>
                     {realMode && <span>Submitted {formatWorkflowTimestamp(inquiry.poSubmittedAt)}</span>}
                     {(realMode ? inquiry.poFileId : inquiry.poFileDataUrl) && (
                       <>
   <button
     type="button"
-    className="font-dm text-xs font-bold text-blue-700 underline"
+    className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-dm text-xs font-semibold text-slate-700 hover:bg-slate-50"
     onClick={(e) => {
       (e.currentTarget.nextElementSibling as HTMLDialogElement).showModal();
     }}
@@ -2266,14 +2358,15 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
           )}
 
           {liveView && isInvoiceSent && liveView.source.purchaseOrder && (
-            <div className="mt-3 rounded-md border border-slate-200 p-3 font-dm text-xs text-slate-600">
+            <div className="mt-3 flex flex-col items-start gap-2 rounded-xl border border-slate-200 bg-white p-4 font-dm text-xs text-slate-600">
+              <div className="font-syne text-sm font-bold text-slate-900">Purchase Order</div>
               <strong>{liveView.source.purchaseOrder.businessReference && liveView.source.purchaseOrder.submissionNumber
                 ? `${liveView.source.purchaseOrder.businessReference} · Submission ${liveView.source.purchaseOrder.submissionNumber} · ` : ""}{purchaseOrderStatusLabel(liveView.source.purchaseOrder.status)}</strong>
               {inquiry.poFileName && <span className="break-all"> · {inquiry.poFileName}</span>}
               {inquiry.poFileId && <>
   <button
     type="button"
-    className="font-dm text-xs font-bold text-blue-700 underline"
+    className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-dm text-xs font-semibold text-slate-700 hover:bg-slate-50"
     onClick={(e) => {
       (e.currentTarget.nextElementSibling as HTMLDialogElement).showModal();
     }}
@@ -2348,6 +2441,8 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
             </details>
           )}
 
+          {!prioritizeInvoicePanel && invoicePanel}
+
           {/* Cancellation status/history is shown when the authenticated API supplies it. */}
           {inquiry.pendingCancellation && (
             <div className="pt-3 border-t border-slate-200 mt-2">
@@ -2400,47 +2495,59 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                   ⚠️ {realMode ? "REQUEST CANCELLATION" : "CANCEL THIS ORDER"}
                 </button>
               ) : (
-                <div className="rounded-lg p-4 flex flex-col gap-3" style={{ backgroundColor: "#FEF2F2", border: "1.5px solid #FECACA" }}>
+                <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 flex flex-col gap-4">
                   <div className="flex items-center gap-2">
                     <span style={{ fontSize: 16 }}>⚠️</span>
-                    <span className="font-dm" style={{ fontSize: 13, fontWeight: 700, color: "#991B1B" }}>Request cancellation</span>
+                    <span className="font-syne flex-1 text-base font-bold text-slate-900">Request Cancellation</span>
+                    <button
+                      type="button"
+                      aria-label="Close cancellation form"
+                      disabled={cancellationSubmitting}
+                      onClick={() => { setConfirmCancel(false); setCancelReason(""); setCancelTermsAcknowledged(false); setCancelTermsOpen(false); setCancellationError(""); }}
+                      className="rounded-md p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                        <path d="m18 6-12 12M6 6l12 12" />
+                      </svg>
+                    </button>
                   </div>
                   {/* Order details preview */}
-                  <div className="rounded-md p-3 font-dm bg-white" style={{ fontSize: 12, color: "#0F172A", border: "1px solid #FECACA" }}>
-                    <div><span style={{ color: "#64748B" }}>Order:</span> <span className="font-mono-jb" style={{ fontWeight: 700 }}>{primaryOrderReference(inquiry)}</span></div>
-                    <div><span style={{ color: "#64748B" }}>Submitted:</span> {inquiry.submittedDate}</div>
-                    <div><span style={{ color: "#64748B" }}>Items:</span> {orderProductSummary(inquiry)}{!(inquiry as ClientView).source?.specificationsUnavailable && ` · ${inquiry.products.reduce((s, p) => s + p.qty, 0)} pcs total`}</div>
-                    {total > 0 && <div><span style={{ color: "#64748B" }}>Total:</span> <span style={{ fontWeight: 700 }}>₱{displayNumber(total)}</span></div>}
+                  <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 font-dm text-sm text-slate-800 sm:grid-cols-2">
+                    <div><span className="mb-1 block text-xs font-medium text-slate-500">Order</span> <span className="font-mono-jb" style={{ fontWeight: 700 }}>{primaryOrderReference(inquiry)}</span></div>
+                    <div><span className="mb-1 block text-xs font-medium text-slate-500">Submitted</span> {inquiry.submittedDate}</div>
+                    <div><span className="mb-1 block text-xs font-medium text-slate-500">Items</span> {orderProductSummary(inquiry)}{!(inquiry as ClientView).source?.specificationsUnavailable && ` · ${inquiry.products.reduce((s, p) => s + p.qty, 0)} pcs total`}</div>
+                    {total > 0 && <div><span className="mb-1 block text-xs font-medium text-slate-500">Total</span> <span style={{ fontWeight: 700 }}>₱{displayNumber(total)}</span></div>}
                   </div>
                   <div className="flex flex-col gap-1.5">
-                    <label className="font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#991B1B", letterSpacing: 0.4, textTransform: "uppercase" }}>Reason for cancellation *</label>
+                    <label className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#334155" }}>Reason for cancellation *</label>
                     <textarea
                       value={cancelReason}
                       onChange={(e) => setCancelReason(e.target.value)}
                       placeholder="e.g. Order placed by mistake · changed requirements · budget constraints"
-                      rows={2}
-                      className="font-dm px-3 py-2 rounded border border-red-200 outline-none focus:border-red-400 bg-white resize-none"
+                      rows={3}
+                      className="font-dm rounded-lg border border-slate-300 bg-white px-3 py-3 outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-100 resize-y"
                       style={{ fontSize: 13, color: "#0F172A" }}
                       autoFocus
                     />
                   </div>
-                  <button type="button" onClick={() => setCancelTermsOpen((value) => !value)} className="self-start rounded-md border border-amber-300 bg-amber-50 px-3 py-2 font-dm" style={{ fontSize: 12, fontWeight: 700, color: "#92400E" }}>
+                  <button type="button" onClick={() => setCancelTermsOpen((value) => !value)} className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-3 text-left font-dm text-xs font-semibold text-slate-700 hover:bg-slate-50" aria-expanded={cancelTermsOpen}>
                     {cancelTermsOpen ? "Hide Terms & Conditions" : "View Terms & Conditions"}
+                    {cancelTermsOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                   </button>
                   {cancelTermsOpen && !realMode && <CancellationTermsPanel />}
-                  {cancelTermsOpen && realMode && <div className="rounded-md border border-amber-200 bg-amber-50 p-3 font-dm" style={{ fontSize: 11, color: "#78350F" }}>
+                  {cancelTermsOpen && realMode && <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 font-dm text-xs leading-relaxed text-slate-600">
                     Cancellation requests are subject to the applicable order terms. A cancellation is not confirmed until the authenticated service records the outcome.
                   </div>}
-                  <label className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-2.5 font-dm" style={{ fontSize: 11, color: "#78350F" }}>
+                  <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3 font-dm text-xs leading-relaxed text-slate-700">
                     <input type="checkbox" checked={cancelTermsAcknowledged} onChange={(event) => setCancelTermsAcknowledged(event.target.checked)} className="mt-0.5" />
                     <span>I have read and acknowledge the applicable Terms &amp; Conditions.</span>
                   </label>
-                  <div className="rounded-md p-2.5 font-dm" style={{ fontSize: 11, color: "#92400E", backgroundColor: "#FFFBEB", border: "1px dashed #FDE68A" }}>
+                  <div className="rounded-lg bg-slate-50 p-3 font-dm text-xs leading-relaxed text-slate-600">
                     {!realMode && demoCancellationMode === "direct" ? "This cancellation takes effect immediately in the Client portal." : "Sales will review this cancellation request and notify you of the decision."}
                   </div>
                   {cancellationError && <div role="alert" className="rounded border border-red-200 bg-white p-2.5 font-dm text-xs text-red-800">{cancellationError}</div>}
-                  <div className="flex justify-end gap-2">
-                    <button disabled={cancellationSubmitting} onClick={() => { setConfirmCancel(false); setCancelReason(""); setCancelTermsAcknowledged(false); setCancelTermsOpen(false); setCancellationError(""); }} className="font-dm px-3 py-2 rounded-md hover:bg-white disabled:opacity-50" style={{ fontSize: 12, color: "#475569", fontWeight: 600 }}>Keep Order</button>
+                  <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4">
+                    <button disabled={cancellationSubmitting} onClick={() => { setConfirmCancel(false); setCancelReason(""); setCancelTermsAcknowledged(false); setCancelTermsOpen(false); setCancellationError(""); }} className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 font-dm hover:bg-slate-50 disabled:opacity-50" style={{ fontSize: 12, color: "#475569", fontWeight: 600 }}>Keep Order</button>
                     <button
                       onClick={async () => {
                         if (!cancelReason.trim()) { toast.error("A reason is required"); return; }
@@ -2463,7 +2570,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                         }
                       }}
                       disabled={cancellationSubmitting || !cancelReason.trim() || !cancelTermsAcknowledged}
-                      className="font-dm px-3 py-2 rounded-md text-white hover:opacity-90 disabled:opacity-40 flex items-center gap-1.5"
+                      className="flex items-center gap-1.5 rounded-lg px-4 py-2.5 font-dm text-white hover:opacity-90 disabled:opacity-40"
                       style={{ fontSize: 12, fontWeight: 700, backgroundColor: "#C8102E" }}
                     >
                       ⚠️ {cancellationSubmitting ? "Submitting…" : "Submit cancellation request"}
@@ -2476,7 +2583,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
         </div>
       )}
 
-      {/* Full Quotation Document Modal */}
+{/* Full Quotation Document Modal */}
       {quotationDocToView && (
         <QuotationPreviewModal
           inquiry={inquiry}
@@ -3114,6 +3221,7 @@ function TimelineCard({ po, product, qty, client, badge, steps, action }: {
 type DeliveryMethod = NonNullable<Inquiry["deliveryMethod"]>;
 
 interface LogisticsRow {
+  orderId?: string;
   shipmentId?: string;
   receiptDocumentId?: string;
   signedReceiptDocumentId?: string;
@@ -3195,20 +3303,87 @@ function inquiryToLogisticsRow(inq: Inquiry): LogisticsRow {
   };
 }
 
-function trackingHref(value?: string): string | undefined {
-  if (!value) return undefined;
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.href : undefined;
-  } catch {
-    return undefined;
-  }
+function TrackingLinkModal({ row, returnFocus, onClose }: { row: LogisticsRow; returnFocus: { current: HTMLElement | null }; onClose: () => void }) {
+  const info = inspectTrackingLink(row.trackingLink);
+  const closeButton = useRef<HTMLButtonElement | null>(null);
+  const modalRef = useRef<HTMLElement | null>(null);
+  const closeRef = useRef(onClose);
+  const [copyFeedback, setCopyFeedback] = useState("");
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    closeButton.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeRef.current();
+        return;
+      }
+      if (event.key === "Tab") {
+        const focusable = Array.from(modalRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled])') ?? []);
+        if (!focusable.length) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      returnFocus.current?.focus();
+    };
+  }, [returnFocus]);
+
+  const copyLink = async () => {
+    const copied = await copyTrackingLink(info, navigator.clipboard);
+    setCopyFeedback(copied
+      ? "Tracking link copied."
+      : "Could not copy the tracking link. Select and copy it from the field.");
+  };
+
+  const availabilityMessage = info.state === "available"
+    ? "Copy the stored link to open it in your browser."
+    : info.state === "placeholder"
+      ? "This stored link is a documentation placeholder and is not operational."
+      : info.state === "unsafe"
+        ? "This stored value is not a safe HTTP(S) tracking link."
+        : "A tracking link is not available for this delivery.";
+
+  return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <section ref={modalRef} role="dialog" aria-modal="true" aria-labelledby="client-delivery-tracking-title" className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6" onMouseDown={event => event.stopPropagation()}>
+      <header className="flex items-start justify-between gap-4">
+        <div><h2 id="client-delivery-tracking-title" className="font-syne text-lg font-extrabold text-slate-900">Delivery Tracking</h2><p className="mt-1 font-dm text-xs text-slate-500">Stored tracking information for this delivery.</p></div>
+        <button ref={closeButton} type="button" onClick={onClose} aria-label="Close Delivery Tracking" className="rounded-md p-2 text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A2B4A]"><X size={17} /></button>
+      </header>
+      <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3">
+        <div><dt className="font-dm text-[10px] font-bold uppercase tracking-wide text-slate-500">Job Order</dt><dd className="mt-1 break-words font-mono-jb text-xs font-bold text-slate-900">{row.joNumber || "Unavailable"}</dd></div>
+        <div><dt className="font-dm text-[10px] font-bold uppercase tracking-wide text-slate-500">Delivery method</dt><dd className="mt-1 break-words font-dm text-xs font-semibold text-slate-900">{row.method || "Unavailable"}</dd></div>
+      </dl>
+      <label htmlFor="client-delivery-tracking-url" className="mt-4 block font-dm text-[10px] font-bold uppercase tracking-wide text-slate-500">Stored tracking URL</label>
+      <input id="client-delivery-tracking-url" type="text" readOnly value={info.storedValue} onFocus={event => event.currentTarget.select()} className="mt-1 min-h-10 w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-jb text-xs text-slate-800 focus:border-[#1A2B4A] focus:outline-none focus:ring-2 focus:ring-[#1A2B4A]/20" />
+      <p role={info.state === "unsafe" || info.state === "placeholder" ? "alert" : "status"} className={`mt-2 font-dm text-xs ${info.state === "available" ? "text-slate-600" : "text-amber-800"}`}>{availabilityMessage}</p>
+      {copyFeedback && <p role="status" aria-live="polite" className={`mt-2 font-dm text-xs ${copyFeedback.startsWith("Tracking link copied") ? "text-emerald-700" : "text-red-700"}`}>{copyFeedback}</p>}
+      <footer className="mt-5 flex flex-wrap justify-end gap-2">
+        <button type="button" onClick={onClose} className="min-h-9 rounded-md border border-slate-300 bg-white px-3 py-2 font-dm text-xs font-bold text-slate-700 hover:bg-slate-50">Close</button>
+        <button type="button" onClick={() => void copyLink()} disabled={!info.href} className="inline-flex min-h-9 items-center gap-2 rounded-md bg-[#1A2B4A] px-3 py-2 font-dm text-xs font-bold text-white hover:bg-[#263d62] disabled:cursor-not-allowed disabled:opacity-50"><Copy size={14} /> Copy Link</button>
+      </footer>
+    </section>
+  </div>;
 }
 
 function ClientDeliveryReceiptModal({ row, onClose }: { row: LogisticsRow; onClose: () => void }) {
+  const [trackingOpen, setTrackingOpen] = useState(false);
+  const trackingTrigger = useRef<HTMLElement | null>(null);
+  const tracking = trackingAvailability(row.method, row.trackingLink);
   if (!row.deliveryReceiptNumber || (!row.deliveryReceiptSentAt && row.status !== "DELIVERED")) return null;
-  const trackUrl = trackingHref(row.trackingLink);
   return (
+    <>
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true" aria-label="Delivery Receipt">
       <style>{`
         @media print {
@@ -3241,10 +3416,10 @@ function ClientDeliveryReceiptModal({ row, onClose }: { row: LogisticsRow; onClo
             <InfoPair label="Delivery Status" value={row.status} />
             {row.deliveryReceiptSentAt && <InfoPair label="Receipt Shared" value={formatWorkflowTimestamp(row.deliveryReceiptSentAt)} />}
           </div>
-          {trackUrl && (
-            <a href={trackUrl} target="_blank" rel="noreferrer" className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#1A2B4A] px-4 py-2.5 font-dm text-xs font-bold text-white hover:bg-[#263d62]">
-              <ExternalLink size={14} /> TRACK DELIVERY
-            </a>
+          {tracking.showButton && (
+            <button type="button" onClick={event => { trackingTrigger.current = event.currentTarget; setTrackingOpen(true); }} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#1A2B4A] px-4 py-2.5 font-dm text-xs font-bold text-white hover:bg-[#263d62]">
+              <ExternalLink size={14} /> VIEW TRACKING LINK
+            </button>
           )}
         </div>
         <div className="client-delivery-receipt-actions mt-5 flex justify-end gap-2">
@@ -3255,16 +3430,21 @@ function ClientDeliveryReceiptModal({ row, onClose }: { row: LogisticsRow; onClo
         </div>
       </div>
     </div>
+    {trackingOpen && <TrackingLinkModal row={row} returnFocus={trackingTrigger} onClose={() => setTrackingOpen(false)} />}
+    </>
   );
 }
 
-function LogisticsTab({ clientName }: { clientName: string }) {
+function LogisticsTab({ clientName, focusOrderId, onTargetHandled }: { clientName: string; focusOrderId?: string; onTargetHandled?: () => void }) {
   const { realMode } = useClientData();
   const { byClient, savePendingSignedDeliveryReceipt, submitPendingSignedDeliveryReceipt, discardPendingSignedDeliveryReceipt } = useOrders("shipments");
   const [filter, setFilter] = useState<ClientDeliveryStatus | "All">("All");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [trackingRow, setTrackingRow] = useState<LogisticsRow | null>(null);
+  const trackingReturnFocus = useRef<HTMLElement | null>(null);
   const [documentPreview, setDocumentPreview] =
     useState<ClientReceiptPreview | null>(null);
+  const [missingStoredDocuments, setMissingStoredDocuments] = useState<Record<string, true>>({});
 
   const [viewReceiptId, setViewReceiptId] = useState<string | null>(null);
   const [uploadingSignedDRId, setUploadingSignedDRId] = useState<string | null>(null);
@@ -3281,6 +3461,8 @@ function LogisticsTab({ clientName }: { clientName: string }) {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [sortBy, setSortBy] = useState<"date-desc" | "date-asc" | "status">("date-desc");
+  const storedDocumentKey = (row: LogisticsRow, signed: boolean) =>
+    `${row.shipmentId ?? ""}:${signed ? row.signedReceiptDocumentId ?? "" : row.receiptDocumentId ?? ""}`;
   const filters: (ClientDeliveryStatus | "All")[] = ["All", "PENDING DELIVERY", "IN TRANSIT", "DELIVERED"];
   const filterLabels: Record<ClientDeliveryStatus | "All", string> = {
     All: "All",
@@ -3337,6 +3519,7 @@ function LogisticsTab({ clientName }: { clientName: string }) {
 
     return {
       ...row,
+      orderId: shipment?.orderId,
       shipmentId: shipment?.id,
       paymentCycleStartedAt:
         signed && inquiry.sourceInvoice?.paymentCycleStartedAt &&
@@ -3394,6 +3577,16 @@ function LogisticsTab({ clientName }: { clientName: string }) {
       deliveryDate: shipment?.deliveredAt ?? undefined
     };
   });
+  const handledTargetOrderId = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focusOrderId) { handledTargetOrderId.current = null; return; }
+    if (handledTargetOrderId.current === focusOrderId) return;
+    const target = rows.find(row => row.orderId === focusOrderId);
+    if (!target) return;
+    setExpandedId(target.id);
+    handledTargetOrderId.current = focusOrderId;
+    onTargetHandled?.();
+  }, [focusOrderId, onTargetHandled, rows]);
   const receiptRow = rows.find((row) => row.id === viewReceiptId);
   const selectedInquiry = myInquiries.find(
     (inquiry) => inquiry.id === submitSignedDRId
@@ -3452,9 +3645,12 @@ function LogisticsTab({ clientName }: { clientName: string }) {
       );
 
       if (!response.ok) {
-        throw new Error(
-          "Receipt could not be retrieved: HTTP " + response.status
-        );
+        if (response.status === 404) {
+          setMissingStoredDocuments(previous => ({ ...previous, [storedDocumentKey(row, signed)]: true }));
+          throw new Error("This receipt file is missing from document storage. Contact Logistics with the delivery receipt reference.");
+        }
+        if (response.status === 503) throw new Error("Receipt storage is temporarily unavailable. Please try again later.");
+        throw new Error("Receipt could not be retrieved: HTTP " + response.status);
       }
 
       const blob = await response.blob();
@@ -3894,33 +4090,37 @@ function LogisticsTab({ clientName }: { clientName: string }) {
         {visible.map((r) => {
           const isExpanded = expandedId === r.id;
           const Icon = methodIcon(r.method);
+          const tracking = trackingAvailability(r.method, r.trackingLink);
           const receiptIsAvailable = Boolean(r.deliveryReceiptNumber && (r.clientHandoffSent || r.status === "DELIVERED"));
           const hasSignedDR = Boolean(r.signedDRFileName && r.signedDRNumber === r.deliveryReceiptNumber && r.signedDRReceivedAt);
-          const trackUrl = trackingHref(r.trackingLink);
+          const receiptFileMissing = Boolean(realMode && r.receiptDocumentId && missingStoredDocuments[storedDocumentKey(r, false)]);
+          const signedFileMissing = Boolean(realMode && r.signedReceiptDocumentId && missingStoredDocuments[storedDocumentKey(r, true)]);
           return (
             <div key={r.id} className="overflow-hidden rounded-xl border border-slate-200/70 bg-white transition-[border-color,box-shadow] duration-200 hover:border-slate-300 hover:shadow-sm" style={{ borderColor: isExpanded ? "#CBD5E1" : undefined, boxShadow: isExpanded ? "0 2px 8px rgba(15,23,42,0.06)" : "0 1px 2px rgba(15,23,42,0.04)" }}>
               {/* Row Header */}
               <button
                 onClick={() => setExpandedId(isExpanded ? null : r.id)}
+                aria-expanded={isExpanded}
+                aria-controls={`client-delivery-details-${r.id}`}
                 className="group flex w-full items-center gap-3 px-4 py-4 text-left transition-colors hover:bg-slate-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1A2B4A] sm:gap-4 sm:px-5"
               >
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100">
                   <Icon size={18} style={{ color: methodColor(r.method) }} />
                 </div>
-                <div className="grid min-w-0 flex-1 grid-cols-1 items-center gap-2.5 sm:grid-cols-2 sm:gap-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_auto_auto] lg:gap-4">
+                <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
                     <div className="font-mono-jb" style={{ fontSize: 13, fontWeight: 800, color: "#1A2B4A" }}>{r.joNumber ?? r.po}</div>
                     <div className="mt-0.5 line-clamp-1 font-dm" style={{ fontSize: 12, color: "#64748B" }}>{r.item} · Qty {r.qty}</div>
                   </div>
-                  <span className="inline-flex w-fit max-w-full items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-dm text-xs font-semibold text-slate-700">
-                    <Icon size={14} className="shrink-0" style={{ color: r.method ? methodColor(r.method) : "#94A3B8" }} />
-                    <span className="truncate">{r.method ?? "Method not specified"}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-2 justify-self-start whitespace-nowrap rounded-full px-3 py-1.5 font-dm" style={{ fontSize: 10, fontWeight: 800, letterSpacing: 0.45, backgroundColor: r.statusBg, color: r.statusFg }}>
-                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: r.statusFg }} />
-                    {r.sourceStatus ?? r.status}
-                  </span>
-                  <div className="flex justify-end">
+                  <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                    <span className="inline-flex w-fit max-w-full items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-dm text-xs font-semibold text-slate-700">
+                      <Icon size={14} className="shrink-0" style={{ color: r.method ? methodColor(r.method) : "#94A3B8" }} />
+                      <span className="truncate">{r.method ?? "Method not specified"}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-2 whitespace-nowrap rounded-full px-3 py-1.5 font-dm" style={{ fontSize: 10, fontWeight: 800, letterSpacing: 0.45, backgroundColor: r.statusBg, color: r.statusFg }}>
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: r.statusFg }} />
+                      {r.sourceStatus ?? r.status}
+                    </span>
                     <span className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 transition-colors group-hover:bg-white">
                       {isExpanded ? <ChevronUp size={16} style={{ color: "#64748B" }} /> : <ChevronDown size={16} style={{ color: "#64748B" }} />}
                     </span>
@@ -3930,7 +4130,7 @@ function LogisticsTab({ clientName }: { clientName: string }) {
 
               {/* Expanded Detail */}
               {isExpanded && (
-                <div className="border-t border-slate-200/80 bg-slate-50/70 px-4 py-5 sm:px-5">
+                <div id={`client-delivery-details-${r.id}`} className="border-t border-slate-200/80 bg-slate-50/70 px-4 py-5 sm:px-5">
                   <section className="border-b border-slate-200/80 pb-3">
                       <div className="flex items-start gap-4">
                         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl" style={{ backgroundColor: r.statusBg, color: r.statusFg }}>
@@ -3968,7 +4168,7 @@ function LogisticsTab({ clientName }: { clientName: string }) {
                           </div>
                         ))}
                       </div>
-                    {r.status !== "PENDING DELIVERY" && (r.trackingNumber || trackUrl) && (
+                    {(tracking.applicable || (r.status !== "PENDING DELIVERY" && r.trackingNumber)) && (
                       <div className="border-t border-slate-100 pt-3">
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                           <div className="flex items-start gap-3">
@@ -3978,14 +4178,13 @@ function LogisticsTab({ clientName }: { clientName: string }) {
                             <div>
                               <div className="font-dm text-xs font-bold uppercase tracking-wide text-slate-500">Tracking</div>
                               {r.trackingNumber && <div className="mt-0.5 font-mono-jb text-xs font-bold text-slate-900">{r.trackingNumber}</div>}
-                              {!r.trackingNumber && <div className="mt-0.5 font-dm text-xs text-slate-600">Tracking link available</div>}
+                              {tracking.applicable && <div className={`mt-0.5 font-dm text-xs ${tracking.link.state === "available" || tracking.link.state === "missing" ? "text-slate-600" : "text-amber-800"}`}>{tracking.message}</div>}
+                              {!tracking.applicable && !r.trackingNumber && <div className="mt-0.5 font-dm text-xs text-slate-600">Tracking link details</div>}
                             </div>
                           </div>
-                          {trackUrl && (
-                            <a href={trackUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md bg-[#1A2B4A] px-3 py-2 font-dm text-[11px] font-extrabold tracking-wide text-white transition-colors hover:bg-[#263d62]">
-                              <ExternalLink size={13} /> TRACK DELIVERY
-                            </a>
-                          )}
+                          {tracking.showButton && <button type="button" onClick={event => { trackingReturnFocus.current = event.currentTarget; setTrackingRow(r); }} className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md bg-[#1A2B4A] px-3 py-2 font-dm text-[11px] font-extrabold tracking-wide text-white transition-colors hover:bg-[#263d62] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A2B4A] focus-visible:ring-offset-2">
+                            <ExternalLink size={13} /> VIEW TRACKING LINK
+                          </button>}
                         </div>
                       </div>
                     )}
@@ -3999,71 +4198,62 @@ function LogisticsTab({ clientName }: { clientName: string }) {
                           <div className="font-syne text-sm font-extrabold text-slate-900">Delivery Receipt</div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-2">
                             <span className="font-mono-jb text-xs font-bold text-slate-700">{r.deliveryReceiptNumber}</span>
-                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-dm text-[10px] font-extrabold uppercase tracking-wide text-emerald-700">Available</span>
+                            <span className={`rounded-full px-2 py-0.5 font-dm text-[10px] font-extrabold uppercase tracking-wide ${receiptFileMissing ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"}`}>{receiptFileMissing ? "File unavailable" : "Available"}</span>
                           </div>
                         </div>
                       </div>
-                      <button type="button" disabled={realMode && !r.receiptDocumentId}
+                      <button type="button" disabled={(realMode && !r.receiptDocumentId) || receiptFileMissing}
                         onClick={() => {
                           if (realMode) {
                             void openStoredReceipt(r);
                           } else {
                             setViewReceiptId(r.id);
                           }
-                        }} className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-slate-300 px-3 py-2 font-dm text-[11px] font-extrabold tracking-wide text-[#1A2B4A] transition-colors hover:bg-slate-50">
-                        <FileCheck size={13} /> VIEW DELIVERY RECEIPT
+                        }} className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-slate-300 px-3 py-2 font-dm text-[11px] font-extrabold tracking-wide text-[#1A2B4A] transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
+                        <FileCheck size={13} /> {receiptFileMissing ? "RECEIPT FILE UNAVAILABLE" : "VIEW DELIVERY RECEIPT"}
                       </button>
                     </section>
                   )}
 
                   {(realMode || r.clientHandoffSent || hasSignedDR) && <section className="mt-3 border-b border-slate-200/80 pb-3">
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[#1A2B4A]"><FileCheck size={16} /></div>
-                      <div>
-                        <div className="font-syne text-sm font-extrabold text-slate-900">Signed Delivery Receipt</div>
-                        <div className="mt-0.5 font-dm text-xs text-slate-500">Receipt confirmation for this order</div>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[#1A2B4A]"><FileCheck size={16} /></div>
+                        <div>
+                          <div className="font-syne text-sm font-extrabold text-slate-900">Signed Delivery Receipt</div>
+                          {hasSignedDR && <div className="mt-1 font-dm text-xs text-slate-600">Delivery confirmed {realMode ? formatWorkflowDate(r.deliveryDate) : formatWorkflowTimestamp(r.deliveryDate)}</div>}
+                        </div>
                       </div>
+                      {hasSignedDR && <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-dm text-[10px] font-extrabold uppercase tracking-wide ${signedFileMissing ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-800"}`}><CheckCircle2 size={13} /> {signedFileMissing ? "File unavailable" : "Received"}</span>}
                     </div>
                     {hasSignedDR ? (
-                      <div className="mt-3">
-                        <div className="inline-flex items-center gap-2 font-dm text-xs font-extrabold uppercase tracking-wide text-emerald-800"><CheckCircle2 size={14} /> Received</div>
-                        <div className="mt-1 font-dm text-xs text-slate-700">Delivery Date: {realMode ? formatWorkflowDate(r.deliveryDate) : formatWorkflowTimestamp(r.deliveryDate)}</div>
-                        <div className="mt-0.5 break-all font-dm text-xs text-slate-600">{r.signedDRFileName}</div>
-                        {(realMode ? r.signedReceiptDocumentId : r.signedDRDataUrl) && (
-                          <div className="mt-2 flex flex-wrap gap-2">
-                            <a
-                              href={realMode ? undefined : r.signedDRDataUrl}
-                              role={realMode ? "button" : undefined}
-                              tabIndex={realMode ? 0 : undefined}
-                              onClick={realMode ? event => {
-                                event.preventDefault();
-                                void openStoredReceipt(r, true);
-                              } : undefined}
-                              onKeyDown={realMode ? event => {
-                                if (event.key === "Enter" || event.key === " ") {
-                                  event.preventDefault();
-                                  void openStoredReceipt(r, true);
-                                }
-                              } : undefined}
-                              target="_blank" rel="noreferrer" className="rounded-md border border-emerald-200 bg-white px-3 py-2 font-dm text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-50">VIEW SIGNED DR</a>
-                            <a
-                              href={realMode ? undefined : r.signedDRDataUrl}
-                              role={realMode ? "button" : undefined}
-                              tabIndex={realMode ? 0 : undefined}
-                              onClick={realMode ? event => {
-                                event.preventDefault();
-                                void openStoredReceipt(r, true, true);
-                              } : undefined}
-                              onKeyDown={realMode ? event => {
-                                if (event.key === "Enter" || event.key === " ") {
-                                  event.preventDefault();
-                                  void openStoredReceipt(r, true, true);
-                                }
-                              } : undefined}
-                              download={r.signedDRFileName} className="rounded-md border border-emerald-200 bg-white px-3 py-2 font-dm text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-50">DOWNLOAD SIGNED DR</a>
+                      <>
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:p-4">
+                          <div className="flex min-w-0 items-center gap-3">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-50 text-[#1A2B4A]">
+                              {/\.pdf$/i.test(r.signedDRFileName ?? "") ? <FileText size={19} /> : /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(r.signedDRFileName ?? "") ? <ImageIcon size={19} /> : <File size={19} />}
+                            </div>
+                            <div className="min-w-0"><div className="font-dm text-[10px] font-bold uppercase tracking-wide text-slate-500">Attachment</div><div className="mt-0.5 break-all font-dm text-xs font-semibold text-slate-800">{r.signedDRFileName}</div></div>
                           </div>
-                        )}
-                      </div>
+                          {(realMode ? r.signedReceiptDocumentId && !signedFileMissing : r.signedDRDataUrl) && <div className="flex flex-wrap gap-2 sm:shrink-0">
+                            <a
+                              href={realMode ? undefined : r.signedDRDataUrl}
+                              role={realMode ? "button" : undefined}
+                              tabIndex={realMode ? 0 : undefined}
+                              onClick={realMode ? event => { event.preventDefault(); void openStoredReceipt(r, true); } : undefined}
+                              onKeyDown={realMode ? event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); void openStoredReceipt(r, true); } } : undefined}
+                              target="_blank" rel="noreferrer" className="rounded-md border border-emerald-200 bg-white px-3 py-2 font-dm text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-50">VIEW</a>
+                            <a
+                              href={realMode ? undefined : r.signedDRDataUrl}
+                              role={realMode ? "button" : undefined}
+                              tabIndex={realMode ? 0 : undefined}
+                              onClick={realMode ? event => { event.preventDefault(); void openStoredReceipt(r, true, true); } : undefined}
+                              onKeyDown={realMode ? event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); void openStoredReceipt(r, true, true); } } : undefined}
+                              download={r.signedDRFileName} className="rounded-md border border-emerald-200 bg-white px-3 py-2 font-dm text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-50">DOWNLOAD</a>
+                          </div>}
+                        </div>
+                        {signedFileMissing && <p role="status" className="mt-2 font-dm text-xs text-red-700">The signed receipt file is missing from storage. Contact Logistics with the delivery receipt reference.</p>}
+                      </>
                     ) : realMode && (
                       !r.receiptDocumentId || !["IN TRANSIT", "DELIVERED"].includes(r.status)
                     ) ? (
@@ -4180,7 +4370,7 @@ function LogisticsTab({ clientName }: { clientName: string }) {
                             <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                               <InfoPair label="Payment Terms" value={r.paymentTerms} />
                               <InfoPair label="Payment Cycle Started" value={formatWorkflowTimestamp(r.paymentCycleStartedAt)} />
-                              <InfoPair label="Payment Due" value={r.paymentDueDate ?? "—"} />
+                              <InfoPair label="Payment Due" value={r.paymentDueDate ? formatWorkflowDate(r.paymentDueDate) : "—"} />
                               <InfoPair label="Remaining" value={r.paymentIsFullyPaid
                                 ? "Fully paid"
                                 : `${remainingTime}${isOverdue ? ` · ₱${r.paymentState.remainingInvoiceBalance.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} overdue` : ""}`} />
@@ -4202,6 +4392,7 @@ function LogisticsTab({ clientName }: { clientName: string }) {
 
       {visible.length === 0 && <div className="rounded-xl border border-slate-200 bg-white p-6 font-dm text-sm text-slate-600">No orders match this delivery filter.</div>}
       {receiptRow && <ClientDeliveryReceiptModal row={receiptRow} onClose={() => setViewReceiptId(null)} />}
+      {trackingRow && <TrackingLinkModal row={trackingRow} returnFocus={trackingReturnFocus} onClose={() => setTrackingRow(null)} />}
       {documentPreview && (
         <ClientReceiptViewer
           document={documentPreview}
@@ -4321,7 +4512,7 @@ function clientInvoiceStatus(row: ReturnType<typeof inquiryToClientInvoice>): Cl
 }
 
 /* ---------- Accounting Tab ---------- */
-function ClientAccountingTab({ clientName, focusInvoiceId }: { clientName: string; focusInvoiceId?: string | null }) {
+function ClientAccountingTab({ clientName, focusInvoiceId, onFocusHandled }: { clientName: string; focusInvoiceId?: string | null; onFocusHandled?: () => void }) {
   const { realMode } = useClientData();
   const { byClient, submitPayment } = useOrders("invoices");
   const { settings, paymentMethodsError, refreshPaymentMethods } = useSettings(realMode);
@@ -4330,20 +4521,45 @@ function ClientAccountingTab({ clientName, focusInvoiceId }: { clientName: strin
   const [receiptForm, setReceiptForm] = useState<Record<string, { amount: string; reference: string; note: string; file: string; receiptDataUrl?: string; sourceFile?: File; methodId?: string }>>({});
   const submittingPayments = useRef(new Set<string>());
   const [view, setView] = useState<"active" | "history">("active");
+  const [paymentSection, setPaymentSection] = useState<"all" | "downpayment" | "cycle">("all");
   const [statusFilter, setStatusFilter] = useState<ClientInvoiceStatusFilter>("All");
 
   /* DERIVED: pull this client's invoiced inquiries (delivered / overdue / paid). PO/quotation/in-production aren't yet billable. */
   const myInvoiced = byClient(clientName).filter((i) => !i.archived && invoiceAvailable(i));
   const [invoiceId, setInvoiceId] = useState<string | null>(null);
   const invoiceToView = myInvoiced.find((i) => i.id === invoiceId);
-  const rows = myInvoiced.map(inquiryToClientInvoice);
+  const rows = Array.from(new Map(myInvoiced.map(inquiryToClientInvoice).map((row) => [
+    row.inv && row.inv !== "Unavailable" ? row.inv.trim().toUpperCase() : row.id,
+    row,
+  ])).values());
 
-  const activeRows = rows.filter(r => r.paymentState.state !== "FULLY_PAID");
-  const historyRows = rows.filter(r => r.paymentState.state === "FULLY_PAID");
-  const visibleRows = (view === "active" ? activeRows : historyRows)
+  const activeRows = rows.filter(r => clientPaymentSection(r.paymentState) !== "paid");
+  const downpaymentRows = activeRows.filter(r => clientPaymentSection(r.paymentState) === "downpayment");
+  const cycleRows = activeRows.filter(r => clientPaymentSection(r.paymentState) === "cycle");
+  const historyRows = rows.filter(r => clientPaymentSection(r.paymentState) === "paid");
+  const sectionRows = paymentSection === "all" ? activeRows : paymentSection === "downpayment" ? downpaymentRows : cycleRows;
+  const visibleRows = (view === "active" ? sectionRows : historyRows)
     .filter((row) => statusFilter === "All" || clientInvoiceStatus(row) === statusFilter);
 
-  const [openId, setOpenId] = useState<string | null>(focusInvoiceId ?? activeRows[0]?.id ?? null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const handledFocusId = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!focusInvoiceId) { handledFocusId.current = null; return; }
+    if (handledFocusId.current === focusInvoiceId) return;
+    const targetInquiry = myInvoiced.find((inquiry) => inquiry.id === focusInvoiceId
+      || ("source" in inquiry && ((inquiry as ClientView).orderId === focusInvoiceId
+        || (inquiry as ClientView).sourceInvoice?.id === focusInvoiceId)));
+    const target = activeRows.find((row) => row.id === targetInquiry?.id);
+    if (!target) return;
+    const section = clientPaymentSection(target.paymentState);
+    if (section === "downpayment" || section === "cycle") setPaymentSection(section);
+    setView("active");
+    setStatusFilter("All");
+    setOpenId(target.id);
+    handledFocusId.current = focusInvoiceId;
+    onFocusHandled?.();
+  }, [activeRows, focusInvoiceId, myInvoiced, onFocusHandled]);
 
   const submitReceipt = async (rowId: string, invNo: string) => {
     if (submittingPayments.current.has(rowId)) return;
@@ -4435,11 +4651,11 @@ function ClientAccountingTab({ clientName, focusInvoiceId }: { clientName: strin
   );
 
   return (
-    <div className="px-8 py-8 flex flex-col gap-6">
+    <div className="px-4 py-6 sm:px-8 sm:py-8 flex flex-col gap-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           {view === "history" && (
-            <button onClick={() => { setView("active"); setStatusFilter("All"); }} className="font-dm flex items-center gap-1 hover:underline mb-1" style={{ fontSize: 12, color: "#64748B", fontWeight: 600 }}>
+              <button onClick={() => { setView("active"); setStatusFilter("All"); setOpenId(null); }} className="font-dm flex items-center gap-1 hover:underline mb-1" style={{ fontSize: 12, color: "#64748B", fontWeight: 600 }}>
               ← Back to active
             </button>
           )}
@@ -4451,7 +4667,7 @@ function ClientAccountingTab({ clientName, focusInvoiceId }: { clientName: strin
           </p>
         </div>
         {view === "active" && historyRows.length > 0 && (
-          <button onClick={() => { setView("history"); setStatusFilter("All"); }} className="flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-200 bg-white font-dm hover:bg-slate-50" style={{ fontSize: 12, fontWeight: 600, color: "#0F172A" }}>
+          <button onClick={() => { setView("history"); setStatusFilter("All"); setOpenId(null); }} className="flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-200 bg-white font-dm hover:bg-slate-50" style={{ fontSize: 12, fontWeight: 600, color: "#0F172A" }}>
             View Paid Transactions ({historyRows.length}) →
           </button>
         )}
@@ -4461,32 +4677,54 @@ function ClientAccountingTab({ clientName, focusInvoiceId }: { clientName: strin
           Payment methods could not be refreshed. <button type="button" className="underline" onClick={() => void refreshPaymentMethods()}>Retry</button>
         </div>
       )}
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
         {pill("Total Invoices", String(rows.length))}
         {pill("Paid", String(historyRows.length), "#16A34A")}
         {pill("Pending", String(activeRows.length), "#D97706")}
         {pill("Amount Due", `₱${activeRows.reduce((sum, row) => sum + row.paymentState.remainingInvoiceBalance, 0).toLocaleString("en-PH")}`, "#C8102E")}
       </div>
       {view === "active" && (
-        <div className="flex w-full items-start justify-end">
-          <label htmlFor="client-invoice-status-filter" className="sr-only">Filter invoices by payment status</label>
-          <select
-            id="client-invoice-status-filter"
-            value={statusFilter}
-            onChange={(event) => setStatusFilter(event.target.value as ClientInvoiceStatusFilter)}
-            aria-label="Filter invoices by payment status"
-            className="font-dm min-h-10 min-w-[220px] self-start rounded-md border border-slate-200 bg-white px-3 py-2 outline-none focus:border-slate-400"
-            style={{ fontSize: 12, color: "#475569" }}
-          >
-            <option value="All">All Statuses</option>
-            {clientInvoiceStatusFilters.map((status) => (
-              <option key={status} value={status}>{status}</option>
-            ))}
-          </select>
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div role="tablist" aria-label="Unpaid invoices by payment stage" className="flex flex-wrap items-center gap-2">
+            {([
+              ["all", "All", activeRows.length],
+              ["downpayment", "Downpayment", downpaymentRows.length],
+              ["cycle", "Active Payment Cycle", cycleRows.length],
+            ] as const).map(([section, label, count]) => {
+              const selected = paymentSection === section;
+              return <button
+                key={section}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => { setPaymentSection(section); setStatusFilter("All"); setOpenId(null); }}
+                className="min-h-9 rounded-full border px-3 py-1.5 text-left font-dm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600"
+                style={{ borderColor: selected ? "#C8102E" : "#E2E8F0", backgroundColor: selected ? "#C8102E" : "white", color: selected ? "white" : "#475569", fontSize: 12, fontWeight: selected ? 700 : 600 }}
+              >
+                {label} <span className="ml-1 rounded-full px-1.5 py-0.5 text-[11px]" style={{ backgroundColor: selected ? "rgba(255,255,255,.18)" : "#F1F5F9", color: selected ? "white" : "#64748B" }}>{count}</span>
+              </button>;
+            })}
+          </div>
+            <label htmlFor="client-invoice-status-filter" className="sr-only">Filter invoices by payment status</label>
+            <select
+              id="client-invoice-status-filter"
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value as ClientInvoiceStatusFilter)}
+              aria-label="Filter invoices by payment status"
+              className="font-dm min-h-10 min-w-[220px] self-start rounded-md border border-slate-200 bg-white px-3 py-2 outline-none focus:border-slate-400"
+              style={{ fontSize: 12, color: "#475569" }}
+            >
+              <option value="All">All Statuses</option>
+              {clientInvoiceStatusFilters.map((status) => (
+                <option key={status} value={status}>{status}</option>
+              ))}
+            </select>
+          </div>
         </div>
       )}
-      <div className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
-        <table className="w-full">
+      <div className="bg-white rounded-xl border border-slate-200/70 overflow-x-auto" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
+        <table className="w-full min-w-[760px]">
           <thead style={{ backgroundColor: "#F4F6F9" }}>
             <tr>
               {(view === "active"
@@ -4500,11 +4738,15 @@ function ClientAccountingTab({ clientName, focusInvoiceId }: { clientName: strin
           <tbody>
             {visibleRows.length === 0 && (
               <tr><td colSpan={7} className="px-6 py-8 text-center font-dm" style={{ fontSize: 13, color: "#94A3B8" }}>
-                {statusFilter !== "All"
-                  ? "No invoices match this status."
-                  : view === "active"
-                    ? "✅ No pending invoices · all caught up!"
-                    : "No paid transactions yet."}
+                {view === "history"
+                  ? "No paid transactions yet."
+                  : statusFilter !== "All"
+                    ? "No invoices match this status in this payment section."
+                    : paymentSection === "downpayment"
+                      ? "No invoices are awaiting or completing an initial payment."
+                      : paymentSection === "cycle"
+                        ? "No invoices have an outstanding active payment cycle."
+                        : "No unpaid invoices are available."}
               </td></tr>
             )}
             {visibleRows.map((r) => {
@@ -4941,7 +5183,7 @@ function Row({ label, value, mono }: { label: string; value: string; mono?: bool
 
 /* ---------- Settings Tab ---------- */
 function SettingsTab({ clientName }: { clientName: string }) {
-  const { realMode, profile, demo } = useClientData();
+  const { realMode, profile, demo, saveProfile } = useClientData();
   const [initialCompanySettings] = useState(() => realMode ? profile ? { ...profile, zip: profile.postalCode } : null : demo!.getCompanySettings(clientName));
   const [companyName, setCompanyName] = useState(initialCompanySettings?.companyName ?? clientName);
   const [industry, setIndustry] = useState(initialCompanySettings?.industry ?? (realMode ? "" : "Aerospace"));
@@ -4954,11 +5196,36 @@ function SettingsTab({ clientName }: { clientName: string }) {
   const [demoEmail] = useState(import.meta.env.DEV ? "procurement@be-aerospace.ph" : "");
   const email = realMode ? profile?.email ?? "" : demoEmail;
   const displayCompanyName = realMode ? profile?.companyName ?? "" : companyName;
-  const displayIndustry = realMode ? profile?.industry ?? "" : industry;
-  const displayAddress1 = realMode ? profile?.addressLine1 ?? "" : address1;
-  const displayAddress2 = realMode ? profile?.addressLine2 ?? "" : address2;
-  const displayCityProvince = realMode ? profile?.cityProvince ?? "" : cityProvince;
-  const displayZip = realMode ? profile?.postalCode ?? "" : zip;
+  const displayIndustry = industry;
+  const displayAddress1 = address1;
+  const displayAddress2 = address2;
+  const displayCityProvince = cityProvince;
+  const displayZip = zip;
+  const profileEdited = useRef(false);
+  const profileSaveLock = useRef(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileSaveError, setProfileSaveError] = useState("");
+  const [profileSaveNotice, setProfileSaveNotice] = useState("");
+  useEffect(() => {
+    if (!realMode || !profile || profileEdited.current) return;
+    setIndustry(profile.industry ?? "");
+    setAddress1(profile.addressLine1 ?? "");
+    setAddress2(profile.addressLine2 ?? "");
+    setCityProvince(profile.cityProvince ?? "");
+    setZip(profile.postalCode ?? "");
+    setPhone(profile.phone ?? "");
+  }, [realMode, profile]);
+  const profileDirty = Boolean(profile && (
+    industry !== (profile.industry ?? "") || address1 !== (profile.addressLine1 ?? "")
+    || address2 !== (profile.addressLine2 ?? "") || cityProvince !== (profile.cityProvince ?? "")
+    || zip !== (profile.postalCode ?? "") || phone !== (profile.phone ?? "")
+  ));
+  const editProfileField = (setter: (value: string) => void, value: string) => {
+    profileEdited.current = true;
+    setProfileSaveError("");
+    setProfileSaveNotice("");
+    setter(value);
+  };
   const [deliveryMethod, setDeliveryMethod] = useState<"Company Vehicle" | "Lalamove" | "AP Cargo" | "Fast Cargo" | "Client Pick-up">("Company Vehicle");
   /* Password change */
   const [currentPwd, setCurrentPwd] = useState("");
@@ -5000,8 +5267,31 @@ function SettingsTab({ clientName }: { clientName: string }) {
     overdueAlerts: true,
   });
 
-  const save = () => {
-    if (realMode) { unavailable(); return; }
+  const save = async () => {
+    if (realMode) {
+      if (!profileDirty || profileSaveLock.current) return;
+      profileSaveLock.current = true;
+      setProfileSaving(true);
+      setProfileSaveError("");
+      setProfileSaveNotice("");
+      try {
+        const confirmed = await saveProfile({ industry, addressLine1: address1, addressLine2: address2, cityProvince, postalCode: zip, phone });
+        profileEdited.current = false;
+        setIndustry(confirmed.industry ?? "");
+        setAddress1(confirmed.addressLine1 ?? "");
+        setAddress2(confirmed.addressLine2 ?? "");
+        setCityProvince(confirmed.cityProvince ?? "");
+        setZip(confirmed.postalCode ?? "");
+        setPhone(confirmed.phone ?? "");
+        setProfileSaveNotice("Company profile saved.");
+      } catch (cause) {
+        setProfileSaveError(cause instanceof Error ? cause.message : "Company profile could not be saved.");
+      } finally {
+        profileSaveLock.current = false;
+        setProfileSaving(false);
+      }
+      return;
+    }
     try {
       demo!.saveCompanySettings(clientName, {
         companyName,
@@ -5024,7 +5314,7 @@ function SettingsTab({ clientName }: { clientName: string }) {
   return (
     <div className="mx-auto w-full min-w-0 max-w-[1000px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <h1 className="font-syne mb-4" style={{ fontSize: 28, fontWeight: 800, color: "#0F172A", lineHeight: 1.1 }}>Company Settings</h1>
-      {realMode && <div role="status" className="mb-4 font-dm text-xs text-slate-500">Profile details are read-only in Real Mode. Delivery and notification preferences are not connected to the authenticated account.</div>}
+      {realMode && <div role="status" className="mb-4 font-dm text-xs text-slate-500">Industry, address, and contact number are editable. Registered company name, Contact Person, username, and login email are read-only. Contact Person remains read-only while AUTH-02 representative name fields are pending deployment; delivery and notification preferences are unavailable.</div>}
 
       <div className="flex flex-col gap-3">
         {/* Company Info */}
@@ -5035,21 +5325,21 @@ function SettingsTab({ clientName }: { clientName: string }) {
                 <input value={displayCompanyName} disabled={realMode} onChange={(e) => setCompanyName(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </SField>
               <SField label="Industry">
-                <input value={displayIndustry} disabled={realMode} onChange={(e) => setIndustry(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+                <input value={displayIndustry} maxLength={120} onChange={(e) => realMode ? editProfileField(setIndustry, e.target.value) : setIndustry(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </SField>
             </div>
             <SField label="Address Line 1">
-              <input value={displayAddress1} disabled={realMode} onChange={(e) => setAddress1(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              <input value={displayAddress1} maxLength={255} onChange={(e) => realMode ? editProfileField(setAddress1, e.target.value) : setAddress1(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
             </SField>
             <SField label="Address Line 2">
-              <input value={displayAddress2} disabled={realMode} onChange={(e) => setAddress2(e.target.value)} placeholder="Apt, suite, building (optional)" className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              <input value={displayAddress2} maxLength={255} onChange={(e) => realMode ? editProfileField(setAddress2, e.target.value) : setAddress2(e.target.value)} placeholder="Apt, suite, building (optional)" className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
             </SField>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <SField label="City / Province">
-                <input value={displayCityProvince} disabled={realMode} onChange={(e) => setCityProvince(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+                <input value={displayCityProvince} maxLength={160} onChange={(e) => realMode ? editProfileField(setCityProvince, e.target.value) : setCityProvince(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </SField>
               <SField label="ZIP Code">
-                <input value={displayZip} disabled={realMode} onChange={(e) => setZip(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+                <input value={displayZip} maxLength={20} onChange={(e) => realMode ? editProfileField(setZip, e.target.value) : setZip(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </SField>
             </div>
           </div>
@@ -5060,9 +5350,10 @@ function SettingsTab({ clientName }: { clientName: string }) {
           <div className="flex flex-col gap-4">
             <SField label="Full Name">
               <input value={realMode ? profile?.contactPerson ?? "" : contactName} disabled={realMode} onChange={(e) => setContactName(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              {realMode && <p className="font-dm mt-1 text-xs text-slate-500">This combined name is read-only to keep it consistent with the registered representative record.</p>}
             </SField>
             <SField label="Phone">
-              <input value={realMode ? profile?.phone ?? "" : phone} disabled={realMode} onChange={(e) => setPhone(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              <input value={phone} maxLength={40} onChange={(e) => realMode ? editProfileField(setPhone, e.target.value) : setPhone(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
             </SField>
             <SField label="Email">
               <input value={email} disabled className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 bg-slate-50" style={{ fontSize: 13, color: "#94A3B8" }} />
@@ -5191,13 +5482,17 @@ function SettingsTab({ clientName }: { clientName: string }) {
 
       <div className="mt-4 flex justify-end">
         <button
-          disabled={realMode} onClick={save}
-          className="w-full sm:w-auto px-6 py-3 rounded-md text-white font-dm hover:opacity-90"
+          disabled={realMode ? !profileDirty || profileSaving || !profile : false} onClick={() => void save()}
+          aria-busy={profileSaving}
+          className="w-full sm:w-auto px-6 py-3 rounded-md text-white font-dm hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700, letterSpacing: 0.5 }}
         >
           💾 Save Settings
         </button>
       </div>
+      {profileSaving && <p role="status" className="mt-2 text-right font-dm text-sm text-slate-600">Saving company profile…</p>}
+      {profileSaveError && <p role="alert" className="mt-2 text-right font-dm text-sm text-red-700">{profileSaveError} Your unsaved values have been preserved.</p>}
+      {profileSaveNotice && <p role="status" className="mt-2 text-right font-dm text-sm text-green-700">{profileSaveNotice}</p>}
     </div>
   );
 }
@@ -5256,7 +5551,8 @@ function ClientPortalPages({ onLogout, clientName = "Client" }: { onLogout?: () 
   const [targetInquiryId, setTargetInquiryId] = useState<string | undefined>();
   const navigateFromNotification = (id: string, inquiryId?: string) => {
     if (!isClientDestination(id)) return;
-    setTargetInquiryId(id === "orders" || id === "status" ? inquiryId : undefined);
+    setTargetInquiryId(id === "orders" || id === "status" || id === "logistics" ? inquiryId : undefined);
+    setPaymentInvoiceId(id === "accounting" ? inquiryId ?? null : null);
     if ((id === "orders" || id === "status") && tab !== id) data.refreshOnReturn();
     setTab(id);
   };
@@ -5266,8 +5562,8 @@ function ClientPortalPages({ onLogout, clientName = "Client" }: { onLogout?: () 
       {data.realMode && tab !== 'orders' && data.error && <div role="alert" className="px-8 py-3 font-dm text-sm">{data.error}<button className="ml-3 underline" onClick={data.refresh}>Retry</button></div>}
       {tab === "orders" && <OrdersTab clientName={clientName} targetInquiryId={targetInquiryId} onTargetHandled={() => setTargetInquiryId(undefined)} onSubmitted={() => setTab("status")} onPayInvoice={(id) => { setPaymentInvoiceId(id); setTab("accounting"); }} />}
       {tab === "status" && <StatusTab clientName={clientName} targetInquiryId={targetInquiryId} onTargetHandled={() => setTargetInquiryId(undefined)} />}
-      {tab === "logistics" && <LogisticsTab clientName={clientName} />}
-      {tab === "accounting" && <ClientAccountingTab clientName={clientName} focusInvoiceId={paymentInvoiceId} />}
+      {tab === "logistics" && <LogisticsTab clientName={clientName} focusOrderId={targetInquiryId} onTargetHandled={() => setTargetInquiryId(undefined)} />}
+      {tab === "accounting" && <ClientAccountingTab clientName={clientName} focusInvoiceId={paymentInvoiceId} onFocusHandled={() => setPaymentInvoiceId(null)} />}
       {tab === "notifications" && (
         <NotificationsCenter
           role="client"

@@ -135,7 +135,7 @@ test('account and role changes discard old notification/inventory responses and 
   assert.equal(await p.evaluate(()=>window.state.list[0].title),'New account');
   assert.equal(await p.evaluate(()=>window.state.materials[0].name),'New inventory');
   assert.ok(await p.evaluate(()=>window.aborts.includes('inventory')&&window.aborts.includes('notifications')));
-  for(const role of ['admin','accounting','logistics','client']){
+  for(const role of ['admin','logistics','client']){
     const before=await count(p,'notifications');await p.evaluate(r=>window.render(r,'11'),role);await settle(p);
     assert.equal(await count(p,'notifications'),before,role);assert.equal(await p.evaluate(()=>window.state.list.length),0);
   }
@@ -183,7 +183,7 @@ test('consumer replacement keeps shared inventory work alive; provider unmount r
 
 test('all approved employee notification roles load without expanding read permissions',async t=>{
   const p=await pageFor(t);
-  for(const role of ['production','operations','owner']){
+  for(const role of ['production','operations','owner','accounting']){
     const before=await count(p,'notifications');await p.evaluate(r=>window.render(r,'20'),role);
     await p.waitForFunction(r=>window.state.list[0]?.recipients[0]===r,role);
     assert.equal(await count(p,'notifications'),before+1,role);

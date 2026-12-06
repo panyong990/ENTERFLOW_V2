@@ -1,7 +1,10 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
+import {getAccountingDashboard} from '../../api/accountingDashboard';
 import {getAccountingDeliveryPage,getAccountingDeliveryReceipt,type AccountingDeliveryPage,type AccountingDeliveryReceipt} from '../../api/accountingDeliveryReceipts';
 
-export function useDeliveryReceiptNavigation(enabled:boolean,q:string,filter:string,sort:string,expandedId:string|null,readProtected=false){
+export function useDeliveryReceiptNavigation(enabled:boolean,q:string,filter:string,sort:string,expandedId:string|null,readProtected=false,targetId?:string){
+  const [fulfillmentCompletedCount,setFulfillmentCompletedCount]=useState<number|null>(null);
+  const [dashboardError,setDashboardError]=useState('');
   const [page,setRequestedPage]=useState(1);
   const clampedRequest=useRef<string|null>(null);
   const [data,setData]=useState<AccountingDeliveryPage|null>(null);
@@ -25,7 +28,7 @@ export function useDeliveryReceiptNavigation(enabled:boolean,q:string,filter:str
       clampedRequest.current=null;
       return;
     }
-    const requestKey=JSON.stringify([page,q,filter,sort]);
+    const requestKey=JSON.stringify([page,q,filter,sort,targetId]);
     const alreadyLoaded=clampedRequest.current===requestKey;
     clampedRequest.current=null;
     let alive=true,controller:AbortController|null=null,inFlight:Promise<boolean>|null=null,lastEvent=0;
@@ -37,14 +40,16 @@ export function useDeliveryReceiptNavigation(enabled:boolean,q:string,filter:str
       clearTimeout(timer);
       controller=new AbortController();
       setLoading(true);setError('');
-      inFlight=getAccountingDeliveryPage({page,q:q.trim(),filter,sort},controller.signal).then(result=>{
+      inFlight=Promise.all([getAccountingDeliveryPage({page,q:q.trim(),filter,sort,deliveryId:targetId},controller.signal),getAccountingDashboard(controller.signal).then(data=>({data,error:''})).catch(()=>({data:null,error:'Fulfillment count is unavailable.'}))]).then(([result,dashboard])=>{
         if(!alive||controller?.signal.aborted)return false;
         const ids=new Set(result.items.map(row=>row.id));
         setDetails(current=>Object.fromEntries(Object.entries(current).filter(([id])=>ids.has(id))));
         for(const id of detailCache.current.keys())if(!ids.has(id)){detailCache.current.delete(id);failedDetails.current.delete(id);}
         setData(result);
+        if(dashboard.data)setFulfillmentCompletedCount(dashboard.data.fulfillmentCompletedCount);
+        setDashboardError(dashboard.error);
         if(result.page!==page){
-          clampedRequest.current=JSON.stringify([result.page,q,filter,sort]);
+          clampedRequest.current=JSON.stringify([result.page,q,filter,sort,targetId]);
           setRequestedPage(result.page);
         }
         return true;
@@ -62,7 +67,7 @@ export function useDeliveryReceiptNavigation(enabled:boolean,q:string,filter:str
     window.addEventListener('focus',onFocus);document.addEventListener('visibilitychange',onFocus);
     const maintenance=window.setInterval(onFocus,60_000);
     return()=>{alive=false;clearTimeout(timer);window.clearInterval(maintenance);controller?.abort();request.current=null;window.removeEventListener('focus',onFocus);document.removeEventListener('visibilitychange',onFocus);};
-  },[enabled,page,q,filter,sort]);
+  },[enabled,page,q,filter,sort,targetId]);
   useEffect(()=>{if(enabled&&!readProtected&&deferred.current)void request.current?.();},[enabled,readProtected]);
   const loadDetail=useCallback((id:string,force=false):Promise<void>=>{
     const signature=JSON.stringify(latestData.current?.items.find(row=>row.id===id));
@@ -88,5 +93,5 @@ export function useDeliveryReceiptNavigation(enabled:boolean,q:string,filter:str
     const result=await refresh();
     return result;
   },[refresh]);
-  return {data,items:data?.items.map(row=>row.id===expandedId?(details[row.id]??row):row)??[],page:data?.page??page,setPage,loading,error,refresh:revalidate,detailReady:Boolean(expandedId&&details[expandedId]),detailLoading,detailError,retryDetail:()=>expandedId&&loadDetail(expandedId,true)};
+  return {data,fulfillmentCompletedCount,dashboardError,items:data?.items.map(row=>row.id===expandedId?(details[row.id]??row):row)??[],page:data?.page??page,setPage,loading,error,refresh:revalidate,detailReady:Boolean(expandedId&&details[expandedId]),detailLoading,detailError,retryDetail:()=>expandedId&&loadDetail(expandedId,true)};
 }

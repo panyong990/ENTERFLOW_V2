@@ -19,7 +19,9 @@ function compile(source, stubs = {}) {
 }
 const model = compile(read('./model.ts'));
 const adapters = compile(read('./adapters.ts'));
+const companyDocumentIdentity = compile(read('../CompanyDocumentIdentity.tsx'));
 const preview = compile(read('./InvoicePreviewModal.tsx'), { './adapters': adapters, './model': model,
+  '../CompanyDocumentIdentity': companyDocumentIdentity,
   './data': { useSettings: () => ({ settings: { paymentMethods: [], bankDetails: { bankName: 'Unavailable', accountName: 'Unavailable', accountNumber: 'Unavailable' } } }) } });
 const salesPreview = compile(read('../sales/SalesIssuedInvoice.tsx'), {
   '../client/adapters': adapters, '../client/InvoicePreviewModal': preview,

@@ -26,8 +26,9 @@ export interface AccountingDeliveryPage {
   items: AccountingDeliveryReceipt[]; total:number; page:number; pageSize:6;
   summary:{ready:number;generated:number;signed:number;fulfilled:number};
 }
-export async function getAccountingDeliveryPage(query:{page:number;q:string;filter:string;sort:string},signal?:AbortSignal){
-  const data=await api<AccountingDeliveryPage>("/api/phase2/accounting/delivery-receipts?"+queryString({...query,view:"page",pageSize:6}),{signal});
+export async function getAccountingDeliveryPage(query:{page:number;q:string;filter:string;sort:string;deliveryId?:string},signal?:AbortSignal){
+  const {deliveryId,...pageQuery}=query;
+  const data=await api<AccountingDeliveryPage>("/api/phase2/accounting/delivery-receipts?"+queryString({...pageQuery,...(deliveryId?{deliveryId}:{}),view:"page",pageSize:6}),{signal});
   if(!data || !Array.isArray(data.items) || data.pageSize!==6 || !Number.isSafeInteger(data.total) || data.total<0 ||
     !Number.isSafeInteger(data.page) || data.page<1 || data.page>Math.max(1,Math.ceil(data.total/6)) ||
     data.items.length!==Math.min(6,Math.max(0,data.total-(data.page-1)*6)) ||

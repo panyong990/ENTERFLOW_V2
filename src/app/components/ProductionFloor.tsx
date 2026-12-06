@@ -1,4 +1,4 @@
-import { ProductionStageActivity, ProductionActivityDrawer, ProductionStageCompletionDialog } from "./ProductionStageActivity";
+import { ProductionStageActivity, ProductionActivityDrawer, ProductionStageCompletionDialog, ProductionStageHoldDialog } from "./ProductionStageActivity";
 import { ProductionShortageControls } from "./ProductionShortageControls";
 import { ProductionProductSketches } from "./ProductionProductSketches";
 import {
@@ -406,19 +406,30 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
 
   const monitoringJob = jobs.find((j) => j.id === stageMonitorId);
 
-  const mutationReady = canRealWrite &&
+  const recordReady = canRealWrite &&
     !remote.loading && !remote.error &&
     !remote.detailLoading && !remote.detailError &&
-    remote.detail?.id === stageMonitorId &&
+    remote.detail?.id === stageMonitorId;
+
+  const mutationReady = recordReady &&
     productionMutationReady(remote.detail, role, requestedReadOnly);
+
+  const resumeReady = recordReady &&
+    Boolean(productionStageAction(
+      remote.detail,
+      remote.detail?.currentStageCursor,
+      "resume",role,requestedReadOnly
+    ));
 
   const runRealAction = async (
     jobId: string,
-    action: "advance" | "revert" | "complete_jo",
+    action: "advance" | "revert" | "complete_jo" |
+      "start" | "complete" | "hold" | "resume",
     position: number,
-    reason?: string
+    reason?: string,
+    holdReason?: string
   ): Promise<boolean> => {
-    if (mutationLock.current || !mutationReady ||
+    if (mutationLock.current || !recordReady ||
         remote.detail?.id !== jobId) return false;
 
     const command = productionStageAction(
@@ -438,13 +449,16 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
         toast.success("Job Order completed. Handed off to Warehouse.");
       } else {
         const result = await updateProductionStage(
-          jobId, command.stageId, command.action, reason?.trim()
+          jobId, command.stageId, command.action,
+          reason?.trim(), holdReason
         );
 
         toast.success(
           result?.handover === true ? "Job Order completed. Handed off to Warehouse." :
           command.action === "revert" ? "Stage updated" :
           command.action === "start" ? "Stage started" :
+          command.action === "hold" ? "Stage placed on hold" :
+          command.action === "resume" ? "Stage resumed" :
           "Stage completed"
         );
       }
@@ -975,6 +989,11 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
           readOnly={realMode ? !canRealWrite : readOnly}
           realMode={realMode}
           mutationReady={mutationReady}
+          resumeReady={resumeReady}
+          onStageControl={(position,action,notes,holdReason)=>
+            runRealAction(
+              monitoringJob.id,action,position,notes,holdReason
+            )}
           mutationBusy={mutationBusy}
           shortageControls={canRealWrite &&
             remote.detail?.id === stageMonitorId &&
@@ -997,7 +1016,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
           onClose={() => setStageMonitorId(null)}
           onAdvance={async (position, notes) => {
             if (position !== monitoringJob.stageIndex) return false;
-            if (realMode) return runRealAction(monitoringJob.id, "advance", position, notes);
+            if (realMode) return runRealAction(monitoringJob.id, "complete", position, notes);
             if (!readOnly) { advanceStage(monitoringJob.id, notes); return true; }
             return false;
           }}
@@ -1088,13 +1107,20 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
 
 /* ─── Stage Monitoring Page ─── */
 function StageMonitoringPage({
-  job, readOnly, realMode, mutationReady, mutationBusy, shortageControls, onRealRevert, detailLoading, detailError, retryDetail, onClose, onUpdate, onAdvance, onRequestComplete, onProtectionChange,
+  job, readOnly, realMode, mutationReady, mutationBusy, resumeReady, onStageControl, shortageControls, onRealRevert, detailLoading, detailError, retryDetail, onClose, onUpdate, onAdvance, onRequestComplete, onProtectionChange,
 }: {
   job: Job;
   readOnly: boolean;
   realMode: boolean;
   mutationReady: boolean;
   mutationBusy: boolean;
+  resumeReady: boolean;
+  onStageControl: (
+    position:number,
+    action:"start"|"hold"|"resume",
+    notes?:string,
+    holdReason?:string
+  )=>Promise<boolean>;
   shortageControls?: (activityButton: React.ReactNode) => React.ReactNode;
   onRealRevert: (position: number, reason: string) => Promise<boolean>;
   detailLoading: boolean;
@@ -1109,14 +1135,15 @@ function StageMonitoringPage({
   const [revertStageIdx, setRevertStageIdx] = useState<number | null>(null);
   const [activityOpen, setActivityOpen] = useState(false);
   const [completionStageIdx, setCompletionStageIdx] = useState<number | null>(null);
+  const [holdStageIdx, setHoldStageIdx] = useState<number | null>(null);
 
   useEffect(() => {
     onProtectionChange(
       "stage-input",
-      completionStageIdx !== null || revertStageIdx !== null
+      completionStageIdx !== null || revertStageIdx !== null || holdStageIdx !== null
     );
     return () => onProtectionChange("stage-input", false);
-  }, [completionStageIdx, onProtectionChange, revertStageIdx]);
+  }, [completionStageIdx, onProtectionChange, revertStageIdx, holdStageIdx]);
 
   const allStagesCompleted = job.stageIndex >= STAGES.length;
   const joCompleted = job.joCompleted;
@@ -1192,6 +1219,9 @@ function StageMonitoringPage({
                 : i < job.stageIndex;
               const isCurrent = !isDone && i === job.stageIndex && !allStagesCompleted && !joCompleted && job.record?.status !== "cancelled";
               const isPending = !isDone && !isCurrent;
+              const isHeld = realMode && isCurrent &&
+                job.record?.manualHold === true &&
+                job.record.manualHoldStageId === stageRow?.id;
               const history = job.stageHistory[i];
               const showCompleteJoButton = i === STAGES.length - 1 && allStagesCompleted && !joCompleted && !readOnly;
 
@@ -1207,6 +1237,12 @@ function StageMonitoringPage({
 
               if ((realMode ? event?.action : history?.status) === "reverted") {
                 statusLabel = "Reverted";
+                statusBg = "#FEF3C7";
+                statusFg = "#B45309";
+              }
+
+              if (isHeld) {
+                statusLabel = "On Hold";
                 statusBg = "#FEF3C7";
                 statusFg = "#B45309";
               }
@@ -1241,7 +1277,7 @@ function StageMonitoringPage({
                           {i + 1}. {stageName}
                         </span>
                         <span
-                          data-stage-status={isDone ? "completed" : isCurrent ? "current" : "pending"}
+                          data-stage-status={isHeld ? "on_hold" : isDone ? "completed" : isCurrent ? "current" : "pending"}
                           className="font-dm rounded-full px-2.5 py-1"
                           style={{ fontSize: 14, fontWeight: 700, backgroundColor: statusBg, color: statusFg }}
                         >
@@ -1258,17 +1294,43 @@ function StageMonitoringPage({
                       {isCurrent && (!readOnly || realMode) && (
                         <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                           <span className="font-dm" style={{ fontSize: 14, color: "#1A2B4A", fontWeight: 600 }}>
-                            {realMode && stageRow?.status === "pending" ? "Current stage" : "Currently in progress"}
+                            {isHeld ? "Temporarily paused" : realMode && stageRow?.status === "pending" ? "Ready to start" : "Currently in progress"}
                           </span>
-                          <button
-                            onClick={markDone}
-                            disabled={job.paused || readOnly || (realMode && (!mutationReady || mutationBusy))}
-                            title={realMode && !mutationReady ? "Verified Job Order details required." : undefined}
-                            className="flex shrink-0 items-center gap-1.5 rounded-lg px-4 py-2.5 font-dm text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-                            style={{ backgroundColor: "#1A2B4A", fontSize: 14, fontWeight: 700 }}
-                          >
-                            <CheckCircle2 size={17} /> COMPLETE STAGE
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {realMode && isHeld ? (
+                              <button type="button"
+                                disabled={readOnly || !resumeReady || mutationBusy}
+                                onClick={()=>void onStageControl(i,"resume")}
+                                className="flex items-center gap-2 rounded-lg bg-[#1A2B4A] px-4 py-2.5 font-dm text-sm font-bold text-white disabled:opacity-40">
+                                Resume Stage
+                              </button>
+                            ) : realMode && stageRow?.status === "pending" ? (
+                              <button type="button"
+                                disabled={readOnly || !mutationReady || mutationBusy}
+                                onClick={()=>void onStageControl(i,"start")}
+                                className="rounded-lg bg-[#1A2B4A] px-4 py-2.5 font-dm text-sm font-bold text-white disabled:opacity-40">
+                                Start Stage
+                              </button>
+                            ) : (
+                              <>
+                                {realMode && stageRow?.status === "in_progress" && !readOnly && (
+                                  <button type="button"
+                                    disabled={!mutationReady || mutationBusy}
+                                    onClick={()=>setHoldStageIdx(i)}
+                                    className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 font-dm text-sm font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-40">
+                                    <Pause size={16}/> On Hold
+                                  </button>
+                                )}
+
+                                <button type="button"
+                                  onClick={markDone}
+                                  disabled={job.paused || readOnly || (realMode && (!mutationReady || mutationBusy))}
+                                  className="flex items-center gap-2 rounded-lg bg-[#1A2B4A] px-4 py-2.5 font-dm text-sm font-bold text-white disabled:opacity-40">
+                                  <CheckCircle2 size={17}/> COMPLETE STAGE
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1334,6 +1396,23 @@ function StageMonitoringPage({
       {<ProductionActivityDrawer open={activityOpen} reference={job.jo} client={job.client} stages={STAGES} realMode={realMode}
         events={realMode ? job.record?.productionEvents : job.demoEvents} loading={realMode && detailLoading}
         error={realMode ? detailError : ""} retry={retryDetail} onClose={() => setActivityOpen(false)} />}
+      {holdStageIdx !== null && realMode && (
+        <ProductionStageHoldDialog
+          stageName={STAGES[holdStageIdx]}
+          busy={mutationBusy}
+          eligible={!readOnly && mutationReady &&
+            job.stageIndex === holdStageIdx &&
+            job.record?.stages?.find(
+              stage=>stage.position===holdStageIdx
+            )?.status==="in_progress"}
+          onClose={()=>setHoldStageIdx(null)}
+          onConfirm={async (holdReason,notes)=>{
+            if(await onStageControl(
+              holdStageIdx,"hold",notes,holdReason
+            )) setHoldStageIdx(null);
+          }}
+        />
+      )}
       {completionStageIdx !== null && <ProductionStageCompletionDialog
         stageName={STAGES[completionStageIdx]} nextStage={STAGES[completionStageIdx + 1]}
         busy={mutationBusy} eligible={!readOnly && !job.paused && !allStagesCompleted && !joCompleted && job.stageIndex === completionStageIdx && (!realMode || mutationReady)}

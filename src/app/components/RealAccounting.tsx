@@ -28,7 +28,15 @@ export function accountingMoney(value: string | number | null | undefined) {
   return match ? `₱${match[1]}${match[2].replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${(match[3] ?? '').padEnd(2, '0')}` : '—';
 }
 
+export function normalizeHasPendingProof(value: unknown): boolean {
+  if (value === false || value === 0 || value === '0') return false;
+  if (value === true || value === 1 || value === '1') return true;
+  // Missing or malformed proof state must fail closed for reminder eligibility.
+  return true;
+}
+
 export function accountingInvoiceRow(invoice: AccountingInvoice, payments: AccountingPayment[]): Invoice {
+  const normalizedInvoice = { ...invoice, hasPendingProof: normalizeHasPendingProof(invoice.hasPendingProof) };
   const records = payments.filter(payment => payment.invoiceId === invoice.id && payment.orderId === invoice.orderId);
   const types = [...new Set(records.map(payment => payment.paymentType).filter((value): value is string => Boolean(value)))];
   return {
@@ -36,10 +44,17 @@ export function accountingInvoiceRow(invoice: AccountingInvoice, payments: Accou
     po: invoice.businessPurchaseOrderReference ?? invoice.purchaseOrderReference ?? '—', client: invoice.companyName || 'Unavailable', item: invoice.itemNames || 'Unavailable', amount: Number(invoice.amount),
     payment: invoice.paymentTermLabel ?? 'Unavailable',
     paymentType: types.length === 1 ? types[0].replaceAll('_', ' ') : types.length > 1 ? 'Payment history'
-      : invoice.hasPendingProof ? 'Payment proof submitted' : invoice.latestProofStatus === null ? 'No payment proof submitted'
+      : normalizedInvoice.hasPendingProof ? 'Payment proof submitted' : invoice.latestProofStatus === null ? 'No payment proof submitted'
         : invoice.latestProofStatus ? 'Payment history' : 'Proof status unavailable',
-    status: 'unavailable', fulfillmentCompleted: null, downpaymentPercent: invoice.downpaymentPercent == null ? Number.NaN : Number(invoice.downpaymentPercent),
+    status: 'unavailable', fulfillmentCompleted: invoice.fulfillmentStatus === 'completed' ? true : invoice.fulfillmentStatus === 'incomplete' ? false : null,
+    deliveryReceiptStatus: invoice.deliveryReceiptStatus,
+    signedDeliveryReceiptStatus: invoice.signedDeliveryReceiptStatus,
+    downpaymentPercent: invoice.downpaymentPercent == null ? Number.NaN : Number(invoice.downpaymentPercent),
     dueDate: invoice.dueOn ? formatWorkflowDate(invoice.dueOn) : undefined,
+    deliveredDate: invoice.paymentCycleStartedAt ? formatWorkflowDate(invoice.paymentCycleStartedAt) : undefined,
+    paymentCycleStartedAt: invoice.paymentCycleStartedAt ? formatWorkflowDate(invoice.paymentCycleStartedAt) : undefined,
+    signedDeliveryReceiptReceivedAt: invoice.signedDeliveryReceiptReceivedAt ?? undefined,
+    signedDeliveryReceiptSubmittedBy: invoice.signedDeliveryReceiptSubmittedBy ?? undefined,
     // The legacy model uses numbers. NaN marks unavailable fields; Real rendering
     // reads the original decimal strings below and never runs Demo calculations.
     paymentState: {
@@ -60,7 +75,7 @@ export function accountingInvoiceRow(invoice: AccountingInvoice, payments: Accou
       rejectionReason: payment.rejectionReason ?? undefined,
       receiptDataUrl: payment.proofFileId ? documentWorkflowApi.paymentProofUrl(payment.proofFileId, payment.id) : undefined,
     })),
-    backend: { invoice, payments: records },
+    backend: { invoice: normalizedInvoice, payments: records },
   };
 }
 

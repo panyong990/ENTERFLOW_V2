@@ -21,7 +21,14 @@ function JobDetails({ job, today, onOpenFloor }: { job: CalendarJob; today: stri
     ["Production deadline", productionDateLabel(job.productionDueDate)],
     ...(status === "completed" ? [["Completed on", productionDateLabel(job.completedAt, true)]] : []),
     ...(activeProductionJob(job) && job.currentStageLabel ? [["Current stage", job.currentStageLabel]] : []),
-    ...(job.paused === true && status === "overdue" ? [["Production hold", "On Hold"]] : []),
+    ...(activeProductionJob(job) && job.paused === true
+      ? [["Material shortage", "Unresolved"]] : []),
+    ...(activeProductionJob(job) && job.manualHold === true
+      ? [
+        ["Manual stage hold", "On Hold"],
+        ["Hold since", productionDateLabel(job.manualHoldSince, true)],
+        ["Hold reason", job.manualHoldReason || "Not recorded"]
+      ] : []),
     ...(rushProductionJob(job) ? [["Priority", "Rush"]] : [])
   ];
   return <div className="space-y-4">

@@ -102,7 +102,7 @@ test('D07 Accounting preserves equal-value payments, status masking and payment-
 test('D07 invoice list/detail keep the payment-only verified sum and exact totals', async () => {
   const row = { id: '601', orderId: '91', quotationId:'9', businessPurchaseOrderReference:'PO-001', purchaseOrderId:'2',
     companyName:'Fixture Client', itemNames:'Air Filter', amount: '100.00', requiredDownpayment: '20.00', verifiedAmount: '20.00',outstandingAmount:'80.00',paymentTermLabel:null,isOverdue:false,
-    officialReceiptDocumentId:null,officialReceiptReference:null,officialReceiptIssuedAt:null,officialReceiptStatus:'not_issued' };
+    officialReceiptDocumentId:null, officialReceiptReference:null, officialReceiptIssuedAt:null, officialReceiptStatus:'not_issued' };
   const h = harness([row]);
   const listed = await h.service.listInvoices(actor);
   const detail = await h.service.getInvoice(actor, row.id);

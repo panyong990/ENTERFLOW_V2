@@ -24,6 +24,7 @@ function record(cursor = 0, started = false) {
     id:'501',
     status:'in_production',
     paused:false,
+    manualHold:false,
     stageCoverage:'valid',
     currentStageCursor:cursor,
     allStagesCompleted:cursor === 9,
@@ -104,4 +105,80 @@ test('Inactive and nonsequential stage records cannot authorize updates', () => 
 
   assert.equal(productionMutationReady(inactive,'production',false),false);
   assert.equal(productionMutationReady(invalid,'production',false),false);
+});
+
+test('explicit start does not complete a pending stage',()=>{
+  assert.deepEqual(
+    productionStageAction(record(),0,'start','production',false),
+    {action:'start',stageId:'601'}
+  );
+});
+
+test('only current started stages can be held',()=>{
+  assert.equal(
+    productionStageAction(record(),0,'hold','production',false),
+    null
+  );
+
+  assert.deepEqual(
+    productionStageAction(record(0,true),0,'hold','production',false),
+    {action:'hold',stageId:'601'}
+  );
+});
+
+test('manual hold blocks ordinary actions and allows resume',()=>{
+  const held={
+    ...record(0,true),
+    manualHold:true,
+    manualHoldStageId:'601'
+  };
+
+  for(const action of ['advance','start','complete','hold','revert']) {
+    assert.equal(
+      productionStageAction(held,0,action,'production',false),
+      null
+    );
+  }
+
+  assert.deepEqual(
+    productionStageAction(held,0,'resume','production',false),
+    {action:'resume',stageId:'601'}
+  );
+
+  assert.equal(
+    productionStageAction(
+      {...held,paused:true},0,'resume','production',false
+    ),
+    null
+  );
+});
+
+test('unknown manual hold state blocks mutations',()=>{
+  assert.equal(
+    productionMutationReady(
+      {...record(),manualHold:undefined},'production',false
+    ),
+    false
+  );
+});
+
+test('resume is unavailable for a different stage or role',()=>{
+  const held={
+    ...record(0,true),
+    manualHold:true,
+    manualHoldStageId:'602'
+  };
+
+  assert.equal(
+    productionStageAction(held,0,'resume','production',false),
+    null
+  );
+
+  assert.equal(
+    productionStageAction(
+      {...held,manualHoldStageId:'601'},
+      0,'resume','owner',false
+    ),
+    null
+  );
 });

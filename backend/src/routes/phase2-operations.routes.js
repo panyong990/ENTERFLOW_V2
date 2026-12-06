@@ -173,8 +173,8 @@ export function createPhase2OperationsRouter({
   const warehouseShortages = createWarehouseShortageService({db});
   router.get('/warehouse/shortages', role(['warehouse']), permission('inventory','read'), action(req => warehouseShortages.list(req.auth)));
   router.post('/warehouse/job-orders/:id/shortages/:reportId/supply', role(['warehouse']), permission('inventory','update'), origin, json({limit:'4kb'}), action(req => warehouseShortages.supply(req.auth,req.params.id,req.params.reportId,req.body)));
-  router.get('/notifications',permission('notifications','read'), action(req => notifications.list(req.auth.userId, req.query)));
-  router.patch('/notifications/:id/read',permission('notifications','update'), origin, action(req => notifications.markRead(req.auth.userId, req.params.id)));
+  router.get('/notifications',permission('notifications','read'), action(req => notifications.list(req.auth.userId, req.query, { accountingFacingOnly: req.auth.roleCode === 'accounting' })));
+  router.patch('/notifications/:id/read',permission('notifications','update'), origin, action(req => notifications.markRead(req.auth.userId, req.params.id, { accountingFacingOnly: req.auth.roleCode === 'accounting' })));
   router.get('/reference-data',(req,res,next)=>['orders','inventory','production','deliveries'].some(resource=>permissionChecker(req.auth.roleCode,resource,'read'))?next():res.status(403).json({success:false,code:'FORBIDDEN',message:'Reference access is not permitted.'}), action(() => read(db, async c => ok({
     filterTypes: await rows(c, 'SELECT CAST(filter_type_id AS CHAR) id,filter_type_name name,template_group templateGroup FROM filter_type WHERE is_active=1 ORDER BY filter_type_name'),
     paymentMethods: await rows(c, 'SELECT CAST(payment_method_id AS CHAR) id,method_name name,instructions FROM payment_method WHERE is_active=1 ORDER BY method_name'),

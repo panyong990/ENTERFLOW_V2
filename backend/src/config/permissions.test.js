@@ -219,11 +219,12 @@ test('invoice permissions allow client viewing, Sales issuance, and Accounting r
   assert.equal(hasPermission('accounting', 'invoices', 'read'), true);
 });
 
-test('notification update permission is limited to clients and does not alter other roles', () => {
+test('notification update permission is limited to clients and Accounting', () => {
   assert.equal(hasPermission('client', 'notifications', 'update'), true);
   assert.equal(hasPermission('sales', 'notifications', 'update'), false);
   assert.equal(hasPermission('admin', 'notifications', 'update'), false);
-  assert.equal(hasPermission('accounting', 'notifications', 'update'), false);
+  assert.equal(hasPermission('accounting', 'notifications', 'read'), true);
+  assert.equal(hasPermission('accounting', 'notifications', 'update'), true);
 });
 
 test('client cannot approve orders or access internal operational records', () => {

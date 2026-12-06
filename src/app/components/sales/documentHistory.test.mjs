@@ -29,6 +29,7 @@ const track = factory => (type, props, key) => {
   return factory(type, props, key);
 };
 let documents, remote, latestForDecision;
+let stockAvailability = { data: null, loading: false, error: '', refresh() {} };
 const decisions = [];
 const sections = compile(read('./SalesDocumentSections.tsx'), {
   '../PurchaseOrderHistory': history,
@@ -36,7 +37,7 @@ const sections = compile(read('./SalesDocumentSections.tsx'), {
   './drafts': { templateFields: value => value ?? {} },
   '../../api/salesOrders.js': orderApi,
   '../../api/salesOrderDocuments.js': api,
-  '../useSalesOrders': { useSalesOrderDetail: () => remote, useSalesStockAvailability: () => ({ data: null, loading: false, error: '', refresh() {} }) },
+  '../useSalesOrders': { useSalesOrderDetail: () => remote, useSalesStockAvailability: () => stockAvailability },
   '../useSalesOrderDocuments': { useSalesOrderDocuments: () => documents },
   '../useSalesJobOrders': { useSalesJobOrders: () => ({ jobOrders: [], loading: false, error: '', refresh() {} }) },
   '../useSalesDelivery': { useSalesDelivery: () => ({ data: null, loading: false, error: '', refresh() {} }) },
@@ -70,11 +71,18 @@ function fixture() {
       { id: '16', reference: 'PO-016', files: [{ id: '702', purchaseOrderId: '16', originalFilename: 'corrected.pdf' }] }] });
   const detail = orderApi.mapSalesOrder({ id: '19', reference: 'INQ-019', stageCode: 'po', companyName: 'Offline client',
     items: [], purchaseOrder: corrected, invoices: [], requests: [], quotations: [], payments: [], jobOrders: [] });
+  detail.contactPerson = 'Contact to omit';
+  detail.recordState = 'Active';
+  detail.submittedAt = '2026-11-28T02:00:00Z';
+  detail.paymentTermLabel = '30-day terms';
+  detail.requestedDeliveryDate = '2026-12-10';
+  detail.deliveryMethodLabel = 'Customer pickup';
   documents = { quotations: [api.mapSalesQuotation({ id: '9', reference: 'QT-009', revisionNumber: 1, status: 'accepted',
       lines: [{ id: '31', lineNumber: 1, quantity: 2, unitLabel: 'pc', description: 'Saved filter', unitPrice: '50.0000' }],
       files: [{ id: '90', quotationId: '9', originalFilename: 'quotation.pdf' }] })], quotationsLoading: false, quotationsError: '', purchaseOrder: corrected,
     purchaseOrderLoading: false, purchaseOrderError: '', refresh() {}, processPurchaseOrder: noWrites, issueInvoice: noWrites };
   remote = { data: detail, loading: false, error: '', retry() {} };
+  stockAvailability = { data: null, loading: false, error: '', refresh() {} };
   return detail;
 }
 const render = (detail, action = 'history', onSaved = noWrites, confirmedInvoice) => renderToStaticMarkup(React.createElement(actions.LiveSalesModal, {
@@ -109,6 +117,68 @@ test('history modal renders actual nested Phase 2 PO metadata without treating o
   assert(html.includes('purchase-order-files/702?purchaseOrderId=16'));
   assert(!html.includes('purchase-order-files/701?purchaseOrderId=16'));
   assert(!html.includes('Validate purchase order')); assert(!html.includes('Reject purchase order'));
+});
+
+test('summary keeps order-specific information and omits redundant or unavailable fields', () => {
+  const detail = fixture();
+  const html = render(detail);
+  const summary = html.slice(html.indexOf('class="grid grid-cols-2 gap-4 rounded-lg bg-slate-50 p-4"'), html.indexOf('Product specifications'));
+  assert.match(summary, /Offline client/);
+  assert.match(summary, /Order status/);
+  assert.match(summary, /Submitted/);
+  assert.match(summary, /30-day terms/);
+  assert.match(summary, /Requested delivery/);
+  assert.match(summary, /Customer pickup/);
+  assert.doesNotMatch(summary, /Contact to omit|Record state/);
+
+  detail.requestedDeliveryDate = null;
+  detail.deliveryMethodLabel = '';
+  const withoutOptional = render(detail);
+  const compactSummary = withoutOptional.slice(withoutOptional.indexOf('class="grid grid-cols-2 gap-4 rounded-lg bg-slate-50 p-4"'), withoutOptional.indexOf('Product specifications'));
+  assert.doesNotMatch(compactSummary, /Requested delivery|Delivery method/);
+});
+
+test('early inquiry hides downstream history while preserving workflow-relevant quotation history', () => {
+  const detail = fixture();
+  detail.stageCode = 'inquiry';
+  detail.purchaseOrder = null;
+  detail.purchaseOrders = [];
+  detail.invoices = [];
+  detail.payments = [];
+  detail.jobOrders = [];
+  documents.quotations = [];
+  documents.purchaseOrder = null;
+  const html = render(detail);
+  assert.doesNotMatch(html, /Quotation History|Purchase Order &amp; Submission History|Invoice History|Job Orders &amp; production|Delivery &amp; shipment tracking|Payment history/);
+});
+
+test('specification records start collapsed while preserving every field and engineer sketch link', () => {
+  const detail = fixture();
+  detail.items = [{ id: '71', filterTypeCode: 'HEPA', filterName: 'Saved filter', quantity: 10,
+    overallHeight: '123.456789012345600', sketchDocumentId: '81', templateSpecifications: { width: '10.5000' } }];
+  const html = render(detail);
+  const disclosure = html.match(/<details class="rounded-lg border border-slate-200">\s*<summary([^>]*)>(.*?)<\/summary>(.*?)<\/details>/s);
+  assert(disclosure);
+  assert.doesNotMatch(disclosure[1], /\bopen(?:=|\s|$)/);
+  assert.match(disclosure[2], /Saved filter.*Qty 10/);
+  assert.match(disclosure[3], /Overall Height.*123\.4567890123456/);
+  assert.match(disclosure[3], /Width.*10\.5/);
+  assert.match(disclosure[3], /View engineer sketch/);
+});
+
+test('premature missing-BOM warning is suppressed until quotation BOM is expected', () => {
+  const detail = fixture();
+  detail.stageCode = 'inquiry';
+  documents.quotations = [];
+  documents.purchaseOrder = null;
+  stockAvailability = { data: { requirementsAvailable: false, overallStatus: 'unmapped', checkedAt: null, assessments: [], unmappedItems: [{ itemId: '71', filterName: 'Saved filter', reason: 'No approved BOM' }] }, loading: false, error: '', refresh() {} };
+  let html = render(detail);
+  assert.match(html, /BOM assessment not yet expected/);
+  assert.doesNotMatch(html, /could not be mapped to an approved BOM/);
+
+  documents.quotations = [{ id: '9', status: 'accepted' }];
+  html = render(detail);
+  assert.match(html, /Some products could not be mapped to an approved BOM/);
 });
 
 test('both PO review modals start with only submission history collapsed and retain each submission and decision', () => {
@@ -264,7 +334,7 @@ test('drawer groups unique quotation revisions and reverse-ordered PO submission
     assert.doesNotMatch(attributes, /(?:^|\s)(?:open|name)=/);
     return contents;
   });
-  assert.equal(summaries.length, 9);
+  assert.equal(summaries.length, 8);
   assert.match(summaries[0], /Quotation History.*2 revisions/);
   assert.match(summaries[1], /Quotation Versions.*2/);
   assert.match(summaries[2], /QT-010.*Revision 2.*Current.*Latest.*1200\.5/);
@@ -274,8 +344,7 @@ test('drawer groups unique quotation revisions and reverse-ordered PO submission
   assert.match(summaries[6], /Submission 2.*Latest/);
   assert.match(summaries[7], /Submission 1.*Rejected/);
   assert.doesNotMatch(summaries[7], /Latest/);
-  assert.match(summaries[8], /Invoice History.*0 invoices/);
-  assert.match(html, /No invoices are available for this order/);
+  assert.doesNotMatch(html, /Invoice History|No invoices are available for this order/);
   assert.doesNotMatch(html, /All returned PO records/);
 });
 

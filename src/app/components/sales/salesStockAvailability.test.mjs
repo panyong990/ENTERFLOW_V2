@@ -6,12 +6,15 @@ const detailSource = readFileSync(new URL('./SalesDocumentSections.tsx', import.
 const actionsSource = readFileSync(new URL('./LiveSalesActions.tsx', import.meta.url), 'utf8');
 const hookSource = readFileSync(new URL('../useSalesOrders.ts', import.meta.url), 'utf8');
 
-test('Sales order detail presents a read-only stock availability section with loading, error, refresh, and unavailable states', () => {
+test('Sales order detail presents automatic stock assessment with loading, retryable error, and unavailable states', () => {
   assert.match(detailSource, /StockAvailabilitySection/);
   assert.match(detailSource, /Stock availability check/);
-  assert.match(detailSource, /Refresh stock/);
+  assert.doesNotMatch(detailSource, /Refresh stock/);
+  assert.match(detailSource, /Retry stock check/);
   assert.match(detailSource, /Checking recorded inventory/);
   assert.match(detailSource, /Stock availability is unavailable/);
+  assert.match(detailSource, /BOM assessment not yet expected/);
+  assert.match(detailSource, /bomExpected && availability\.unmappedItems\.length > 0/);
   assert.match(detailSource, /Transient result.*no stock changed/);
 });
 

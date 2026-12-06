@@ -113,7 +113,7 @@ function SidebarContent({ active = "dashboard", onNavigate, onLogout, role, badg
               }}
             >
               <Icon size={18} aria-hidden />
-              <span className="flex-1">{role === "operations" && item.id === "waybill" ? "Waybill Monitoring" : item.label}</span>
+              <span className="flex-1">{role === "operations" && item.id === "waybill" ? "Waybill Monitoring" : role === "sales" && item.id === "clients" ? "Client Info Management" : item.label}</span>
               {badge > 0 && (
                 <span
                   className="font-syne min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center"

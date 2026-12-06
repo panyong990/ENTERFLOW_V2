@@ -34,12 +34,12 @@ function payment(id = '1', invoiceId = '9007199254740993', overrides = {}) {
 }
 
 const termsFor = invoices => invoices.map(v => ({
-  id: v.id, paymentTermCode: v.paymentTermCode
+  id: v.id, paymentTermCode: v.paymentTermCode, hasPendingProof: '0'
 }));
 
 function build(invoices = [invoice()], payments = [payment()], clock = now) {
   return buildAccountingDashboard(
-    { invoices, payments }, termsFor(invoices), clock
+    { invoices, payments }, termsFor(invoices), clock, 0
   );
 }
 
@@ -246,7 +246,7 @@ test('Empty source returns genuine zero totals and empty lists', () => {
 test('Malformed money and missing payment term metadata fail closed', () => {
   assert.throws(() => build([invoice(invoiceId, { amount: 'NaN' })]));
   assert.throws(() => buildAccountingDashboard(
-    { invoices: [invoice()], payments: [payment()] }, [], now
+    { invoices: [invoice()], payments: [payment()] }, [], now, 0
   ));
 });
 
@@ -274,6 +274,10 @@ function database({ fail = false, invalidEvents = '0', missingAudit = false } = 
         ]];
       }
 
+      if (sql.includes('fulfillmentCompletedCount')) {
+        return [[{ fulfillmentCompletedCount: '7' }]];
+      }
+
       assert.match(sql.trim(), /^SELECT CAST/);
       assert.match(sql, /payment_terms paymentTermCode/);
       return [termsFor([invoice()])];
@@ -297,10 +301,20 @@ test('Service shares verified financial source inside one read-only snapshot', a
   assert.equal(result.data.collectedThisMonth, '20.00');
 
   const reads = db.calls.filter(c => /^(WITH|SELECT)/.test(c.sql.trim()));
-  assert.equal(reads.length, 2);
+  assert.equal(reads.length, 3);
   assert.match(reads[0].sql, /payment[.]confirmed/);
   assert.match(reads[0].sql, /payment[.]reminder_sent/);
   assert.match(reads[1].sql, /payment_terms paymentTermCode/);
+  assert.match(reads[1].sql, /hasPendingProof/);
+  assert.match(reads[2].sql, /fulfillmentCompletedCount/);
+  assert.match(reads[2].sql, /signed_delivery_receipt/);
+  assert.match(reads[2].sql, /delivery_item/);
+  assert.equal(result.data.totalInvoices, 1);
+  assert.equal(result.data.totalBilled, '100.00');
+  assert.equal(result.data.pendingCollection, '80.00');
+  assert.equal(result.data.paidAndClosed, '0.00');
+  assert.equal(result.data.pendingInvoiceCount, 1);
+  assert.equal(result.data.fulfillmentCompletedCount, 7);
   assert.ok(db.calls.some(c =>
     c.sql === 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY'
   ));
@@ -365,4 +379,60 @@ test('Dashboard rejects unsupported queries and sanitizes database errors', asyn
   const response = await (await http(t, { fail: true }))();
   assert.equal(response.status, 503);
   assert.doesNotMatch(await response.text(), /Private/);
+});
+
+
+test('Global financial metrics retain pending proof exclusion', () => {
+  const invoices = [
+    invoice('1', { status: 'paid' }),
+    invoice('2', { status: 'paid' }),
+    invoice('3')
+  ];
+  const payments = [
+    payment('1', '1', { amount: '100.00' }),
+    payment('2', '2', { amount: '100.00' }),
+    payment('3', '3')
+  ];
+  const terms = termsFor(invoices);
+  terms[1].hasPendingProof = '1';
+
+  const data = buildAccountingDashboard(
+    { invoices, payments }, terms, now, 7
+  );
+
+  assert.equal(data.totalInvoices, 3);
+  assert.equal(data.totalBilled, '300.00');
+  assert.equal(data.pendingCollection, '80.00');
+  assert.equal(data.paidAndClosed, '100.00');
+  assert.equal(data.pendingInvoiceCount, 1);
+  assert.equal(data.fulfillmentCompletedCount, 7);
+
+  assert.throws(() => buildAccountingDashboard(
+    { invoices, payments }, terms, now, -1
+  ));
+
+  assert.throws(() => buildAccountingDashboard(
+    { invoices, payments },
+    terms.map(r => ({ ...r, hasPendingProof: 'unknown' })),
+    now, 7
+  ));
+});
+
+test('Bounded previews never truncate global financial totals', () => {
+  const invoices = Array.from({ length: 201 }, (_, i) =>
+    datedInvoice(String(i + 1), '2026-12-05'));
+
+  const payments = invoices.map(v => payment(v.id, v.id));
+  const data = build(invoices, payments);
+
+  assert.equal(data.totalInvoices, 201);
+  assert.equal(data.pendingInvoiceCount, 201);
+  assert.equal(data.partialPaymentsCount, 201);
+  assert.equal(data.totalBilled, '20100.00');
+  assert.equal(data.totalReceivables, '16080.00');
+  assert.equal(data.collectedThisMonth, '4020.00');
+  assert.equal(data.partialPayments.length, 200);
+  assert.equal(data.upcomingDueDates.length, 200);
+  assert.equal(data.partialPayments[0].id, '2');
+  assert.ok(!data.upcomingDueDates.some(r => r.id === '1'));
 });

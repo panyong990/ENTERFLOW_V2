@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createRequire,Module} from 'node:module';
 import React from 'react';
 import {transformSync} from 'esbuild';
-import {loadNotificationPages,notificationTime,notificationDepartment,notificationLink,watchNotificationRefresh,isClientFacingNotification} from './notificationModel.mjs';
+import {loadNotificationPages,notificationTime,notificationDepartment,notificationLink,notificationTargetId,watchNotificationRefresh,isClientFacingNotification} from './notificationModel.mjs';
 const require=createRequire(import.meta.url);
 const record=id=>({id,title:'Quotation sent',message:'QT-001-R01',category:'sales',createdAt:'2026-11-30T00:00:00Z',isRead:false});
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
@@ -21,7 +21,10 @@ test('department, age labels and safe module routes follow existing notification
   assert.equal(isClientFacingNotification('payment'),true);assert.equal(isClientFacingNotification('delivery'),true);assert.equal(isClientFacingNotification('production'),false);assert.equal(isClientFacingNotification('warehouse'),false);assert.equal(isClientFacingNotification('unknown'),false);
   assert.equal(notificationTime('2026-11-30T00:00:00Z',Date.parse('2026-11-30T00:05:00Z')),'5 min ago');
   assert.equal(notificationLink('payments','client'),'accounting');assert.equal(notificationLink('sales','sales'),'sales');
+  assert.equal(notificationLink('payments','accounting'),'accounting');assert.equal(notificationLink('logistics','accounting'),'delivery-receipts');
   assert.equal(notificationLink('logistics','production'),undefined);
+  assert.equal(notificationTargetId({deliveryId:'9007199254740993',invoiceId:'2'}),'9007199254740993');
+  assert.equal(notificationTargetId({invoiceId:'2',inquiryId:'1'}),'2');
 });
 test('automatic refresh is read-only, skips hidden pages and cleans up subscriptions',()=>{
   let tick,refreshes=0,removed=0;const listeners=new Map();
@@ -71,15 +74,16 @@ test('actual employee provider refreshes Sales while keeping mutations and denie
       const renderer=hookRenderer(),requests=[];
       const {NotificationsProvider}=compile('./store/notifications.tsx',{'react':renderer.hooks,'sonner':{toast:{error(){}}},
         './session':{useSession:()=>({role,userId:'71',mode:'real'})},'./realMode.js':require('./store/realMode.js'),
-        '../api/client':{api:async(path,options)=>{requests.push({path,options});return options?.method==='PATCH'?{notificationId:'31',isRead:true}:{items:[{...record('31'),category:undefined,type:'payment'}],total:1,page:1,pageSize:100};}},
+        '../api/client':{api:async(path,options)=>{requests.push({path,options});return options?.method==='PATCH'?{notificationId:'31',isRead:true}:{items:[{...record('31'),category:undefined,type:'payment',deliveryId:role==='accounting'?'9007199254740993':null}],total:1,page:1,pageSize:100};}},
         '../notificationModel.mjs':require('./notificationModel.mjs')});
       const scoped=NotificationsProvider({children:null,mode:'real'});
       const render=()=>renderer.render(()=>scoped.type(scoped.props)).props.value;
       render();await flush();let state=render();
-      const readable=['sales','production','warehouse','operations','owner'].includes(role);
+      const readable=['sales','production','warehouse','operations','owner','accounting'].includes(role);
       assert.equal(state.available,readable);
       if(!readable){assert.equal(requests.length,0);renderer.stop();continue;}
       assert.equal(state.notifications[0].dept,'payments');assert.equal(state.notifications[0].read,false);
+      assert.equal(state.notifications[0].deliveryId,role==='accounting'?'9007199254740993':undefined);
       if(role==='sales'){
         assert.match(requests[0].path,/^\/api\/sales\/notifications/);
         assert.equal(state.canMarkRead,false);state.refresh();render();await flush();state=render();assert.equal(requests.length,2);

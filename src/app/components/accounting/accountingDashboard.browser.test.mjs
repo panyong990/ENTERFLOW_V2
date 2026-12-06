@@ -31,8 +31,14 @@ before(async () => {
     } }]
   });
   const assets = process.env.ACCOUNTING_DASHBOARD_TEST_ASSETS ?? '.vite/accounting-dashboard-build/assets';
-  const cssName = (await readdir(assets)).find(name => name.endsWith('.css'));
-  const css = await readFile(`${assets}/${cssName}`, 'utf8');
+  let css = 'html,body,#root{margin:0;min-height:100%;font-family:Arial,sans-serif}*{box-sizing:border-box}button{cursor:pointer}[role=alert]{color:#b91c1c}';
+  try {
+    const cssName = (await readdir(assets)).find(name => name.endsWith('.css'));
+    if (!cssName) throw Error('Built CSS unavailable');
+    css = await readFile(assets + '/' + cssName, 'utf8');
+  } catch (error) {
+    if (process.env.ACCOUNTING_DASHBOARD_TEST_ASSETS) throw error;
+  }
   server = createServer((req, res) => {
     if (req.url === '/bundle.js') { res.setHeader('Content-Type','text/javascript'); res.end(compiled.outputFiles[0].text); }
     else if (req.url === '/style.css') { res.setHeader('Content-Type','text/css'); res.end(css); }
@@ -40,13 +46,13 @@ before(async () => {
   });
   await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
   base = `http://127.0.0.1:${server.address().port}`;
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({ headless: true, ...(process.env.ENTERFLOW_BROWSER_EXECUTABLE ? { executablePath: process.env.ENTERFLOW_BROWSER_EXECUTABLE } : {}) });
 });
 after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)); });
 
 const row = { id:'9007199254740993',reference:'INV-9007199254740993',client:'Persisted Client',amount:'100.00',verifiedAmount:'20.00',outstandingAmount:'80.00',dueOn:'2026-12-05',paymentCycleStartedAt:'2026-11-20',paymentTermCode:'NET15',daysUntilDue:1,isOverdue:false,progressPercent:20 };
-const data = { period:{today:'2026-12-04',monthStart:'2026-12-01',monthEndExclusive:'2027-01-01',timeZone:'Asia/Manila'},totalReceivables:'130.00',collectedThisMonth:'20.00',overdueAmount:'80.00',partialPaymentsCount:1,overdueCount:1,collectedPaymentCount:1,upcomingDueDates:[{...row,id:'2',reference:'INV-002',amount:'50.00',verifiedAmount:'0.00',outstandingAmount:'50.00',progressPercent:0}],partialPayments:[{...row,dueOn:'2026-12-03',paymentCycleStartedAt:'2026-11-18',daysUntilDue:-1,isOverdue:true}] };
-const empty = { ...data,totalReceivables:'0.00',collectedThisMonth:'0.00',overdueAmount:'0.00',partialPaymentsCount:0,overdueCount:0,collectedPaymentCount:0,upcomingDueDates:[],partialPayments:[] };
+const data = { period:{today:'2026-12-04',monthStart:'2026-12-01',monthEndExclusive:'2027-01-01',timeZone:'Asia/Manila'},totalInvoices:3,totalBilled:'250.00',pendingCollection:'130.00',paidAndClosed:'100.00',pendingInvoiceCount:2,fulfillmentCompletedCount:4,totalReceivables:'130.00',collectedThisMonth:'20.00',overdueAmount:'80.00',partialPaymentsCount:1,overdueCount:1,collectedPaymentCount:1,upcomingDueDates:[{...row,id:'2',reference:'INV-002',amount:'50.00',verifiedAmount:'0.00',outstandingAmount:'50.00',progressPercent:0}],partialPayments:[{...row,dueOn:'2026-12-03',paymentCycleStartedAt:'2026-11-18',daysUntilDue:-1,isOverdue:true}] };
+const empty = { ...data,totalInvoices:0,totalBilled:'0.00',pendingCollection:'0.00',paidAndClosed:'0.00',pendingInvoiceCount:0,fulfillmentCompletedCount:0,totalReceivables:'0.00',collectedThisMonth:'0.00',overdueAmount:'0.00',partialPaymentsCount:0,overdueCount:0,collectedPaymentCount:0,upcomingDueDates:[],partialPayments:[] };
 const fulfill = (route, value, status=200) => route.fulfill({status,contentType:'application/json',body:JSON.stringify(status===200?{success:true,data:value}:{success:false,message:'Unavailable'})});
 async function pageFor(t, respond=route=>fulfill(route,data), query='') {
   const page = await browser.newPage({viewport:{width:1440,height:1100}});
@@ -61,6 +67,7 @@ test('Full Finance Dashboard connects all six original sections with a single re
   page.on('pageerror',error=>errors.push(error.message));
   await page.getByText('₱130.00',{exact:true}).waitFor();
   for (const title of ['Finance Dashboard','Total Receivables','Collected This Month','Overdue Amount','Partial Payments','Upcoming Due Dates · Next 7 Days','Partial Payments In Progress']) assert.equal(await page.getByText(title,{exact:true}).count(),1,title);
+  assert.equal(await page.getByLabel('Philippine peso').count(),2);
   assert.deepEqual(paths,['/api/accounting/dashboard']);
   assert.equal(await page.getByText('Supported records are loaded',{exact:false}).count(),0);
   assert.equal(await page.getByText('₱80.00',{exact:true}).count(),1);
@@ -143,6 +150,7 @@ test('Contradictory financial responses fail closed', async t => {
     },
     {
       ...data,
+      pendingCollection:'129.99',
       totalReceivables:'129.99'
     },
     {
@@ -168,6 +176,11 @@ test('Contradictory financial responses fail closed', async t => {
 test('A valid partial invoice can also appear in upcoming due dates', async t => {
   const valid = {
     ...data,
+    totalInvoices:1,
+    totalBilled:'100.00',
+    pendingCollection:'80.00',
+    paidAndClosed:'0.00',
+    pendingInvoiceCount:1,
     totalReceivables:'80.00',
     overdueAmount:'0.00',
     overdueCount:0,
@@ -182,7 +195,7 @@ test('A valid partial invoice can also appear in upcoming due dates', async t =>
 });
 
 test('Large monetary values retain exact cents in the rendered cards', async t => {
-  const page=await pageFor(t,route=>fulfill(route,{...data,totalReceivables:'9007199254740993.11'}));
+  const page=await pageFor(t,route=>fulfill(route,{...data,totalBilled:'9007199254741113.11',pendingCollection:'9007199254740993.11',totalReceivables:'9007199254740993.11'}));
   await page.getByText('₱9,007,199,254,740,993.11',{exact:true}).waitFor();
 });
 test('Demo Mode preserves MAIN data/layout and makes no Accounting API requests', async t => {

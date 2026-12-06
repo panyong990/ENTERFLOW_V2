@@ -34,6 +34,7 @@ import {
 } from "../store/orders";
 import { NotificationBell } from "./NotificationBell";
 import { useSession } from "../store/session";
+import { getAccountingDashboard } from "../api/accountingDashboard";
 import { SecureDocumentPreview } from "./SecureDocumentPreview";
 import {
   listAccountingDeliveryReceipts,
@@ -496,7 +497,7 @@ function LiveReceiptDocument({
   );
 }
 
-export function DeliveryReceipts() {
+export function DeliveryReceipts({ targetDeliveryId }: { targetDeliveryId?: string } = {}) {
   const { inquiriesByStage, generateDeliveryReceipt, sendDeliveryReceiptToLogistics } = useOrders();
   const { mode } = useSession();
   const realMode = mode === "real";
@@ -517,9 +518,16 @@ export function DeliveryReceipts() {
   const [liveLoading,setLiveLoading] = useState(realMode);
   const [liveError,setLiveError] = useState("");
   const [liveLimited,setLiveLimited] = useState(false);
+  const [fulfillmentCompletedCount,setFulfillmentCompletedCount] = useState<number | null>(null);
+  const [dashboardError,setDashboardError] = useState(false);
+  const liveRequest = useRef(false);
+  const liveRefreshQueued = useRef(false);
+  const refreshLiveRef = useRef<() => void>(() => {});
   const loadVersion = useRef(0);
 
   const refreshLive = useCallback(async (signal?: AbortSignal) => {
+    if (liveRequest.current) { liveRefreshQueued.current = true; return false; }
+    liveRequest.current = true;
     const version = ++loadVersion.current;
     setLiveLoading(true);
     setLiveError("");
@@ -551,9 +559,25 @@ export function DeliveryReceipts() {
       }
       return false;
     } finally {
-      if (!signal?.aborted && version === loadVersion.current) {
-        setLiveLoading(false);
+      if (version === loadVersion.current) {
+        if (!signal?.aborted) setLiveLoading(false);
+        liveRequest.current = false;
+        if (liveRefreshQueued.current && typeof window !== 'undefined') {
+          liveRefreshQueued.current = false;
+          window.setTimeout(() => refreshLiveRef.current(), 0);
+        }
       }
+    }
+  },[]);
+
+  useEffect(() => { refreshLiveRef.current = () => { void refreshLive(); }; },[refreshLive]);
+
+  const refreshDashboard = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const result = await getAccountingDashboard(signal);
+      if (!signal?.aborted) { setFulfillmentCompletedCount(result.fulfillmentCompletedCount); setDashboardError(false); }
+    } catch {
+      if (!signal?.aborted) { setFulfillmentCompletedCount(null); setDashboardError(true); }
     }
   },[]);
 
@@ -566,11 +590,19 @@ export function DeliveryReceipts() {
 
     const controller = new AbortController();
     void refreshLive(controller.signal);
+    void refreshDashboard(controller.signal);
+    const update = () => { if (document.visibilityState !== "hidden") { void refreshLive(); void refreshDashboard(); } };
+    window.addEventListener("focus", update);
+    document.addEventListener("visibilitychange", update);
     return () => {
+      window.removeEventListener("focus", update);
+      document.removeEventListener("visibilitychange", update);
       controller.abort();
       ++loadVersion.current;
+      liveRequest.current = false;
+      liveRefreshQueued.current = false;
     };
-  },[realMode,refreshLive]);
+  },[realMode,refreshLive,refreshDashboard]);
 
   const deliveries = useMemo(
     () => realMode ? liveDeliveries : inquiriesByStage([...deliveryStages])
@@ -578,6 +610,19 @@ export function DeliveryReceipts() {
       .sort((a, b) => timestampValue(deliveryTimestamp(b)) - timestampValue(deliveryTimestamp(a))),
     [realMode,liveDeliveries,inquiriesByStage],
   );
+
+  useEffect(() => {
+    if (!realMode || liveLoading || !targetDeliveryId) return;
+    const target = deliveries.find(delivery => delivery.id === targetDeliveryId);
+    if (!target) return;
+    setFilter('all');
+    setQuery('');
+    setExpandedDeliveryId(target.id);
+    const timer = window.setTimeout(() => {
+      document.getElementById(`delivery-record-${target.id}`)?.scrollIntoView?.({ behavior:'smooth', block:'center' });
+    },0);
+    return () => window.clearTimeout(timer);
+  },[realMode,liveLoading,deliveries,targetDeliveryId]);
 
   const counts = useMemo(() => ({
     ready: deliveries.filter((inquiry) => !inquiry.deliveryReceiptNumber).length,
@@ -749,11 +794,9 @@ export function DeliveryReceipts() {
               liveLimited ? "Showing the latest 100 deliveries." :
               "Live Accounting Delivery Receipts"}
           </div>
-          <button onClick={() => void refreshLive()}
-            disabled={liveLoading || isGenerating || isSendingToLogistics}
-            className="rounded-md border border-slate-300 px-3 py-2 font-dm text-xs font-bold text-[#1A2B4A] disabled:opacity-50">
-            REFRESH
-          </button>
+          {liveError && <button onClick={() => void refreshLive()} disabled={liveLoading || isGenerating || isSendingToLogistics}
+            className="rounded-md border border-slate-300 px-3 py-2 font-dm text-xs font-bold text-[#1A2B4A] disabled:opacity-50">Retry Delivery Receipts</button>}
+          {dashboardError && <button onClick={() => void refreshDashboard()} className="rounded-md border border-slate-300 px-3 py-2 font-dm text-xs font-bold text-[#1A2B4A]">Retry fulfillment count</button>}
         </div>
       )}
 
@@ -762,7 +805,7 @@ export function DeliveryReceipts() {
           <SummaryCard label="Ready for DR" count={realMode && (liveLoading || liveError) ? "-" : counts.ready} icon={FileText} tone="bg-amber-50 text-amber-700" />
           <SummaryCard label="DR Generated" count={realMode && (liveLoading || liveError) ? "-" : counts.generated} icon={Receipt} tone="bg-blue-50 text-blue-700" />
           <SummaryCard label="Signed DR Received" count={realMode && (liveLoading || liveError) ? "-" : counts.signed} icon={FileCheck2} tone="bg-green-50 text-green-700" />
-          <SummaryCard label="Fulfillment Completed" count={realMode ? "-" : counts.fulfilled} icon={ClipboardCheck} tone="bg-emerald-50 text-emerald-700" />
+          <SummaryCard label="Fulfillment Completed" count={realMode ? (fulfillmentCompletedCount ?? "—") : counts.fulfilled} icon={ClipboardCheck} tone="bg-emerald-50 text-emerald-700" />
         </section>
 
         <section className="overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-sm">
@@ -836,7 +879,7 @@ export function DeliveryReceipts() {
                 const detailsId = `delivery-details-${inquiry.id}`;
 
                 return (
-                  <article key={inquiry.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+                  <article id={`delivery-record-${inquiry.id}`} key={inquiry.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
                     <button
                       type="button"
                       onClick={() => setExpandedDeliveryId(isExpanded ? null : inquiry.id)}

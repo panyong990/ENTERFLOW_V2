@@ -7,6 +7,8 @@ export interface AccountingInvoiceActivity {
 }
 export interface AccountingDashboardData {
   period: { today: string; monthStart: string; monthEndExclusive: string; timeZone: 'Asia/Manila' };
+  totalInvoices: number; totalBilled: string; pendingCollection: string; paidAndClosed: string;
+  pendingInvoiceCount: number; fulfillmentCompletedCount: number;
   totalReceivables: string; collectedThisMonth: string; overdueAmount: string;
   partialPaymentsCount: number; overdueCount: number; collectedPaymentCount: number;
   upcomingDueDates: AccountingInvoiceActivity[]; partialPayments: AccountingInvoiceActivity[];
@@ -36,9 +38,11 @@ export async function getAccountingDashboard(signal?: AbortSignal): Promise<Acco
       ![result.period.today, result.period.monthStart,
         result.period.monthEndExclusive].every(date) ||
       ![result.totalReceivables, result.collectedThisMonth,
-        result.overdueAmount].every(money) ||
+        result.overdueAmount, result.totalBilled,
+        result.pendingCollection, result.paidAndClosed].every(money) ||
       ![result.partialPaymentsCount, result.overdueCount,
-        result.collectedPaymentCount].every(count) ||
+        result.collectedPaymentCount, result.totalInvoices,
+        result.pendingInvoiceCount, result.fulfillmentCompletedCount].every(count) ||
       !Array.isArray(result.upcomingDueDates) ||
       !Array.isArray(result.partialPayments)) {
     reject();
@@ -98,7 +102,10 @@ export async function getAccountingDashboard(signal?: AbortSignal): Promise<Acco
   const partial = result.partialPayments;
 
   if (!upcoming.every(row) || !partial.every(row) ||
-      result.partialPaymentsCount !== partial.length ||
+      partial.length > result.partialPaymentsCount ||
+      partial.length > 200 || upcoming.length > 200 ||
+      (result.pendingInvoiceCount <= 200 &&
+        result.partialPaymentsCount !== partial.length) ||
       new Set(upcoming.map(r => r.id)).size !== upcoming.length ||
       new Set(partial.map(r => r.id)).size !== partial.length ||
       upcoming.some(r => r.daysUntilDue === null ||
@@ -150,7 +157,16 @@ export async function getAccountingDashboard(signal?: AbortSignal): Promise<Acco
     (sum, r) => sum + cents(r.outstandingAmount), 0n
   );
 
-  if (overdue > total || visibleBalance > total ||
+  const billed = cents(result.totalBilled);
+  const closed = cents(result.paidAndClosed);
+
+  if (result.pendingCollection !== result.totalReceivables ||
+      total > billed || closed > billed - total ||
+      result.pendingInvoiceCount > result.totalInvoices ||
+      result.partialPaymentsCount > result.pendingInvoiceCount ||
+      result.overdueCount > result.pendingInvoiceCount ||
+      uniqueRows.size > Math.min(200, result.pendingInvoiceCount) ||
+      overdue > total || visibleBalance > total ||
       visibleOverdue > overdue ||
       overdueRows.length > result.overdueCount ||
       (overdue === 0n) !== (result.overdueCount === 0) ||

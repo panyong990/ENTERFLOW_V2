@@ -7,6 +7,7 @@ import {
   notificationStyle,
   type Department,
 } from "../store/notifications";
+import { notificationTargetId } from "../notificationModel.mjs";
 import { useSession } from "../store/session";
 import { useOrders } from "../store/orders";
 import { NotificationBell } from "./NotificationBell";
@@ -62,7 +63,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
     }
     const destination = notificationDestination(notification, role);
     if (destination) {
-      if (canNavigateToNotification(role, destination)) navigate?.(destination, notification.inquiryId);
+      if (canNavigateToNotification(role, destination)) navigate?.(destination, notificationTargetId(notification));
       else toast.info("This notification has no destination available to your role.");
     }
   };
@@ -87,8 +88,9 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
 
       {realMode && <div role="status" className="border-b border-amber-200 bg-amber-50 px-8 py-3 font-dm text-xs text-amber-950">{available ? (canMarkRead
           ? 'Notifications are loaded from your authenticated account. Read status is saved to the server.'
+          : role === 'accounting' ? 'Notifications are loaded from your authenticated account. Payment and logistics updates are available here.'
           : 'Notifications are loaded from the Sales API. Mark-read, dismissal and reply operations are unavailable.') : 'Real notifications are unavailable for this role.'}</div>}
-      {realMode && available && <div className="px-8 pt-4 text-sm text-slate-600">{loading ? <p role="status">Loading notifications…</p> : error ? <p role="alert">{error}</p> : null}<button disabled={loading} onClick={refresh} className="rounded border bg-white px-3 py-2 text-xs font-semibold">{error ? 'Retry notifications' : 'Refresh notifications'}</button></div>}
+      {realMode && available && <div className="px-8 pt-4 text-sm text-slate-600">{loading ? <p role="status">Loading notifications…</p> : error ? <p role="alert">{error}</p> : null}{role !== 'accounting' && <button disabled={loading} onClick={refresh} className="rounded border bg-white px-3 py-2 text-xs font-semibold">{error ? 'Retry notifications' : 'Refresh notifications'}</button>}</div>}
 
       <div className="px-8 py-8 flex flex-col gap-5">
         {/* Stats + actions */}
@@ -149,7 +151,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
           <div className="flex items-center gap-2">
             <Filter size={13} style={{ color: "#94A3B8" }} />
             <span className="font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>Department:</span>
-            {(["all", "sales", "production", "warehouse", "logistics", "payments", "system"] as const).map((d) => {
+            {(role === 'accounting' ? ["all", "payments", "logistics"] as const : ["all", "sales", "production", "warehouse", "logistics", "payments", "system"] as const).map((d) => {
               const active = filterDept === d;
               const s = d === "all" ? null : notificationStyle(d);
               return (

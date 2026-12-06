@@ -64,6 +64,7 @@ function harness(options = {}) {
               sql.includes('NOT EXISTS(SELECT 1 FROM client_user')) {
             return [[]];
           }
+      if(sql.includes('LOWER(r.role_name) IN (')) return [[]];
       const normalized = sql.replace(/\s+/g,' ').trim();
       calls.push({sql:normalized,params});
 
@@ -195,6 +196,8 @@ test('final stage completes JO and hands it over to Warehouse atomically', async
   assert.equal(result.data.handover,true);
   assert.equal(result.data.status,'ready_for_dispatch');
   assert.equal(h.writes.length,9);
+  const handoverAudit=h.writes.find(write=>write.sql.includes('INSERT INTO audit_event')&&write.params[1]==='delivery.created');
+  assert.equal(JSON.parse(handoverAudit.params[5]).warehouseHandover,true);
 
   assert.equal(result.data.status,'ready_for_dispatch');
   assert.equal(h.writes.filter(w => w.sql.startsWith('UPDATE job_order SET') && w.sql.includes('ready_for_dispatch')).length,1);

@@ -302,7 +302,7 @@ export function useNotifications() {
 export function useNotificationAdapter({ notifications, markRead, notificationLoading,notificationError,refreshNotifications,markingNotifications,markAllNotificationsRead }: State) {
   const rows = notifications
     .filter(n => isClientFacingNotification(n.category??n.type))
-    .map(n => ({ ...n, dept: notificationDepartment(n.category??n.type), body: n.message, read: n.isRead, inquiryId: n.orderId ?? undefined, ts: n.createdAt, time: notificationTime(n.createdAt) }));
+    .map(n => ({ ...n, dept: notificationDepartment(n.category??n.type), body: n.message, read: n.isRead, inquiryId: n.orderId ?? undefined, invoiceId: n.invoiceId ?? undefined, ts: n.createdAt, time: notificationTime(n.createdAt) }));
   return { unreadFor: (..._args: unknown[]) => rows, isReadFor: (n: {read: boolean}, ..._args: unknown[]) => n.read,
     markRead: (id: string, ..._args: unknown[]) => markRead(id), markAllRead: (..._args:unknown[])=>markAllNotificationsRead?.(), remove: unavailable, removeAllRead: unavailable, push: blocked,
     loading:notificationLoading,error:notificationError,refresh:refreshNotifications,marking:markingNotifications,canMarkRead:true,available:true };

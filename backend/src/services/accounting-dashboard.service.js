@@ -4,6 +4,7 @@ import { readOwnerFinancialSource } from '../phase2/financial-report-source.js';
 import { buildOwnerPaymentReport } from '../phase2/owner-payments-calculation.js';
 
 const dayMs = 86400000;
+const previewLimit = 200;
 const datedTerms = new Set(['NET15', 'NET30']);
 
 function requireValid(condition, message) {
@@ -44,7 +45,7 @@ export function accountingPeriod(now = new Date()) {
   };
 }
 
-export function buildAccountingDashboard(source, termRecords, now = new Date()) {
+export function buildAccountingDashboard(source, termRecords, now = new Date(), fulfillmentCompletedCount) {
   now = new Date(now);
   const period = accountingPeriod(now);
 
@@ -64,7 +65,11 @@ export function buildAccountingDashboard(source, termRecords, now = new Date()) 
       id(row.id) && originalInvoices.has(row.id) && !terms.has(row.id),
       'Invalid or duplicate payment term identity'
     );
-    terms.set(row.id, row.paymentTermCode);
+    requireValid(
+      row.hasPendingProof === '0' || row.hasPendingProof === '1',
+      'Invalid pending proof metadata'
+    );
+    terms.set(row.id, row);
   }
 
   requireValid(
@@ -80,7 +85,7 @@ export function buildAccountingDashboard(source, termRecords, now = new Date()) 
     if (outstanding === 0n) continue;
 
     const original = originalInvoices.get(record.invoiceId);
-    const paymentTermCode = terms.get(record.invoiceId);
+    const paymentTermCode = terms.get(record.invoiceId)?.paymentTermCode;
 
     requireValid(
       original && typeof paymentTermCode === 'string' &&
@@ -169,16 +174,48 @@ export function buildAccountingDashboard(source, termRecords, now = new Date()) 
     compareIds(a, b)
   );
 
+  requireValid(
+    Number.isSafeInteger(fulfillmentCompletedCount) &&
+    fulfillmentCompletedCount >= 0,
+    'Invalid fulfillment count'
+  );
+
+  const pendingInvoiceCount =
+    report.invoiceStatus.partiallyPaid + report.invoiceStatus.unpaid;
+
+  const recentOpenIds = new Set(
+    report.invoiceRecords
+      .filter(r => cents(r.remaining) > 0n)
+      .sort((a, b) => BigInt(a.invoiceId) > BigInt(b.invoiceId) ? -1 :
+        BigInt(a.invoiceId) < BigInt(b.invoiceId) ? 1 : 0)
+      .slice(0, previewLimit)
+      .map(r => r.invoiceId)
+  );
+
+  const closedCents = report.invoiceRecords
+    .filter(r => r.paymentStatus === 'fully_paid' &&
+      terms.get(r.invoiceId)?.hasPendingProof === '0')
+    .reduce((sum, r) => sum + cents(r.billed), 0n);
+
+  const paidAndClosed = String(closedCents / 100n) + '.' +
+    String(closedCents % 100n).padStart(2, '0');
+
   return {
     period,
+    totalInvoices: report.overallPosition.invoiceCount,
+    totalBilled: report.overallPosition.totalBilled,
+    pendingCollection: report.overallPosition.remainingBalance,
+    paidAndClosed,
+    pendingInvoiceCount,
+    fulfillmentCompletedCount,
     totalReceivables: report.overallPosition.remainingBalance,
     collectedThisMonth: report.monthlySummary.paymentsApplied,
     overdueAmount: report.receivables.overdue,
     partialPaymentsCount: partialPayments.length,
     overdueCount: report.receivables.overdueCount,
     collectedPaymentCount: report.monthlySummary.paymentCount,
-    upcomingDueDates,
-    partialPayments
+    upcomingDueDates: upcomingDueDates.filter(r => recentOpenIds.has(r.id)),
+    partialPayments: partialPayments.filter(r => recentOpenIds.has(r.id))
   };
 }
 
@@ -201,11 +238,32 @@ export function createAccountingDashboardService({ db, now = () => new Date() })
           const source = await readOwnerFinancialSource(connection);
 
           const terms = await rows(connection,
-            "SELECT CAST(invoice_id AS CHAR) id, payment_terms paymentTermCode " +
-            "FROM sales_invoice ORDER BY invoice_id"
+            "SELECT CAST(v.invoice_id AS CHAR) id, v.payment_terms paymentTermCode " +
+            " ,CAST(EXISTS(SELECT 1 FROM proof_of_payment pending " +
+            "WHERE pending.invoice_id=v.invoice_id AND pending.review_status='pending') AS CHAR) hasPendingProof " +
+            "FROM sales_invoice v ORDER BY v.invoice_id"
           );
 
-          return ok(buildAccountingDashboard(source, terms, cutoff));
+          const [[fulfillment]] = await connection.execute(`SELECT CAST(COUNT(*) AS CHAR) fulfillmentCompletedCount
+          FROM job_order j
+          WHERE EXISTS(SELECT 1 FROM job_order_item oi WHERE oi.jo_id=j.jo_id)
+            AND NOT EXISTS(SELECT 1 FROM job_order_item oi WHERE oi.jo_id=j.jo_id AND oi.quantity>COALESCE((
+              SELECT SUM(di.quantity) FROM delivery_item di JOIN delivery d ON d.delivery_id=di.delivery_id
+              WHERE di.jo_item_id=oi.jo_item_id AND d.jo_id=j.jo_id AND d.status IN ('delivered','picked_up')
+                AND EXISTS(SELECT 1 FROM delivery_receipt dr JOIN signed_delivery_receipt sr ON sr.delivery_receipt_id=dr.delivery_receipt_id
+                  JOIN document doc ON doc.document_id=sr.document_id AND doc.storage_status='available' WHERE dr.delivery_id=d.delivery_id)
+            ),0))`);
+
+          requireValid(
+            typeof fulfillment?.fulfillmentCompletedCount === 'string' &&
+            /^[0-9]+$/.test(fulfillment.fulfillmentCompletedCount),
+            'Invalid fulfillment count'
+          );
+
+          return ok(buildAccountingDashboard(
+            source, terms, cutoff,
+            Number(fulfillment.fulfillmentCompletedCount)
+          ));
         });
       } catch (error) {
         return failure(error);

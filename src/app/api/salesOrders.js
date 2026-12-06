@@ -12,6 +12,10 @@ export function getSalesOrder(id, signal) {
   return api(`/api/sales/orders/${encodeURIComponent(id)}`, { signal });
 }
 
+export function getSalesOrderJobOrders(id, signal) {
+  return api(`/api/sales/orders/${encodeURIComponent(id)}/job-orders`, { signal });
+}
+
 export function getSalesStockAvailability(id, signal) {
   return api(`/api/sales/orders/${encodeURIComponent(id)}/stock-availability`, { signal });
 }

@@ -80,6 +80,13 @@ test('cancellation history filters and pagination reach the existing permissione
   assert.equal(denied.calls.length, 0);
 });
 
+test('Sales order list accepts a validated client filter for Client Info Management history', async t => {
+  const h = await harness(t);
+  assert.equal((await h.request('/orders?clientId=21&page=1&pageSize=100&status=all&stage=all')).status, 200);
+  assert.equal(h.calls[0][0], 'orders-list');
+  assert.deepEqual({ ...h.calls[0][1] }, { clientId: '21', page: '1', pageSize: '100', status: 'all', stage: 'all' });
+});
+
 test('Sales client list accepts pagination and detail route retrieves one client', async t => {
   const h = await harness(t);
   const list = await h.request('/clients?page=2&pageSize=10&sort=id-desc');

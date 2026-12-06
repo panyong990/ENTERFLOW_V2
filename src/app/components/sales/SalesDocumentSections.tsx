@@ -17,10 +17,6 @@ import { POViewerModal } from "./OriginalSalesForms";
 import { SalesIssuedInvoice } from "./SalesIssuedInvoice";
 import { canDecidePurchaseOrder, readyForJobOrder } from "./pipelineModel.mjs";
 
-function fieldLabel(value: string | null | undefined) {
-  return value || "Unavailable";
-}
-
 function displayNumber(value: unknown, suffix = "", prefix = "") {
   const raw = typeof value === "number" && Number.isFinite(value) ? String(value) : typeof value === "string" ? value.trim() : "";
   return /^-?\d+(?:\.\d+)?$/.test(raw)
@@ -78,6 +74,25 @@ export function OrderDetail({ detail, loading, error, retry, onClose, readOnly =
   const quotations = Array.isArray(documents.quotations) ? documents.quotations.filter(Boolean) : [];
   const items = Array.isArray(detail?.items) ? detail.items.filter(Boolean) : [];
   const requests = detail ? requestHistory(detail) : [];
+  const quotationRequests = requests.filter(request => request.kind === "quotation_revision");
+  const quotationStage = ["quotation", "po", "jo", "in_production", "quality_inspection", "ready_for_dispatch", "dispatched", "delivered", "paid", "overdue"].includes(detail?.stageCode ?? "");
+  const purchaseOrderStage = ["po", "jo", "in_production", "quality_inspection", "ready_for_dispatch", "dispatched", "delivered", "paid", "overdue"].includes(detail?.stageCode ?? "");
+  const productionStage = ["jo", "in_production", "quality_inspection", "ready_for_dispatch", "dispatched", "delivered", "paid", "overdue"].includes(detail?.stageCode ?? "");
+  const deliveryStage = ["ready_for_dispatch", "dispatched", "delivered", "paid", "overdue"].includes(detail?.stageCode ?? "");
+  const invoiceRecords = detail ? records(detail.invoices) : [];
+  const paymentRecords = Array.isArray(detail?.payments) ? detail.payments.filter(Boolean) : [];
+  const hasInvoice = invoiceRecords.length > 0 || Boolean(documents.issuedInvoice);
+  const purchaseOrderValidated = documents.purchaseOrder?.status === "validated";
+  const quotationBomExpected = purchaseOrderStage || quotations.some(quotation => ["accepted", "approved"].includes(quotation.status));
+  const hasDeliveryRecords = Boolean(delivery.data && (delivery.data.shipments.length || delivery.data.waybills.length || delivery.data.deliveryReceipts.length));
+  const deliveryJobExists = production.jobOrders.some(job => ["ready_for_dispatch", "dispatched", "delivered"].includes(job.status));
+  const showQuotationHistory = quotations.length > 0 || quotationRequests.length > 0 || quotationStage;
+  const showPurchaseOrderHistory = Boolean(documents.purchaseOrder) || purchaseOrderStage;
+  const showInvoiceHistory = hasInvoice || purchaseOrderValidated || ["jo", "in_production", "quality_inspection", "ready_for_dispatch", "dispatched", "delivered", "paid", "overdue"].includes(detail?.stageCode ?? "");
+  const showProduction = production.jobOrders.length > 0 || hasInvoice || productionStage;
+  const showDelivery = hasDeliveryRecords || deliveryJobExists || deliveryStage;
+  const showPaymentHistory = paymentRecords.length > 0 || hasInvoice || ["paid", "overdue"].includes(detail?.stageCode ?? "");
+  const showInvoiceIssuance = !readOnly && (hasInvoice || purchaseOrderValidated || documents.invoiceActionLoading || Boolean(documents.invoiceActionError));
   const readinessDataComplete = detail && [detail.purchaseOrders, detail.quotations, detail.invoices, detail.payments]
     .every(records => Array.isArray(records) && records.every(record => record && typeof record === 'object'));
   const downpaymentVerified = Boolean(readinessDataComplete && readyForJobOrder(detail));
@@ -91,26 +106,28 @@ export function OrderDetail({ detail, loading, error, retry, onClose, readOnly =
       {error && !loading && <div role="alert" className="m-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}<button type="button" onClick={retry} className="ml-3 rounded border border-red-300 px-3 py-1.5 font-semibold">Retry</button></div>}
       {detail && !loading && !error && <div key={detail.id} className="space-y-6 p-6">
         <section className="grid grid-cols-2 gap-4 rounded-lg bg-slate-50 p-4">
-          <DetailField label="Client" value={detail.companyName} /><DetailField label="Contact" value={fieldLabel(detail.contactPerson)} />
+          <DetailField label="Client" value={detail.companyName} />
           {detail.archiveReason === "rejected" && <section aria-label="Inquiry rejection" className="col-span-2">
             <DetailField label="Rejected" value={timestamp(detail.archivedAt)} />
             {text(detail.archiveNote) && <p className="whitespace-pre-wrap">{detail.archiveNote}</p>}
           </section>}
-          <DetailField label="Stage" value={detail.stageLabel} /><DetailField label="Record state" value={detail.archivedAt ? "Archived" : "Open"} />
-          <DetailField label="Submitted" value={timestamp(detail.submittedAt)} /><DetailField label="Requested delivery" value={formatDate(detail.requestedDeliveryDate)} />
-          <DetailField label="Payment terms" value={detail.paymentTermLabel} /><DetailField label="Delivery method" value={fieldLabel(detail.deliveryMethodLabel)} />
+          <DetailField label="Order status" value={detail.stageLabel} />
+          <DetailField label="Submitted" value={timestamp(detail.submittedAt)} />
+          <DetailField label="Payment terms" value={detail.paymentTermLabel} />
+          {text(detail.requestedDeliveryDate) && <DetailField label="Requested delivery" value={formatDate(detail.requestedDeliveryDate)} />}
+          {text(detail.deliveryMethodLabel) && <DetailField label="Delivery method" value={detail.deliveryMethodLabel} />}
         </section>
         {detail.generalNotes && <section><h3 className="mb-2 font-dm text-xs font-bold uppercase tracking-wide text-slate-500">Order notes</h3><p className="whitespace-pre-wrap text-sm text-slate-700">{detail.generalNotes}</p></section>}
         <section><h3 className="mb-3 font-dm text-xs font-bold uppercase tracking-wide text-slate-500">Product specifications</h3>{items.length ? <div className="space-y-3">{items.map(item => <ItemCard key={item.id} item={item} orderId={detail.id} />)}</div> : <p className="text-sm text-slate-500">No product specifications are available for this order.</p>}</section>
-        <StockAvailabilitySection availability={stock.data} loading={stock.loading} error={stock.error} retry={stock.refresh} />
-        <QuotationHistory quotations={quotations} requests={requests.filter(request => request.kind === "quotation_revision")} loading={documents.quotationsLoading} error={documents.quotationsError} retry={documents.refresh} client={{ clientName: detail.companyName, contactPerson: detail.contactPerson || "Unavailable" }} />
-        <PurchaseOrderSection compact purchaseOrder={documents.purchaseOrder} quotations={quotations} loading={documents.purchaseOrderLoading} error={documents.purchaseOrderError} retry={documents.refresh} client={{ clientName: detail.companyName, contactPerson: detail.contactPerson || "Unavailable" }} readOnly={readOnly} processPurchaseOrder={documents.processPurchaseOrder} actionLoading={documents.purchaseOrderActionLoading} actionError={documents.purchaseOrderActionError} />
-        {!readOnly && <InvoiceIssuanceSection purchaseOrder={documents.purchaseOrder} existingInvoices={detail.invoices} issuedInvoice={documents.issuedInvoice} loading={documents.invoiceActionLoading} error={documents.invoiceActionError} issueInvoice={documents.issueInvoice} />}
-        <InvoiceHistory detail={detail} />
+        <StockAvailabilitySection availability={stock.data} loading={stock.loading} error={stock.error} retry={stock.refresh} bomExpected={quotationBomExpected} />
+        {showQuotationHistory && <QuotationHistory quotations={quotations} requests={quotationRequests} loading={documents.quotationsLoading} error={documents.quotationsError} retry={documents.refresh} client={{ clientName: detail.companyName, contactPerson: detail.contactPerson || "Unavailable" }} />}
+        {showPurchaseOrderHistory && <PurchaseOrderSection compact purchaseOrder={documents.purchaseOrder} quotations={quotations} loading={documents.purchaseOrderLoading} error={documents.purchaseOrderError} retry={documents.refresh} client={{ clientName: detail.companyName, contactPerson: detail.contactPerson || "Unavailable" }} readOnly={readOnly} processPurchaseOrder={documents.processPurchaseOrder} actionLoading={documents.purchaseOrderActionLoading} actionError={documents.purchaseOrderActionError} />}
+        {showInvoiceIssuance && <InvoiceIssuanceSection purchaseOrder={documents.purchaseOrder} existingInvoices={detail.invoices} issuedInvoice={documents.issuedInvoice} loading={documents.invoiceActionLoading} error={documents.invoiceActionError} issueInvoice={documents.issueInvoice} />}
+        {showInvoiceHistory && <InvoiceHistory detail={detail} />}
         <OtherOrderRequests requests={requests.filter(request => request.kind !== "quotation_revision")} quotations={quotations} purchaseOrder={documents.purchaseOrder} />
-        <JobOrderSection jobOrders={production.jobOrders} loading={production.loading} error={production.error} retry={production.refresh} purchaseOrder={documents.purchaseOrder} invoiceIssued={detail.invoices?.length > 0 || Boolean(documents.issuedInvoice)} paymentVerified={downpaymentVerified} createJobOrders={production.createJobOrders} createLoading={production.createLoading} createError={production.createError} defaultDueDate={detail.requestedDeliveryDate} readOnly={readOnly} />
-        <DeliverySection delivery={delivery.data} loading={delivery.loading} error={delivery.error} retry={delivery.refresh} />
-        <PaymentSection payments={Array.isArray(detail.payments) ? detail.payments.filter(Boolean) : []} invoices={records(detail.invoices)} />
+        {showProduction && <JobOrderSection jobOrders={production.jobOrders} loading={production.loading} error={production.error} retry={production.refresh} purchaseOrder={documents.purchaseOrder} invoiceIssued={hasInvoice} paymentVerified={downpaymentVerified} createJobOrders={production.createJobOrders} createLoading={production.createLoading} createError={production.createError} defaultDueDate={detail.requestedDeliveryDate} readOnly={readOnly} />}
+        {showDelivery && <DeliverySection delivery={delivery.data} loading={delivery.loading} error={delivery.error} retry={delivery.refresh} />}
+        {showPaymentHistory && <PaymentSection payments={paymentRecords} invoices={invoiceRecords} />}
       </div>}
     </aside>
   </div>;
@@ -225,22 +242,21 @@ function stockQuantity(value: number | string | null | undefined, unit: string |
   return `${quantity}${unit ? ` ${unit}` : ""}`;
 }
 
-function StockAvailabilitySection({ availability, loading, error, retry }: { availability: SalesStockAvailability | null; loading: boolean; error: string; retry: () => void }) {
+function StockAvailabilitySection({ availability, loading, error, retry, bomExpected }: { availability: SalesStockAvailability | null; loading: boolean; error: string; retry: () => void; bomExpected: boolean }) {
   return <section aria-label="Stock availability">
     <div className="mb-3 flex items-center justify-between gap-3">
       <div><h3 className="font-dm text-xs font-bold uppercase tracking-wide text-slate-500">Stock availability check</h3><p className="mt-1 text-xs text-slate-500">Read-only assessment for the current order; no stock is reserved or changed.</p></div>
-      <button type="button" onClick={retry} disabled={loading} className="shrink-0 rounded border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-50">Refresh stock</button>
     </div>
     {loading && <div role="status" className="rounded-lg bg-slate-100 p-4 text-sm text-slate-600">Checking recorded inventory…</div>}
     {error && !loading && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"><div>{error}</div><button type="button" onClick={retry} className="mt-3 rounded border border-red-300 px-3 py-1.5 font-semibold">Retry stock check</button></div>}
     {!loading && !error && !availability && <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-500">Stock availability is unavailable for this order.</div>}
     {!loading && !error && availability && <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
-        <div><div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Assessment</div><div className="mt-1 text-sm font-semibold text-slate-900">{stockStatusLabel(availability.overallStatus)}</div></div>
+        <div><div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Assessment</div><div className="mt-1 text-sm font-semibold text-slate-900">{availability.requirementsAvailable === false && !bomExpected ? "BOM assessment not yet expected" : stockStatusLabel(availability.overallStatus)}</div></div>
         <div className="text-right text-xs text-slate-500">Checked {timestamp(availability.checkedAt)}<div className="mt-1 font-semibold text-slate-700">Transient result · no stock changed</div></div>
       </div>
       {availability.assessments.length > 0 && <div className="overflow-x-auto rounded-lg border border-slate-200"><table className="w-full min-w-[680px] text-left"><thead className="bg-slate-50"><tr>{["Inventory item", "Required", "Available", "Shortage", "Status"].map(label => <th key={label} className="px-3 py-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">{label}</th>)}</tr></thead><tbody>{availability.assessments.map((item, index) => <tr key={`${item.inventoryId ?? item.itemId}-${index}`} className="border-t border-slate-100"><td className="px-3 py-3"><div className="text-sm font-semibold text-slate-800">{item.description}</div><div className="mt-1 text-xs text-slate-500">{item.classification === "finished_good" ? "Finished good" : item.quantityStatus === "provisional_sample" ? "Raw material · Sample" : "Raw material"}</div></td><td className="px-3 py-3 text-sm text-slate-700">{stockQuantity(item.requiredQuantity, item.unit)}</td><td className="px-3 py-3 text-sm text-slate-700">{stockQuantity(item.availableQuantity, item.unit)}</td><td className="px-3 py-3 text-sm text-slate-700">{stockQuantity(item.shortageQuantity, item.unit)}</td><td className="px-3 py-3"><span className={`rounded-full px-2 py-1 text-xs font-semibold ${item.status === "available" ? "bg-emerald-50 text-emerald-700" : item.status === "insufficient" ? "bg-amber-50 text-amber-800" : "bg-slate-100 text-slate-600"}`}>{stockStatusLabel(item.status)}</span></td></tr>)}</tbody></table></div>}
-      {availability.unmappedItems.length > 0 && <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><div className="font-semibold">Some products could not be mapped to an approved BOM.</div><ul className="mt-2 list-disc space-y-1 pl-5">{availability.unmappedItems.map(item => <li key={item.itemId}>{item.filterName || item.filterTypeCode || "Product specification"}: {item.reason}</li>)}</ul></div>}
+      {bomExpected && availability.unmappedItems.length > 0 && <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><div className="font-semibold">Some products could not be mapped to an approved BOM.</div><ul className="mt-2 list-disc space-y-1 pl-5">{availability.unmappedItems.map(item => <li key={item.itemId}>{item.filterName || item.filterTypeCode || "Product specification"}: {item.reason}</li>)}</ul></div>}
     </div>}
   </section>;
 }
@@ -550,10 +566,13 @@ export function ItemCard({ item, orderId }: { item: SalesOrderItem; orderId: str
   const template = templateFields(item.templateSpecifications);
   const primary = item as unknown as Record<string, unknown>;
   const sketchId = item.sketchDocumentId;
-  return <div className="rounded-lg border border-slate-200 p-4">
-    <h4 className="font-semibold text-slate-900">{itemDescription(item)}</h4>
-    <p className="text-xs text-slate-500">Quantity: {displayNumber(item.quantity)}</p>
-    <div className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
+  return <details className="rounded-lg border border-slate-200">
+    <summary className="cursor-pointer list-inside px-4 py-3 text-sm font-semibold text-slate-900">
+      {itemDescription(item)} <span className="font-normal text-slate-500">· Qty {displayNumber(item.quantity)}</span>
+    </summary>
+    <div className="border-t border-slate-200 p-4">
+    <div className="mb-3 text-xs text-slate-500">Quantity: {displayNumber(item.quantity)}</div>
+    <div className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
       {item.filterTypeCode && <DetailField label="Filter Type" value={item.filterTypeCode} />}
       {specificationFields.map(([key, label, templateKey]) => {
         const value = specificationValue(primary[key]) || specificationValue(template[templateKey ?? key]);
@@ -565,7 +584,8 @@ export function ItemCard({ item, orderId }: { item: SalesOrderItem; orderId: str
     {sketchId && validDocumentId(orderId) && validDocumentId(item.id) && validDocumentId(sketchId) &&
       <a className="mt-3 inline-block text-xs font-semibold text-blue-700 underline" target="_blank" rel="noreferrer"
         href={`/api/documents/sales/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(item.id)}/sketches/${encodeURIComponent(sketchId)}`}>View engineer sketch</a>}
-  </div>;
+    </div>
+  </details>;
 }
 
 function DetailField({ label, value }: { label: string; value: unknown }) {

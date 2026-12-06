@@ -24,8 +24,20 @@ export const clientProfileColumns = `
 const clientColumns = `${clientProfileColumns},
   c.default_payment_terms paymentTermLabel,
   CASE WHEN c.status = 'active' THEN 1 ELSE 0 END active,
+  (SELECT COUNT(*) FROM inquiry i WHERE i.client_id=c.client_id AND i.status NOT IN ('archived','cancelled','rejected')) totalOrders,
+  (SELECT COUNT(*) FROM job_order j JOIN purchase_order p ON p.po_id=j.po_id
+    JOIN quotation q ON q.quotation_id=p.quotation_id JOIN inquiry i ON i.inquiry_id=q.inquiry_id
+    WHERE i.client_id=c.client_id AND i.status NOT IN ('archived','cancelled','rejected')
+      AND j.archived_at IS NULL AND j.status IN ('prepared','in_production')) activeJobs,
+  (SELECT DATE_FORMAT(MAX(i.created_at), '%Y-%m-%dT%H:%i:%s.%fZ') FROM inquiry i
+    WHERE i.client_id=c.client_id AND i.status NOT IN ('archived','cancelled','rejected')) lastOrderAt,
   NULL updatedAt
 `;
+
+const count = value => {
+  const number = Number(value);
+  return value != null && Number.isSafeInteger(number) && number >= 0 ? number : null;
+};
 
 export function clientDirectoryCriteria(input, inactive = "c.status <> 'active'", { includeIndustry = false } = {}) {
   const where = ['1=1'];
@@ -54,6 +66,9 @@ function project(row) {
   return {
     ...row,
     paymentTermLabel:paymentTermLabel(row.paymentTermCode),
+    totalOrders: count(row.totalOrders),
+    activeJobs: count(row.activeJobs),
+    lastOrderAt: row.lastOrderAt ?? null,
     active: Boolean(Number(row.active)),
     status: Number(row.active) === 1 ? 'active' : 'inactive'
   };
@@ -85,13 +100,24 @@ export function createSalesClientsService({ db }) {
 
       const from = 'client c';
 
-      const [[count]] = await connection.execute(
+      const [[matchedCount]] = await connection.execute(
         `SELECT COUNT(*) total FROM ${from}
          WHERE ${filter}`,
         parameters
       );
 
-      const total = Number(count.total);
+      const [[summary]] = await connection.execute(
+        `SELECT COUNT(*) total,
+          COUNT(CASE WHEN c.status='active' THEN 1 END) active,
+          COUNT(CASE WHEN c.status<>'active' THEN 1 END) inactive,
+          (SELECT COUNT(*) FROM job_order j JOIN purchase_order p ON p.po_id=j.po_id
+            JOIN quotation q ON q.quotation_id=p.quotation_id JOIN inquiry i ON i.inquiry_id=q.inquiry_id
+            WHERE i.status NOT IN ('archived','cancelled','rejected')
+              AND j.archived_at IS NULL AND j.status IN ('prepared','in_production')) activeJobs
+         FROM client c`
+      );
+
+      const total = Number(matchedCount.total);
       const page = Math.min(
         input.page,
         Math.max(1, Math.ceil(total / input.pageSize))
@@ -116,7 +142,11 @@ export function createSalesClientsService({ db }) {
           items: rows.map(project),
           total,
           page,
-          pageSize: input.pageSize
+          pageSize: input.pageSize,
+          summary: {
+            total: count(summary.total), active: count(summary.active),
+            inactive: count(summary.inactive), activeJobs: count(summary.activeJobs)
+          }
         }
       };
     });

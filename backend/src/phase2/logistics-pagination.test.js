@@ -59,7 +59,8 @@ for(const role of ['operations','owner','warehouse','accounting','admin'])test(`
 });
 test('authorized dispatch/completion/tracking retain transactional audit, handoff and payment boundary',async()=>{
   const eta=new Date(Date.now()+28800000+86400000).toISOString().slice(0,10);
-  for(const [previous,body,method='Lalamove'] of [['pending',{status:'in_transit',estimatedDeliveryDate:eta},'Company Vehicle'],['pending',{status:'in_transit'}],['in_transit',{status:'delivered',receivedBy:'Recipient'}],['in_transit',{status:'picked_up',receivedBy:'Recipient'}],['pending',{trackingLink:'https://example.test/track'}]]){
+  const trackingLink='https://carrier.com/track/new-delivery';
+  for(const [previous,body,method='Lalamove'] of [['pending',{status:'in_transit',estimatedDeliveryDate:eta},'Company Vehicle'],['pending',{status:'in_transit'}],['in_transit',{status:'delivered',receivedBy:'Recipient'}],['in_transit',{status:'picked_up',receivedBy:'Recipient'}],['pending',{trackingLink}]]){
     const h=fixture({role:'logistics',handler(sql,p){
       if(sql.includes('SELECT d.* FROM delivery d')){assert.match(sql,/delivery.handed_off/);return [{status:previous,jo_id:'31',tracking_link:null}];}
       if(sql.includes('SELECT CAST(q.inquiry_id AS CHAR) id FROM delivery'))return [{id:'19'}];
@@ -77,12 +78,37 @@ test('authorized dispatch/completion/tracking retain transactional audit, handof
       }
     }});
     const r=await createDeliveryOperations({db:h.db}).update(employee,'41',body);assert.equal(r.success,true,JSON.stringify(r));
+    if(body.trackingLink){
+      const saved=h.calls.find(call=>call.sql==='UPDATE delivery SET tracking_link=? WHERE delivery_id=?');
+      assert.deepEqual(saved.params,[trackingLink,'41']);
+      assert.equal(r.data.trackingLink,trackingLink);
+    }
     if(body.status==='in_transit'){
       assert.equal(r.data.estimatedDeliveryDate,body.estimatedDeliveryDate??null);
     }
     assert.ok(h.calls.some(c=>c.sql.startsWith('INSERT INTO audit_event')));
     assert.ok(!h.calls.some(c=>c.sql.startsWith('UPDATE sales_invoice')));
   }
+});
+test('new Warehouse delivery can persist a real courier tracking URL on its generated delivery ID',async()=>{
+  const trackingLink='https://carrier.com/track/new-jo-73';
+  const h=fixture({role:'warehouse',handler(sql,p){
+    if(sql.includes('SELECT CAST(q.inquiry_id AS CHAR) id FROM job_order'))return [{id:'19'}];
+    if(sql.startsWith('SELECT * FROM job_order'))return [{status:'ready_for_dispatch'}];
+    if(sql.includes('FROM delivery_method WHERE'))return [{delivery_method_id:'82'}];
+    if(sql.startsWith('INSERT INTO delivery('))return {insertId:'9007199254741201',affectedRows:1,warningStatus:0};
+    if(sql.startsWith('SELECT quantity FROM job_order_item'))return [{quantity:'5'}];
+    if(sql.startsWith('SELECT COALESCE(SUM(di.quantity)'))return [{quantity:'0'}];
+    if(sql.startsWith('INSERT INTO delivery_item'))return {insertId:'1',affectedRows:1,warningStatus:0};
+  }});
+  const result=await createDeliveryOperations({db:h.db}).create(actor('warehouse'),{
+    jobOrderId:'31',deliveryMethodId:'82',items:[{jobOrderItemId:'71',quantity:2}],trackingLink
+  });
+  assert.equal(result.success,true,JSON.stringify({result,calls:h.calls}));
+  assert.equal(result.data.id,'9007199254741201');
+  const saved=h.calls.find(call=>call.sql.startsWith('INSERT INTO delivery('));
+  assert.match(saved.sql,/tracking_link\)/);
+  assert.equal(saved.params.at(-1),trackingLink);
 });
 test('invalid transitions and missing recipients roll back without writes',async()=>{
   for(const [previous,body] of [['delivered',{status:'in_transit'}],['pending',{status:'delivered',receivedBy:'Recipient'}],['in_transit',{status:'picked_up',receivedBy:''}]]){

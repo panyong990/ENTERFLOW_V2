@@ -9,12 +9,13 @@ import { PurchaseOrderHistory, purchaseOrderStatusLabel } from "./PurchaseOrderH
 import { CompanySettingsSection } from "./client/CompanySettingsSection";
 import { liveTrackerProjection, trackerProgress, trackerTone } from "./client/statusTracker";
 import { clientInvoiceActionState, clientStatusTone, latestPayment } from "./client/portalPresentation.mjs";
+import { copyTrackingLink, inspectTrackingLink, trackingAvailability } from "./client/trackingLink.mjs";
 import { clientPaymentSection } from "./client/paymentSection.mjs";
 import { Fragment, Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   ClipboardList, MapPin, Truck, CreditCard, Upload, CheckCircle2, Circle,
   Building2, User as UserIcon, Info, Camera, Send, Plus, Trash2, ChevronDown,
-  ChevronUp, FileCheck, X, Settings, ExternalLink, RotateCcw, Printer,
+  ChevronUp, FileCheck, File, FileText, Image as ImageIcon, Copy, X, Settings, ExternalLink, RotateCcw, Printer,
 } from "lucide-react";
 import { Toaster, toast } from "sonner";
 import {
@@ -3173,20 +3174,87 @@ function inquiryToLogisticsRow(inq: Inquiry): LogisticsRow {
   };
 }
 
-function trackingHref(value?: string): string | undefined {
-  if (!value) return undefined;
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.href : undefined;
-  } catch {
-    return undefined;
-  }
+function TrackingLinkModal({ row, returnFocus, onClose }: { row: LogisticsRow; returnFocus: { current: HTMLElement | null }; onClose: () => void }) {
+  const info = inspectTrackingLink(row.trackingLink);
+  const closeButton = useRef<HTMLButtonElement | null>(null);
+  const modalRef = useRef<HTMLElement | null>(null);
+  const closeRef = useRef(onClose);
+  const [copyFeedback, setCopyFeedback] = useState("");
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    closeButton.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeRef.current();
+        return;
+      }
+      if (event.key === "Tab") {
+        const focusable = Array.from(modalRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled])') ?? []);
+        if (!focusable.length) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      returnFocus.current?.focus();
+    };
+  }, [returnFocus]);
+
+  const copyLink = async () => {
+    const copied = await copyTrackingLink(info, navigator.clipboard);
+    setCopyFeedback(copied
+      ? "Tracking link copied."
+      : "Could not copy the tracking link. Select and copy it from the field.");
+  };
+
+  const availabilityMessage = info.state === "available"
+    ? "Copy the stored link to open it in your browser."
+    : info.state === "placeholder"
+      ? "This stored link is a documentation placeholder and is not operational."
+      : info.state === "unsafe"
+        ? "This stored value is not a safe HTTP(S) tracking link."
+        : "A tracking link is not available for this delivery.";
+
+  return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <section ref={modalRef} role="dialog" aria-modal="true" aria-labelledby="client-delivery-tracking-title" className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6" onMouseDown={event => event.stopPropagation()}>
+      <header className="flex items-start justify-between gap-4">
+        <div><h2 id="client-delivery-tracking-title" className="font-syne text-lg font-extrabold text-slate-900">Delivery Tracking</h2><p className="mt-1 font-dm text-xs text-slate-500">Stored tracking information for this delivery.</p></div>
+        <button ref={closeButton} type="button" onClick={onClose} aria-label="Close Delivery Tracking" className="rounded-md p-2 text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A2B4A]"><X size={17} /></button>
+      </header>
+      <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3">
+        <div><dt className="font-dm text-[10px] font-bold uppercase tracking-wide text-slate-500">Job Order</dt><dd className="mt-1 break-words font-mono-jb text-xs font-bold text-slate-900">{row.joNumber || "Unavailable"}</dd></div>
+        <div><dt className="font-dm text-[10px] font-bold uppercase tracking-wide text-slate-500">Delivery method</dt><dd className="mt-1 break-words font-dm text-xs font-semibold text-slate-900">{row.method || "Unavailable"}</dd></div>
+      </dl>
+      <label htmlFor="client-delivery-tracking-url" className="mt-4 block font-dm text-[10px] font-bold uppercase tracking-wide text-slate-500">Stored tracking URL</label>
+      <input id="client-delivery-tracking-url" type="text" readOnly value={info.storedValue} onFocus={event => event.currentTarget.select()} className="mt-1 min-h-10 w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-jb text-xs text-slate-800 focus:border-[#1A2B4A] focus:outline-none focus:ring-2 focus:ring-[#1A2B4A]/20" />
+      <p role={info.state === "unsafe" || info.state === "placeholder" ? "alert" : "status"} className={`mt-2 font-dm text-xs ${info.state === "available" ? "text-slate-600" : "text-amber-800"}`}>{availabilityMessage}</p>
+      {copyFeedback && <p role="status" aria-live="polite" className={`mt-2 font-dm text-xs ${copyFeedback.startsWith("Tracking link copied") ? "text-emerald-700" : "text-red-700"}`}>{copyFeedback}</p>}
+      <footer className="mt-5 flex flex-wrap justify-end gap-2">
+        <button type="button" onClick={onClose} className="min-h-9 rounded-md border border-slate-300 bg-white px-3 py-2 font-dm text-xs font-bold text-slate-700 hover:bg-slate-50">Close</button>
+        <button type="button" onClick={() => void copyLink()} disabled={!info.href} className="inline-flex min-h-9 items-center gap-2 rounded-md bg-[#1A2B4A] px-3 py-2 font-dm text-xs font-bold text-white hover:bg-[#263d62] disabled:cursor-not-allowed disabled:opacity-50"><Copy size={14} /> Copy Link</button>
+      </footer>
+    </section>
+  </div>;
 }
 
 function ClientDeliveryReceiptModal({ row, onClose }: { row: LogisticsRow; onClose: () => void }) {
+  const [trackingOpen, setTrackingOpen] = useState(false);
+  const trackingTrigger = useRef<HTMLElement | null>(null);
+  const tracking = trackingAvailability(row.method, row.trackingLink);
   if (!row.deliveryReceiptNumber || (!row.deliveryReceiptSentAt && row.status !== "DELIVERED")) return null;
-  const trackUrl = trackingHref(row.trackingLink);
   return (
+    <>
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true" aria-label="Delivery Receipt">
       <style>{`
         @media print {
@@ -3219,10 +3287,10 @@ function ClientDeliveryReceiptModal({ row, onClose }: { row: LogisticsRow; onClo
             <InfoPair label="Delivery Status" value={row.status} />
             {row.deliveryReceiptSentAt && <InfoPair label="Receipt Shared" value={formatWorkflowTimestamp(row.deliveryReceiptSentAt)} />}
           </div>
-          {trackUrl && (
-            <a href={trackUrl} target="_blank" rel="noreferrer" className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#1A2B4A] px-4 py-2.5 font-dm text-xs font-bold text-white hover:bg-[#263d62]">
-              <ExternalLink size={14} /> TRACK DELIVERY
-            </a>
+          {tracking.showButton && (
+            <button type="button" onClick={event => { trackingTrigger.current = event.currentTarget; setTrackingOpen(true); }} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#1A2B4A] px-4 py-2.5 font-dm text-xs font-bold text-white hover:bg-[#263d62]">
+              <ExternalLink size={14} /> VIEW TRACKING LINK
+            </button>
           )}
         </div>
         <div className="client-delivery-receipt-actions mt-5 flex justify-end gap-2">
@@ -3233,6 +3301,8 @@ function ClientDeliveryReceiptModal({ row, onClose }: { row: LogisticsRow; onClo
         </div>
       </div>
     </div>
+    {trackingOpen && <TrackingLinkModal row={row} returnFocus={trackingTrigger} onClose={() => setTrackingOpen(false)} />}
+    </>
   );
 }
 
@@ -3241,6 +3311,8 @@ function LogisticsTab({ clientName, focusOrderId, onTargetHandled }: { clientNam
   const { byClient, savePendingSignedDeliveryReceipt, submitPendingSignedDeliveryReceipt, discardPendingSignedDeliveryReceipt } = useOrders("shipments");
   const [filter, setFilter] = useState<ClientDeliveryStatus | "All">("All");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [trackingRow, setTrackingRow] = useState<LogisticsRow | null>(null);
+  const trackingReturnFocus = useRef<HTMLElement | null>(null);
   const [documentPreview, setDocumentPreview] =
     useState<ClientReceiptPreview | null>(null);
   const [missingStoredDocuments, setMissingStoredDocuments] = useState<Record<string, true>>({});
@@ -3889,11 +3961,11 @@ function LogisticsTab({ clientName, focusOrderId, onTargetHandled }: { clientNam
         {visible.map((r) => {
           const isExpanded = expandedId === r.id;
           const Icon = methodIcon(r.method);
+          const tracking = trackingAvailability(r.method, r.trackingLink);
           const receiptIsAvailable = Boolean(r.deliveryReceiptNumber && (r.clientHandoffSent || r.status === "DELIVERED"));
           const hasSignedDR = Boolean(r.signedDRFileName && r.signedDRNumber === r.deliveryReceiptNumber && r.signedDRReceivedAt);
           const receiptFileMissing = Boolean(realMode && r.receiptDocumentId && missingStoredDocuments[storedDocumentKey(r, false)]);
           const signedFileMissing = Boolean(realMode && r.signedReceiptDocumentId && missingStoredDocuments[storedDocumentKey(r, true)]);
-          const trackUrl = trackingHref(r.trackingLink);
           return (
             <div key={r.id} className="overflow-hidden rounded-xl border border-slate-200/70 bg-white transition-[border-color,box-shadow] duration-200 hover:border-slate-300 hover:shadow-sm" style={{ borderColor: isExpanded ? "#CBD5E1" : undefined, boxShadow: isExpanded ? "0 2px 8px rgba(15,23,42,0.06)" : "0 1px 2px rgba(15,23,42,0.04)" }}>
               {/* Row Header */}
@@ -3906,20 +3978,20 @@ function LogisticsTab({ clientName, focusOrderId, onTargetHandled }: { clientNam
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100">
                   <Icon size={18} style={{ color: methodColor(r.method) }} />
                 </div>
-                <div className="grid min-w-0 flex-1 grid-cols-1 items-center gap-2.5 sm:grid-cols-2 sm:gap-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_auto_auto] lg:gap-4">
+                <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
                     <div className="font-mono-jb" style={{ fontSize: 13, fontWeight: 800, color: "#1A2B4A" }}>{r.joNumber ?? r.po}</div>
                     <div className="mt-0.5 line-clamp-1 font-dm" style={{ fontSize: 12, color: "#64748B" }}>{r.item} · Qty {r.qty}</div>
                   </div>
-                  <span className="inline-flex w-fit max-w-full items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-dm text-xs font-semibold text-slate-700">
-                    <Icon size={14} className="shrink-0" style={{ color: r.method ? methodColor(r.method) : "#94A3B8" }} />
-                    <span className="truncate">{r.method ?? "Method not specified"}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-2 justify-self-start whitespace-nowrap rounded-full px-3 py-1.5 font-dm" style={{ fontSize: 10, fontWeight: 800, letterSpacing: 0.45, backgroundColor: r.statusBg, color: r.statusFg }}>
-                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: r.statusFg }} />
-                    {r.sourceStatus ?? r.status}
-                  </span>
-                  <div className="flex justify-end">
+                  <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                    <span className="inline-flex w-fit max-w-full items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-dm text-xs font-semibold text-slate-700">
+                      <Icon size={14} className="shrink-0" style={{ color: r.method ? methodColor(r.method) : "#94A3B8" }} />
+                      <span className="truncate">{r.method ?? "Method not specified"}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-2 whitespace-nowrap rounded-full px-3 py-1.5 font-dm" style={{ fontSize: 10, fontWeight: 800, letterSpacing: 0.45, backgroundColor: r.statusBg, color: r.statusFg }}>
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: r.statusFg }} />
+                      {r.sourceStatus ?? r.status}
+                    </span>
                     <span className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 transition-colors group-hover:bg-white">
                       {isExpanded ? <ChevronUp size={16} style={{ color: "#64748B" }} /> : <ChevronDown size={16} style={{ color: "#64748B" }} />}
                     </span>
@@ -3967,7 +4039,7 @@ function LogisticsTab({ clientName, focusOrderId, onTargetHandled }: { clientNam
                           </div>
                         ))}
                       </div>
-                    {r.status !== "PENDING DELIVERY" && (r.trackingNumber || trackUrl) && (
+                    {(tracking.applicable || (r.status !== "PENDING DELIVERY" && r.trackingNumber)) && (
                       <div className="border-t border-slate-100 pt-3">
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                           <div className="flex items-start gap-3">
@@ -3977,14 +4049,13 @@ function LogisticsTab({ clientName, focusOrderId, onTargetHandled }: { clientNam
                             <div>
                               <div className="font-dm text-xs font-bold uppercase tracking-wide text-slate-500">Tracking</div>
                               {r.trackingNumber && <div className="mt-0.5 font-mono-jb text-xs font-bold text-slate-900">{r.trackingNumber}</div>}
-                              {!r.trackingNumber && <div className="mt-0.5 font-dm text-xs text-slate-600">Tracking link available</div>}
+                              {tracking.applicable && <div className={`mt-0.5 font-dm text-xs ${tracking.link.state === "available" || tracking.link.state === "missing" ? "text-slate-600" : "text-amber-800"}`}>{tracking.message}</div>}
+                              {!tracking.applicable && !r.trackingNumber && <div className="mt-0.5 font-dm text-xs text-slate-600">Tracking link details</div>}
                             </div>
                           </div>
-                          {trackUrl && (
-                            <a href={trackUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md bg-[#1A2B4A] px-3 py-2 font-dm text-[11px] font-extrabold tracking-wide text-white transition-colors hover:bg-[#263d62]">
-                              <ExternalLink size={13} /> TRACK DELIVERY
-                            </a>
-                          )}
+                          {tracking.showButton && <button type="button" onClick={event => { trackingReturnFocus.current = event.currentTarget; setTrackingRow(r); }} className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md bg-[#1A2B4A] px-3 py-2 font-dm text-[11px] font-extrabold tracking-wide text-white transition-colors hover:bg-[#263d62] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1A2B4A] focus-visible:ring-offset-2">
+                            <ExternalLink size={13} /> VIEW TRACKING LINK
+                          </button>}
                         </div>
                       </div>
                     )}
@@ -4016,54 +4087,44 @@ function LogisticsTab({ clientName, focusOrderId, onTargetHandled }: { clientNam
                   )}
 
                   {(realMode || r.clientHandoffSent || hasSignedDR) && <section className="mt-3 border-b border-slate-200/80 pb-3">
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[#1A2B4A]"><FileCheck size={16} /></div>
-                      <div>
-                        <div className="font-syne text-sm font-extrabold text-slate-900">Signed Delivery Receipt</div>
-                        <div className="mt-0.5 font-dm text-xs text-slate-500">Receipt confirmation for this order</div>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[#1A2B4A]"><FileCheck size={16} /></div>
+                        <div>
+                          <div className="font-syne text-sm font-extrabold text-slate-900">Signed Delivery Receipt</div>
+                          {hasSignedDR && <div className="mt-1 font-dm text-xs text-slate-600">Delivery confirmed {realMode ? formatWorkflowDate(r.deliveryDate) : formatWorkflowTimestamp(r.deliveryDate)}</div>}
+                        </div>
                       </div>
+                      {hasSignedDR && <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-dm text-[10px] font-extrabold uppercase tracking-wide ${signedFileMissing ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-800"}`}><CheckCircle2 size={13} /> {signedFileMissing ? "File unavailable" : "Received"}</span>}
                     </div>
                     {hasSignedDR ? (
-                      <div className="mt-3">
-                        <div className={`inline-flex items-center gap-2 font-dm text-xs font-extrabold uppercase tracking-wide ${signedFileMissing ? "text-red-700" : "text-emerald-800"}`}><CheckCircle2 size={14} /> {signedFileMissing ? "File unavailable" : "Received"}</div>
-                        <div className="mt-1 font-dm text-xs text-slate-700">Delivery Date: {realMode ? formatWorkflowDate(r.deliveryDate) : formatWorkflowTimestamp(r.deliveryDate)}</div>
-                        <div className="mt-0.5 break-all font-dm text-xs text-slate-600">{r.signedDRFileName}</div>
-                        {signedFileMissing && <p role="status" className="mt-2 font-dm text-xs text-red-700">The signed receipt file is missing from storage. Contact Logistics with the delivery receipt reference.</p>}
-                        {(realMode ? r.signedReceiptDocumentId && !signedFileMissing : r.signedDRDataUrl) && (
-                          <div className="mt-2 flex flex-wrap gap-2">
-                            <a
-                              href={realMode ? undefined : r.signedDRDataUrl}
-                              role={realMode ? "button" : undefined}
-                              tabIndex={realMode ? 0 : undefined}
-                              onClick={realMode ? event => {
-                                event.preventDefault();
-                                void openStoredReceipt(r, true);
-                              } : undefined}
-                              onKeyDown={realMode ? event => {
-                                if (event.key === "Enter" || event.key === " ") {
-                                  event.preventDefault();
-                                  void openStoredReceipt(r, true);
-                                }
-                              } : undefined}
-                              target="_blank" rel="noreferrer" className="rounded-md border border-emerald-200 bg-white px-3 py-2 font-dm text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-50">VIEW SIGNED DR</a>
-                            <a
-                              href={realMode ? undefined : r.signedDRDataUrl}
-                              role={realMode ? "button" : undefined}
-                              tabIndex={realMode ? 0 : undefined}
-                              onClick={realMode ? event => {
-                                event.preventDefault();
-                                void openStoredReceipt(r, true, true);
-                              } : undefined}
-                              onKeyDown={realMode ? event => {
-                                if (event.key === "Enter" || event.key === " ") {
-                                  event.preventDefault();
-                                  void openStoredReceipt(r, true, true);
-                                }
-                              } : undefined}
-                              download={r.signedDRFileName} className="rounded-md border border-emerald-200 bg-white px-3 py-2 font-dm text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-50">DOWNLOAD SIGNED DR</a>
+                      <>
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:p-4">
+                          <div className="flex min-w-0 items-center gap-3">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-50 text-[#1A2B4A]">
+                              {/\.pdf$/i.test(r.signedDRFileName ?? "") ? <FileText size={19} /> : /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(r.signedDRFileName ?? "") ? <ImageIcon size={19} /> : <File size={19} />}
+                            </div>
+                            <div className="min-w-0"><div className="font-dm text-[10px] font-bold uppercase tracking-wide text-slate-500">Attachment</div><div className="mt-0.5 break-all font-dm text-xs font-semibold text-slate-800">{r.signedDRFileName}</div></div>
                           </div>
-                        )}
-                      </div>
+                          {(realMode ? r.signedReceiptDocumentId && !signedFileMissing : r.signedDRDataUrl) && <div className="flex flex-wrap gap-2 sm:shrink-0">
+                            <a
+                              href={realMode ? undefined : r.signedDRDataUrl}
+                              role={realMode ? "button" : undefined}
+                              tabIndex={realMode ? 0 : undefined}
+                              onClick={realMode ? event => { event.preventDefault(); void openStoredReceipt(r, true); } : undefined}
+                              onKeyDown={realMode ? event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); void openStoredReceipt(r, true); } } : undefined}
+                              target="_blank" rel="noreferrer" className="rounded-md border border-emerald-200 bg-white px-3 py-2 font-dm text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-50">VIEW</a>
+                            <a
+                              href={realMode ? undefined : r.signedDRDataUrl}
+                              role={realMode ? "button" : undefined}
+                              tabIndex={realMode ? 0 : undefined}
+                              onClick={realMode ? event => { event.preventDefault(); void openStoredReceipt(r, true, true); } : undefined}
+                              onKeyDown={realMode ? event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); void openStoredReceipt(r, true, true); } } : undefined}
+                              download={r.signedDRFileName} className="rounded-md border border-emerald-200 bg-white px-3 py-2 font-dm text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-50">DOWNLOAD</a>
+                          </div>}
+                        </div>
+                        {signedFileMissing && <p role="status" className="mt-2 font-dm text-xs text-red-700">The signed receipt file is missing from storage. Contact Logistics with the delivery receipt reference.</p>}
+                      </>
                     ) : realMode && (
                       !r.receiptDocumentId || !["IN TRANSIT", "DELIVERED"].includes(r.status)
                     ) ? (
@@ -4180,7 +4241,7 @@ function LogisticsTab({ clientName, focusOrderId, onTargetHandled }: { clientNam
                             <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                               <InfoPair label="Payment Terms" value={r.paymentTerms} />
                               <InfoPair label="Payment Cycle Started" value={formatWorkflowTimestamp(r.paymentCycleStartedAt)} />
-                              <InfoPair label="Payment Due" value={r.paymentDueDate ?? "—"} />
+                              <InfoPair label="Payment Due" value={r.paymentDueDate ? formatWorkflowDate(r.paymentDueDate) : "—"} />
                               <InfoPair label="Remaining" value={r.paymentIsFullyPaid
                                 ? "Fully paid"
                                 : `${remainingTime}${isOverdue ? ` · ₱${r.paymentState.remainingInvoiceBalance.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} overdue` : ""}`} />
@@ -4202,6 +4263,7 @@ function LogisticsTab({ clientName, focusOrderId, onTargetHandled }: { clientNam
 
       {visible.length === 0 && <div className="rounded-xl border border-slate-200 bg-white p-6 font-dm text-sm text-slate-600">No orders match this delivery filter.</div>}
       {receiptRow && <ClientDeliveryReceiptModal row={receiptRow} onClose={() => setViewReceiptId(null)} />}
+      {trackingRow && <TrackingLinkModal row={trackingRow} returnFocus={trackingReturnFocus} onClose={() => setTrackingRow(null)} />}
       {documentPreview && (
         <ClientReceiptViewer
           document={documentPreview}

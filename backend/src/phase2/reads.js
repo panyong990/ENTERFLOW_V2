@@ -186,7 +186,7 @@ export function createPhase2Reads({
   }
   return {
     list: query => {
-      const v = validateSalesOrderListQuery(query);
+      const v = validateSalesOrderListQuery(query, { allowClientId: true });
       if (!v.success) return Promise.resolve(v);
       return read(db, async c => {
         const q = v.data,
@@ -198,6 +198,10 @@ export function createPhase2Reads({
         if (clientId) {
           where.push('i.client_id=?');
           values.push(clientId);
+        }
+        if (q.clientId !== undefined) {
+          where.push('i.client_id=?');
+          values.push(q.clientId);
         }
         let quotationMatch;
         if (q.q) {

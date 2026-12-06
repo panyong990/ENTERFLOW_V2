@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSalesClientsService } from './sales-clients.service.js';
 import { createClientPortalService } from '../phase2/workflows.js';
+import { validateSalesOrderListQuery } from '../validation/sales.validation.js';
 
 function database(rows = []) {
   const calls = [];
   const connection = {
     async execute(sql, params) {
       calls.push({ sql, params });
+      if (sql.startsWith('SELECT COUNT(*) total,')) return [[{ total: rows.length, active: rows.filter(row => Number(row.active) === 1).length, inactive: rows.filter(row => Number(row.active) !== 1).length, activeJobs: 4 }]];
       if (sql.startsWith('SELECT COUNT(*)')) return [[{ total: rows.length }]];
       return [rows];
     },
@@ -20,6 +22,7 @@ const active = {
   id: '1', companyName: 'Alpha Company', industry: 'Manufacturing',
   contactPerson: 'A Contact', email: 'contact@example.test', phone: '123',
   paymentTermCode: 'NET15', paymentTermLabel: '15-Day Terms', active: 1,
+  totalOrders: 3, activeJobs: 2, lastOrderAt: '2026-12-04T10:00:00.000000Z',
   joinedOn: '2026-01-01', createdAt: '2026-01-01T00:00:00.000000Z', updatedAt: '2026-01-01T00:00:00.000000Z'
 };
 const inactive = { ...active, id: '2', companyName: 'Beta Company', active: 0 };
@@ -33,6 +36,10 @@ test('Sales client list includes inactive companies and uses pagination paramete
   assert.equal(result.data.items.length, 2);
   assert.equal(result.data.items[1].active, false);
   assert.equal(result.data.items[1].status, 'inactive');
+  assert.equal(result.data.items[0].totalOrders, 3);
+  assert.equal(result.data.items[0].activeJobs, 2);
+  assert.equal(result.data.items[0].lastOrderAt, active.lastOrderAt);
+  assert.deepEqual(result.data.summary, { total: 2, active: 1, inactive: 1, activeJobs: 4 });
   assert.match(h.calls.at(-1).sql, /LIMIT \? OFFSET \?/);
   assert.deepEqual(h.calls.at(-1).params.slice(-2), ['2', '0']);
 });
@@ -93,4 +100,10 @@ test('Sales client validation rejects invalid IDs and unsupported query fields',
   assert.equal((await service.detail('0')).code, 'VALIDATION_ERROR');
   assert.equal((await service.list({ password: 'unexpected' })).code, 'VALIDATION_ERROR');
   assert.equal(h.calls.length, 0);
+});
+
+test('Sales order list validates the optional client scope identifier', () => {
+  assert.equal(validateSalesOrderListQuery({ clientId: '21' }, { allowClientId: true }).success, true);
+  assert.equal(validateSalesOrderListQuery({ clientId: 'invalid' }, { allowClientId: true }).success, false);
+  assert.equal(validateSalesOrderListQuery({ clientId: '21' }).success, false);
 });

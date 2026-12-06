@@ -57,9 +57,10 @@ export function validateSalesClientId(id) {
 
 const ORDER_STAGES = ['inquiry', 'quotation', 'po', 'jo', 'in_production', 'quality_inspection', 'ready_for_dispatch', 'dispatched', 'delivered', 'paid', 'overdue'];
 
-export function validateSalesOrderListQuery(query = {}) {
+export function validateSalesOrderListQuery(query = {}, { allowClientId = false } = {}) {
   try {
-    const input = ownData(query, ['q', 'status', 'stage', 'sort', 'page', 'pageSize', 'cancellationStatus']);
+    const allowed = ['q', 'status', 'stage', 'sort', 'page', 'pageSize', 'cancellationStatus', ...(allowClientId ? ['clientId'] : [])];
+    const input = ownData(query, allowed);
     if (!input) return fail({ query: 'Unsupported query fields.' });
     const integer = (value, fallback, max) => value === undefined
       ? fallback
@@ -68,11 +69,12 @@ export function validateSalesOrderListQuery(query = {}) {
         : null;
     const page = integer(input.page, 1, 100000);
     const pageSize = integer(input.pageSize, 25, 100);
+    const clientId = !allowClientId || input.clientId === undefined ? undefined : validateApplicationId(input.clientId).success ? input.clientId : null;
     const q = input.q === undefined ? '' : input.q;
     const status = input.status ?? 'all';
     const stage = input.stage ?? 'all';
     const sort = input.sort ?? 'submitted-desc';
-    if (!page || !pageSize || typeof q !== 'string' || q.length > 254 || !q.isWellFormed() ||
+    if (!page || !pageSize || (allowClientId && input.clientId !== undefined && clientId === null) || typeof q !== 'string' || q.length > 254 || !q.isWellFormed() ||
         !['all', 'open', 'archived'].includes(status) ||
         !(stage === 'all' || ORDER_STAGES.includes(stage)) ||
         (input.cancellationStatus !== undefined && !['all', 'pending', 'approved', 'declined'].includes(input.cancellationStatus)) ||
@@ -80,7 +82,8 @@ export function validateSalesOrderListQuery(query = {}) {
       return fail({ query: 'Invalid order filters or pagination.' });
     }
     return { success: true, data: { page, pageSize, q: q.trim(), status, stage, sort,
-      ...(input.cancellationStatus === undefined ? {} : { cancellationStatus: input.cancellationStatus }) } };
+      ...(input.cancellationStatus === undefined ? {} : { cancellationStatus: input.cancellationStatus }),
+      ...(clientId === undefined ? {} : { clientId }) } };
   } catch {
     return fail({ query: 'Valid order directory parameters are required.' });
   }

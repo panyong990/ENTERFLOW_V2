@@ -25,6 +25,7 @@ import { useOrders } from "../store/orders";
 import { buildOrderHistory, getFinishedGoodOrderActivity } from "../store/recurringOrders";
 import { FILTER_TYPES, GROUP_DISPLAY, labelForType } from "../store/filterTemplates";
 import type { FinishedGood } from "../store/materials";
+import { useWarehouseRevalidation } from "./useWarehouseRevalidation";
 
 type FinishedGoodsSort = "orders-desc" | "orders-asc" | "company-asc" | "type-asc";
 
@@ -80,84 +81,108 @@ export function FinishedGoodsOrderActivity({ className = "", onItemClick }: {
   const realWarehouse = mode === "real" &&
     (role === "warehouse" || role === "operations");
   const [realResult, setRealResult] = useState<WarehouseFinishedGoodsResponse | null>(null);
+  const [realResultKey, setRealResultKey] = useState("");
   const [realLoading, setRealLoading] = useState(true);
   const [realError, setRealError] = useState(false);
-  const [reload, setReload] = useState(0);
+  const operationsRequestStarted = useRef("");
   const [selectedProductId, setSelectedProductId] =
     useState<string | null>(null);
   const [loadedKey, setLoadedKey] = useState("");
-  const requestKey = JSON.stringify([mode, role, query.trim(), filterType, monthFilter, yearFilter, sort, reload]);
+  const warehouseRequestKey = JSON.stringify([mode, role, query.trim(), filterType, monthFilter, yearFilter, sort]);
 
   useEffect(() => {
-    if (!realWarehouse) {
+    if (realWarehouse && role === "warehouse") return;
+    if (!realOperations) {
       setRealResult(null);
+      setRealResultKey("");
       setLoadedKey("");
-      return;
     }
+  }, [realOperations, realWarehouse, role]);
 
-    const controller = new AbortController();
-    setRealLoading(true);
-    setRealError(false);
+  const operationsRevalidation = useWarehouseRevalidation({
+    enabled: realOperations,
+    scopeKey: warehouseRequestKey,
+    initialRequest: false,
+    refresh: async (signal, { commit }) => {
+      operationsRequestStarted.current = warehouseRequestKey;
+      const response = await listOperationsFinishedGoods({
+        q: query.trim(),
+        filterType,
+        month: monthFilter,
+        year: yearFilter,
+        sort
+      }, signal);
 
-    const timer = window.setTimeout(async () => {
-      try {
-        const load = realOperations
-          ? listOperationsFinishedGoods
-          : listWarehouseFinishedGoods;
-        const response = await load({
-          q: query.trim(),
-          filterType,
-          month: monthFilter,
-          year: yearFilter,
-          sort
-        }, controller.signal);
-
-        if (!controller.signal.aborted) {
-          setRealResult(response);
-          setLoadedKey(requestKey);
-        }
-      } catch {
-        if (!controller.signal.aborted) {
-          setRealError(true);
-          setLoadedKey(requestKey);
-        }
-      } finally {
-        if (!controller.signal.aborted) setRealLoading(false);
-      }
-    }, 250);
-
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [realWarehouse, realOperations, query, filterType, monthFilter, yearFilter, sort, requestKey]);
+      return commit(() => {
+        setRealResult(response);
+        setRealResultKey(warehouseRequestKey);
+        setLoadedKey(warehouseRequestKey);
+        setRealError(false);
+        setRealLoading(false);
+      });
+    },
+    onError: () => {
+      setLoadedKey(warehouseRequestKey);
+      setRealError(true);
+      setRealLoading(false);
+    }
+  });
 
   useEffect(() => {
-    if (!realWarehouse) return;
+    if (!realOperations) return;
+    const timer = window.setTimeout(
+      () => {
+        if (operationsRequestStarted.current !== warehouseRequestKey) {
+          void operationsRevalidation.request(true);
+        }
+      },
+      250
+    );
+    return () => window.clearTimeout(timer);
+  }, [realOperations, warehouseRequestKey, operationsRevalidation.request]);
 
-    const refresh = () => {
-      if (document.visibilityState === "visible") {
-        setReload(value => value + 1);
-      }
-    };
+  const warehouseRevalidation = useWarehouseRevalidation({
+    enabled: realWarehouse && role === "warehouse",
+    scopeKey: warehouseRequestKey,
+    refresh: async (signal, { commit }) => {
+      const response = await listWarehouseFinishedGoods({
+        q: query.trim(),
+        filterType,
+        month: monthFilter,
+        year: yearFilter,
+        sort
+      }, signal);
 
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
+      return commit(() => {
+        setRealResult(response);
+        setRealResultKey(warehouseRequestKey);
+        setLoadedKey(warehouseRequestKey);
+        setRealError(false);
+        setRealLoading(false);
+      });
+    },
+    onError: () => {
+      setLoadedKey(warehouseRequestKey);
+      setRealError(true);
+      setRealLoading(false);
+    }
+  });
 
-    return () => {
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [realWarehouse]);
+  useEffect(() => {
+    if (role !== "warehouse" || (!selectedProductId && !filterOpen)) return;
+    return warehouseRevalidation.protection.acquire("finished-goods-view");
+  }, [filterOpen, role, selectedProductId, warehouseRevalidation.protection]);
 
+  const activeRequestKey = warehouseRequestKey;
   const inventoryLoading = realWarehouse
-    ? realLoading || loadedKey !== requestKey
+    ? realLoading || loadedKey !== activeRequestKey
     : demoLoading;
 
   const inventoryError = realWarehouse ? realError : demoError;
 
   const refreshInventory = () => {
-    if (realWarehouse) setReload(value => value + 1);
+    if (realWarehouse && role === "warehouse") void warehouseRevalidation.request(true);
+    else if (realOperations) void operationsRevalidation.request(true);
     else demoRefresh();
   };
 
@@ -247,8 +272,12 @@ export function FinishedGoodsOrderActivity({ className = "", onItemClick }: {
     ? realResult?.filterOptions.years ?? []
     : finishedGoodsFilterValues.years;
 
+  const hasWarehouseSnapshot = realResultKey === warehouseRequestKey;
+  const hasOperationsSnapshot = realResultKey === warehouseRequestKey;
   const displayedRows = realWarehouse
-    ? (inventoryLoading || inventoryError ? [] : realResult?.items ?? [])
+    ? (role === "warehouse"
+      ? hasWarehouseSnapshot ? realResult?.items ?? [] : []
+      : hasOperationsSnapshot ? realResult?.items ?? [] : [])
         .map(row => ({
           item: row.item,
           recurringOrders: row.recurringOrders,
@@ -282,7 +311,9 @@ export function FinishedGoodsOrderActivity({ className = "", onItemClick }: {
         clickItem: item
       }));
   const selectedProduct = realWarehouse &&
-    !inventoryLoading && !inventoryError
+    (role === "warehouse"
+      ? hasWarehouseSnapshot
+      : hasOperationsSnapshot)
       ? realResult?.items.find(
           row => row.item.id === selectedProductId
         ) ?? null
@@ -362,11 +393,27 @@ export function FinishedGoodsOrderActivity({ className = "", onItemClick }: {
         {realWarehouse && (
           <p className="font-dm mt-1 text-xs text-slate-500">
             Completed production remains visible until delivery is confirmed.
-            {!inventoryLoading && !inventoryError && (
+            {(!inventoryLoading && !inventoryError) || (realOperations && hasOperationsSnapshot) ? (
               <span className="ml-2 font-semibold text-slate-700">
                 {displayedRows.length} matching products
               </span>
-            )}
+            ) : null}
+          </p>
+        )}
+        {realOperations && inventoryError && hasOperationsSnapshot && (
+          <p role="alert" className="mt-2 rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            Refresh failed. Showing the last confirmed finished-goods snapshot.
+            <button type="button" onClick={refreshInventory} className="ml-2 underline">
+              Retry
+            </button>
+          </p>
+        )}
+        {realWarehouse && role === "warehouse" && inventoryError && hasWarehouseSnapshot && (
+          <p role="alert" className="mt-2 rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            Refresh failed. Showing the last confirmed finished-goods snapshot.
+            <button type="button" onClick={refreshInventory} className="ml-2 underline">
+              Retry
+            </button>
           </p>
         )}
       </div>
@@ -523,9 +570,9 @@ export function FinishedGoodsOrderActivity({ className = "", onItemClick }: {
                   <td colSpan={realWarehouse ? 6 : 8} className="px-6 py-10 text-center font-dm" style={{ fontSize: 13, color: "#94A3B8" }}>
                     <Boxes size={28} style={{ color: "#CBD5E1", margin: "0 auto 8px" }} />
                     <p role={inventoryError && !inventoryLoading ? "alert" : "status"}>
-                      {inventoryLoading
+                      {inventoryLoading && !(realOperations && hasOperationsSnapshot)
                         ? "Loading authenticated finished-good inventory…"
-                        : inventoryError
+                        : inventoryError && !(realOperations && hasOperationsSnapshot)
                           ? "Finished-good inventory is unavailable."
                           : !realWarehouse && finishedGoods.length === 0
                             ? "No finished-good inventory records are available."
@@ -533,7 +580,7 @@ export function FinishedGoodsOrderActivity({ className = "", onItemClick }: {
                               ? "No completed products are awaiting delivery."
                               : "No finished goods match the selected search and filters."}
                     </p>
-                    {inventoryError && !inventoryLoading && (
+                    {inventoryError && !inventoryLoading && !(realOperations && hasOperationsSnapshot) && (
                       <button type="button" onClick={refreshInventory} className="mt-3 rounded border border-slate-300 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50">
                         Retry inventory
                       </button>
@@ -682,13 +729,32 @@ function OperationsProductFulfillment({
   item: FulfillmentProduct;
   scope: "warehouse" | "operations";
 }) {
-  const [data, setData] =
+  const { role } = useSession();
+  const warehouseDetailKey = `${item.source}:${item.originalId}:${scope}`;
+  const [dataSnapshot, setData] =
     useState<OperationsFinishedGoodsDetail | null>(null);
-
-  const [error, setError] = useState(false);
+  const [dataKey, setDataKey] = useState("");
+  const [errorState, setError] = useState(false);
+  const [errorKey, setErrorKey] = useState("");
   const [retry, setRetry] = useState(0);
 
+  const warehouseRevalidation = useWarehouseRevalidation({
+    enabled: scope === "warehouse" && role === "warehouse",
+    scopeKey: warehouseDetailKey,
+    refresh: async (signal, { commit }) => {
+      const result = await getOperationsFinishedGoodsDetail(item, signal, scope);
+      return commit(() => {
+        setData(result);
+        setDataKey(warehouseDetailKey);
+        setError(false);
+        setErrorKey("");
+      });
+    },
+    onError: () => setErrorKey(warehouseDetailKey)
+  });
+
   useEffect(() => {
+    if (scope === "warehouse" && role === "warehouse") return;
     const controller = new AbortController();
     let pending = false;
 
@@ -737,7 +803,15 @@ function OperationsProductFulfillment({
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [item.source, item.originalId, scope, retry]);
+  }, [item.source, item.originalId, role, scope, retry]);
+
+  const isWarehouseRevalidation = scope === "warehouse" && role === "warehouse";
+  const data = isWarehouseRevalidation
+    ? dataKey === warehouseDetailKey ? dataSnapshot : null
+    : dataSnapshot;
+  const error = isWarehouseRevalidation
+    ? errorKey === warehouseDetailKey
+    : errorState;
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-5">
@@ -750,7 +824,7 @@ function OperationsProductFulfillment({
         Only undelivered quantities remain in active inventory.
       </p>
 
-      {error ? (
+      {error && !data ? (
         <div role="alert" className="mt-4 rounded-lg bg-red-50 p-3">
           <p className="text-xs text-red-700">
             Unable to load fulfillment records.
@@ -759,8 +833,12 @@ function OperationsProductFulfillment({
             type="button"
             className="mt-2 text-xs font-semibold text-red-700 underline"
             onClick={() => {
-              setError(false);
-              setRetry(value => value + 1);
+              if (isWarehouseRevalidation) {
+                void warehouseRevalidation.request(true);
+              } else {
+                setError(false);
+                setRetry(value => value + 1);
+              }
             }}
           >
             Retry
@@ -772,6 +850,13 @@ function OperationsProductFulfillment({
         </p>
       ) : (
         <>
+          {error && <p role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
+            Refresh failed. Showing the last confirmed fulfillment records.
+            <button type="button" className="ml-2 underline"
+              onClick={() => void warehouseRevalidation.request(true)}>
+              Retry
+            </button>
+          </p>}
           <div className="mt-4 grid grid-cols-2 gap-3">
             {fulfillmentFields.map(({ key, label }) => (
               <div

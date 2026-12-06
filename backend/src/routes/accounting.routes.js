@@ -37,6 +37,53 @@ export function createAccountingRouter({
     }
   });
 
+  router.get('/ledger-summary',
+    permission('invoices', 'read'),
+    permission('payments', 'read'),
+    async (request, response) => {
+      try {
+        const result = await dashboardService.ledgerSummary(
+          request.auth,
+          request.query
+        );
+
+        if (result.success) {
+          return response.json({
+            success: true,
+            data: result.data
+          });
+        }
+
+        const status = {
+          FORBIDDEN: 403,
+          VALIDATION_ERROR: 400
+        }[result.code] ?? 503;
+
+        return response.status(status).json({
+          success: false,
+          code: status === 503
+            ? 'SERVICE_UNAVAILABLE'
+            : result.code,
+          message: 'Accounting ledger summary could not be loaded.'
+        });
+      } catch {
+        return response.status(503).json({
+          success: false,
+          code: 'SERVICE_UNAVAILABLE',
+          message: 'Accounting ledger summary is temporarily unavailable.'
+        });
+      }
+    }
+  );
+
+  router.get('/ledger-page',permission('invoices','read'),permission('payments','read'),async(req,res)=>{
+    try{
+      const result=await service.ledgerPage(req.auth,req.query);
+      if(result.success)return res.json({success:true,data:result.data});
+      const status={FORBIDDEN:403,VALIDATION_ERROR:400}[result.code]??503;
+      return res.status(status).json({success:false,code:result.code,message:'Payment section could not be loaded.'});
+    }catch{return res.status(503).json({success:false,code:'SERVICE_UNAVAILABLE',message:'Payment section is temporarily unavailable.'});}
+  });
   router.get('/invoices', permission('invoices', 'read'), controller.listInvoices);
   router.get('/invoices/:id', permission('invoices', 'read'), controller.getInvoice);
   router.get('/payments', permission('payments', 'read'), controller.listPayments);

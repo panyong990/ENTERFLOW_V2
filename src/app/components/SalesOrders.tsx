@@ -1,4 +1,5 @@
 import { useOperationsOrderSection } from "./operations/useOperationsOrderSection";
+import { useWarehouseRevalidation } from "./useWarehouseRevalidation";
 import { SecureDocumentPreview } from "./SecureDocumentPreview";
 import { operationsPurchaseOrderDocumentPath } from "../api/operationsOrders";
 
@@ -1448,75 +1449,57 @@ function OperationsJobsPagination({
 
 function ApiOperationsSalesMonitoring() {
   const session = useSession();
+  const key = JSON.stringify([session.userId, session.role]);
 
   const [state, setState] = useState<{
-    rows: OperationsOrderRow[];
+    key: string;
     summary?: OperationsOrdersSummary;
     loading: boolean;
     error?: string;
-  }>({ rows: [], loading: true });
+  }>({ key: "", loading: true });
 
-  const [attempt, setAttempt] = useState(0);
+  const revalidation = useWarehouseRevalidation({
+    enabled: session.mode === "real" && session.role === "operations",
+    scopeKey: key,
+    refresh: async (signal, { commit }) => {
+      const summary = await getOperationsOrdersSummary(signal);
+      return commit(() => setState({
+        key,
+        summary,
+        loading: false
+      }));
+    },
+    onError: () => setState(previous => ({
+      key,
+      summary: previous.key === key ? previous.summary : undefined,
+      loading: false,
+      error: "Unable to load sales summary."
+    }))
+  });
 
-  useEffect(() => {
-    let active: AbortController | undefined;
-    let disposed = false;
-
-    const load = () => {
-      if (disposed || active) return;
-
-      const controller = new AbortController();
-      active = controller;
-
-      getOperationsOrdersSummary(controller.signal)
-        .then(summary => {
-        if (!disposed && !controller.signal.aborted) {
-          setState({ rows: [], summary, loading: false });
-        }
-      }).catch(() => {
-        if (!disposed && !controller.signal.aborted) {
-          setState({
-            rows: [],
-            loading: false,
-            error: "Unable to load sales summary."
-          });
-        }
-      }).finally(() => {
-        if (active === controller) active = undefined;
-      });
-    };
-
-    const revalidate = () => {
-      if (document.visibilityState === "visible") load();
-    };
-
-    load();
-
-    window.addEventListener("focus", revalidate);
-    document.addEventListener("visibilitychange", revalidate);
-
-    return () => {
-      disposed = true;
-      active?.abort();
-      window.removeEventListener("focus", revalidate);
-      document.removeEventListener("visibilitychange", revalidate);
-    };
-  }, [session.userId, session.role, attempt]);
+  const current = state.key === key
+    ? state
+    : { key, summary: undefined, loading: true, error: undefined };
+  const retry = () => {
+    setState(previous => ({
+      key,
+      summary: previous.key === key ? previous.summary : undefined,
+      loading: previous.key !== key || !previous.summary
+    }));
+    void revalidation.request(true);
+  };
 
   return <OperationsSalesMonitoring
     liveMode
     inquiries={[]}
     completedJOs={[]}
-    liveSummary={state.summary}
+    liveSummary={current.summary}
     unavailable={
-      state.loading
+      current.loading
         ? "Loading sales summary..."
-        : state.error
+        : current.error
     }
-    retry={state.error ? () => {
-      setState({ rows: [], loading: true });
-      setAttempt(value => value + 1);
-    } : undefined}
+    retry={current.error ? retry : undefined}
   />;
 }
 
@@ -1903,10 +1886,13 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
     [inquiries, query, statusFilter]
   );
 
+  const appliedLiveTarget = useRef<string | null>(null);
   useEffect(() => {
-    if (!targetInquiryId) return;
+    if (!targetInquiryId) { appliedLiveTarget.current = null; return; }
+    if (live && appliedLiveTarget.current === targetInquiryId) return;
     const target = inquiries.find((inquiry) => inquiry.id === targetInquiryId);
     if (!target) return;
+    if (live) appliedLiveTarget.current = targetInquiryId;
     setQuery(target.code);
     setExpandedCards((current) => ({ ...current, quotation: target.id }));
   }, [inquiries, targetInquiryId]);
@@ -2126,7 +2112,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
       </div>}
 
       {workspaceSection === "pipeline" && <div className="px-8 py-6">
-        <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
           {columns.map((col) => {
             /* Part 4B will provide the payment-verified source for the ready-for-job-order column. */
             const isCollapsibleColumn = col.id === "quotation" || col.id === "readyForJobOrder";
@@ -2147,8 +2133,8 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
                      (col.id === "inquiry" && isLiveQuotationDraft(c));
                  });
             return (
-              <div key={col.id} className="rounded-xl border border-slate-200/70 flex flex-col bg-white" style={{ minHeight: 600 }}>
-                <div className="px-5 py-4 border-b border-slate-200/70 flex items-center justify-between rounded-t-xl" style={{ backgroundColor: "#F4F6F9" }}>
+              <div key={col.id} className="rounded-xl border border-slate-200/70 flex flex-col bg-white min-w-0 min-h-0" style={{ maxHeight: 560 }}>
+                <div className="px-5 py-4 border-b border-slate-200/70 flex items-center justify-between rounded-t-xl shrink-0" style={{ backgroundColor: "#F4F6F9" }}>
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full" style={{ backgroundColor: col.tint }} aria-hidden />
                     <h3 className="font-syne" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A", letterSpacing: 0.6 }}>{col.title}</h3>
@@ -2158,9 +2144,9 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
                   </span>
                 </div>
 
-                <div className="flex-1 p-4 flex flex-col gap-3">
+                <div className="flex-1 min-h-0 p-4 flex flex-col gap-3 overflow-y-auto [&>*]:shrink-0" tabIndex={0} aria-label={col.title + " records"} style={{ scrollbarWidth: "thin", scrollbarGutter: "stable" }}>
                   {colCards.length === 0 && (
-                    <div className="flex-1 flex items-center justify-center font-dm" style={{ fontSize: 12, color: "#94A3B8" }}>No items</div>
+                    <div className="min-h-[100px] flex items-center justify-center font-dm" style={{ fontSize: 12, color: "#94A3B8" }}>No items</div>
                   )}
 
                   {colCards.map((c) => (

@@ -39,6 +39,7 @@ import {
   useRealLogisticsShipments,
   type LogisticsRecord,
 } from "./RealLogisticsShipments";
+
 import {
   AlertDialog,
   AlertDialogAction,
@@ -49,6 +50,21 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "./ui/alert-dialog";
+
+type LogisticsRevalidationProtection = {
+  acquire: (reason?: string) => () => void;
+};
+
+function useLogisticsRevalidationLock(
+  protection: LogisticsRevalidationProtection | undefined,
+  active: boolean,
+  reason: string,
+) {
+  useEffect(() => {
+    if (!protection || !active) return;
+    return protection.acquire(reason);
+  }, [protection, active, reason]);
+}
 
 function toEnrichedLogisticsRecord(
   shipment: Parameters<typeof toLogisticsRecord>[0]
@@ -509,6 +525,9 @@ function SignedReceiptViewer({
 
 function DeliveryDetailModal({
   inquiry,
+  revalidationProtection,
+  detailError,
+  onRetryDetail,
   onClose,
   onStageSignedDR,
   onSubmitSignedDR,
@@ -517,6 +536,9 @@ function DeliveryDetailModal({
   onTrackingLinkChange,
 }: {
   inquiry: LogisticsRecord;
+  revalidationProtection?: LogisticsRevalidationProtection;
+  detailError?: string;
+  onRetryDetail?: () => void;
   onClose: () => void;
   onStageSignedDR: (
     id: string,
@@ -538,6 +560,12 @@ function DeliveryDetailModal({
     useState(false);
 
   const readOnly = Boolean(inquiry.shipment);
+  useLogisticsRevalidationLock(
+    revalidationProtection,
+    readOnly && (uploadingSignedDR || submitSignedDRConfirmationOpen || receiptPreviewOpen ||
+      printReceiptOnOpen || signedReceiptOpen || pendingSignedReceiptOpen),
+    "delivery-detail-dialog",
+  );
   const unavailableReason = "Unavailable: no approved Logistics mutation API is connected.";
   const signedDRReceived = isDemoLogisticsRecord(inquiry) && hasValidSignedDeliveryReceipt(inquiry);
   const delivered = isDelivered(inquiry);
@@ -645,6 +673,7 @@ function DeliveryDetailModal({
       {inquiry.shipment ? (
         <LiveDeliveryStatusAction
           shipment={inquiry.shipment}
+          revalidationProtection={revalidationProtection}
           className={"hidden items-center gap-2 rounded-md bg-[#1A2B4A] px-3 py-2 font-dm text-xs font-bold text-white hover:bg-[#263d62] disabled:cursor-not-allowed disabled:opacity-50 sm:inline-flex"}
         />
       ) : (
@@ -670,6 +699,13 @@ function DeliveryDetailModal({
             </button>
           </div>
         </header>
+
+        {readOnly && detailError && (
+          <div role="alert" className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-5 py-3 font-dm text-xs text-amber-950 sm:px-8">
+            <span>Refresh failed. Showing the last confirmed delivery details. {detailError}</span>
+            <button type="button" onClick={onRetryDetail} className="shrink-0 rounded-md border border-amber-300 bg-white px-3 py-1.5 font-bold">Retry shipment detail</button>
+          </div>
+        )}
 
         <div className="mx-auto grid max-w-7xl gap-5 px-5 py-6 sm:px-8 lg:grid-cols-2">
           <section className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-sm lg:col-span-2">
@@ -740,6 +776,7 @@ function DeliveryDetailModal({
       {inquiry.shipment ? (
         <LiveDeliveryStatusAction
           shipment={inquiry.shipment}
+          revalidationProtection={revalidationProtection}
           className={"mt-5 inline-flex items-center gap-2 rounded-md bg-[#1A2B4A] px-3 py-2.5 font-dm text-xs font-bold text-white hover:bg-[#263d62] disabled:cursor-not-allowed disabled:opacity-50 sm:hidden"}
         />
       ) : (
@@ -854,6 +891,7 @@ function DeliveryDetailModal({
               <LiveLogisticsTracking
                 key={inquiry.shipment.id}
                 shipment={inquiry.shipment}
+                revalidationProtection={revalidationProtection}
               />
             ) : (
               <input
@@ -917,6 +955,7 @@ function DeliveryDetailModal({
       <LiveSendReceiptToClient
         key={inquiry.shipment.id}
         shipment={inquiry.shipment}
+        revalidationProtection={revalidationProtection}
       />
     ) : (
       <button
@@ -943,6 +982,7 @@ function DeliveryDetailModal({
       <LiveSignedReceiptPreparation
         key={inquiry.shipment.id}
         shipment={inquiry.shipment}
+        revalidationProtection={revalidationProtection}
       />
     ) : (
       <section className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-sm">
@@ -2040,13 +2080,20 @@ function LogisticsPage() {
             </div>
 
             <span className="font-dm rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
-              {realMode ? (remote.loading || remote.error ? "—" : remote.total) : visible.length}
+              {realMode ? (remote.hasSnapshot ? remote.total : "—") : visible.length}
             </span>
           </div>
 
+          {realMode && remote.error && remote.hasSnapshot && (
+            <div role="alert" className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-5 py-3 font-dm text-xs text-amber-950">
+              <span>Refresh failed. Showing the last confirmed shipment snapshot. {remote.error}</span>
+              <button type="button" onClick={remote.refresh} className="shrink-0 rounded-md border border-amber-300 bg-white px-3 py-1.5 font-bold">Retry shipments</button>
+            </div>
+          )}
+
           {realMode && remote.loading ? (
             <p role="status" className="p-6 font-dm text-sm text-slate-500">Loading Logistics shipments...</p>
-          ) : realMode && remote.error ? (
+          ) : realMode && remote.error && !remote.hasSnapshot ? (
             <div className="p-6">
               <p role="alert" className="font-dm text-sm text-red-800">{remote.error}</p>
               <button type="button" onClick={remote.refresh} className="mt-3 rounded-md border border-slate-300 px-3 py-2 font-dm text-xs font-bold">Retry shipments</button>
@@ -2166,7 +2213,7 @@ function LogisticsPage() {
               </table>
             </div>
           )}
-          {realMode&&!remote.loading&&!remote.error&&<ShipmentPagination page={remote.page} total={remote.total} onPage={page=>setPages(p=>({...p,[view]:page}))}/>}
+          {realMode&&remote.hasSnapshot&&!remote.loading&&<ShipmentPagination page={remote.page} total={remote.total} onPage={page=>setPages(p=>({...p,[view]:page}))}/>}
         </section>
       </div>
 
@@ -2187,6 +2234,9 @@ function LogisticsPage() {
         <DeliveryDetailModal
           key={`${realMode ? "real" : "demo"}:${selectedInquiry.id}`}
           inquiry={selectedInquiry}
+          revalidationProtection={realMode ? remote.protection : undefined}
+          detailError={realMode ? remote.detailError : undefined}
+          onRetryDetail={realMode ? remote.retryDetail : undefined}
           onClose={() => setOpenId(null)}
           onStageSignedDR={handleStageSignedDR}
           onSubmitSignedDR={handleSubmitSignedDR}
@@ -2833,12 +2883,13 @@ async function openOfficialLogisticsReceipt(shipment: {
 }
 
 
-function LiveLogisticsTracking({ shipment }: {
+function LiveLogisticsTracking({ shipment, revalidationProtection }: {
   shipment: {
     id: string;
     status: string;
     trackingLink?: string | null;
   };
+  revalidationProtection?: LogisticsRevalidationProtection;
 }) {
   const [saved, setSaved] = useState(shipment.trackingLink ?? "");
   const [draft, setDraft] = useState(shipment.trackingLink ?? "");
@@ -2849,6 +2900,14 @@ function LiveLogisticsTracking({ shipment }: {
 
   const editable = ["pending", "in_transit"].includes(shipment.status);
   const dirty = draft.trim() !== saved;
+  useLogisticsRevalidationLock(revalidationProtection, saving || dirty && !uncertain, "tracking-edit");
+
+  useEffect(() => {
+    if (dirty || saving || uncertain) return;
+    const confirmedLink = shipment.trackingLink ?? "";
+    setSaved(confirmedLink);
+    setDraft(confirmedLink);
+  }, [shipment.trackingLink, dirty, saving, uncertain]);
 
   async function saveTracking() {
     if(writeLock.current)return;
@@ -2982,13 +3041,14 @@ function LiveLogisticsTracking({ shipment }: {
 }
 
 
-function LiveSendReceiptToClient({ shipment }: {
+function LiveSendReceiptToClient({ shipment, revalidationProtection }: {
   shipment: {
     id: string;
     status: string;
     receiptDocumentId?: string | null;
     deliveryReceiptSentToClientAt?: string | null;
   };
+  revalidationProtection?: LogisticsRevalidationProtection;
 }) {
   const [sending, setSending] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -2998,6 +3058,7 @@ function LiveSendReceiptToClient({ shipment }: {
   const [message, setMessage] = useState("");
   const [uncertain, setUncertain] = useState(false);
   const writeLock=useRef(false);
+  useLogisticsRevalidationLock(revalidationProtection, sending || confirming && !uncertain, "receipt-send-confirmation");
 
   async function sendReceipt() {
     if(writeLock.current)return;
@@ -3155,7 +3216,7 @@ function LiveSendReceiptToClient({ shipment }: {
 }
 
 
-function LiveDeliveryStatusAction({shipment,className}:{shipment:{id:string;status:string;deliveryReceiptSentToClientAt?:string|null};className:string}) {
+function LiveDeliveryStatusAction({shipment,className,revalidationProtection}:{shipment:{id:string;status:string;deliveryReceiptSentToClientAt?:string|null};className:string;revalidationProtection?:LogisticsRevalidationProtection}) {
   const [busy,setBusy]=useState(false);
   const [confirming,setConfirming]=useState(false);
   const [receivedBy,setReceivedBy]=useState('');
@@ -3163,6 +3224,7 @@ function LiveDeliveryStatusAction({shipment,className}:{shipment:{id:string;stat
   const [message,setMessage]=useState('');
   const [uncertain,setUncertain]=useState(false);
   const submitting=useRef(false);
+  useLogisticsRevalidationLock(revalidationProtection, busy || confirming && !uncertain, "delivery-status-confirmation");
   const pending=shipment.status==='pending';
   if(!pending&&shipment.status!=='in_transit')return null;
   const next=pending?'in_transit':completion;
@@ -3194,7 +3256,7 @@ function LiveDeliveryStatusAction({shipment,className}:{shipment:{id:string;stat
 }
 
 
-function LiveSignedReceiptPreparation({ shipment }: {
+function LiveSignedReceiptPreparation({ shipment, revalidationProtection }: {
   shipment: {
     id: string;
     status: string;
@@ -3206,6 +3268,7 @@ function LiveSignedReceiptPreparation({ shipment }: {
     deliveryReceiptReference?: string | null;
     deliveryReceiptSentToClientAt?: string | null;
   };
+  revalidationProtection?: LogisticsRevalidationProtection;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState("");
@@ -3218,6 +3281,11 @@ function LiveSignedReceiptPreparation({ shipment }: {
   const [message, setMessage] = useState("");
   const [showSigned,setShowSigned]=useState(false);
   const submissionLock=useRef(false);
+  useLogisticsRevalidationLock(
+    revalidationProtection,
+    !uncertain && !submittedAt && Boolean(file || uploadedId || confirming || checking || submitting),
+    "signed-receipt-preparation",
+  );
 
   const delivered = ["in_transit", "delivered", "picked_up"].includes(
     shipment.status

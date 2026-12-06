@@ -107,8 +107,13 @@ function EmployeeManagementPage() {
   const [draft, setDraft] = useState<EmployeeDraft>(emptyDraft);
   const [saving, setSaving] = useState(false);
 
-  const remote=useDirectory(real,'employees',{q:query,department:departmentFilter,role:roleFilter,status:statusFilter,page,pageSize});
-  useEffect(()=>{if(real&&remote.data)setAccounts(remote.data.items.map(row=>accountFromRow(row,'employee')));},[real,remote.data]);
+  const remote=useDirectory(real,'employees',{q:query,department:departmentFilter,role:roleFilter,status:statusFilter,page,pageSize},{
+    isProtected:()=>mutation.current||saving||Boolean(selected||editing||showAdd||resetting),
+  });
+  useEffect(()=>{
+    if(!saving&&!selected&&!editing&&!showAdd&&!resetting)void remote.resume();
+  },[saving,selected,editing,showAdd,resetting,remote.resume]);
+  useEffect(()=>{if(real)setAccounts(remote.data?.items.map(row=>accountFromRow(row,'employee'))??[]);},[real,remote.data]);
   const employees = useMemo(() => accounts.filter(isEmployeeAccount), [accounts]);
   const departments = useMemo(() => real?remote.data?.summary?.departments??[]:Array.from(new Set(employees.map((employee) => employee.department?.trim()).filter((department): department is string => Boolean(department)))).sort(), [employees,real,remote.data]);
   const filteredEmployees = useMemo(() => {

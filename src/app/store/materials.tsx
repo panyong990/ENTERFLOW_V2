@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRealReadOnlyProvider } from "./realMode.js";
+import { useSession } from "./session";
+import { createInventoryReadCoordinator } from "../lib/inventoryReadCoordinator.mjs";
 import { getInventory } from "../api/inventory";
 import { mergeInventoryCatalog, operationalInventoryNumber } from "./inventoryModel.js";
 import materialIdentities from "../../../config/material-catalog-ids.json";
@@ -516,6 +518,7 @@ interface Ctx {
   inventoryLoading: boolean;
   inventoryError: string;
   refreshInventory: () => void;
+  synchronizeInventory: () => Promise<void>;
   rawMaterials: RawMaterial[];
   finishedGoods: FinishedGood[];
   templates: BOMTemplate[];
@@ -543,13 +546,27 @@ interface Ctx {
 const MaterialsContext = createContext<Ctx | null>(null);
 
 export function MaterialsProvider({ children, mode = "demo", loadInventory = true }: { children: ReactNode; mode?: "demo" | "real"; loadInventory?: boolean }) {
+  const session = useSession();
+  const scope = `${mode}:${session.role}:${session.userId ?? "unavailable"}`;
+  return <ScopedMaterialsProvider key={scope} mode={mode} loadInventory={loadInventory}>{children}</ScopedMaterialsProvider>;
+}
+
+function ScopedMaterialsProvider({ children, mode, loadInventory }: { children: ReactNode; mode: "demo" | "real"; loadInventory: boolean }) {
   const realMode = mode === "real";
   const shouldLoadInventory = realMode && loadInventory;
   const [rawMaterials, setRawMaterials] = useState<RawMaterial[]>(() => realMode ? [] : loadPersistedRawMaterials());
   const [inventoryLoading, setInventoryLoading] = useState(shouldLoadInventory);
   const [inventoryError, setInventoryError] = useState("");
-  const [inventoryVersion, setInventoryVersion] = useState(0);
-  const refreshInventory = () => setInventoryVersion(value => value + 1);
+  const inventoryReader = useRef<ReturnType<typeof createInventoryReadCoordinator> | null>(null);
+  // These entry points are also used after writes. Require a read that starts
+  // after the call; a pre-mutation request cannot reconcile a successful write.
+  const synchronizeInventory = (): Promise<void> => {
+    if (!shouldLoadInventory || !inventoryReader.current) {
+      return Promise.reject(new Error("Live inventory loading is unavailable."));
+    }
+    return inventoryReader.current.request({ fresh: true });
+  };
+  const refreshInventory = () => { void synchronizeInventory().catch(() => {}); };
   const [finishedGoods, setFinishedGoods] = useState<FinishedGood[]>(() => realMode ? [] : seedFinishedGoods);
   const rawMaterialsRef = useRef(rawMaterials);
   const generatedJOsDeducted = useRef(new Set<string>());
@@ -562,32 +579,39 @@ export function MaterialsProvider({ children, mode = "demo", loadInventory = tru
     if (!shouldLoadInventory) {
       setInventoryLoading(false);
       setInventoryError("");
+      rawMaterialsRef.current = [];
       setRawMaterials([]);
       setFinishedGoods([]);
       return undefined;
     }
 
-    const controller = new AbortController();
-    setInventoryLoading(true);
-    setInventoryError("");
-
-    void getInventory(controller.signal).then((result: any) => {
-      if (controller.signal.aborted) return;
-      const normalized = mergeInventoryCatalog([], result, materialIdentities.ids);
-      setRawMaterials(normalized.materials as RawMaterial[]);
-      setFinishedGoods(normalized.finishedGoods as FinishedGood[]);
-    }).catch(cause => {
-      if (!controller.signal.aborted) {
-        setInventoryError(cause instanceof Error ? cause.message : "Inventory is unavailable.");
-        setRawMaterials([]);
-        setFinishedGoods([]);
+    const reader = createInventoryReadCoordinator({
+      load: async (signal: AbortSignal) => {
+        setInventoryLoading(true);
+        try {
+          const result = await getInventory(signal);
+          if (signal.aborted) return;
+          const normalized = mergeInventoryCatalog([], result, materialIdentities.ids);
+          rawMaterialsRef.current = normalized.materials as RawMaterial[];
+          setRawMaterials(normalized.materials as RawMaterial[]);
+          setFinishedGoods(normalized.finishedGoods as FinishedGood[]);
+          setInventoryError("");
+        } catch (cause) {
+          const error = cause instanceof Error ? cause : new Error("Inventory is unavailable.");
+          if (!signal.aborted) setInventoryError(error.message);
+          throw error;
+        } finally {
+          if (!signal.aborted) setInventoryLoading(false);
+        }
       }
-    }).finally(() => {
-      if (!controller.signal.aborted) setInventoryLoading(false);
     });
-
-    return () => controller.abort();
-  }, [shouldLoadInventory, inventoryVersion]);
+    inventoryReader.current = reader;
+    void reader.request().catch(() => {});
+    return () => {
+      reader.dispose();
+      if (inventoryReader.current === reader) inventoryReader.current = null;
+    };
+  }, [shouldLoadInventory]);
 
   const commitRawMaterials = (update: (current: RawMaterial[]) => RawMaterial[]) => {
     const next = update(rawMaterialsRef.current);
@@ -834,9 +858,9 @@ export function MaterialsProvider({ children, mode = "demo", loadInventory = tru
   const materials = deriveLegacy(rawMaterials);
   const get: Ctx["get"] = (k) => materials.find((m) => m.key === k)!;
 
-  const contextValue: Ctx = { inventoryLoading, inventoryError, refreshInventory, rawMaterials, finishedGoods, templates, materials, get, updateStock, updateMaterial, updateFinishedGood, addMaterial, saveBOMTemplate, findBOMTemplate, validateGeneratedJOs, deductForGeneratedJOs, restoreFromJO };
+  const contextValue: Ctx = { inventoryLoading, inventoryError, refreshInventory, synchronizeInventory, rawMaterials, finishedGoods, templates, materials, get, updateStock, updateMaterial, updateFinishedGood, addMaterial, saveBOMTemplate, findBOMTemplate, validateGeneratedJOs, deductForGeneratedJOs, restoreFromJO };
   const providerValue = realMode
-    ? createRealReadOnlyProvider(contextValue, ["get", "findBOMTemplate", "validateGeneratedJOs", "refreshInventory"], "materials")
+    ? createRealReadOnlyProvider(contextValue, ["get", "findBOMTemplate", "validateGeneratedJOs", "refreshInventory", "synchronizeInventory"], "materials")
     : contextValue;
 
   return (

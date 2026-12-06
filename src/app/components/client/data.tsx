@@ -6,6 +6,7 @@ import type { Inquiry } from './model';
 import { project, type OrderBundle, type Surface } from './adapters';
 import { getReferenceData } from '../../api/referenceData';
 import { loadNotificationPages, notificationDepartment, notificationTime, notificationLink, watchNotificationRefresh } from '../../notificationModel.mjs';
+import { createRevalidationController } from '../../lib/revalidationController.mjs';
 
 export const unavailableMessage = 'This feature is not yet connected to the backend. Your draft has not been submitted.';
 export function unavailable(..._args: unknown[]) { toast.info(unavailableMessage); return false; }
@@ -54,6 +55,10 @@ function mergeOrderDetail(order: ClientOrderDetail, previous?: OrderBundle): Ord
   };
 }
 const PARTIAL_ORDER_ERROR = 'Some order details could not be updated. Retry to load the latest information.';
+type RefreshContext = {
+  canApply: () => boolean;
+  commit: (apply: () => void) => boolean;
+};
 
 export function ClientDataProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<ClientProfile | null>(null);
@@ -67,99 +72,160 @@ export function ClientDataProvider({ children }: { children: ReactNode }) {
   const [markingNotifications,setMarkingNotifications] = useState(false);
   const notificationMutation=useRef<AbortController|null>(null);
   const notificationSnapshot=useRef(false);
+  const notificationLoadPending=useRef(false);
   const listRead = useRef<AbortController | null>(null);
+  const listController = useRef<ReturnType<typeof createRevalidationController> | null>(null);
   const listAdditions = useRef(new Set<string>());
   const orderReads = useRef(new Map<string, { controller: AbortController; pending: Promise<boolean> }>());
   const hasSnapshot = useRef(false);
-  const lastListStart = useRef(0);
   const knownNotifications = useRef<Set<string> | null>(null);
 
-  const readOrder = useCallback((id: string, row?: ClientOrder, invalidate = false) => {
+  const readOrder = useCallback((id: string, row?: ClientOrder, invalidate = false, parentSignal?: AbortSignal, context?: RefreshContext) => {
     if (!row && listRead.current) listAdditions.current.add(id);
     const existing = orderReads.current.get(id);
     if (existing && !invalidate) return existing.pending;
     existing?.controller.abort();
     const controller = new AbortController();
+    const abort = () => controller.abort();
+    if (parentSignal?.aborted) controller.abort();
+    else parentSignal?.addEventListener('abort', abort, { once: true });
     const update = (project: (previous?: OrderBundle) => OrderBundle | undefined) => {
-      if (controller.signal.aborted) return;
-      setBundles(current => {
+      if (controller.signal.aborted || parentSignal?.aborted) return;
+      const apply = () => setBundles(current => {
         if (controller.signal.aborted) return current;
         const index = current.findIndex(bundle => bundle.order.id === id);
         const updated = project(current[index]);
         return !updated ? current : index === -1 ? [...current, updated]
           : current.map((bundle, i) => i === index ? updated : bundle);
       });
+      if (context) context.commit(apply);
+      else apply();
     };
-    const pending = clientPortalApi.order(id, controller.signal).then(order => {
+    const pending = (controller.signal.aborted
+      ? Promise.resolve(null)
+      : clientPortalApi.order(id, controller.signal)).then(order => {
+      if (!order) return false;
       if (order?.id !== id || !Array.isArray(order.items)) throw new Error('Invalid order response');
       update(previous => mergeOrderDetail(order, previous));
       return true;
     }).catch(cause => {
-      if (!controller.signal.aborted) reportOrderReadFailure(cause);
+      if (!controller.signal.aborted && !parentSignal?.aborted) reportOrderReadFailure(cause);
       update(previous => previous ? { ...previous, errors: ['order'] } : row ? {
         order: { ...row, items: [] }, specificationsUnavailable: true,
         quotations: [], purchaseOrder: null, jobOrders: [], shipments: [], invoices: [], payments: [], errors: ['order']
       } : undefined);
-      if (!controller.signal.aborted && !row) setListError(PARTIAL_ORDER_ERROR);
+      if (!controller.signal.aborted && !parentSignal?.aborted && !row) {
+        if (context) context.commit(() => setListError(PARTIAL_ORDER_ERROR));
+        else setListError(PARTIAL_ORDER_ERROR);
+      }
       return false;
     }).finally(() => {
+      parentSignal?.removeEventListener('abort', abort);
       if (orderReads.current.get(id)?.controller === controller) orderReads.current.delete(id);
     });
     orderReads.current.set(id, { controller, pending });
     return pending;
   }, []);
 
-  const refresh = useCallback(() => {
-    if (listRead.current) return;
-    const controller = new AbortController(), signal = controller.signal;
-    listRead.current = controller;
+  const loadList = useCallback(async (revalidationSignal: AbortSignal, context: RefreshContext) => {
+    if (listRead.current) return false;
+    const request = new AbortController();
+    const abort = () => request.abort();
+    if (revalidationSignal.aborted) request.abort();
+    else revalidationSignal.addEventListener('abort', abort, { once: true });
+    const signal = request.signal;
+    listRead.current = request;
     listAdditions.current.clear();
-    lastListStart.current = Date.now();
-    setLoading(!hasSnapshot.current);
-    setListError('');
-    const load = async () => {
+    context.commit(() => {
+      setLoading(!hasSnapshot.current);
+      setListError('');
+    });
+
+    try {
       const [nextProfile, orders] = await Promise.all([
         clientPortalApi.profile(signal),
         allPages(page => clientPortalApi.orders({ page, pageSize: 100, status: 'all', sort: 'submitted-desc' }, signal), signal)
       ]);
-      if (signal.aborted) return;
-      setProfile(nextProfile);
-      for (let start = 0; start < orders.length && !signal.aborted; start += 3) {
-        await Promise.all(orders.slice(start, start + 3).map(row => readOrder(row.id, row)));
+      if (revalidationSignal.aborted || signal.aborted) return false;
+      if (!context.commit(() => setProfile(nextProfile))) return false;
+
+      for (let start = 0; start < orders.length; start += 3) {
+        if (revalidationSignal.aborted || signal.aborted) return false;
+        if (!context.canApply()) {
+          context.commit(() => {});
+          return false;
+        }
+        await Promise.all(orders.slice(start, start + 3).map(row =>
+          readOrder(row.id, row, false, signal, context)
+        ));
       }
-      if (!signal.aborted) {
+      if (revalidationSignal.aborted || signal.aborted) return false;
+
+      return context.commit(() => {
         const currentIds = new Set([...orders.map(order => order.id), ...listAdditions.current]);
         setBundles(current => signal.aborted ? current : current.filter(bundle => currentIds.has(bundle.order.id)));
         hasSnapshot.current = true;
-      }
-    };
-    void load().catch(cause => {
-      if (signal.aborted) return;
+        setLoading(false);
+        if (!notificationLoadPending.current) setNotificationRevision(value => value + 1);
+      });
+    } catch (cause) {
+      if (revalidationSignal.aborted || signal.aborted) return false;
       reportOrderReadFailure(cause);
-      setListError('Orders could not be updated. Retry to load the latest information.');
-    }).finally(() => {
-      if (listRead.current === controller) listRead.current = null;
-      if (!signal.aborted) setLoading(false);
-    });
+      context.commit(() => {
+        setListError('Orders could not be updated. Retry to load the latest information.');
+        setLoading(false);
+      });
+      return false;
+    } finally {
+      revalidationSignal.removeEventListener('abort', abort);
+      if (listRead.current === request) listRead.current = null;
+      if (!revalidationSignal.aborted && !signal.aborted) {
+        context.commit(() => setLoading(false));
+      }
+    }
   }, [readOrder]);
 
+  const refresh = useCallback(() => {
+    void listController.current?.request({ force: true });
+  }, []);
+
   const refreshOnReturn = useCallback(() => {
-    if (document.visibilityState !== 'hidden' && Date.now() - lastListStart.current > 3000) refresh();
-  }, [refresh]);
+    const controller = listController.current;
+    if (document.visibilityState === 'hidden' || !controller) return;
+    if (controller.pending) void controller.resume();
+    else void controller.request();
+  }, []);
 
   useEffect(() => {
-    refresh();
-    window.addEventListener('focus', refreshOnReturn);
-    document.addEventListener('visibilitychange', refreshOnReturn);
+    const visible = () => document.visibilityState === 'visible';
+    const controller = createRevalidationController({
+      minIntervalMs: 15_000,
+      isVisible: visible,
+      refresh: loadList,
+    });
+    listController.current = controller;
+    const update = () => {
+      if (!visible()) return;
+      if (controller.pending) void controller.resume();
+      else void controller.request();
+    };
+    const timer = window.setInterval(update, 60_000);
+    window.addEventListener('focus', update);
+    document.addEventListener('visibilitychange', update);
+    void controller.request({ force: true });
+
     return () => {
-      window.removeEventListener('focus', refreshOnReturn);
-      document.removeEventListener('visibilitychange', refreshOnReturn);
+      window.clearInterval(timer);
+      window.removeEventListener('focus', update);
+      document.removeEventListener('visibilitychange', update);
+      controller.dispose();
+      if (listController.current === controller) listController.current = null;
       listRead.current?.abort();
       listRead.current = null;
       for (const read of orderReads.current.values()) read.controller.abort();
       orderReads.current.clear();
     };
-  }, [refresh, refreshOnReturn]);
+  }, [loadList]);
 
   const refreshOrder = async (id: string) => {
     const available = await readOrder(id, undefined, true);
@@ -168,7 +234,9 @@ export function ClientDataProvider({ children }: { children: ReactNode }) {
   };
   const error = listError || (bundles.some(bundle => bundle.errors.length) ? PARTIAL_ORDER_ERROR : '');
   useEffect(() => {
+    if (document.visibilityState === 'hidden') return;
     const controller=new AbortController();
+    notificationLoadPending.current=true;
     setNotificationLoading(!notificationSnapshot.current);setNotificationError('');
     void loadNotificationPages((page:number,signal:AbortSignal)=>clientPortalApi.notifications({page,pageSize:100,status:'all',sort:'created-desc'},signal),controller.signal)
       .then(rows => {
@@ -184,7 +252,7 @@ export function ClientDataProvider({ children }: { children: ReactNode }) {
         setNotifications(rows);
       })
       .catch(cause=>{if(!controller.signal.aborted)setNotificationError(cause instanceof Error?cause.message:'Notifications are unavailable.');})
-      .finally(()=>{if(!controller.signal.aborted)setNotificationLoading(false);});
+      .finally(()=>{if(!controller.signal.aborted){notificationLoadPending.current=false;setNotificationLoading(false);}});
     return ()=>controller.abort();
   },[notificationRevision,readOrder,refresh]);
   useEffect(()=>watchNotificationRefresh(()=>{if(!notificationMutation.current)setNotificationRevision(value=>value+1);}),[]);
@@ -260,22 +328,78 @@ export function useOrderAdapter({ profile, bundles, refreshOrder }: State, surfa
 }
 export function useSettings(loadPaymentMethods = false) {
   const [paymentMethods, setPaymentMethods] = useState<{ id: string; label: string; type: string; details: string }[]>([]);
+  const [paymentMethodsLoading, setPaymentMethodsLoading] = useState(loadPaymentMethods);
+  const [paymentMethodsError, setPaymentMethodsError] = useState('');
+  const hasPaymentMethodSnapshot = useRef(false);
+  const controller = useRef<ReturnType<typeof createRevalidationController> | null>(null);
+  const refreshPaymentMethods = useCallback(() => {
+    return controller.current?.request({ force: true }) ?? Promise.resolve(false);
+  }, []);
+
   useEffect(() => {
     if (!loadPaymentMethods) return;
-    const controller = new AbortController();
-    void getReferenceData(controller.signal).then(data => {
-      if (!controller.signal.aborted) setPaymentMethods((data.paymentMethods ?? [])
-        .filter(method => method.id && method.name?.trim())
-        .map(method => ({
-    id: method.id,
-    label: method.name,
-    type: '',
-    details: method.instructions?.trim() || 'Payment instructions have not been configured for this method.'
-})));
-    }).catch(() => { if (!controller.signal.aborted) setPaymentMethods([]); });
-    return () => controller.abort();
+
+    const visible = () => document.visibilityState === 'visible';
+    const instance = createRevalidationController({
+      minIntervalMs: 15_000,
+      isVisible: visible,
+      refresh: async (signal: AbortSignal, context: RefreshContext) => {
+        context.commit(() => {
+          setPaymentMethodsLoading(!hasPaymentMethodSnapshot.current);
+          setPaymentMethodsError('');
+        });
+        try {
+          const data = await getReferenceData(signal);
+          if (signal.aborted) return false;
+          const methods = (data.paymentMethods ?? [])
+            .filter(method => method.id && method.name?.trim())
+            .map(method => ({
+              id: method.id,
+              label: method.name,
+              type: '',
+              details: method.instructions?.trim() || 'Payment instructions have not been configured for this method.',
+            }));
+          return context.commit(() => {
+            setPaymentMethods(methods);
+            hasPaymentMethodSnapshot.current = true;
+            setPaymentMethodsError('');
+            setPaymentMethodsLoading(false);
+          });
+        } catch (cause) {
+          if (signal.aborted) return false;
+          context.commit(() => {
+            setPaymentMethodsError(cause instanceof Error ? cause.message : 'Payment methods are unavailable.');
+            setPaymentMethodsLoading(false);
+          });
+          return false;
+        }
+      },
+    });
+    controller.current = instance;
+    const update = () => {
+      if (!visible()) return;
+      if (instance.pending) void instance.resume();
+      else void instance.request();
+    };
+    const timer = window.setInterval(update, 60_000);
+    window.addEventListener('focus', update);
+    document.addEventListener('visibilitychange', update);
+    void instance.request({ force: true });
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', update);
+      document.removeEventListener('visibilitychange', update);
+      instance.dispose();
+      if (controller.current === instance) controller.current = null;
+    };
   }, [loadPaymentMethods]);
-  return { settings: { bankDetails: { bankName: 'Unavailable', accountName: '—', accountNumber: '—' }, paymentMethods } };
+  return {
+    settings: { bankDetails: { bankName: 'Unavailable', accountName: '—', accountNumber: '—' }, paymentMethods },
+    paymentMethodsLoading,
+    paymentMethodsError,
+    refreshPaymentMethods,
+  };
 }
 export async function loadProductSketchAttachment(..._args: unknown[]) { return null as { fileName: string; dataUrl: string } | null; }
 // File reading prepares a transient draft only. It never opens the Demo IndexedDB.

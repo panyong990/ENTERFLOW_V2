@@ -5,7 +5,9 @@ import { createRealReadOnlyProvider } from "./realMode.js";
 import { api } from "../api/client";
 import { useSession } from "./session";
 import type { SalesNotificationResult } from "../components/sales/useSalesWorkspaceData";
-import { notificationDepartment, notificationTime, notificationLink, watchNotificationRefresh } from "../notificationModel.mjs";
+import { notificationDepartment, notificationTime, notificationLink } from "../notificationModel.mjs";
+
+import { useWarehouseRevalidation } from "../components/useWarehouseRevalidation";
 
 export type Department = "sales" | "production" | "warehouse" | "logistics" | "payments" | "system";
 
@@ -76,7 +78,7 @@ interface Ctx {
   loading?: boolean;
   error?: string;
   available?: boolean;
-  refresh?: () => void;
+  refresh?: (force?: boolean) => void;
   notifications: Notification[];
   unreadFor: (role: Role, clientName?: string) => Notification[];
   push: (n: Omit<Notification, "id" | "time" | "read">) => void;
@@ -198,14 +200,16 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
   }, []);
   const [loading, setLoading] = useState(realMode && available);
   const [error, setError] = useState('');
-  const [version, setVersion] = useState(0);
+  const hasSnapshot = useRef(false);
   const [list, setList] = useState<Notification[]>(() => realMode ? [] : loadPersistedNotifications());
   const nextNotificationId = useRef(0);
 
-  useEffect(() => {
-    if (!realMode || !available) return;
-    const controller = new AbortController();
-    setLoading(version === 0); setError('');
+  const revalidation = useWarehouseRevalidation({
+    enabled: realMode && available && Boolean(userId),
+    scopeKey: `${session.role}:${userId}`,
+    refresh: async (signal, context) => {
+    const controller = { signal };
+    setLoading(!hasSnapshot.current);
     const load = async () => {
       const records: Notification[] = [];
       for (let page = 1; !controller.signal.aborted; page++) {
@@ -278,21 +282,26 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
             read:item.isRead
           });
         }
-        if (records.length >= result.total) { if (!controller.signal.aborted) setList(records); return; }
+        if (records.length >= result.total) { context.commit(() => { setList(records); hasSnapshot.current = true; setError(''); }); return; }
         if (!result.items.length || result.page !== page) throw new Error('Notification records are incomplete. Refresh to retry.');
       }
     };
-    void load().catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Notifications are unavailable.'); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [realMode, available, version, session.role, userId]);
+    try {
+      await load();
+    } catch (cause) {
+      context.commit(() => setError(cause instanceof Error ? cause.message : 'Notifications are unavailable.'));
+    } finally {
+      if (!signal.aborted) setLoading(false);
+    }
+    }
+  });
 
   useEffect(() => {
-    if (!realMode || !available) return;
-    return watchNotificationRefresh(() => {
-      if (!mutation.current) setVersion(value => value + 1);
-    });
-  }, [realMode, available]);
+    if (!realMode || !available || !userId) return;
+    const update = () => { void revalidation.request(); };
+    window.addEventListener('enterflow:notifications-refresh', update);
+    return () => window.removeEventListener('enterflow:notifications-refresh', update);
+  }, [realMode, available, userId, revalidation.request]);
 
   useEffect(() => {
     persistNotifications(mode, list);
@@ -356,6 +365,7 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
 
     const controller = new AbortController();
     mutation.current = controller;
+    const release = revalidation.protection.acquire("notification-read-state");
     setMarking(true);
 
     try {
@@ -391,10 +401,11 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
         });
       }
     } finally {
+      if (!controller.signal.aborted) void revalidation.request(true);
+      release();
       if (!controller.signal.aborted) {
         mutation.current = null;
         setMarking(false);
-        setVersion(value => value + 1);
       }
     }
   }
@@ -454,7 +465,7 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
     )));
   };
 
-  const contextValue: Ctx = { canMarkRead, marking, notifications: list, unreadFor, push, isReadFor, markRead, markAllRead, remove, removeAllRead, loading, error, available, refresh: () => setVersion(value => value + 1) };
+  const contextValue: Ctx = { canMarkRead, marking, notifications: list, unreadFor, push, isReadFor, markRead, markAllRead, remove, removeAllRead, loading, error, available, refresh: (force = false) => { void revalidation.request(force); } };
   const providerValue = realMode
     ? createRealReadOnlyProvider({ ...contextValue, isReadFor }, canMarkRead
         ? ["unreadFor", "isReadFor", "refresh", "markRead", "markAllRead"]

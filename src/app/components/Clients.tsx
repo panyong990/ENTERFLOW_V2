@@ -8,12 +8,13 @@ import { NotificationBell } from "./NotificationBell";
 import { toast, Toaster } from "sonner";
 import { useSession } from "../store/session";
 import { getSalesClient } from "../api/salesClients.js";
-import { getOwnerClient, type ClientDirectoryProfile } from "../api/ownerClients";
+import { getOwnerClient, listOwnerClients, type ClientDirectoryProfile } from "../api/ownerClients";
 import { formatWorkflowDate, formatWorkflowTimestamp } from "../workflowTimestamps.mjs";
 import { useClientDirectory } from "./useClientDirectory";
 import { OwnerClientHistory } from "./OwnerClientHistory";
 import { ownerContent, ownerHeader } from "./ownerWorkspace";
 import { AdminFeedback } from "./admin/AdminFeedback";
+import { useOwnerReadResource } from "./owner/useOwnerReadResource";
 
 interface LinkedDoc { type: string; ref: string }
 interface Transaction {
@@ -167,7 +168,24 @@ export function Clients() {
   const detailSequence = useRef(0);
   const detailController = useRef<AbortController | null>(null);
   const pageSize = 25;
-  const remote = useClientDirectory(realMode, { q: query, status, sort, page, pageSize }, ownerWorkspace);
+  const filters = { q: query, status, sort, page, pageSize };
+  const salesRemote = useClientDirectory(realMode && !ownerWorkspace, filters, false);
+  const ownerRemote = useOwnerReadResource(
+    JSON.stringify(["owner-clients", filters]),
+    ownerReal,
+    signal => listOwnerClients(filters, signal),
+    { fallbackError: "Client records could not be loaded." },
+  );
+  const ownerDetail = useOwnerReadResource(
+    JSON.stringify(["owner-client-detail", selected?.id ?? null]),
+    ownerReal && selected !== null,
+    signal => {
+      if (!selected) throw new Error("Select a client to load its details.");
+      return getOwnerClient(selected.id, signal);
+    },
+    { fallbackError: "Client details could not be loaded." },
+  );
+  const remote = ownerReal ? ownerRemote : salesRemote;
 
   useEffect(() => () => detailController.current?.abort(), []);
 
@@ -192,6 +210,11 @@ export function Clients() {
     transactions: [],
     jobs: [],
   });
+  const drawerClient = ownerReal &&
+    ownerDetail.data &&
+    String(ownerDetail.data.id) === String(selected?.id)
+      ? fromRemote(ownerDetail.data)
+      : selected;
 
   /* DERIVED: override totalOrders + totalRevenue with live values from the orders store. The seed values are used only as a baseline for clients with historical orders that pre-date the store seed. */
   const demoClients = rawClients.map((c) => {
@@ -210,7 +233,9 @@ export function Clients() {
     c.name.toLowerCase().includes(query.toLowerCase()) ||
     c.industry.toLowerCase().includes(query.toLowerCase())
   );
-  const ready = !remote.loading && !remote.error && remote.data !== null;
+  const ready = ownerReal
+    ? remote.data !== null
+    : !remote.loading && !remote.error && remote.data !== null;
   const summary = ready ? remote.data?.summary : undefined;
   const filtered = Boolean(query.trim() || status !== "all");
   const clients = realMode ? (ownerWorkspace && !ready ? [] : remote.data?.items ?? []).map(fromRemote) : demoClients;
@@ -225,6 +250,7 @@ export function Clients() {
     setDetailError("");
     if (!realMode) return;
     detailController.current?.abort();
+    if (ownerReal) return;
     const controller = new AbortController();
     detailController.current = controller;
     const token = ++detailSequence.current;
@@ -267,7 +293,7 @@ export function Clients() {
       </header>
 
       <div className={`flex flex-col gap-6 ${ownerWorkspace ? ownerContent : "px-8 py-8"}`}>
-        {realMode && <AdminFeedback loading={remote.loading} error={remote.error} retry={remote.refresh} />}
+        {realMode && <AdminFeedback loading={ownerReal ? remote.loading && !remote.data : remote.loading} error={remote.error} retry={remote.refresh} />}
         {/* Stats */}
         <div aria-label={ownerReal ? "Client directory summary" : undefined} role={ownerReal ? "region" : undefined} className={ownerWorkspace ? "grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" : "grid grid-cols-4 gap-6"}>
           {[
@@ -321,7 +347,7 @@ export function Clients() {
             </thead>
             <tbody>
               {realMode && remote.loading && <tr><td colSpan={6} className="px-4 py-8 text-center font-dm text-sm text-slate-500">Loading client records…</td></tr>}
-              {realMode && !remote.loading && remote.error && <tr><td colSpan={6} className="px-4 py-8 text-center font-dm text-sm text-red-700">Client records could not be loaded. Use Refresh records to retry.</td></tr>}
+              {realMode && !remote.data && !remote.loading && remote.error && <tr><td colSpan={6} className="px-4 py-8 text-center font-dm text-sm text-red-700">Client records could not be loaded.</td></tr>}
               {ownerReal && ready && totalClients === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center font-dm text-sm text-slate-500">{filtered ? "No clients match the current search and filters." : "No client companies are available."}</td></tr>}
               {visible.map((c) => (
                 <tr
@@ -389,14 +415,17 @@ export function Clients() {
       </div>
 
       {/* Client Detail Drawer */}
-      {selected && (
+      {drawerClient && (
         <ClientDetailDrawer
-          client={selected}
+          client={drawerClient}
           ownerReal={ownerReal}
           readOnly={realMode}
-          loading={detailLoading}
-          loadError={detailError}
-          retry={() => openClient(selected)}
+          loading={ownerReal ? ownerDetail.loading : detailLoading}
+          loadError={ownerReal ? ownerDetail.error : detailError}
+          retry={() => {
+            if (ownerReal) void ownerDetail.refresh();
+            else if (selected) openClient(selected);
+          }}
           onClose={closeClient}
           onUpdate={(updated) => {
             setClients((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));

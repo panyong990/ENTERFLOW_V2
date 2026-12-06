@@ -39,7 +39,12 @@ export function useOrders(surface: Surface = 'orders') {
 export function useSettings(loadPaymentMethods = false) {
   const { demo, realMode } = useClientData();
   const real = useRealSettings(realMode && loadPaymentMethods);
-  return demo?.settings ?? real;
+  return {
+    settings: demo?.settings ?? real.settings,
+    paymentMethodsLoading: realMode && real.paymentMethodsLoading,
+    paymentMethodsError: realMode ? real.paymentMethodsError : '',
+    refreshPaymentMethods: real.refreshPaymentMethods,
+  };
 }
 export function useNotifications() {
   const data = useClientData();

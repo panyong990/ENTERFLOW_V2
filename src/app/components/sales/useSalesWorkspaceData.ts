@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useSalesReadResource } from "./useSalesReadResource";
 import { api } from "../../api/client";
 
 export interface SalesDashboardData {
@@ -16,22 +16,5 @@ export interface SalesNotification {
 export interface SalesNotificationResult { items: SalesNotification[]; total: number; page: number; pageSize: number }
 
 export function useSalesWorkspaceData<T>(path: string, enabled = true) {
-  const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState(true), [error, setError] = useState("");
-  const [version, setVersion] = useState(0), sequence = useRef(0);
-  const refresh = useCallback(() => setVersion(v => v + 1), []);
-  useEffect(() => {
-    if (!enabled) { setData(null); setError(""); setLoading(false); return undefined; }
-    const controller = new AbortController(), token = ++sequence.current;
-    setData(null); setError(""); setLoading(true);
-    api<T>(path, { signal: controller.signal }).then(value => {
-      if (token === sequence.current) setData(value);
-    }).catch(cause => {
-      if (token === sequence.current && !controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Sales records unavailable.");
-    }).finally(() => {
-      if (token === sequence.current && !controller.signal.aborted) setLoading(false);
-    });
-    return () => { ++sequence.current; controller.abort(); };
-  }, [enabled, path, version]);
-  return { data, loading, error, refresh };
+  return useSalesReadResource<T>(path,enabled,signal=>api<T>(path,{signal}));
 }

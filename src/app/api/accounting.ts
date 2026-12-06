@@ -1,4 +1,5 @@
-import { api } from './client';
+import { api,queryString } from './client';
+import type {PaymentProofQueueRow} from './documentWorkflows';
 
 export interface AccountingInvoice {
   id: string;
@@ -55,6 +56,22 @@ export interface AccountingPayment {
   proofFileId: string | null;
 }
 
+export type AccountingLedgerSection='downpayment'|'active-cycle';
+export interface AccountingLedgerQuery {section:AccountingLedgerSection;q:string;status:string;from:string;to:string;page:number;pageSize:number}
+export interface AccountingLedgerPage {items:AccountingInvoice[];payments:AccountingPayment[];proofs:PaymentProofQueueRow[];total:number;page:number;pageSize:number}
+export async function getAccountingLedgerPage(query:AccountingLedgerQuery,signal?:AbortSignal){
+  const result=await api<AccountingLedgerPage>('/api/accounting/ledger-page?'+queryString({...query}),{signal});
+  const validId=(id:unknown)=>typeof id==='string'&&/^[1-9]\d{0,19}$/.test(id)&&BigInt(id)<=18446744073709551615n;
+  if(!result||!Array.isArray(result.items)||!Array.isArray(result.payments)||!Array.isArray(result.proofs)||
+    !Number.isSafeInteger(result.total)||result.total<0||!Number.isInteger(result.page)||result.page<1||result.pageSize!==query.pageSize||
+    result.page>Math.max(1,Math.ceil(result.total/result.pageSize))||result.items.length!==Math.min(result.pageSize,Math.max(0,result.total-(result.page-1)*result.pageSize))||
+    result.items.some(r=>!validId(r.id))||new Set(result.items.map(r=>r.id)).size!==result.items.length)throw Error('Invalid payment section response.');
+  const invoices=new Map(result.items.map(r=>[r.id,r.orderId]));
+  if(result.payments.some(r=>!validId(r.id)||invoices.get(r.invoiceId)!==r.orderId)||result.proofs.some(r=>!validId(r.id)||invoices.get(r.invoiceId)!==r.orderId)||
+    new Set(result.payments.map(r=>r.id)).size!==result.payments.length||new Set(result.proofs.map(r=>r.id)).size!==result.proofs.length)throw Error('Invalid payment section relationships.');
+  return result;
+}
+
 export function listAccountingInvoices(limit = 100, signal?: AbortSignal) {
   return api<AccountingInvoice[]>(`/api/accounting/invoices?limit=${limit}`, { signal });
 }
@@ -91,4 +108,42 @@ export function issueAccountingOfficialReceipt(
       body: { confirmed: true }
     }
   );
+}
+
+export interface AccountingLedgerSummary {
+  totalInvoices: number;
+  totalBilled: string;
+  pendingCollection: string;
+  paidAndClosed: string;
+  pendingInvoices: number;
+}
+
+export async function getAccountingLedgerSummary(signal?: AbortSignal) {
+  const data = await api<AccountingLedgerSummary>(
+    '/api/accounting/ledger-summary',
+    { signal }
+  );
+
+  const validCount = (value: unknown) =>
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0;
+
+  const validMoney = (value: unknown) =>
+    typeof value === 'string' &&
+    /^\d+\.\d{2}$/.test(value);
+
+  if (
+    !data ||
+    !validCount(data.totalInvoices) ||
+    !validCount(data.pendingInvoices) ||
+    data.pendingInvoices > data.totalInvoices ||
+    !validMoney(data.totalBilled) ||
+    !validMoney(data.pendingCollection) ||
+    !validMoney(data.paidAndClosed)
+  ) {
+    throw Error('Invalid Accounting ledger summary.');
+  }
+
+  return data;
 }

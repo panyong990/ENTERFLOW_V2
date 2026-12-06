@@ -16,8 +16,9 @@ before(async()=>{
 after(async()=>{await browser?.close();await new Promise(resolve=>server?.close(resolve));});
 const row=(n,status='pending')=>({id:String(n),jobOrderId:String(n),orderId:String(n),companyName:'Customer '+n,orderReference:'INQ-'+n,jobOrderReference:'JO-'+n,status,deliveryMethodLabel:'Company Vehicle',trackingLink:null,trackingReference:null,dispatchedAt:null,deliveredAt:null,updatedAt:null,estimatedDeliveryDate:null,expectedPickupDate:null,waybillReference:'WB-'+n,waybillPrintedAt:'2026-12-01T08:00:00Z',deliveryReceiptReference:'DR-'+n,deliveryReceiptGeneratedAt:'2026-12-01T08:00:00Z',deliveryReceiptSentToLogisticsAt:'2026-12-01T09:00:00Z',deliveryReceiptSentToClientAt:'2026-12-01T10:00:00Z',receiptDocumentId:'51',signedReceiptDocumentId:null,itemNames:'Recorded item',totalQuantity:'5',invoiceAmount:'123.45',waybills:[],deliveryReceipts:[]});
 const send=(route,data,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify({success:status===200,...(status===200?{data}:{message:'Shipments unavailable'})})});
-async function open(t,{custom,demo=false}={}){
+async function open(t,{custom,demo=false,clock=false}={}){
   const page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(7000);t.after(()=>page.close());
+  if(clock)await page.clock.install();
   const calls=[],writes=[];let active=Array.from({length:126},(_,n)=>row(n+1,n===0?'in_transit':'pending')),history=Array.from({length:116},(_,n)=>row(n+201,n%2?'delivered':'picked_up'));
   await page.route('**/api/**',async route=>{
     const request=route.request(),url=new URL(request.url());calls.push({path:url.pathname,query:Object.fromEntries(url.searchParams),method:request.method()});
@@ -62,6 +63,35 @@ test('focus, visibility and mutation events coalesce automatic revalidation',asy
   await page.evaluate(()=>{window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));window.dispatchEvent(new Event('enterflow:logistics-changed'));});
   await page.waitForTimeout(350);assert.equal(calls.length,before+1);
 });
+test('maintenance refresh runs at 60 seconds and never polls a hidden tab',async t=>{
+  const {page,calls}=await open(t,{clock:true});await page.getByText('Showing 1–10 of 126 shipments.').waitFor();
+  const before=calls.length;
+  const next=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/logistics/shipments');
+  await page.clock.fastForward(60_500);await next;assert.equal(calls.length,before+1);
+  await page.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});document.dispatchEvent(new Event('visibilitychange'));});
+  const hiddenCount=calls.length;await page.clock.fastForward(60_500);assert.equal(calls.length,hiddenCount);
+});
+test('background list failures retain confirmed rows and contextual retry recovers',async t=>{
+  let fail=false;
+  const {page,calls}=await open(t,{custom:async(route)=>{
+    if(new URL(route.request().url()).pathname!=='/api/logistics/shipments')return false;
+    if(!fail)return false;
+    await send(route,null,503);return true;
+  }});
+  await page.getByText('Showing 1–10 of 126 shipments.').waitFor();const before=calls.length;fail=true;
+  await page.evaluate(()=>window.dispatchEvent(new Event('enterflow:logistics-changed')));
+  await page.getByText(/Refresh failed\. Showing the last confirmed shipment snapshot/).waitFor();
+  assert.equal(await page.locator('tbody tr').count(),10);assert.equal(await page.getByText('Customer 1',{exact:true}).count(),1);
+  fail=false;await page.getByRole('button',{name:'Retry shipments'}).click();
+  await page.getByText('Showing 1–10 of 126 shipments.').waitFor();assert.equal(calls.length,before+2);
+});
+test('hidden-tab focus and mutation events defer reads until visibility returns',async t=>{
+  const {page,calls}=await open(t);await page.getByText('Showing 1–10 of 126 shipments.').waitFor();const before=calls.length;
+  await page.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));window.dispatchEvent(new Event('enterflow:logistics-changed'));});
+  await page.waitForTimeout(100);assert.equal(calls.length,before);
+  await page.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});document.dispatchEvent(new Event('visibilitychange'));});
+  await page.waitForTimeout(100);assert.equal(calls.length,before+1);
+});
 test('loading, failed request retry, genuine empty result and no out-of-order stale overwrite',async t=>{
   let fail=true;
   const {page}=await open(t,{custom:async(route)=>{if(new URL(route.request().url()).pathname!=='/api/logistics/shipments')return false;if(fail){await new Promise(resolve=>setTimeout(resolve,120));await send(route,null,503);return true;}return false;}});
@@ -70,11 +100,33 @@ test('loading, failed request retry, genuine empty result and no out-of-order st
   await page.getByLabel('Search delivery records').fill('not found');await page.getByText('No deliveries match these filters.').waitFor();assert.equal(await page.getByRole('button',{name:'Next',exact:true}).isDisabled(),true);
 });
 test('physical completion calls authorized API once and revalidates without page reload',async t=>{
-  const {page,writes}=await open(t);let loads=0;page.on('load',()=>loads++);await page.getByText('Showing 1–10 of 126 shipments.').waitFor();
+  const {page,writes,calls}=await open(t);let loads=0;page.on('load',()=>loads++);await page.getByText('Showing 1–10 of 126 shipments.').waitFor();
   await page.getByRole('button',{name:'OPEN DELIVERY'}).first().click();await page.getByRole('button',{name:'MARK DELIVERED / PICKED UP'}).first().click();
   await page.getByLabel('Received by').fill('Recorded Recipient');await page.getByLabel('Completion status').selectOption('picked_up');
   await page.getByRole('button',{name:'CONFIRM',exact:true}).evaluate(button=>{button.click();button.click();});await page.getByText('Delivery status updated',{exact:true}).waitFor();await page.waitForTimeout(400);
   assert.deepEqual(writes,[{status:'picked_up',receivedBy:'Recorded Recipient'}]);assert.equal(loads,0);
+  assert.equal(calls.filter(call=>call.method==='GET'&&call.path==='/api/logistics/shipments').length,2);
+  assert.equal(calls.filter(call=>call.method==='GET'&&/^\/api\/logistics\/shipments\/\d+$/.test(call.path)).length,2);
+});
+test('background refresh preserves delivery confirmation inputs and does not submit',async t=>{
+  const {page,calls,writes}=await open(t);await page.getByText('Showing 1–10 of 126 shipments.').waitFor();
+  await page.getByRole('button',{name:'OPEN DELIVERY'}).first().click();await page.getByRole('button',{name:'MARK DELIVERED / PICKED UP'}).first().click();
+  await page.getByLabel('Received by').fill('Recorded Recipient');await page.getByLabel('Completion status').selectOption('picked_up');
+  const before=calls.length;
+  await page.evaluate(()=>{window.dispatchEvent(new Event('focus'));window.dispatchEvent(new Event('enterflow:logistics-changed'));});
+  await page.getByRole('dialog',{name:'Confirm delivery status'}).waitFor();
+  assert.equal(await page.getByLabel('Received by').inputValue(),'Recorded Recipient');
+  assert.equal(await page.getByLabel('Completion status').inputValue(),'picked_up');
+  await page.waitForTimeout(100);assert.equal(calls.length,before);assert.deepEqual(writes,[]);
+});
+test('background refresh preserves selected signed receipt files without submitting',async t=>{
+  const {page,calls,writes}=await open(t);await page.getByText('Showing 1–10 of 126 shipments.').waitFor();
+  await page.getByRole('button',{name:'OPEN DELIVERY'}).first().click();const upload=page.locator('input[type=file]');
+  await upload.setInputFiles({name:'signed.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\nfixture')});
+  await page.getByText('File prepared. Not yet submitted.').waitFor();const before=calls.length;
+  await page.evaluate(()=>window.dispatchEvent(new Event('enterflow:logistics-changed')));
+  assert.equal(await page.getByText('signed.pdf',{exact:true}).count(),1);
+  await page.waitForTimeout(100);assert.equal(calls.length,before);assert.deepEqual(writes,[]);
 });
 test('Demo mode stays independent and sends no real requests',async t=>{
   const {page,calls}=await open(t,{demo:true});await page.getByText('No deliveries have been handed over from Warehouse.').waitFor();await page.waitForTimeout(350);assert.equal(calls.length,0);assert.ok(await page.evaluate(()=>window.demoReads)>0);

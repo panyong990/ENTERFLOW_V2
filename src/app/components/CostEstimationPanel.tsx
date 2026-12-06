@@ -107,12 +107,22 @@ export function CostEstimationPanel({ inquiry, qty, onApply, serverCosting = fal
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [editPrice, setEditPrice] = useState(0);
   const costingDrafts = useRef<Record<number, CostConfig>>({});
+  const editedProducts = useRef<Set<number>>(new Set());
+  const lastHydratedProduct = useRef<number | null>(null);
+
+  const markProductEdited = (index: number) => {
+    editedProducts.current.add(index);
+    onDraftChange?.(index);
+  };
   const changeCfg = (next: CostConfig) => {
     setCfg(next);
-    if (serverCosting) onDraftChange?.(activeProductIndex);
+    if (serverCosting) markProductEdited(activeProductIndex);
   };
   const selectProduct = (index: number) => {
-    if (serverCosting) {
+    if (
+      serverCosting &&
+      editedProducts.current.has(activeProductIndex)
+    ) {
       costingDrafts.current[activeProductIndex] = cfg;
       materialDrafts.current[activeProductIndex] = bom.map((line) => ({ ...line }));
     }
@@ -161,6 +171,20 @@ const orderTotal = serverCosting && scaledUnitPrice !== undefined && Number.isSa
   ? Number(quotationLineCents(scaledUnitPrice, BigInt(selectedQty))) / 100 : roundedUnitPrice * selectedQty;
 
   useEffect(() => {
+    const sameProduct =
+      lastHydratedProduct.current === activeProductIndex;
+
+    lastHydratedProduct.current = activeProductIndex;
+
+    // Inventory refresh must not replace an edited product draft.
+    if (
+      serverCosting &&
+      sameProduct &&
+      editedProducts.current.has(activeProductIndex)
+    ) {
+      return;
+    }
+
     setBom(initial);
     setCfg((serverCosting ? costingDrafts.current[activeProductIndex] : undefined) ?? inquiry.productsCostConfig?.[activeProductIndex] ?? inquiry.costConfig ?? {
       laborCost: 380,
@@ -197,12 +221,12 @@ const orderTotal = serverCosting && scaledUnitPrice !== undefined && Number.isSa
 
   const updateLine = (idx: number, patch: Partial<BOMLine>) => {
     setBom((prev) => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
-    if (serverCosting) onDraftChange?.(activeProductIndex);
+    if (serverCosting) markProductEdited(activeProductIndex);
   };
 
   const removeLine = (idx: number) => {
     setBom((prev) => prev.filter((_, i) => i !== idx));
-    if (serverCosting) onDraftChange?.(activeProductIndex);
+    if (serverCosting) markProductEdited(activeProductIndex);
   };
 
   const addLine = (category: PartCategory) => {
@@ -212,7 +236,7 @@ const orderTotal = serverCosting && scaledUnitPrice !== undefined && Number.isSa
       return;
     }
     setBom((prev) => [...prev, { materialId: candidate.id, partCategory: category, qtyConsumed: 0 }]);
-    if (serverCosting) onDraftChange?.(activeProductIndex);
+    if (serverCosting) markProductEdited(activeProductIndex);
   };
 
   const handleApplyTemplate = (templateId: string) => {

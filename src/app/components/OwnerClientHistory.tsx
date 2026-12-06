@@ -4,9 +4,10 @@ import {
   ownerClientInquiriesPath, ownerInquiryRecordsPath,
   type OwnerHistoryPage, type OwnerInquiry, type OwnerInquiryRecords,
 } from "../api/ownerClients";
+import { api } from "../api/client";
 import { formatWorkflowDate, formatWorkflowTimestamp } from "../workflowTimestamps.mjs";
 import { AdminFeedback } from "./admin/AdminFeedback";
-import { useSalesWorkspaceData } from "./sales/useSalesWorkspaceData";
+import { useOwnerReadResource } from "./owner/useOwnerReadResource";
 
 const sections = {
   products: "Products",
@@ -74,34 +75,51 @@ const renderers = {
   </RecordLine>,
 };
 
-function RecordPage<K extends keyof OwnerInquiryRecords>({ clientId, inquiryId, kind, render }: {
-  clientId: string; inquiryId: string; kind: K; render: (record: OwnerInquiryRecords[K]) => ReactNode;
+function RecordPage<K extends keyof OwnerInquiryRecords>({ clientId, inquiryId, kind, render, enabled }: {
+  clientId: string; inquiryId: string; kind: K; render: (record: OwnerInquiryRecords[K]) => ReactNode; enabled: boolean;
 }) {
   const [page, setPage] = useState(1);
-  const { data, loading, error, refresh } = useSalesWorkspaceData<OwnerHistoryPage<OwnerInquiryRecords[K]>>(
-    ownerInquiryRecordsPath(clientId, inquiryId, kind, page),
+  const path = ownerInquiryRecordsPath(clientId, inquiryId, kind, page);
+  const resource = useOwnerReadResource(
+    path,
+    enabled,
+    signal => api<OwnerHistoryPage<OwnerInquiryRecords[K]>>(path, { signal }),
+    { fallbackError: "Supporting records are unavailable." },
   );
-  if (loading || error || !data) return <AdminFeedback loading={loading} error={error || (!loading ? "Records unavailable." : "")} retry={refresh} />;
-  if (data.total === 0) return <p className="text-xs text-slate-600">No {sections[kind].toLowerCase()} available.</p>;
-  return <div className="space-y-2">
-    <ul className="space-y-2">{data.items.map(row => <li key={row.id}>{render(row)}</li>)}</ul>
-    {data.total > data.pageSize && <Pagination result={data} noun="records" onPage={setPage} />}
-  </div>;
+  const { data } = resource;
+  return <>
+    <AdminFeedback
+      loading={resource.loading && !data}
+      error={resource.error}
+      retry={resource.refresh}
+    />
+    {data?.total === 0 && <p className="text-xs text-slate-600">No {sections[kind].toLowerCase()} available.</p>}
+    {data && data.total > 0 && <div className="space-y-2">
+      <ul className="space-y-2">{data.items.map(row => <li key={row.id}>{render(row)}</li>)}</ul>
+      {data.total > data.pageSize && <Pagination result={data} noun="records" onPage={setPage} />}
+    </div>}
+  </>;
 }
 
-function RecordSection<K extends keyof OwnerInquiryRecords>({ clientId, inquiryId, kind, render }: {
-  clientId: string; inquiryId: string; kind: K; render: (record: OwnerInquiryRecords[K]) => ReactNode;
+function RecordSection<K extends keyof OwnerInquiryRecords>({ clientId, inquiryId, kind, render, enabled }: {
+  clientId: string; inquiryId: string; kind: K; render: (record: OwnerInquiryRecords[K]) => ReactNode; enabled: boolean;
 }) {
   const [opened, setOpened] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   return <details className="rounded border border-slate-200 bg-slate-50 p-2"
-    onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
+    onToggle={event => {
+      const isOpen = event.currentTarget.open;
+      setExpanded(isOpen);
+      if (isOpen) setOpened(true);
+    }}>
     <summary className="cursor-pointer text-sm font-medium text-slate-800">{sections[kind]}</summary>
-    {opened && <div className="mt-2"><RecordPage clientId={clientId} inquiryId={inquiryId} kind={kind} render={render} /></div>}
+    {opened && <div className="mt-2"><RecordPage clientId={clientId} inquiryId={inquiryId} kind={kind} render={render} enabled={enabled && expanded} /></div>}
   </details>;
 }
 
 function InquiryCard({ clientId, inquiry }: { clientId: string; inquiry: OwnerInquiry }) {
-  return <details className="group rounded-lg border border-slate-200 bg-white">
+  const [expanded, setExpanded] = useState(false);
+  return <details className="group rounded-lg border border-slate-200 bg-white" onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary className="flex cursor-pointer list-none items-start gap-2 p-3 [&::-webkit-details-marker]:hidden">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -119,10 +137,10 @@ function InquiryCard({ clientId, inquiry }: { clientId: string; inquiry: OwnerIn
     </summary>
     <div className="space-y-2 border-t border-slate-200 p-3">
       {inquiry.businessPurchaseOrderReference && <p className="break-words text-xs text-slate-600">Business PO {inquiry.businessPurchaseOrderReference}</p>}
-      <RecordSection clientId={clientId} inquiryId={inquiry.id} kind="products" render={renderers.products} />
-      <RecordSection clientId={clientId} inquiryId={inquiry.id} kind="quotations" render={renderers.quotations} />
-      <RecordSection clientId={clientId} inquiryId={inquiry.id} kind="purchase-orders" render={renderers["purchase-orders"]} />
-      <RecordSection clientId={clientId} inquiryId={inquiry.id} kind="job-orders" render={renderers["job-orders"]} />
+      <RecordSection clientId={clientId} inquiryId={inquiry.id} kind="products" render={renderers.products} enabled={expanded} />
+      <RecordSection clientId={clientId} inquiryId={inquiry.id} kind="quotations" render={renderers.quotations} enabled={expanded} />
+      <RecordSection clientId={clientId} inquiryId={inquiry.id} kind="purchase-orders" render={renderers["purchase-orders"]} enabled={expanded} />
+      <RecordSection clientId={clientId} inquiryId={inquiry.id} kind="job-orders" render={renderers["job-orders"]} enabled={expanded} />
     </div>
   </details>;
 }
@@ -131,10 +149,14 @@ export function OwnerClientHistory({ clientId }: { clientId: string }) {
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
-  const { data, loading, error, refresh } = useSalesWorkspaceData<OwnerHistoryPage<OwnerInquiry>>(
-    ownerClientInquiriesPath(clientId, page, query),
+  const path = ownerClientInquiriesPath(clientId, page, query);
+  const resource = useOwnerReadResource(
+    path,
+    true,
+    signal => api<OwnerHistoryPage<OwnerInquiry>>(path, { signal }),
+    { fallbackError: "Client order history is unavailable." },
   );
-  const result = !loading && !error ? data : null;
+  const result = resource.data;
 
   return (
     <section aria-label="Client order history" className="min-w-0 space-y-4 font-dm">
@@ -153,7 +175,11 @@ export function OwnerClientHistory({ clientId }: { clientId: string }) {
           setDraft(""); setQuery(""); setPage(1);
         }}>Clear</button>}
       </form>
-      {!result && <AdminFeedback loading={loading} error={error || (!loading ? "Order history is unavailable." : "")} retry={refresh} />}
+      <AdminFeedback
+        loading={resource.loading && !result}
+        error={resource.error}
+        retry={resource.refresh}
+      />
       {result?.total === 0 && <p className="text-sm text-slate-600">
         {query ? "No inquiries match your search." : "No order history is available for this client."}
       </p>}

@@ -9,6 +9,7 @@ import {
 
 import { warehouseQuantity } from "../api/warehouseDashboard";
 import type { RawMaterial } from "../store/materials";
+import { useWarehouseRevalidation } from "./useWarehouseRevalidation";
 
 export function RealWarehouseMaterialHistory({
   material,
@@ -18,44 +19,34 @@ export function RealWarehouseMaterialHistory({
   onClose: () => void;
 }) {
   const [page, setPage] = useState(1);
-  const [reload, setReload] = useState(0);
   const [result, setResult] = useState<MaterialHistoryResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  const [resultKey, setResultKey] = useState("");
   const [loadedKey, setLoadedKey] = useState("");
+  const [errorKey, setErrorKey] = useState("");
 
-  const requestKey = `${material.id}:${page}:${reload}`;
+  const requestKey = `${material.id}:${page}`;
 
-  useEffect(() => {
-    const controller = new AbortController();
-
-    setLoading(true);
-    setError(false);
-    setResult(null);
-
-    getWarehouseMaterialHistory(
-      material.id,
-      page,
-      controller.signal
-    )
-      .then(data => {
-        if (!controller.signal.aborted) {
-          setResult(data);
-          setLoadedKey(requestKey);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setError(true);
-          setLoadedKey(requestKey);
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+  const revalidation = useWarehouseRevalidation({
+    enabled: true,
+    scopeKey: requestKey,
+    refresh: async (signal, { commit }) => {
+      const data = await getWarehouseMaterialHistory(
+        material.id,
+        page,
+        signal
+      );
+      return commit(() => {
+        setResult(data);
+        setResultKey(requestKey);
+        setLoadedKey(requestKey);
+        setErrorKey("");
       });
-
-    return () => controller.abort();
-  }, [material.id, page, requestKey]);
+    },
+    onError: () => {
+      setLoadedKey(requestKey);
+      setErrorKey(requestKey);
+    }
+  });
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -68,8 +59,9 @@ export function RealWarehouseMaterialHistory({
       window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
 
-  const pending = loading || loadedKey !== requestKey;
-  const visible = !pending && !error ? result : null;
+  const pending = loadedKey !== requestKey;
+  const error = errorKey === requestKey;
+  const visible = resultKey === requestKey ? result : null;
 
   const currentQuantity = Number.isFinite(material.qtyInStock)
     ? `${material.qtyInStock} ${material.unit}${material.quantityStatus === "provisional_sample" ? " (sample)" : ""} on hand`
@@ -122,27 +114,29 @@ export function RealWarehouseMaterialHistory({
             Material detail and price edits are not included in this view.
           </p>
 
-          {pending ? (
-            <p role="status" className="font-dm py-8 text-center text-sm text-slate-500">
-              Loading material history...
-            </p>
-          ) : error ? (
-            <div role="alert" className="font-dm py-8 text-center text-sm text-slate-600">
-              <p>Material history is unavailable.</p>
+          {error && (
+            <div role="alert" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-center text-xs text-amber-900">
+              Showing the last confirmed material history when available.
               <button
                 type="button"
-                onClick={() => setReload(value => value + 1)}
-                className="mt-3 rounded-md border border-slate-300 px-3 py-2"
+                onClick={() => void revalidation.request(true)}
+                className="ml-2 rounded-md border border-amber-300 bg-white px-3 py-1.5 font-semibold"
               >
                 Retry history
               </button>
             </div>
+          )}
+
+          {pending && !visible ? (
+            <p role="status" className="font-dm py-8 text-center text-sm text-slate-500">
+              Loading material history...
+            </p>
           ) : visible?.items.length === 0 ? (
             <div className="text-center py-8 font-dm text-sm text-slate-400">
               <History size={28} className="mx-auto mb-2 text-slate-300" />
               No stock movements recorded.
             </div>
-          ) : (
+          ) : visible ? (
             <div className="flex flex-col gap-3">
               {visible?.items.map(entry => {
                 const change = entry.change === null
@@ -207,7 +201,11 @@ export function RealWarehouseMaterialHistory({
                 );
               })}
             </div>
-          )}
+          ) : error ? (
+            <p role="status" className="font-dm py-8 text-center text-sm text-slate-500">
+              Material history is unavailable.
+            </p>
+          ) : null}
         </div>
 
         <div className="border-t border-slate-200 p-4 flex items-center justify-between gap-2 font-dm text-xs">

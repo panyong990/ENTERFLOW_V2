@@ -3,11 +3,11 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
-  RefreshCw,
   FileText,
   AlertCircle,
 } from "lucide-react";
 import { api } from "../api/client";
+import { useOwnerReadResource } from "./owner/useOwnerReadResource";
 
 type RecordValue = string | number | null;
 type MetricRecord = Record<string, RecordValue>;
@@ -160,11 +160,6 @@ export function OwnerMetricDrawer({
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
-  const [revision, setRevision] = useState(0);
-
-  const [data, setData] = useState<Details | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
 
   useEffect(() => {
     if (dialog.current && !dialog.current.open) {
@@ -172,60 +167,49 @@ export function OwnerMetricDrawer({
     }
   }, []);
 
-  useEffect(() => {
-    const controller = new AbortController();
-
-    setLoading(true);
-    setData(null);
-    setError("");
-
-    const params = new URLSearchParams({
-      metric,
-      month,
-      page: String(page),
-      pageSize: String(pageSize),
-    });
-
-    api<Details>(
-      `/api/owner/analytics/details?${params.toString()}`,
-      { signal: controller.signal },
-    )
-      .then(result => {
-        if (controller.signal.aborted) return;
-
-        if (
-          result.metric !== metric ||
-          result.period.month !== month ||
-          result.page !== page ||
-          result.pageSize !== pageSize ||
-          !Number.isSafeInteger(result.total) ||
-          result.total < 0 ||
-          !Array.isArray(result.items) ||
-          result.items.length > pageSize
-        ) {
-          throw new Error("Invalid details response");
-        }
-
-        setData(result);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setError(
-            "Supporting records could not be loaded. Please retry.",
-          );
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
+  const scopeKey = JSON.stringify([metric, month, page, pageSize]);
+  const resource = useOwnerReadResource(
+    scopeKey,
+    true,
+    async signal => {
+      const params = new URLSearchParams({
+        metric,
+        month,
+        page: String(page),
+        pageSize: String(pageSize),
       });
 
-    return () => controller.abort();
-  }, [metric, month, page, pageSize, revision]);
+      const result = await api<Details>(
+        `/api/owner/analytics/details?${params.toString()}`,
+        { signal },
+      );
+
+      if (
+        result.metric !== metric ||
+        result.period.month !== month ||
+        result.page !== page ||
+        result.pageSize !== pageSize ||
+        !Number.isSafeInteger(result.total) ||
+        result.total < 0 ||
+        !Array.isArray(result.items) ||
+        result.items.length > pageSize
+      ) {
+        throw new Error("Invalid details response");
+      }
+
+      return result;
+    },
+    { fallbackError: "Supporting records could not be loaded." },
+  );
+  const data = resource.data;
+  const loading = resource.loading;
+  const error = resource.error;
 
   const result =
-    data?.page === page && data.pageSize === pageSize
+    data?.metric === metric &&
+    data.period.month === month &&
+    data.page === page &&
+    data.pageSize === pageSize
       ? data
       : null;
 
@@ -348,45 +332,34 @@ export function OwnerMetricDrawer({
                   ))}
                 </select>
 
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => setRevision(value => value + 1)}
-                  className="flex items-center gap-2 rounded-md border border-slate-200 px-3 py-2 font-dm text-xs hover:bg-slate-50 disabled:opacity-50"
-                >
-                  <RefreshCw
-                    size={14}
-                    className={loading ? "animate-spin" : ""}
-                  />
-                  Refresh
-                </button>
               </div>
             </div>
 
-            {loading ? (
+            {error && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 border-b border-red-200 bg-red-50 p-4 font-dm text-sm text-red-700"
+              >
+                <span>{error} Showing the last successfully loaded records when available.</span>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void resource.refresh()}
+                  className="rounded border border-red-300 px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {loading && !result ? (
               <p
                 role="status"
                 className="p-10 text-center font-dm text-sm text-slate-500"
               >
                 Loading supporting records...
               </p>
-            ) : error ? (
-              <div
-                role="alert"
-                className="flex flex-col items-center gap-3 p-8 text-center font-dm text-sm text-red-700"
-              >
-                <AlertCircle size={24} />
-                {error}
-
-                <button
-                  type="button"
-                  onClick={() => setRevision(value => value + 1)}
-                  className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold"
-                >
-                  Retry
-                </button>
-              </div>
-            ) : !result?.items.length ? (
+            ) : result && !result.items.length ? (
               <div className="flex flex-col items-center gap-2 p-10 text-center">
                 <FileText size={28} className="text-slate-400" />
 
@@ -402,7 +375,7 @@ export function OwnerMetricDrawer({
                     : "There are no records contributing to this metric."}
                 </p>
               </div>
-            ) : (
+            ) : result ? (
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left font-dm text-xs">
                   <thead className="bg-slate-50 text-slate-600">
@@ -456,7 +429,7 @@ export function OwnerMetricDrawer({
                   </tbody>
                 </table>
               </div>
-            )}
+            ) : null}
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 p-4">
               <p className="font-dm text-xs text-slate-500">

@@ -6,9 +6,9 @@ import type { AccountingDashboardState } from './useAccountingDashboard';
 export function AccountingDashboardStatus({ state }: { state: AccountingDashboardState }) {
   if (state.loading) return <p role="status" className="mb-6 text-sm text-slate-500">Loading Finance dashboard...</p>;
   if (state.error || !state.data) return <div role="alert" className="mb-6 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
-    Finance dashboard is unavailable. <button type="button" className="ml-2 rounded border px-3 py-1 font-semibold" onClick={state.refresh}>Retry Finance dashboard</button>
+    {state.data ? 'Finance dashboard could not be updated. Showing the last successful records.' : 'Finance dashboard is unavailable.'} <button type="button" className="ml-2 rounded border px-3 py-1 font-semibold" onClick={state.refresh}>Retry Finance dashboard</button>
   </div>;
-  return null;
+  return state.refreshing ? <p role="status" className="mb-6 text-xs text-slate-500">Updating Finance dashboard...</p> : null;
 }
 export function AccountingDashboardMetrics({ state }: { state: AccountingDashboardState }) {
   const data = state.data;

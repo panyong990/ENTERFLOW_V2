@@ -22,6 +22,8 @@ test("General Notifications Center preserves its original interface", () => {
   assert.match(source,/realMode && \(!available \|\| loading \|\| error\)/);
   assert.match(source,/Reset filters/);
   assert.match(source,/History totals cover all loaded notifications/);
+  assert.match(source,/error && <button/);
+  assert.doesNotMatch(source,/Refresh notifications/);
 });
 
 test("notification history distinguishes empty, filtered, and visible records", () => {
@@ -97,5 +99,6 @@ test("Real dashboard refresh remains automatic with retry shown only after a fai
   assert.doesNotMatch(dashboard, /Refresh Dashboard|Refresh dashboard/);
   assert.match(dashboard, /liveError && <button/);
   assert.match(dashboard, /summary\.error \? <div role="alert"[\s\S]*?Retry dashboard/);
-  assert.match(dashboard, /window\.addEventListener\("focus", refresh\)/);
+  assert.match(dashboard, /const revalidation = useWarehouseRevalidation\(/);
+  assert.match(dashboard, /scopeKey: `\$\{role\}:\$\{userId\}`/);
 });

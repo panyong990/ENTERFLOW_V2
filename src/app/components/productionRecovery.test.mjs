@@ -69,7 +69,15 @@ function render(name, states = [], remoteOverrides = {}, props = {}) {
     mode: "real",
     writes: [], buttons: [],
     orders: { completedJOs: [{ id: "501", clientName: "DEMO MUST NOT LEAK", products: [{ type: "DEMO PRODUCT" }] }], updateInquiry() { throw Error("Unexpected local mutation"); } },
-    remote: (...args) => { runtime.args = args; return { items: [job], total: 1, page:1, loading: false, error: "", detail, detailLoading: false, detailError: "", refresh() {}, retryDetail() {}, ...remoteOverrides }; },
+    remote: (...args) => {
+      runtime.args = args;
+      return {
+        items: [job],
+        hasSnapshot: remoteOverrides.hasSnapshot ?? !(remoteOverrides.loading || remoteOverrides.error),
+        total: 1, page:1, loading: false, error: "", detail, detailLoading: false,
+        detailError: "", refresh() {}, retryDetail() {}, ...remoteOverrides
+      };
+    },
   };
   const html = renderToStaticMarkup(React.createElement(components[name], props));
   assert.doesNotMatch(html, /DEMO MUST NOT LEAK|DEMO PRODUCT/);
@@ -295,6 +303,10 @@ test("Stage Activity preserves every recorded event and distinguishes absent his
   assert.match(empty, /No activity recorded yet/);
   const loading = render("ProductionStageActivity", [], {}, { ...props, loading: true });
   assert.doesNotMatch(loading, /Stored rework reason/);
+  const stale = render("ProductionStageActivity", [], {}, { ...props, error: "Activity refresh failed" });
+  assert.match(stale, /Activity refresh failed/);
+  assert.match(stale, /Showing the last successful activity snapshot/);
+  assert.match(stale, /Stored rework reason/);
   const filtered = render("ProductionStageActivity", [[0, "1"], [1, "Reverted"]], {}, props);
   assert.match(filtered, /Stored rework reason/);
   assert.equal((filtered.match(/User ID: 8/g) ?? []).length, 1);

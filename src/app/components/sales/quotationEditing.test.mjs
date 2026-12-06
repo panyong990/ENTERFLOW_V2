@@ -18,8 +18,8 @@ function descendants(node){
   return [node,...React.Children.toArray(node.props?.children).flatMap(descendants)];
 }
 
-test('editing a restored draft under a short inquiry reference uses internal inquiry/item/quotation IDs',async()=>{
-  const requests=[],saved=[],errors=[];
+async function exerciseQuotation(scenario = "unchanged") {
+  const requests=[],saved=[],errors=[],reads=[];
   const history=[{id:'301',reference:'QT-existing',status:'draft',revisionNumber:1,
     issuedOn:'2026-11-28',validUntil:'2099-12-31',paymentTermCode:'NET15',timeOfDelivery:'14 days',placeOfDelivery:'Client site',
     downpaymentPercent:'20.00',note:'Saved terms',noteHighlighted:false,discountPercent:'0',
@@ -29,7 +29,36 @@ test('editing a restored draft under a short inquiry reference uses internal inq
   const detail={id:'19',reference:'INQ-019',legacyReference:'INQ-c84fd8f6-9789-48a8-b735-876094446799',
     companyName:'Client',stageCode:'inquiry',paymentTermLabel:'15-Day Terms',items:[{id:'11',quantity:3,filterName:'Filter'}]};
   const api=compile('../../api/salesOrders.js',{'./client':{api:async(path,options)=>{
-    requests.push({path,...options});return {id:'302',status:options.body.status};
+    if (!options.method || options.method === "GET") {
+      reads.push(path);
+      assert.equal(path, "/api/sales/orders/19");
+
+      if (scenario === "read-failure") {
+        throw new Error("Synthetic connection failure");
+      }
+
+      if (scenario === "changed-order") {
+        return {
+          ...detail,
+          items: detail.items.map(item => ({
+            ...item,
+            quantity: item.quantity + 1
+          }))
+        };
+      }
+
+      if (scenario === "changed-quotation") {
+        return {
+          ...detail,
+          latestQuotationRevision: 2
+        };
+      }
+
+      return structuredClone(detail);
+    }
+
+    requests.push({path,...options});
+    return {id:'302',status:options.body.status};
   }}});
   const restored=compile('./quotationDraft.js').restoreQuotationInputs(history,detail.items);
   let phase='outer',index=0;
@@ -37,9 +66,9 @@ test('editing a restored draft under a short inquiry reference uses internal inq
     const n=index++;
     let value=typeof initial==='function'?initial():initial;
     if(phase==='outer'&&n===0)value=history;
-    if(phase==='form'&&n===2)value='1'; // Loaded reference-data unit.
-    if(phase==='form'&&n===3)value=false;
-    return [value,next=>{if(phase==='form'&&n===8)errors.push(next);}];
+    if(phase==='form'&&n===4)value='1'; // Loaded reference-data unit.
+    if(phase==='form'&&n===5)value=false;
+    return [value,next=>{if(phase==='form'&&typeof next==='string')errors.push(next);}];
   }};
   const drafts=compile('./drafts.ts',{'sonner':{toast:{}}});
   const {RealQuotationPreparation}=compile('./RealQuotationPreparation.tsx',{
@@ -59,8 +88,27 @@ test('editing a restored draft under a short inquiry reference uses internal inq
   const tree=form.type(form.props);
   const quotation=descendants(tree).find(node=>node.type==='QuotationBuilder');
   assert(quotation);
-  quotation.props.serverPreparation.onSaveDraft({...restored.document,note:'Edited terms'});
+  const editedDocument = {
+    ...restored.document,
+    note: 'Edited terms'
+  };
+
+  quotation.props.serverPreparation.onSaveDraft(editedDocument);
+
+  if (scenario === "duplicate-click") {
+    quotation.props.serverPreparation.onSaveDraft(editedDocument);
+  }
+
   await new Promise(resolve=>setImmediate(resolve));
+
+  return {requests,saved,errors,reads,detail};
+}
+
+test('editing a restored draft under a short inquiry reference uses internal inquiry/item/quotation IDs',async()=>{
+  const {requests,saved,errors,reads,detail} =
+    await exerciseQuotation();
+
+  assert.deepEqual(reads, ["/api/sales/orders/19"]);
   assert.equal(requests.length,1,JSON.stringify(errors));
   assert.equal(requests[0].path,'/api/sales/orders/19/quotations');
   assert.equal(requests[0].body.baseQuotationId,'301');
@@ -76,4 +124,44 @@ test('editing a restored draft under a short inquiry reference uses internal inq
   assert.equal(saved[0][0],'draft');
   assert(!JSON.stringify(requests).includes(detail.reference));
   assert(!JSON.stringify(requests).includes(detail.legacyReference));
+});
+
+
+test("changed order prevents quotation mutation", async () => {
+  const {requests,saved,reads,errors} =
+    await exerciseQuotation("changed-order");
+
+  assert.equal(reads.length, 1);
+  assert.equal(requests.length, 0);
+  assert.equal(saved.length, 0);
+  assert(errors.some(message => /changed/i.test(message)));
+});
+
+test("changed quotation revision prevents mutation", async () => {
+  const {requests,saved,reads,errors} =
+    await exerciseQuotation("changed-quotation");
+
+  assert.equal(reads.length, 1);
+  assert.equal(requests.length, 0);
+  assert.equal(saved.length, 0);
+  assert(errors.some(message => /changed/i.test(message)));
+});
+
+test("failed verification read prevents quotation mutation", async () => {
+  const {requests,saved,reads,errors} =
+    await exerciseQuotation("read-failure");
+
+  assert.equal(reads.length, 1);
+  assert.equal(requests.length, 0);
+  assert.equal(saved.length, 0);
+  assert(errors.some(message => /could not be verified/i.test(message)));
+});
+
+test("duplicate clicks during verification produce one mutation", async () => {
+  const {requests,saved,reads} =
+    await exerciseQuotation("duplicate-click");
+
+  assert.equal(reads.length, 1);
+  assert.equal(requests.length, 1);
+  assert.equal(saved.length, 1);
 });

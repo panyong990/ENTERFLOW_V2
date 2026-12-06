@@ -5,7 +5,9 @@ import {
   groupProductionDeadlines, manilaToday, productionDateLabel, productionMonth,
   productionProductLabel, productionStatus, shiftProductionMonth
 } from "./productionCalendarModel.mjs";
-import { useProductionCalendarRecords, type CalendarJob } from "./useProductionCalendarRecords";
+import type { CalendarJob } from "./useProductionCalendarRecords";
+import { useSalesReadResource } from "./sales/useSalesReadResource";
+import { readProductionCalendarRecords } from "./productionCalendarModel.mjs";
 import { calendarStatusTones, productionStatusStyles } from "./productionStatusPresentation";
 
 const weekdays = ["M", "T", "W", "T", "F", "S", "S"];
@@ -14,9 +16,8 @@ export function SalesProductionCalendarMini({ dueDate }: { dueDate?: string }) {
   const today = manilaToday();
   const [month, setMonth] = useState(() => dueDate?.slice(0, 7) ?? today.slice(0, 7));
   const [day, setDay] = useState(dueDate || today);
-  const records = useProductionCalendarRecords("calendar", {
-    month, enabled: true, poll: false, list: listSalesProductionCalendarJobs
-  });
+  const remote=useSalesReadResource<CalendarJob[]>(`sales-calendar:${month}`,true,signal=>readProductionCalendarRecords(listSalesProductionCalendarJobs,{mode:"calendar",month,search:""},signal));
+  const records={jobs:remote.data??[],hasData:remote.data!==null,loading:remote.loading,error:remote.error,retry:remote.refresh};
   const calendar = useMemo(() => productionMonth(month), [month]);
   const groups = useMemo(() => groupProductionDeadlines(records.jobs, "all", today), [records.jobs, today]);
   const selectedJobs = groups.get(day) ?? [];

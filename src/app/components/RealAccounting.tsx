@@ -1,6 +1,7 @@
+import {useAccountingLedgerNavigation,type LedgerNavigation} from './accounting/useAccountingLedgerNavigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../api/client';
-import { getAccountingInvoice, getAccountingPayment, listAccountingInvoices, listAccountingPayments, type AccountingInvoice, type AccountingPayment } from '../api/accounting';
+import { getAccountingLedgerSummary, getAccountingInvoice, getAccountingPayment, listAccountingInvoices, listAccountingPayments, type AccountingInvoice, type AccountingPayment } from '../api/accounting';
 import { documentWorkflowApi, type PaymentProofQueueRow } from '../api/documentWorkflows';
 import type { Invoice } from './Accounting';
 import type { SalesOrderDetail } from './useSalesOrders';
@@ -68,8 +69,14 @@ function failureMessage(cause: unknown) {
 }
 
 export async function loadAccountingRecords(signal: AbortSignal) {
-  const [invoices, listedPayments, proofs] = await Promise.all([
+  const [invoices, listedPayments, summaryResult, proofs] = await Promise.all([
     listAccountingInvoices(100, signal), listAccountingPayments(100, signal),
+    getAccountingLedgerSummary(signal)
+      .then(summary => ({ summary, error: '' }))
+      .catch(cause => ({
+        summary: null,
+        error: failureMessage(cause)
+      })),
     documentWorkflowApi.paymentProofQueue(signal).then(rows => ({ rows, error: '' }))
       .catch(cause => ({ rows: [] as PaymentProofQueueRow[], error: failureMessage(cause) })),
   ]);
@@ -78,40 +85,114 @@ export async function loadAccountingRecords(signal: AbortSignal) {
   const payments = [...listedPayments, ...await Promise.all(missingPayments.map(proof => getAccountingPayment(proof.id, signal)))];
   const missingInvoiceIds = [...new Set(payments.map(payment => payment.invoiceId))].filter(id => !invoices.some(invoice => invoice.id === id));
   const allInvoices = [...invoices, ...await Promise.all(missingInvoiceIds.map(id => getAccountingInvoice(id, signal)))];
-  return { invoices: allInvoices, payments, proofs: proofs.rows, proofError: proofs.error };
+  return {
+    invoices: allInvoices,
+    payments,
+    proofs: proofs.rows,
+    proofError: proofs.error,
+    summary: summaryResult.summary,
+    summaryError: summaryResult.error
+  };
 }
 
-export function useRealAccounting(enabled: boolean) {
-  const [snapshot, setSnapshot] = useState<Awaited<ReturnType<typeof loadAccountingRecords>> | null>(null);
-  const [loading, setLoading] = useState(enabled);
-  const [error, setError] = useState('');
+export function useRealAccounting(enabled: boolean, navigation?:LedgerNavigation, readProtected=false) {
+  const [legacySnapshot, setSnapshot] = useState<Awaited<ReturnType<typeof loadAccountingRecords>> | null>(null);
+  const [legacyLoading, setLoading] = useState(enabled);
+  const [legacyError, setError] = useState('');
   const [reviewError, setReviewError] = useState('');
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [version, setVersion] = useState(0);
+  const pages=useAccountingLedgerNavigation(enabled&&!!navigation,navigation,version);
+  const snapshot=navigation?pages.snapshot:legacySnapshot;
+  const loading=navigation?pages.loading||pages.refreshing:legacyLoading;
+  const error=navigation?pages.error:legacyError;
+  const latestSnapshot=useRef(snapshot);
+  latestSnapshot.current=snapshot;
   const actionLock = useRef(false);
+  const readInFlight = useRef(false);
+  const refreshQueued = useRef(false);
+  const automaticRead=useRef({last:0,hidden:false,deferred:false,protected:false});
+  automaticRead.current.protected=readProtected;
   const lifecycle = useRef<AbortController | null>(null);
-  const refresh = useCallback(() => setVersion(value => value + 1), []);
+  const refresh = useCallback(() => {
+    if (refreshQueued.current) return;
+    automaticRead.current.deferred=false;
+    refreshQueued.current = true;
+    setVersion(value => value + 1);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     lifecycle.current = controller;
-    setSnapshot(null); setError(''); setReviewError('');
+    refreshQueued.current = false;
+    readInFlight.current = enabled;
+    if (!enabled) setSnapshot(null);
+    setError('');
+    setReviewError('');
     setLoading(enabled);
-    if (enabled) void loadAccountingRecords(controller.signal)
+    if (enabled && !navigation) void loadAccountingRecords(controller.signal)
       .then(result => {
         if (controller.signal.aborted) return;
-        setSnapshot(result); setUncertain(false); actionLock.current = false;
+        setSnapshot(previous=>({...result,summary:result.summary??previous?.summary??null}));
+        if (!result.proofError) {
+          setUncertain(false);
+          actionLock.current = false;
+        }
       })
       .catch(cause => { if (!controller.signal.aborted) setError(failureMessage(cause)); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          readInFlight.current = false;
+          setLoading(false);
+        }
+      });
     return () => controller.abort();
-  }, [enabled, version]);
+  }, [enabled, version, !!navigation]);
+
+  useEffect(()=>{
+    if(!navigation)return;
+    readInFlight.current=pages.loading||pages.refreshing;
+    if(!pages.loading&&!pages.refreshing&&!pages.error&&!busy){setUncertain(false);actionLock.current=false;}
+  },[!!navigation,pages.loading,pages.refreshing,pages.error,pages.snapshot]);
+
+  useEffect(() => {
+    if (!enabled) return;
+
+    const revalidate = () => {
+      const automatic=automaticRead.current;
+      if(document.visibilityState!=='visible'){automatic.hidden=true;return;}
+      if(automatic.protected){automatic.deferred=true;return;}
+      if (
+        readInFlight.current || loading ||
+        refreshQueued.current ||
+        actionLock.current ||
+        busy ||
+        uncertain
+      ) return;
+      // Returning from a hidden tab catches up immediately. Repeated focus
+      // events otherwise share a 15-second throttle and the existing read lock.
+      if(!automatic.hidden&&!automatic.deferred&&Date.now()-automatic.last<15_000)return;
+      automatic.last=Date.now();automatic.hidden=false;automatic.deferred=false;
+      refresh();
+    };
+
+    window.addEventListener('focus', revalidate);
+    document.addEventListener('visibilitychange', revalidate);
+    const timer=window.setInterval(revalidate,60_000);
+    if(automaticRead.current.deferred&&!readProtected)revalidate();
+
+    return () => {
+      window.removeEventListener('focus', revalidate);
+      document.removeEventListener('visibilitychange', revalidate);
+      window.clearInterval(timer);
+    };
+  }, [enabled, busy, uncertain, error, loading, refresh,readProtected]);
 
   const reviewPayment = async (id: string, decision: 'verify' | 'reject', reason = '') => {
     const proof = snapshot?.proofs.find(row => row.id === id && row.verificationStatus === 'pending');
     const controller = lifecycle.current;
-    if (!enabled || !controller || controller.signal.aborted || loading || error || uncertain || actionLock.current || !proof || (decision === 'reject' && !reason.trim())) return false;
+    if (latestSnapshot.current!==snapshot || !enabled || !controller || controller.signal.aborted || refreshQueued.current || loading || error || uncertain || actionLock.current || !proof || (decision === 'reject' && !reason.trim())) return false;
     actionLock.current = true; setBusy(true); setReviewError('');
     try {
       if (decision === 'verify') await documentWorkflowApi.verifyPayment(id, controller.signal);
@@ -131,6 +212,21 @@ export function useRealAccounting(enabled: boolean) {
   };
 
   const rows = useMemo(() => enabled && snapshot ? snapshot.invoices.map(invoice => accountingInvoiceRow(invoice, snapshot.payments)) : [], [enabled, snapshot]);
-  const canReview = (id: string) => enabled && !loading && !error && !busy && !uncertain && Boolean(snapshot?.proofs.some(proof => proof.id === id && proof.verificationStatus === 'pending'));
-  return { rows, loading, error, reviewError, proofError: snapshot?.proofError ?? '', busy, refresh, reviewPayment, canReview };
+  const canReview = (id: string) => latestSnapshot.current===snapshot && enabled && !actionLock.current && !refreshQueued.current && !loading && !error && !busy && !uncertain && Boolean(snapshot?.proofs.some(proof => proof.id === id && proof.verificationStatus === 'pending'));
+  return {
+    rows,
+    sections:navigation?pages.sections:undefined,
+    loading,
+    error,
+    reviewError,
+    proofError: snapshot?.proofError ?? '',
+    summary: enabled && !uncertain
+      ? snapshot?.summary ?? null : null,
+    summaryError: snapshot?.summaryError ?? '',
+    busy,
+    uncertain,
+    refresh,
+    reviewPayment,
+    canReview
+  };
 }

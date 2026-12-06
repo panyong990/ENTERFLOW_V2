@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   AlertCircle, ArrowRight, ChevronLeft,
   ChevronRight, Info, FileText
@@ -9,6 +9,7 @@ import {
 } from "recharts";
 import { api } from "../api/client";
 import { OwnerRevenueComparison } from "./OwnerRevenueComparison";
+import { useOwnerReadResource } from "./owner/useOwnerReadResource";
 
 type TrendMode = "monthly" | "cumulative";
 type Range = "3" | "6" | "12";
@@ -182,18 +183,6 @@ export function RealOwnerRevenue({
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
-  const [revision, setRevision] = useState(0);
-
-  const [result, setResult] = useState<{
-    key: string;
-    scopeKey: string;
-    report: Report;
-  } | null>(null);
-
-  const [failure, setFailure] = useState<{
-    key: string;
-    message: string;
-  } | null>(null);
 
   const clientId = client?.clientId ?? null;
 
@@ -201,79 +190,59 @@ export function RealOwnerRevenue({
     month, range, clientId, search, page, pageSize
   ]);
 
-  const requestKey = JSON.stringify([
-    scopeKey, revision
-  ]);
+  const requestKey = scopeKey;
+  const resource = useOwnerReadResource(
+    scopeKey,
+    true,
+    async signal => {
+      const query = new URLSearchParams({
+        month,
+        months: range,
+        page: String(page),
+        pageSize: String(pageSize)
+      });
 
-  useEffect(() => {
-    const controller = new AbortController();
+      if (clientId) query.set("clientId", clientId);
+      if (search) query.set("search", search);
 
-    const query = new URLSearchParams({
-      month,
-      months: range,
-      page: String(page),
-      pageSize: String(pageSize)
-    });
+      const report = await api<Report>(
+        "/api/owner/analytics/revenue?" + query.toString(),
+        { signal }
+      );
 
-    if (clientId) query.set("clientId", clientId);
-    if (search) query.set("search", search);
-
-    async function load() {
-      try {
-        const report = await api<Report>(
-          "/api/owner/analytics/revenue?" + query.toString(),
-          { signal: controller.signal }
-        );
-
-        if (controller.signal.aborted) return;
-
-        if (
-          report.period.month !== month ||
-          report.months !== Number(range) ||
-          report.records.section !== "invoices" ||
-          report.records.clientId !== clientId ||
-          report.records.page !== page ||
-          report.records.pageSize !== pageSize ||
-          (report.records.search ?? "") !== search ||
-          !Array.isArray(report.series) ||
-          !Array.isArray(report.clientContribution) ||
-          !Array.isArray(report.records.items) ||
-          report.series.at(-1)?.month !== month
-        ) {
-          throw new Error("Revenue report scope mismatch");
-        }
-
-        setResult({
-          key: requestKey,
-          scopeKey,
-          report
-        });
-
-        setFailure(null);
-      } catch {
-        if (controller.signal.aborted) return;
-
-        setFailure({
-          key: requestKey,
-          message:
-            "Revenue records could not be loaded or verified. Retrying automatically."
-        });
+      if (
+        report.period.month !== month ||
+        report.months !== Number(range) ||
+        report.records.section !== "invoices" ||
+        report.records.clientId !== clientId ||
+        report.records.page !== page ||
+        report.records.pageSize !== pageSize ||
+        (report.records.search ?? "") !== search ||
+        !Array.isArray(report.series) ||
+        !Array.isArray(report.clientContribution) ||
+        !Array.isArray(report.records.items) ||
+        report.series.at(-1)?.month !== month
+      ) {
+        throw new Error("Revenue report scope mismatch");
       }
-    }
 
-    void load();
-
-    return () => controller.abort();
-  }, [
-    month, range, clientId, search, page, pageSize,
-    requestKey, scopeKey
-  ]);
+        return report;
+    },
+    { fallbackError: "Revenue records could not be loaded or verified." },
+  );
+  const result = resource.data
+    ? { key: requestKey, scopeKey, report: resource.data }
+    : null;
+  const failure = resource.error
+    ? { key: requestKey, message: resource.error }
+    : null;
 
   const error =
     failure?.key === requestKey ? failure.message : "";
 
   const report =
-    result?.report.period.month === month
+    result?.scopeKey === scopeKey &&
+    result.report.period.month === month
       ? result.report
       : null;
 
@@ -287,26 +256,7 @@ export function RealOwnerRevenue({
       ? report
       : null;
 
-  const busy = result?.key !== requestKey && !error;
-
-  useEffect(() => {
-    if (busy) return;
-
-    const refresh = () => {
-      if (document.visibilityState === "visible") {
-        setRevision(value => value + 1);
-      }
-    };
-
-    const timer = window.setInterval(refresh, 30000);
-
-    document.addEventListener("visibilitychange", refresh);
-
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [busy, requestKey]);
+  const busy = resource.loading;
 
   let runningTotal = 0n;
 
@@ -402,6 +352,14 @@ export function RealOwnerRevenue({
             {error}
             {report && " Showing the last successfully loaded totals."}
           </span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void resource.refresh()}
+            className="ml-auto rounded border border-red-300 px-3 py-1.5 font-semibold disabled:opacity-50"
+          >
+            Retry
+          </button>
         </div>
       )}
 

@@ -1,3 +1,4 @@
+import { useSalesReadResource } from "./useSalesReadResource";
 
 import { useSession } from "../../store/session";
 import {
@@ -64,70 +65,11 @@ export function FinishedGoodsOrderActivity({ className = "", onItemClick }: {
   const { mode, role } = useSession();
   const realSales = mode === "real" && role === "sales";
 
-  const [liveResult, setLiveResult] =
-    useState<SalesFinishedGoodsResponse | null>(null);
-
-  const [liveLoading, setLiveLoading] = useState(true);
-  const [liveError, setLiveError] = useState(false);
-  const [reload, setReload] = useState(0);
-  const [loadedKey, setLoadedKey] = useState("");
-
-  const requestKey = JSON.stringify([
-    query.trim(), filterType, monthFilter,
-    yearFilter, sort, reload
-  ]);
-
-  useEffect(() => {
-    if (!realSales) {
-      setLiveResult(null);
-      setLoadedKey("");
-      return;
-    }
-
-    const controller = new AbortController();
-
-    setLiveLoading(true);
-    setLiveError(false);
-
-    const timer = window.setTimeout(async () => {
-      try {
-        const result = await listSalesFinishedGoods({
-          q: query.trim(),
-          filterType,
-          month: monthFilter,
-          year: yearFilter,
-          sort
-        }, controller.signal);
-
-        if (!controller.signal.aborted) {
-          setLiveResult(result);
-          setLoadedKey(requestKey);
-        }
-      } catch {
-        if (!controller.signal.aborted) {
-          setLiveError(true);
-          setLoadedKey(requestKey);
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setLiveLoading(false);
-        }
-      }
-    }, 250);
-
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [realSales, query, filterType, monthFilter,
-      yearFilter, sort, requestKey]);
-
-  const loading =
-    realSales && (liveLoading || loadedKey !== requestKey);
-
-  const failed =
-    realSales && !loading && liveError;
-
+  const requestKey=JSON.stringify([query.trim(),filterType,monthFilter,yearFilter,sort]);
+  const remote=useSalesReadResource<SalesFinishedGoodsResponse>(requestKey,realSales,signal=>listSalesFinishedGoods({q:query.trim(),filterType,month:monthFilter,year:yearFilter,sort},signal),{debounceMs:250});
+  const liveResult=remote.data;
+  const loading=realSales&&remote.loading;
+  const failed=realSales&&Boolean(remote.error);
 
   const orderHistory = useMemo(() => buildOrderHistory(inquiries, completedJOs), [inquiries, completedJOs]);
   const normalizedQuery = query.trim().toLocaleLowerCase();
@@ -228,7 +170,7 @@ export function FinishedGoodsOrderActivity({ className = "", onItemClick }: {
     : finishedGoodsFilterValues.years;
 
   const displayedRows = realSales
-    ? (loading || failed ? [] : liveResult?.items ?? [])
+    ? (liveResult?.items ?? [])
         .map(row => ({
           item: row.item,
           recurringOrders: row.recurringOrders,
@@ -386,7 +328,9 @@ export function FinishedGoodsOrderActivity({ className = "", onItemClick }: {
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
-        <div className="overflow-x-auto">
+        {realSales && liveResult && remote.refreshing && <p role="status" className="px-4 py-2 text-xs text-slate-500">Updating finished goods activity...</p>}
+      {realSales && liveResult && failed && <p role="alert" className="px-4 py-2 text-xs text-red-700">Could not update finished goods activity. Showing the last successful records. <button onClick={()=>void remote.refresh()} className="underline">Retry</button></p>}
+      <div className="overflow-x-auto">
           <table className="w-full min-w-[540px] table-fixed break-words [&_th]:px-2 [&_td]:px-2" style={{ fontFamily: '"Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif' }}>
             <colgroup><col style={{ width: "9%" }} /><col style={{ width: "15%" }} /><col style={{ width: "17%" }} /><col style={{ width: "25%" }} /><col style={{ width: "20%" }} /><col style={{ width: "14%" }} /></colgroup>
             <thead style={{ backgroundColor: "#F4F6F9" }}>
@@ -448,7 +392,7 @@ export function FinishedGoodsOrderActivity({ className = "", onItemClick }: {
                     {failed && (
                       <button
                         type="button"
-                        onClick={() => setReload(value => value + 1)}
+                        onClick={()=>void remote.refresh()}
                         className="mt-3 rounded border border-slate-300 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
                       >
                         Retry

@@ -26,12 +26,13 @@ const validId = (value: unknown): value is string =>
   BigInt(value) <= 18446744073709551615n;
 
 export function ProductionShortageControls({
-  record, busy, onMutation, leadingAction
+  record, busy, onMutation, leadingAction, onProtectionChange
 }: {
   record: ProductionJobOrder;
   busy: boolean;
   onMutation: (request: () => Promise<unknown>) => Promise<boolean>;
   leadingAction?: React.ReactNode;
+  onProtectionChange?: (active: boolean) => void;
 }) {
   const [reporting, setReporting] = useState(false);
   const [materials, setMaterials] = useState<Material[]>([]);
@@ -44,6 +45,11 @@ export function ProductionShortageControls({
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [reason, setReason] = useState("");
+
+  useEffect(() => {
+    onProtectionChange?.(reporting || resolvingId !== null);
+    return () => onProtectionChange?.(false);
+  }, [onProtectionChange, reporting, resolvingId]);
 
   useEffect(() => {
     if (!reporting) return;

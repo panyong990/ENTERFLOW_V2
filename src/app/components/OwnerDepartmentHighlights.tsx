@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import {
   ArrowRight,
   TrendingUp,
@@ -9,6 +8,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { api } from "../api/client";
+import { useOwnerReadResource } from "./owner/useOwnerReadResource";
 
 export type DepartmentView =
   | "revenue"
@@ -39,90 +39,41 @@ function validCount(value: unknown): value is number {
 
 export function OwnerDepartmentHighlights({
   values,
-  revision,
+  enabled = true,
   onNavigate,
 }: {
   values: Record<string, string>;
-  revision: number;
+  enabled?: boolean;
   onNavigate: (view: DepartmentView) => void;
 }) {
-  const [data, setData] =
-    useState<DepartmentData | null>(null);
-
-  const [error, setError] = useState(false);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let inFlight = false;
-
-    async function load() {
-      if (inFlight || controller.signal.aborted) return;
-
-      inFlight = true;
-
-      try {
-        const result = await api<DepartmentData>(
-          "/api/owner/analytics/departments",
-          { signal: controller.signal },
-        );
-
-        if (controller.signal.aborted) return;
-
-        if (
-          !validCount(result.sales.pendingInquiries) ||
-          !validCount(result.sales.sentQuotations) ||
-          !validCount(result.inventory.trackedMaterials) ||
-          !validCount(result.inventory.confirmedStockAlerts) ||
-          !validCount(result.inventory.unverifiedMaterials) ||
-          result.inventory.confirmedStockAlerts +
-            result.inventory.unverifiedMaterials >
-            result.inventory.trackedMaterials
-        ) {
-          throw new Error("Invalid department totals");
-        }
-
-        setData(result);
-        setError(false);
-      } catch {
-        if (!controller.signal.aborted) {
-          setData(null);
-          setError(true);
-        }
-      } finally {
-        inFlight = false;
-      }
-    }
-
-    void load();
-
-    const refreshVisible = () => {
-      if (document.visibilityState === "visible") {
-        void load();
-      }
-    };
-
-    const timer = window.setInterval(
-      refreshVisible, 30000,
-    );
-
-    window.addEventListener("focus", refreshVisible);
-    document.addEventListener(
-      "visibilitychange", refreshVisible,
-    );
-
-    return () => {
-      controller.abort();
-      window.clearInterval(timer);
-
-      window.removeEventListener(
-        "focus", refreshVisible,
+  const departmentResource = useOwnerReadResource(
+    "owner-department-highlights",
+    enabled,
+    async signal => {
+      const result = await api<DepartmentData>(
+        "/api/owner/analytics/departments",
+        { signal },
       );
 
-      document.removeEventListener(
-        "visibilitychange", refreshVisible,
-      );
-    };
-  }, [revision]);
+      if (
+        !validCount(result.sales.pendingInquiries) ||
+        !validCount(result.sales.sentQuotations) ||
+        !validCount(result.inventory.trackedMaterials) ||
+        !validCount(result.inventory.confirmedStockAlerts) ||
+        !validCount(result.inventory.unverifiedMaterials) ||
+        result.inventory.confirmedStockAlerts +
+          result.inventory.unverifiedMaterials >
+          result.inventory.trackedMaterials
+      ) {
+        throw new Error("Invalid department totals");
+      }
+
+      return result;
+    },
+    { fallbackError: "Sales and inventory summaries are unavailable." },
+  );
+  const data = departmentResource.data;
+  const error = Boolean(departmentResource.error);
 
   const count = (value?: number) =>
     value == null
@@ -203,7 +154,13 @@ export function OwnerDepartmentHighlights({
           className="mt-3 rounded-lg bg-amber-50 p-3 font-dm text-xs text-amber-800"
         >
           Sales and inventory summaries are unavailable.
-          Refresh the overview to retry.
+          <button
+            type="button"
+            onClick={() => void departmentResource.refresh()}
+            className="ml-2 font-semibold underline"
+          >
+            Retry
+          </button>
         </p>
       )}
 

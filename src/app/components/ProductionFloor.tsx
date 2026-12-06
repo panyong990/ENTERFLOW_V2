@@ -8,7 +8,7 @@ import {
   productionStageAction
 } from "../api/productionJobOrders.js";
 
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Clock, CheckCircle2, Circle, AlertTriangle, Pause, Eye, X, Search,
   User, Package, Calendar, Wrench, ArrowLeft, ClipboardList, Pencil, Filter, ChevronDown,
@@ -18,6 +18,7 @@ import { NotificationBell } from "./NotificationBell";
 import { Toaster, toast } from "sonner";
 import { JOTemplateModal, type JOTemplateData } from "./JOTemplateModal";
 import { useProductionJobOrders, type ProductionJobOrder } from "./useProductionJobOrders";
+import { PRODUCTION_AUTO_REFRESH_OPTIONS } from "./productionAutoRefresh.js";
 import { formatProductionEventTime, latestProductionStageEvent, productionSpecifications, ProductionDetailStatus, ProductionJobOrderDocument } from "./productionJobOrderPresentation";
 import { PRODUCTION_STAGES, poNumberForDisplay, useOrders, type Stage, type Inquiry } from "../store/orders";
 import { useSession } from "../store/session";
@@ -244,7 +245,29 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
   const [completeJoJob, setCompleteJoJob] = useState<Job | null>(null);
   const [joFileJob, setJoFileJob] = useState<Job | null>(null);
   const mutationLock = useRef(false);
-  const remote = useProductionJobOrders({ q: searchQuery, status: "all" }, joFileJob?.id ?? stageMonitorId ?? detailId, realMode, mutationLock);
+  const backgroundProtection = useRef(false);
+  const protectionReasons = useRef(new Set<string>());
+  const remote = useProductionJobOrders(
+    { q: searchQuery, status: "all" },
+    joFileJob?.id ?? stageMonitorId ?? detailId,
+    realMode,
+    mutationLock,
+    PRODUCTION_AUTO_REFRESH_OPTIONS,
+    backgroundProtection
+  );
+  const updateBackgroundProtection = useCallback((reason: string, active: boolean) => {
+    if (active) protectionReasons.current.add(reason);
+    else protectionReasons.current.delete(reason);
+    backgroundProtection.current = protectionReasons.current.size > 0;
+  }, []);
+  const updateShortageProtection = useCallback((active: boolean) => {
+    const id = remote.detail?.id ?? stageMonitorId;
+    if (id) updateBackgroundProtection(`shortage-${id}`, active);
+  }, [remote.detail?.id, stageMonitorId, updateBackgroundProtection]);
+  useEffect(() => {
+    updateBackgroundProtection("complete-jo", Boolean(completeJoJob));
+    return () => updateBackgroundProtection("complete-jo", false);
+  }, [completeJoJob, updateBackgroundProtection]);
   const { push: pushNotif } = useNotifications();
   const { completedJOs, updateInquiry } = useOrders();
   const [mutationBusy, setMutationBusy] = useState(false);
@@ -258,7 +281,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
     () => realMode ? [] : completedJOs,
     [realMode, completedJOs]
   );
-  const jobs: Job[] = useMemo(() => realMode ? remote.items.map(item => {
+  const jobs: Job[] = useMemo(() => realMode ? (remote.hasSnapshot ? remote.items : []).map(item => {
     const record = remote.detail?.id === item.id && !remote.detailLoading && !remote.detailError ? remote.detail : item;
     return ({
     id: record.id, jo: record.reference, po: record.purchaseOrderReference ?? "Unavailable",
@@ -268,7 +291,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
     badge: badgeForStage(record.currentStageCursor ?? -1, record.paused === true), stageIndex: record.currentStageCursor ?? -1,
     joCompleted: ["ready_for_dispatch", "dispatched", "delivered", "paid", "overdue"].includes(record.status),
     paused: record.paused === true, specs: [`Inquiry: ${record.inquiryReference}`, ...productionSpecifications(record)], stageHistory: [], activityLog: [], record,
-  }); }) : productionInquiries.map(inquiryToJob), [realMode, remote.items, remote.detail, remote.detailLoading, remote.detailError, productionInquiries]);
+  }); }) : productionInquiries.map(inquiryToJob), [realMode, remote.items, remote.hasSnapshot, remote.detail, remote.detailLoading, remote.detailError, productionInquiries]);
 
   /* Map a production stageIndex to an inquiry Stage enum */
   const stageForIndex = (idx: number): Stage => {
@@ -659,7 +682,8 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
             )}
           </div>
         </div>
-        {realMode && remote.loading ? <p role="status" className="p-4 text-sm text-slate-500">Loading Job Orders…</p> : realMode && remote.error ? <div role="alert" className="rounded border border-red-200 bg-red-50 p-4 text-sm text-red-800">{remote.error}<button onClick={remote.refresh} className="ml-3 rounded border px-3 py-1">Retry</button></div> : visible.length === 0 ? (
+        {realMode && remote.error && remote.hasSnapshot && <div role="alert" className="mb-3 rounded border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{remote.error} Showing the last successful Job Order snapshot.<button onClick={remote.refresh} className="ml-3 rounded border px-3 py-1">Retry</button></div>}
+        {realMode && remote.loading && !remote.hasSnapshot ? <p role="status" className="p-4 text-sm text-slate-500">Loading Job Orders…</p> : realMode && remote.error && !remote.hasSnapshot ? <div role="alert" className="rounded border border-red-200 bg-red-50 p-4 text-sm text-red-800">{remote.error}<button onClick={remote.refresh} className="ml-3 rounded border px-3 py-1">Retry</button></div> : visible.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center font-dm" style={{ fontSize: 13, color: "#64748B" }}>
             No matching job orders found
           </div>
@@ -954,15 +978,17 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
           mutationBusy={mutationBusy}
           shortageControls={canRealWrite &&
             remote.detail?.id === stageMonitorId &&
-            !remote.detailError && remote.detail ? (activityButton) => (
+            remote.detail ? (activityButton) => (
               <ProductionShortageControls
                 key={remote.detail.id}
                 record={remote.detail}
-                busy={mutationBusy || remote.detailLoading || remote.loading || Boolean(remote.error)}
+                busy={mutationBusy || remote.detailLoading || remote.loading || Boolean(remote.error) || Boolean(remote.detailError)}
                 onMutation={runShortageAction}
                 leadingAction={activityButton}
+                onProtectionChange={updateShortageProtection}
               />
           ) : undefined}
+          onProtectionChange={updateBackgroundProtection}
           onRealRevert={(position, reason) =>
             runRealAction(monitoringJob.id, "revert", position, reason)}
           detailLoading={realMode && (remote.detailLoading || (!remote.detailError && remote.detail?.id !== stageMonitorId))}
@@ -1062,7 +1088,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
 
 /* ─── Stage Monitoring Page ─── */
 function StageMonitoringPage({
-  job, readOnly, realMode, mutationReady, mutationBusy, shortageControls, onRealRevert, detailLoading, detailError, retryDetail, onClose, onUpdate, onAdvance, onRequestComplete,
+  job, readOnly, realMode, mutationReady, mutationBusy, shortageControls, onRealRevert, detailLoading, detailError, retryDetail, onClose, onUpdate, onAdvance, onRequestComplete, onProtectionChange,
 }: {
   job: Job;
   readOnly: boolean;
@@ -1078,10 +1104,19 @@ function StageMonitoringPage({
   onUpdate: (job: Job) => void;
   onAdvance: (position: number, notes?: string) => Promise<boolean>;
   onRequestComplete: () => void;
+  onProtectionChange: (reason: string, active: boolean) => void;
 }) {
   const [revertStageIdx, setRevertStageIdx] = useState<number | null>(null);
   const [activityOpen, setActivityOpen] = useState(false);
   const [completionStageIdx, setCompletionStageIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    onProtectionChange(
+      "stage-input",
+      completionStageIdx !== null || revertStageIdx !== null
+    );
+    return () => onProtectionChange("stage-input", false);
+  }, [completionStageIdx, onProtectionChange, revertStageIdx]);
 
   const allStagesCompleted = job.stageIndex >= STAGES.length;
   const joCompleted = job.joCompleted;

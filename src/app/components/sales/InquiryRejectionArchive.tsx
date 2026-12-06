@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useSalesReadResource } from './useSalesReadResource';
 import { listInquiryRejections } from '../../api/salesOrders.js';
 
 export function InquiryRejectionRecord({row}:{row:{id:string;reference:string;companyName:string;archivedAt:string;archiveNote:string}}) {
@@ -6,18 +7,12 @@ export function InquiryRejectionRecord({row}:{row:{id:string;reference:string;co
 }
 
 export function InquiryRejectionArchive() {
-  const [page,setPage]=useState(1),[refresh,setRefresh]=useState(0);
-  const [state,setState]=useState<{loading:boolean;error:string;data:any}>({loading:true,error:'',data:null});
-  useEffect(()=>{
-    let active=true;setState({loading:true,error:'',data:null});
-    void listInquiryRejections(page).then(data=>{if(active)setState({loading:false,error:'',data});})
-      .catch(cause=>{if(active)setState({loading:false,error:cause instanceof Error?cause.message:'Rejection history unavailable.',data:null});});
-    return()=>{active=false;};
-  },[page,refresh]);
+  const [page,setPage]=useState(1);
+  const state=useSalesReadResource<any>(`sales-rejections:${page}`,true,signal=>listInquiryRejections(page,signal));
   return <main className="flex-1 overflow-auto p-8"><h1 className="text-2xl font-bold">Rejected Inquiries</h1>
     <p>Read-only rejection history. No Sales actions are available here.</p>
     {state.loading&&<p role="status">Loading rejection history…</p>}
-    {state.error&&<p role="alert">{state.error}<button onClick={()=>setRefresh(n=>n+1)}>Retry</button></p>}
+    {state.error&&<p role="alert">{state.error}<button onClick={()=>void state.refresh()}>Retry</button></p>}
     {state.data&&<><p>{state.data.total} rejected inquiries</p>
       {state.data.items.map((row:any)=><InquiryRejectionRecord key={row.id} row={row} />)}
       {!state.data.items.length&&<p>No rejected inquiries.</p>}

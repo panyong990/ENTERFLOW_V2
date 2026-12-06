@@ -64,3 +64,125 @@ test('Sales submits an authenticated Stock Request through the existing POST con
   assert.equal(calls[0].actor.userId, '8');
   assert.deepEqual(calls[0].body, request);
 });
+
+const recoveryOperationId =
+  "12345678-1234-4234-8234-123456789abc";
+
+const recoveryCookie = {
+  cookie: "enterflow_session=" + "a".repeat(64)
+};
+
+test("Recovery HTTP endpoint accepts Warehouse", async t => {
+  const calls = [];
+
+  const url = await harness(t, "warehouse", {
+    verifyReplenishment: async (actor, id, operationId) => {
+      calls.push({ actor, id, operationId });
+
+      return {
+        success: true,
+        data: {
+          requestId: id,
+          operationId,
+          state: "not_recorded"
+        }
+      };
+    }
+  });
+
+  const response = await fetch(
+    url + "/501/replenishment/" + recoveryOperationId,
+    { headers: recoveryCookie }
+  );
+
+  const body = await response.json();
+
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.data.state, "not_recorded");
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].actor.roleCode, "warehouse");
+  assert.equal(calls[0].id, "501");
+  assert.equal(calls[0].operationId, recoveryOperationId);
+});
+
+test("Recovery HTTP endpoint requires authentication", async t => {
+  const url = await harness(t, "warehouse", {
+    verifyReplenishment: async () => {
+      assert.fail("Unauthenticated request reached service");
+    }
+  });
+
+  const response = await fetch(
+    url + "/501/replenishment/" + recoveryOperationId
+  );
+
+  assert.equal(response.status, 401);
+});
+
+for (const role of [
+  "sales", "accounting", "production", "logistics", "operations"
+]) {
+  test("Recovery HTTP endpoint rejects " + role, async t => {
+    const url = await harness(t, role, {
+      verifyReplenishment: async () => {
+        assert.fail("Unauthorized role reached service");
+      }
+    });
+
+    const response = await fetch(
+      url + "/501/replenishment/" + recoveryOperationId,
+      { headers: recoveryCookie }
+    );
+
+    assert.equal(response.status, 403);
+  });
+}
+
+test("Recovery HTTP endpoint maps missing request to 404", async t => {
+  const url = await harness(t, "warehouse", {
+    verifyReplenishment: async () => ({
+      success: false,
+      code: "NOT_FOUND"
+    })
+  });
+
+  const response = await fetch(
+    url + "/501/replenishment/" + recoveryOperationId,
+    { headers: recoveryCookie }
+  );
+
+  assert.equal(response.status, 404);
+});
+
+test("Recovery HTTP endpoint maps invalid operation to 400", async t => {
+  const url = await harness(t, "warehouse", {
+    verifyReplenishment: async () => ({
+      success: false,
+      code: "VALIDATION_ERROR"
+    })
+  });
+
+  const response = await fetch(
+    url + "/501/replenishment/invalid",
+    { headers: recoveryCookie }
+  );
+
+  assert.equal(response.status, 400);
+});
+
+test("Recovery HTTP endpoint maps unavailable service to 503", async t => {
+  const url = await harness(t, "warehouse", {
+    verifyReplenishment: async () => ({
+      success: false,
+      code: "SERVICE_UNAVAILABLE"
+    })
+  });
+
+  const response = await fetch(
+    url + "/501/replenishment/" + recoveryOperationId,
+    { headers: recoveryCookie }
+  );
+
+  assert.equal(response.status, 503);
+});

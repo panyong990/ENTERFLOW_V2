@@ -19,6 +19,7 @@ export function ProductionStageActivity({ stages, realMode, events, loading, err
   const [stageFilter, setStageFilter] = useState("all");
   const [actionFilter, setActionFilter] = useState("all");
   const visible = (Array.isArray(events) ? events : []).filter(e => (stageFilter === "all" || String(e.stagePosition) === stageFilter) && (actionFilter === "all" || actionLabel(e.action) === actionFilter));
+  const hasEventsSnapshot = Array.isArray(events);
   const selectClass = "mt-1.5 w-full min-w-0 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-slate-400 focus:ring-2 focus:ring-slate-100";
   return <section className="font-dm text-slate-900">
     <h3 className="font-syne text-xl font-bold">Activity Records</h3>
@@ -28,7 +29,8 @@ export function ProductionStageActivity({ stages, realMode, events, loading, err
       <label className="min-w-0 text-base font-semibold text-slate-600">Manufacturing stage<select className={selectClass} value={stageFilter} onChange={e => setStageFilter(e.target.value)}><option value="all">All stages</option>{stages.map((s, i) => <option key={s} value={String(i)}>{i + 1}. {s}</option>)}</select></label>
       <label className="min-w-0 text-base font-semibold text-slate-600">Activity type<select className={selectClass} value={actionFilter} onChange={e => setActionFilter(e.target.value)}><option value="all">All activities</option><option>Started</option><option>Completed</option><option>Reverted</option></select></label>
     </div>
-    {loading || error ? <ProductionDetailStatus loading={loading} error={error} retry={retry} /> : !Array.isArray(events) ? <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">Activity records unavailable.</p> : !visible?.length ? <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">{events.length ? "No activities match these filters." : "No activity recorded yet."}</p> : (
+    {error && hasEventsSnapshot && !loading && <div role="alert" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{error} Showing the last successful activity snapshot.<button type="button" onClick={retry} className="ml-3 rounded border px-3 py-1">Retry activity</button></div>}
+    {loading || (error && !hasEventsSnapshot) ? <ProductionDetailStatus loading={loading} error={error} retry={retry} /> : !hasEventsSnapshot ? <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">Activity records unavailable.</p> : !visible?.length ? <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">{events.length ? "No activities match these filters." : "No activity recorded yet."}</p> : (
       <ol className="relative space-y-5 border-l border-slate-200 pl-5">
         {visible.map(event => {
           const label = actionLabel(event.action);

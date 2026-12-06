@@ -157,7 +157,7 @@ const approvedRevisionAwaitingQuote = Boolean(
 }
 
 export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onSaved, renderJO }: { inquiry: LiveInquiry; action: string; confirmedInvoice?: ClientInvoice; onClose: () => void; onSaved: () => void; renderJO: (inquiry: Inquiry, footer: React.ReactNode, context: Omit<RealJobOrderFormOptions, "footer">) => React.ReactNode }) {
-  const remote = useSalesOrderDetail(true, inquiry.id);
+  const remote = useSalesOrderDetail(true, inquiry.id, action === "quotation");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [reason, setReason] = useState("");
@@ -237,7 +237,7 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
         </div>}
     </ModalShell>;
   }
-  if (remote.loading || remote.error || !detail) return <ModalShell title={action === "jo" ? "Generate Job Order" : "Sales order review"} subtitle={inquiry.code} onClose={close} size="lg">{remote.error ? <p role="alert">{remote.error} <button onClick={remote.retry}>Retry</button></p> : <p role="status">Loading current order details…</p>}</ModalShell>;
+  if (!detail || (action !== "quotation" && (remote.loading || remote.error))) return <ModalShell title={action === "jo" ? "Generate Job Order" : "Sales order review"} subtitle={inquiry.code} onClose={close} size="lg">{remote.error ? <p role="alert">{remote.error} <button onClick={remote.retry}>Retry</button></p> : <p role="status">Loading current order details…</p>}</ModalShell>;
   if (action === "quotation") return <RealQuotationPreparation orderId={inquiry.id} detail={detail} onClose={close} onSaved={status => { onSaved(); onClose(); toast.success(status === "sent" ? "Quotation sent and saved." : "Quotation draft saved."); }} />;
   if (action === "history") return <OrderDetail key={inquiry.id} detail={detail} loading={remote.loading} error={remote.error} retry={remote.retry} onClose={close} readOnly />;
   const joQuote = action === "jo" ? acceptedQuotationForJobOrder(detail) : undefined;

@@ -36,16 +36,16 @@ export function WarehouseWaybillVerification({deliveryId,onScanTargetChange,onVe
     return()=>onScanTargetChange?.(null);
   },[deliveryId,busy,verifyIdentifier,onScanTargetChange]);
   function verify(event:FormEvent) {event.preventDefault();void verifyIdentifier(identifier);}
-  return <div className="mt-3 text-xs">
+  return <div className="mt-3 font-dm" style={{fontSize:12,lineHeight:1.5}}>
     <details className="rounded-md border border-slate-200 bg-white p-3">
-      <summary className="cursor-pointer font-dm font-semibold text-slate-600">Manual QR verification (optional)</summary>
+      <summary className="cursor-pointer font-dm font-semibold text-slate-600" style={{fontSize:13,fontWeight:600}}>Manual QR verification (optional)</summary>
       <form onSubmit={event=>{void verify(event);}} aria-label="Verify selected Warehouse Waybill" className="mt-3">
-    <label htmlFor={'waybill-qr-'+deliveryId} className="block font-semibold text-slate-900">Waybill QR identifier</label>
-    <p className="mt-1 text-slate-500">Enter or paste the identifier, or use the QR Code Scanner for this selected shipment.</p>
+    <label htmlFor={'waybill-qr-'+deliveryId} className="block font-dm font-semibold text-slate-900" style={{fontSize:13,fontWeight:600}}>Waybill QR identifier</label>
+    <p className="mt-1 font-dm text-slate-500" style={{fontSize:12,fontWeight:400,lineHeight:1.5}}>Enter or paste the identifier, or use the QR Code Scanner for this selected shipment.</p>
     <input id={'waybill-qr-'+deliveryId} value={identifier} maxLength={120} disabled={busy} autoComplete="off" spellCheck={false}
       onChange={event=>{revision.current++;setIdentifier(event.target.value);setNotice(null);}}
-      className="mt-2 w-full rounded-md border border-slate-300 px-3 py-2" />
-    <button type="submit" disabled={busy || !identifier.length || identifier.length>120} className="mt-2 rounded-md px-4 py-2 font-semibold text-white disabled:opacity-50" style={{backgroundColor:'#C8102E'}}>
+      className="mt-2 w-full rounded-md border border-slate-300 px-3 py-2 font-dm" style={{fontSize:13,fontWeight:400,lineHeight:1.5}} />
+    <button type="submit" disabled={busy || !identifier.length || identifier.length>120} className="mt-2 rounded-md px-4 py-2 font-dm font-semibold text-white disabled:opacity-50" style={{backgroundColor:'#C8102E',fontSize:12,fontWeight:600,lineHeight:1.5}}>
       {busy?'Verifying...':'Verify Waybill'}
     </button>
       </form>

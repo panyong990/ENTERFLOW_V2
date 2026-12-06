@@ -7,7 +7,7 @@ import {prepareRealWaybill} from '../../api/warehouseWaybillPrint.js';
 import {createPortal} from 'react-dom';
 
 export const monitoringDate=(v:string|null)=>v?new Date(v).toLocaleString('en-PH',{timeZone:'Asia/Manila',dateStyle:'medium',timeStyle:'short'}):'Not recorded';
-export function OperationsWaybillDrawer({id,version,onClose}:{id:string;version:number;onClose:()=>void}) {
+export function OperationsWaybillDrawer({id,onClose}:{id:string;onClose:()=>void}) {
   const requests=useRef<AbortController|null>(null);
   const[data,setData]=useState<OperationsWaybillRecord|null>(null),[error,setError]=useState(false),[retry,setRetry]=useState(0);
   const[document,setDocument]=useState<WaybillDocumentData|null>(null),[documentError,setDocumentError]=useState(false),[documentLoading,setDocumentLoading]=useState(false);
@@ -28,7 +28,7 @@ export function OperationsWaybillDrawer({id,version,onClose}:{id:string;version:
 
   useEffect(()=>{const c=new AbortController();requests.current=c;setData(null);setError(false);
     getOperationsWaybill(id,c.signal).then(r=>{if(!c.signal.aborted)setData(r);}).catch(()=>{if(!c.signal.aborted)setError(true);});return()=>c.abort();
-  },[id,version,retry]);
+  },[id,retry]);
 
   useEffect(()=>{
     setModalOpen(false);

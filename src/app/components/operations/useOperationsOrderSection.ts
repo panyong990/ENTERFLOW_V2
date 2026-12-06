@@ -4,6 +4,7 @@ import {
   type OperationsOrderNavigationQuery,
   type OperationsOrderRow
 } from "../../api/operationsOrders";
+import { useWarehouseRevalidation } from "../useWarehouseRevalidation";
 
 type SectionState = {
   key: string;
@@ -48,27 +49,40 @@ export function useOperationsOrderSection(
   const load = useCallback(async (
     page: number,
     merge = false,
-    refreshLoaded = false
+    refreshLoaded = false,
+    background = false,
+    externalSignal?: AbortSignal,
+    canApply?: () => boolean
   ) => {
-    if (!enabled) return;
+    if (!enabled || externalSignal?.aborted) return false;
 
     failedRequest.current = null;
     request.current?.abort();
 
     const controller = new AbortController();
     request.current = controller;
+    const abort = () => controller.abort();
+    externalSignal?.addEventListener("abort", abort, { once: true });
     const version = ++generation.current;
 
-    setState(previous => ({
-      ...(previous.key === key ? previous : {
-        key,
-        rows: [],
-        total: null,
-        page: 1
-      }),
-      loading: true,
-      error: undefined
-    }));
+    if (!background) {
+      setState(previous => ({
+        ...(previous.key === key ? previous : {
+          key,
+          rows: [],
+          total: null,
+          page: 1
+        }),
+        loading: true,
+        error: undefined
+      }));
+    }
+
+    const isCurrent = () =>
+      !controller.signal.aborted &&
+      !externalSignal?.aborted &&
+      generation.current === version &&
+      (canApply?.() ?? true);
 
     try {
       let result = await listOperationsOrderPage(
@@ -92,8 +106,7 @@ export function useOperationsOrderSection(
           nextPage++
         ) {
           if (
-            controller.signal.aborted ||
-            generation.current !== version
+            !isCurrent()
           ) return;
 
           const nextResult = await listOperationsOrderPage(
@@ -129,9 +142,8 @@ export function useOperationsOrderSection(
       }
 
       if (
-        controller.signal.aborted ||
-        generation.current !== version
-      ) return;
+        !isCurrent()
+      ) return false;
 
       setState(previous => {
         const rows = refreshLoaded
@@ -153,11 +165,9 @@ export function useOperationsOrderSection(
           loading: false
         };
       });
+      return true;
     } catch {
-      if (
-        controller.signal.aborted ||
-        generation.current !== version
-      ) return;
+      if (!isCurrent()) return false;
 
       failedRequest.current = {
         key,
@@ -172,12 +182,38 @@ export function useOperationsOrderSection(
         loading: false,
         error: "Unable to load records."
       }));
+      return false;
     } finally {
+      externalSignal?.removeEventListener("abort", abort);
       if (request.current === controller) {
         request.current = null;
       }
     }
   }, [key]);
+
+  const refreshLoaded = useCallback(async (
+    signal: AbortSignal,
+    context: { canApply: () => boolean; commit: (apply: () => void) => boolean }
+  ) => {
+    if (!enabled || request.current) return false;
+    const applied = await load(
+      latest.current.page,
+      false,
+      append,
+      true,
+      signal,
+      context.canApply
+    );
+    if (!context.canApply()) context.commit(() => {});
+    return applied;
+  }, [append, enabled, load]);
+
+  useWarehouseRevalidation({
+    enabled,
+    scopeKey: key,
+    initialRequest: false,
+    refresh: refreshLoaded
+  });
 
   useEffect(() => {
     if (!enabled) return;
@@ -186,31 +222,10 @@ export function useOperationsOrderSection(
     setState(initial());
     void load(1);
 
-    const revalidate = () => {
-      if (
-        document.visibilityState !== "visible" ||
-        request.current
-      ) return;
-
-      if (latest.current.error) return;
-
-      void load(
-        latest.current.page,
-        false,
-        append
-      );
-    };
-
-    window.addEventListener("focus", revalidate);
-    document.addEventListener("visibilitychange", revalidate);
-
     return () => {
       generation.current++;
       request.current?.abort();
       request.current = null;
-
-      window.removeEventListener("focus", revalidate);
-      document.removeEventListener("visibilitychange", revalidate);
     };
   }, [key, load]);
 

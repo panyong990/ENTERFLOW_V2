@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertCircle, Info } from "lucide-react";
 import { api } from "../api/client";
+import { useOwnerReadResource } from "./owner/useOwnerReadResource";
 
 type ComparisonMode =
   | "recorded_totals"
@@ -128,19 +129,6 @@ export function OwnerRevenueComparison({
     maximum:number;
   }|null>(null);
 
-  const [result,setResult]=useState<{
-    key:string;
-    value:Comparison;
-    generatedAt:string;
-  }|null>(null);
-
-  const [failure,setFailure]=useState<{
-    key:string;
-    message:string;
-  }|null>(null);
-
-  const [busy,setBusy]=useState(true);
-
   const pair=JSON.stringify([base,target]);
 
   const maximumDay=
@@ -165,31 +153,10 @@ export function OwnerRevenueComparison({
     base,target,mode,customDay
   ]);
 
-  const current=!invalidCutoff && result?.key===key
-    ? result.value
-    : null;
-
-  const error=failure?.key===key
-    ? failure.message
-    : "";
-
-  useEffect(()=>{
-    if (invalidCutoff) {
-      setBusy(false);
-      return;
-    }
-
-    const controller=new AbortController();
-
-    let inFlight=false;
-
-    async function load() {
-      if (inFlight || controller.signal.aborted) return;
-
-      inFlight=true;
-      setBusy(true);
-
-      try {
+  const resource=useOwnerReadResource(
+    key,
+    !invalidCutoff,
+    async signal=>{
         const query=new URLSearchParams({
           month:target,
           months:"3",
@@ -209,10 +176,8 @@ export function OwnerRevenueComparison({
 
         const response=await api<Response>(
           "/api/owner/analytics/revenue?"+query.toString(),
-          {signal:controller.signal}
+          {signal}
         );
-
-        if (controller.signal.aborted) return;
 
         const value=response.customComparison;
 
@@ -250,71 +215,27 @@ export function OwnerRevenueComparison({
           );
         }
 
-        setDayLimit({
-          pair,
-          maximum:value.maxCutoffDay
-        });
+        return response;
+    },
+    {
+      debounceMs: customDay===null ? 0 : 250,
+      fallbackError: "Revenue comparison could not be loaded.",
+    },
+  );
 
-        setResult({
-          key,
-          value,
-          generatedAt:response.generatedAt
-        });
-
-        setFailure(null);
-
-      } catch {
-        if (controller.signal.aborted) return;
-
-        // Do not retain sensitive results when a
-        // request can no longer be verified.
-
-        setResult(null);
-
-        setFailure({
-          key,
-          message:
-            "Revenue comparison could not be loaded. Retrying automatically."
-        });
-
-      } finally {
-        inFlight=false;
-
-        if (!controller.signal.aborted) {
-          setBusy(false);
-        }
-      }
+  useEffect(()=>{
+    const value=resource.data?.customComparison;
+    if (value) {
+      setDayLimit({pair,maximum:value.maxCutoffDay});
     }
+  },[resource.data,pair]);
 
-    const initialTimer=window.setTimeout(
-      ()=>void load(),
-      customDay===null ? 0 : 250
-    );
-
-    const refresh=()=>{
-      if (document.visibilityState==="visible") {
-        void load();
-      }
-    };
-
-    const timer=window.setInterval(refresh,30000);
-
-    document.addEventListener(
-      "visibilitychange",refresh
-    );
-
-    return ()=>{
-      controller.abort();
-
-      window.clearTimeout(initialTimer);
-      window.clearInterval(timer);
-
-      document.removeEventListener(
-        "visibilitychange",refresh
-      );
-    };
-
-  },[base,target,mode,key,pair,customDay,invalidCutoff]);
+  const current=!invalidCutoff
+    ? resource.data?.customComparison ?? null
+    : null;
+  const result=resource.data;
+  const error=resource.error;
+  const busy=resource.loading;
 
   const maximum=current
     ? Math.max(
@@ -518,10 +439,18 @@ export function OwnerRevenueComparison({
       {error && !invalidCutoff && (
         <div
           role="alert"
-          className="mt-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 font-dm text-xs text-red-700"
+          className="mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 font-dm text-xs text-red-700"
         >
           <AlertCircle size={16}/>
           {error}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={()=>void resource.refresh()}
+            className="ml-auto rounded border border-red-300 px-3 py-1.5 font-semibold disabled:opacity-50"
+          >
+            Retry
+          </button>
         </div>
       )}
 

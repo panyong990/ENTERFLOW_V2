@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Eye, Paperclip } from "lucide-react";
 import { api } from "../api/client";
+import { useWarehouseRevalidation } from "./useWarehouseRevalidation";
 
 interface ProductSketch {
   itemId: string;
@@ -22,86 +23,93 @@ export function WarehouseProductSketches({
   deliveryId: string;
 }) {
   const [rows, setRows] = useState<ProductSketch[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  const [reload, setReload] = useState(0);
+  const [snapshotKey, setSnapshotKey] = useState("");
+  const [settledKey, setSettledKey] = useState("");
+  const [errorKey, setErrorKey] = useState("");
 
-  useEffect(() => {
-    const controller = new AbortController();
+  const revalidation = useWarehouseRevalidation({
+    enabled: true,
+    scopeKey: deliveryId,
+    refresh: async (signal, { commit }) => {
+      if (!validId(deliveryId)) throw new Error("Invalid shipment");
 
-    setLoading(true);
-    setError(false);
-    setRows([]);
+      const result = await api<ProductSketch[]>(
+        `/api/warehouse/shipments/${deliveryId}/sketches`,
+        { signal }
+      );
 
-    async function load() {
-      try {
-        if (!validId(deliveryId)) {
-          throw new Error("Invalid shipment");
-        }
-
-        const result = await api<ProductSketch[]>(
-          `/api/warehouse/shipments/${deliveryId}/sketches`,
-          {signal:controller.signal}
-        );
-
-        if (
-          !Array.isArray(result) ||
-          !result.every(row =>
-            row &&
-            validId(row.itemId) &&
-            typeof row.productName === "string" &&
-            ["available","none","unavailable"].includes(row.status) &&
-            (
-              row.status === "available"
-                ? validId(row.fileId) &&
-                  typeof row.originalFilename === "string" &&
-                  ["application/pdf","image/jpeg","image/png"]
-                    .includes(row.mimeType ?? "")
-                : row.fileId === null
-            )
+      if (
+        !Array.isArray(result) ||
+        !result.every(row =>
+          row &&
+          validId(row.itemId) &&
+          typeof row.productName === "string" &&
+          ["available", "none", "unavailable"].includes(row.status) &&
+          (
+            row.status === "available"
+              ? validId(row.fileId) &&
+                typeof row.originalFilename === "string" &&
+                ["application/pdf", "image/jpeg", "image/png"]
+                  .includes(row.mimeType ?? "")
+              : row.fileId === null
           )
-        ) {
-          throw new Error("Invalid sketch response");
-        }
-
-        if (!controller.signal.aborted) setRows(result);
-      } catch {
-        if (!controller.signal.aborted) setError(true);
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
+        )
+      ) {
+        throw new Error("Invalid sketch response");
       }
+
+      return commit(() => {
+        setRows(result);
+        setSnapshotKey(deliveryId);
+        setSettledKey(deliveryId);
+        setErrorKey("");
+      });
+    },
+    onError: () => {
+      setSettledKey(deliveryId);
+      setErrorKey(deliveryId);
     }
+  });
 
-    void load();
+  const visibleRows = snapshotKey === deliveryId ? rows : [];
+  const hasSnapshot = snapshotKey === deliveryId;
+  const pending = settledKey !== deliveryId;
+  const error = errorKey === deliveryId;
 
-    return () => controller.abort();
-  }, [deliveryId,reload]);
-
-  if (loading) {
+  if (pending && !hasSnapshot) {
     return <p role="status" className="rounded-lg border border-slate-200 p-5 text-center text-xs text-slate-500">
       Loading product sketches...
     </p>;
   }
 
-  if (error) {
+  if (error && !hasSnapshot) {
     return <div role="alert" className="rounded-lg border border-slate-200 p-4 text-center text-xs text-slate-600">
       Product sketches could not be loaded.
       <button type="button"
         className="mt-2 block mx-auto rounded border border-slate-300 px-3 py-1.5"
-        onClick={() => setReload(value => value + 1)}>
+        onClick={() => void revalidation.request(true)}>
         Retry
       </button>
     </div>;
   }
 
-  if (!rows.length) {
+  if (!visibleRows.length && !error) {
     return <p className="rounded-lg border border-dashed border-slate-300 p-5 text-center text-xs text-slate-400">
       No delivered product lines recorded.
     </p>;
   }
 
-  return <div className="flex flex-col gap-2">
-    {rows.map(row => <div key={row.itemId}
+  return <>
+    {error && <div role="alert" className="mb-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+      Showing the last confirmed product sketches.
+      <button type="button"
+        className="ml-2 rounded border border-amber-300 bg-white px-3 py-1.5"
+        onClick={() => void revalidation.request(true)}>
+        Retry
+      </button>
+    </div>}
+    {visibleRows.length ? <div className="flex flex-col gap-2">
+    {visibleRows.map(row => <div key={row.itemId}
       className="rounded-lg border border-slate-200 bg-white p-3">
       <p className="break-words text-xs font-semibold text-slate-800">
         {row.productName}
@@ -125,5 +133,8 @@ export function WarehouseProductSketches({
           : "The linked drawing is currently unavailable."}
       </p>}
     </div>)}
-  </div>;
+    </div> : <p className="rounded-lg border border-dashed border-slate-300 p-5 text-center text-xs text-slate-400">
+      No delivered product lines recorded.
+    </p>}
+  </>;
 }

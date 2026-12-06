@@ -29,7 +29,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
   const notificationClient = role === "client" ? clientName ?? session.name : undefined;
   const items = unreadFor(role, notificationClient);
   const unreadCount = items.filter((notification) => !isReadFor(notification, role, notificationClient)).length;
-  const countAvailable = session.mode !== 'real' || available && !loading && !error;
+  const countAvailable = session.mode !== 'real' || available && (!loading || items.length > 0);
   const [readFilter, setReadFilter] = useState<"all" | "unread" | "read">("all");
   const [categoryFilter, setCategoryFilter] = useState<"all" | Department>("all");
   const availableCategories = [...new Set(items.map((notification) => notification.dept))]
@@ -114,7 +114,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
   return (
     <div ref={ref} className="relative">
       <button
-        aria-label={session.mode === 'real' && (!available || loading || error) ? 'Notifications (unavailable)' : `Notifications (${unreadCount} unread)`}
+        aria-label={!countAvailable ? 'Notifications (unavailable)' : `Notifications (${unreadCount} unread)`}
         onClick={() => {
           if (!open && available && !marking) refresh?.();
           setOpen(value => !value);
@@ -200,7 +200,8 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
 
           {/* List */}
           <div className="min-h-0 flex-1 overflow-auto">
-            {session.mode === 'real' && !available ? <div role="status" className="px-5 py-8 text-center font-dm text-xs text-slate-500">Notifications are unavailable for this role.</div> : session.mode === 'real' && (loading || error) ? <div className="px-5 py-8 text-center font-dm text-xs text-slate-500">{loading ? 'Loading notifications…' : error}<button onClick={refresh} className="ml-2 rounded border px-2 py-1">Retry</button></div> : items.length === 0 ? (
+            {session.mode === 'real' && error && items.length > 0 && <div role="alert" className="px-5 py-2 text-xs text-amber-800">Showing last confirmed notifications. <button onClick={() => refresh?.(true)} className="underline">Retry</button></div>}
+            {session.mode === 'real' && !available ? <div role="status" className="px-5 py-8 text-center font-dm text-xs text-slate-500">Notifications are unavailable for this role.</div> : session.mode === 'real' && (loading || error) && items.length === 0 ? <div className="px-5 py-8 text-center font-dm text-xs text-slate-500">{loading ? 'Loading notifications…' : error}<button onClick={() => refresh?.(true)} className="ml-2 rounded border px-2 py-1">Retry</button></div> : items.length === 0 ? (
               <div className="px-5 py-8 text-center font-dm" style={{ fontSize: 12, color: "#94A3B8" }}>
                 No notifications for your role yet.
               </div>

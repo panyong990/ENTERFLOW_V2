@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getOperationsProductionSummary } from "../api/productionJobOrders.js";
-import { startProductionAutoRefresh } from "./productionAutoRefresh.js";
+import { PRODUCTION_AUTO_REFRESH_OPTIONS } from "./productionAutoRefresh.js";
 import { useProductionJobOrders } from "./useProductionJobOrders";
+import { useWarehouseRevalidation } from "./useWarehouseRevalidation";
 import {RecordPagination} from './RecordPagination';
 import { formatProductionEventTime, latestProductionStageEvent, productionSpecifications, ProductionDetailStatus, ProductionJobOrderDocument } from "./productionJobOrderPresentation";
 import {
@@ -154,73 +155,33 @@ function useOperationsProductionSummary(enabled: boolean) {
   const [data, setData] = useState<OperationsProductionSummary | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(enabled);
-  const [version, setVersion] = useState(0);
+
+  const revalidation = useWarehouseRevalidation({
+    enabled,
+    scopeKey: enabled ? "operations-production-summary" : "disabled",
+    refresh: async (signal, { commit }) => {
+      const result = await getOperationsProductionSummary(signal);
+      return commit(() => {
+        setData(result as OperationsProductionSummary);
+        setError("");
+        setLoading(false);
+      });
+    },
+    onError: cause => {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Unable to load production metrics."
+      );
+      setLoading(false);
+    }
+  });
 
   const retry = useCallback(() => {
     setError("");
-    setLoading(true);
-    setVersion(value => value + 1);
-  }, []);
-
-  useEffect(() => {
-    if (!enabled) {
-      setData(null);
-      setError("");
-      setLoading(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    let pending = false;
-
-    async function load(background = false) {
-      if (pending || controller.signal.aborted) return;
-
-      pending = true;
-
-      if (!background) {
-        setLoading(true);
-        setError("");
-      }
-
-      try {
-        const result = await getOperationsProductionSummary(
-          controller.signal
-        );
-
-        if (!controller.signal.aborted) {
-          setData(result as OperationsProductionSummary);
-          setError("");
-        }
-      } catch (cause) {
-        if (!controller.signal.aborted) {
-          setData(null);
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Unable to load production metrics."
-          );
-        }
-      } finally {
-        pending = false;
-
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      }
-    }
-
-    void load();
-
-    const stop = startProductionAutoRefresh(
-      () => void load(true)
-    );
-
-    return () => {
-      controller.abort();
-      stop?.();
-    };
-  }, [enabled, version]);
+    if (!data) setLoading(true);
+    void revalidation.request(true);
+  }, [data, revalidation.request]);
 
   return {
     data: enabled ? data : null,
@@ -253,17 +214,29 @@ function OperationsProductionFloorPage() {
     return()=>clearTimeout(timer);
   },[search,query]);
   const autoRefresh = useRef(false);
+  const backgroundProtection = useRef(false);
+  useLayoutEffect(() => {
+    const updateProtection = () => {
+      backgroundProtection.current = document.visibilityState !== "visible";
+    };
+
+    updateProtection();
+    document.addEventListener("visibilitychange", updateProtection);
+    return () => document.removeEventListener("visibilitychange", updateProtection);
+  }, []);
   const remote = useProductionJobOrders(
     realMode?{ q:query,status:'all',view:'monitoring',stage:filters.stage,jobStatus:filters.status,dueDate:filters.dueDate,page,pageSize:6 }:{q:search,status:'all'},
     documentId ?? selectedId,
     realMode,
-    autoRefresh
+    autoRefresh,
+    PRODUCTION_AUTO_REFRESH_OPTIONS,
+    backgroundProtection
   );
   const summary = useOperationsProductionSummary(realMode);
   useEffect(()=>{
     if(realMode&&!remote.loading&&!remote.error&&remote.page!==page)setPage(remote.page);
   },[realMode,remote.loading,remote.error,remote.page,page]);
-  const selectedDetail = remote.detail?.id === selectedId && !remote.detailLoading && !remote.detailError ? remote.detail : null;
+  const selectedDetail = remote.detail?.id === selectedId ? remote.detail : null;
   // Only the fields consumed by this read-only monitoring view are projected.
   // Delivery fields use persisted records; financial fields remain excluded.
   const records = useMemo<MonitoringInquiry[]>(() => realMode ? (
@@ -500,7 +473,10 @@ function OperationsProductionFloorPage() {
           </div>
         </div>
 
-        {realMode && remote.loading ? <p role="status" className="p-4 text-sm text-slate-500">Loading Job Orders…</p> : realMode && remote.error ? <div role="alert" className="rounded border border-red-200 bg-red-50 p-4 text-sm text-red-800">{remote.error}<button onClick={remote.refresh} className="ml-3 rounded border px-3 py-1">Retry</button></div> : visibleJobs.length === 0 ? (
+        {realMode && remote.loading && !remote.hasSnapshot ? <p role="status" className="p-4 text-sm text-slate-500">Loading Job Orders…</p> : realMode && remote.error && !remote.hasSnapshot ? <div role="alert" className="rounded border border-red-200 bg-red-50 p-4 text-sm text-red-800">{remote.error}<button onClick={remote.refresh} className="ml-3 rounded border px-3 py-1">Retry</button></div> : <>
+        {realMode && remote.loading && remote.hasSnapshot && <p role="status" className="p-4 text-sm text-slate-500">Refreshing Job Orders…</p>}
+        {realMode && remote.error && remote.hasSnapshot && <div role="alert" className="rounded border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Refresh failed; showing the last confirmed Job Orders. <button onClick={remote.refresh} className="ml-3 rounded border px-3 py-1">Retry</button></div>}
+        {visibleJobs.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white px-5 py-12 text-center">
             <ClipboardList size={28} className="mx-auto mb-3 text-slate-300" />
             <p className="font-dm text-sm font-semibold text-slate-700">No matching job orders</p>
@@ -563,7 +539,8 @@ function OperationsProductionFloorPage() {
             })}
           </section>
         )}
-        {realMode&&!remote.loading&&!remote.error&&<RecordPagination page={remote.page} total={remote.total} pageSize={6} label="job orders" onPage={setPage}/>}
+        {realMode&&remote.hasSnapshot&&<RecordPagination page={remote.page} total={remote.total} pageSize={6} label="job orders" onPage={setPage}/>}
+        </>}
       </div>
 
       {selectedJob && (

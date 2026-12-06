@@ -14,6 +14,46 @@ export function createStockRequestsRouter({ service = createStockRequestsService
   router.use(createAuthenticationMiddleware({ validateSession: validateSessionService, updateSessionActivity: updateSessionActivityService }));
   router.post('/', createRoleMiddleware(['sales']), permission('stockRequests', 'create'), createOriginMiddleware(), json({ limit: '64kb' }), controller.create);
   router.get('/', createRoleMiddleware(['sales', 'warehouse']), permission('stockRequests', 'read'), controller.list);
+  router.get('/:id/replenishment/:operationId',
+    createRoleMiddleware(['warehouse']),
+    permission('stockRequests', 'read'),
+    permission('stockRequests', 'update'),
+    async (req, res, next) => {
+      try {
+        const actor = req.auth;
+
+        if (!actor || !actor.userId) {
+          return res.status(401).json({
+            success: false,
+            code: 'UNAUTHORIZED'
+          });
+        }
+
+        const result = await service.verifyReplenishment(
+          actor,
+          req.params.id,
+          req.params.operationId
+        );
+
+        res.set('Cache-Control', 'no-store');
+
+        if (!result.success) {
+          const status = {
+            FORBIDDEN: 403,
+            NOT_FOUND: 404,
+            VALIDATION_ERROR: 400,
+            SERVICE_UNAVAILABLE: 503
+          }[result.code] ?? 500;
+
+          return res.status(status).json(result);
+        }
+
+        return res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
   router.patch('/:id', createRoleMiddleware(['warehouse']), permission('stockRequests', 'update'), createOriginMiddleware(), json({ limit: '64kb' }), controller.process);
   return router;
 }

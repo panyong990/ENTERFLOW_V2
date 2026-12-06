@@ -2,7 +2,7 @@ import { useOperationsDashboard } from './operations/useOperationsDashboard';
 import { useProductionDashboard, RealProductionOverview, RecentlyCompletedJobOrders, UpcomingProductionDeadlines } from "./RealProductionDashboardOverview";
 import { useProductionCalendarRecords } from "./useProductionCalendarRecords";
 import { WarehouseReference } from "./WarehouseReference";
-import { useEffect as useWarehouseEffect } from "react";
+import { useWarehouseRevalidation } from "./useWarehouseRevalidation";
 import { ApiError } from "../api/client";
 import { formatWorkflowTimestamp } from "../workflowTimestamps.mjs";
 import {
@@ -10,9 +10,10 @@ import {
   warehouseQuantity,
   type WarehouseDashboardResponse
 } from "../api/warehouseDashboard";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useProductionJobOrders } from "./useProductionJobOrders";
-import { useSalesOrders, useSalesOrderDetail } from "./useSalesOrders";
+import { useSalesOrders } from "./useSalesOrders";
+import { usePipelineDetails } from "./sales/usePipelineDetails";
 import { useSalesWorkspaceData, type SalesDashboardData } from "./sales/useSalesWorkspaceData";
 import { shipmentStatus } from "./RealLogisticsShipments";
 import { useLogisticsDashboard } from './logistics/useLogisticsDashboard';
@@ -537,8 +538,9 @@ function OperationsBottlenecks({ openIssues, resolvedIssues, unavailable = false
 }
 
 export function Dashboard({ variant = "operations", onNavigate }: { variant?: Role; onNavigate?: (id: string) => void }) {
+  const session = useSession();
   return variant === "warehouse"
-    ? <WarehouseDashboard onNavigate={onNavigate} />
+    ? <WarehouseDashboard key={`${session.mode}:${session.role}:${session.userId}`} onNavigate={onNavigate} />
     : <RoleDashboard variant={variant} onNavigate={onNavigate} />;
 }
 
@@ -569,49 +571,30 @@ function warehouseMovementDetails(entry: WarehouseDashboardResponse["recentActiv
 }
 
 function WarehouseDashboard({ onNavigate }: { onNavigate?: (id: string) => void }) {
-  const { mode } = useSession();
+  const { mode, role, userId } = useSession();
   const realMode = mode === "real";
   const [liveData, setLiveData] = useState<WarehouseDashboardResponse | null>(null);
   const [liveLoading, setLiveLoading] = useState(true);
   const [liveError, setLiveError] = useState(false);
-  const activeRequest = useRef<AbortController | null>(null);
-  const refresh = () => {
-    if (activeRequest.current) return;
-    const controller = new AbortController();
-    activeRequest.current = controller;
-
-    setLiveLoading(true);
-    setLiveError(false);
-
-    getWarehouseDashboard(controller.signal)
-      .then(result => {
-        if (!controller.signal.aborted) setLiveData(result);
-      })
-      .catch(error => {
-        if (controller.signal.aborted) return;
-        if (error instanceof ApiError && [401, 403].includes(error.status)) setLiveData(null);
-        setLiveError(true);
-      })
-      .finally(() => {
-        if (controller.signal.aborted) return;
-        activeRequest.current = null;
-        setLiveLoading(false);
-      });
-  };
-
-  useWarehouseEffect(() => {
-    if (!realMode) {
-      setLiveData(null);
-      return;
+  const revalidation = useWarehouseRevalidation({
+    enabled: realMode && role === "warehouse" && Boolean(userId),
+    scopeKey: `${role}:${userId}`,
+    refresh: async (signal, context) => {
+      setLiveLoading(true);
+      try {
+        const result = await getWarehouseDashboard(signal);
+        context.commit(() => { setLiveData(result); setLiveError(false); });
+      } catch (error) {
+        context.commit(() => {
+          if (error instanceof ApiError && [401, 403].includes(error.status)) setLiveData(null);
+          setLiveError(true);
+        });
+      } finally {
+        if (!signal.aborted) setLiveLoading(false);
+      }
     }
-    refresh();
-    window.addEventListener("focus", refresh);
-    return () => {
-      window.removeEventListener("focus", refresh);
-      activeRequest.current?.abort();
-      activeRequest.current = null;
-    };
-  }, [realMode]);
+  });
+  const refresh = () => { void revalidation.request(true); };
 
   const { rawMaterials, finishedGoods } = useMaterials();
   const { inquiries, completedJOs } = useOrders();
@@ -1035,44 +1018,13 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
   const { inquiries, completedJOs } = useOrders();
   const { rawMaterials, finishedGoods } = useMaterials();
 
-  const pendingRows =
-    realMode && role === "sales" &&
-    !pending.loading && !pending.error
-      ? (pending.data?.items ?? []).slice(0, 4)
-      : [];
-
-  const pendingDetailEnabled = realMode && role === "sales";
-
-  const pendingDetail1 = useSalesOrderDetail(
-    pendingDetailEnabled,
-    pendingRows[0] ? String(pendingRows[0].id) : null
-  );
-
-  const pendingDetail2 = useSalesOrderDetail(
-    pendingDetailEnabled,
-    pendingRows[1] ? String(pendingRows[1].id) : null
-  );
-
-  const pendingDetail3 = useSalesOrderDetail(
-    pendingDetailEnabled,
-    pendingRows[2] ? String(pendingRows[2].id) : null
-  );
-
-  const pendingDetail4 = useSalesOrderDetail(
-    pendingDetailEnabled,
-    pendingRows[3] ? String(pendingRows[3].id) : null
-  );
-
-  const pendingDetails = [
-    pendingDetail1,
-    pendingDetail2,
-    pendingDetail3,
-    pendingDetail4
-  ];
+  const pendingRows = useMemo(() => realMode && role === "sales"
+    ? (pending.data?.items ?? []).slice(0,4) : [], [realMode,role,pending.data]);
+  const pendingDetails = usePipelineDetails(pendingRows,realMode && role === "sales");
 
   const pendingInquiries = realMode
-    ? pendingRows.map((row, index) => {
-        const detail = pendingDetails[index];
+    ? pendingRows.map(row => {
+        const detail = {data:pendingDetails.records[row.id],error:pendingDetails.errors[row.id],loading:pendingDetails.loading};
 
         const matchingDetail =
           detail.data &&
@@ -1081,15 +1033,13 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
             : null;
 
         const products =
-          detail.error
-            ? [{ type: "Product details unavailable" }]
-            : detail.loading || !matchingDetail
-              ? [{ type: "Loading product..." }]
-              : (matchingDetail.items ?? []).map(item => ({
+          matchingDetail
+            ? (matchingDetail.items ?? []).map(item => ({
                   type: item.filterName?.trim() ||
                     item.filterTypeCode?.trim() ||
                     "Product details unavailable"
-                }));
+                }))
+            : [{type:detail.error ? "Product details unavailable" : "Loading product..."}];
 
         const submitted = row.submittedAt
           ? new Date(row.submittedAt)
@@ -1552,6 +1502,7 @@ function RoleDashboard({ variant = "operations", onNavigate }: { variant?: Role;
               </div>
               <div className="flex flex-col gap-2">
                 {realMode && role === 'sales' && (pending.loading ? <p role="status">Loading pending inquiries…</p> : pending.error ? <p role="alert">{pending.error}<button onClick={pending.refresh} className="ml-2 rounded border px-2 py-1">Retry inquiries</button></p> : null)}
+                {realMode && role === "sales" && Object.keys(pendingDetails.errors).length > 0 && <p role="alert" className="text-xs text-amber-800">Some product details could not be updated. <button onClick={()=>{for(const id of Object.keys(pendingDetails.errors))void pendingDetails.refreshOrder(id);}} className="underline">Retry product details</button></p>}
                 {pendingInquiries.slice(0, 4).map(inq => (
                   <button
                     key={inq.id}

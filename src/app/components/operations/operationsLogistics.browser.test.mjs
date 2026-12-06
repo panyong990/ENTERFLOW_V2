@@ -84,7 +84,22 @@ test('Missing persisted receipt documents show unavailable without file actions'
   const page=await open(t,r=>send(r,new URL(r.request().url()).pathname.endsWith('/1')?{...detail,documents:[]}:data));const d=await drawer(page);assert.equal(await d.getByText('Delivery Receipt unavailable.',{exact:true}).count(),1);assert.equal(await d.getByText('signed Delivery Receipt unavailable.',{exact:true}).count(),1);assert.equal(await d.getByRole('button',{name:'View Delivery Receipt',exact:true}).count(),0);
 });
 test('Browser focus and visibility revalidate once without polling or a permanent Refresh action',async t=>{
-  let calls=0;const page=await open(t,r=>{calls++;return send(r,data);});await page.getByText('WB-ABC',{exact:true}).waitFor();await page.evaluate(()=>{window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));});await page.waitForResponse(r=>r.url().includes('/api/operations/logistics?'));await page.getByText('WB-ABC',{exact:true}).waitFor();await page.waitForTimeout(650);assert.equal(calls,2);assert.equal(await page.getByRole('button',{name:/Refresh/}).count(),0);
+  let calls=0;const page=await open(t,r=>{calls++;return send(r,data);});await page.getByText('WB-ABC',{exact:true}).waitFor();await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+16000;window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));Date.now=now;});await page.waitForResponse(r=>r.url().includes('/api/operations/logistics?'));await page.getByText('WB-ABC',{exact:true}).waitFor();await page.waitForTimeout(100);assert.equal(calls,2);assert.equal(await page.getByRole('button',{name:/Refresh/}).count(),0);
+});
+test('A list refresh preserves an open signed-receipt preview without refetching details',async t=>{
+  let listCalls=0,detailCalls=0,fileCalls=0;
+  const page=await open(t,r=>{
+    const path=new URL(r.request().url()).pathname;
+    if(path==='/api/operations/logistics'){listCalls++;return send(r,{...data,metrics:{...data.metrics,activeDeliveries:listCalls===1?'32':'33'}});}
+    if(path.endsWith('/files/702')){fileCalls++;return r.fulfill({status:200,contentType:'image/png',body:png});}
+    if(path.endsWith('/1')){detailCalls++;return send(r,detail);}
+    return normal(r);
+  });
+  const d=await drawer(page);await d.getByRole('button',{name:'View signed Delivery Receipt',exact:true}).click();
+  const preview=page.getByRole('dialog',{name:'Signed Delivery Receipt document',exact:true});await preview.getByAltText('signed-dr.png').waitFor();
+  await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+16000;window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));Date.now=now;});
+  await page.getByTestId('active-count').filter({hasText:'33'}).waitFor();assert.equal(await d.isVisible(),true);assert.equal(await preview.isVisible(),true);
+  assert.equal(listCalls,2);assert.equal(detailCalls,1);assert.equal(fileCalls,1);
 });
 test('Demo Mode keeps the original page and never requests Real Mode endpoints',async t=>{
   const calls=[];const page=await open(t,r=>{calls.push(r.request().url());return send(r,data);},'?demo');await page.getByRole('heading',{name:'Logistics',exact:true}).waitFor();assert.deepEqual(calls,[]);assert.equal(await page.getByText('WB-ABC',{exact:true}).count(),0);

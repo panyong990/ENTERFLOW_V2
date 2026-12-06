@@ -6,6 +6,10 @@ const component = await readFile(
   new URL("./RealOwnerPayments.tsx", import.meta.url),
   "utf8"
 );
+const ownerReadResource = await readFile(
+  new URL("./owner/useOwnerReadResource.ts", import.meta.url),
+  "utf8"
+);
 
 const main = await readFile(
   new URL("./AnalyticsFullView.tsx", import.meta.url),
@@ -27,7 +31,8 @@ test("Real Owner Payments uses the shared reporting month", () => {
 test("Payments uses authenticated requests and cancels stale requests", () => {
   assert.match(component, /api<Report>/);
   assert.match(component, /\/api\/owner\/analytics\/payments/);
-  assert.match(component, /controller\.abort\(\)/);
+  assert.match(component, /useOwnerReadResource/);
+  assert.match(component, /\{ signal \}/);
   assert.match(component, /report\.period\.month !== month/);
 });
 
@@ -47,7 +52,7 @@ test("Payments supports record pagination and client filtering", () => {
 
 test("Unavailable payments are not replaced with fabricated totals", () => {
   assert.match(component, /result\?\.scopeKey === scopeKey/);
-  assert.match(component, /result\?\.report\.period\.month === month/);
+  assert.match(component, /result\?\.scopeKey === scopeKey &&/);
   assert.match(component, /Showing the last successfully loaded company totals/);
   assert.match(component, /could not be loaded or verified/);
   assert.match(component, /percentage === null/);
@@ -65,13 +70,12 @@ function evaluatePaymentSnapshot({
   failure = null,
   requestKey,
   scopeKey,
-  month
+  month,
+  loading = false
 }) {
 
   const start = component.indexOf('  const error =');
-  const end = component.indexOf(
-    '  useEffect(() => {', start
-  );
+  const end = component.indexOf('  function chooseSection', start);
 
   assert.ok(start >= 0 && end > start);
 
@@ -81,12 +85,13 @@ function evaluatePaymentSnapshot({
     'requestKey',
     'scopeKey',
     'month',
+    'resource',
     component.slice(start,end) +
       '\nreturn {error,current,report,busy};'
   );
 
   return evaluate(
-    result,failure,requestKey,scopeKey,month
+    result,failure,requestKey,scopeKey,month,{loading}
   );
 }
 
@@ -97,7 +102,7 @@ const snapshotReport = {
 };
 
 const snapshotResult = {
-  key:'request-1',
+  key:'scope-1',
   scopeKey:'scope-1',
   report:snapshotReport
 };
@@ -105,9 +110,10 @@ const snapshotResult = {
 test('Background refresh retains records in the same scope',()=>{
   const state = evaluatePaymentSnapshot({
     result:snapshotResult,
-    requestKey:'request-2',
+    requestKey:'scope-1',
     scopeKey:'scope-1',
-    month:'2026-12'
+    month:'2026-12',
+    loading:true
   });
 
   assert.equal(state.current,snapshotReport);
@@ -119,10 +125,10 @@ test('Failed refresh retains verified totals with an error',()=>{
   const state = evaluatePaymentSnapshot({
     result:snapshotResult,
     failure:{
-      key:'request-2',
+      key:'scope-1',
       message:'Refresh failed'
     },
-    requestKey:'request-2',
+    requestKey:'scope-1',
     scopeKey:'scope-1',
     month:'2026-12'
   });
@@ -141,7 +147,7 @@ test('Different search scope never displays previous records',()=>{
   });
 
   assert.equal(state.current,null);
-  assert.equal(state.report,snapshotReport);
+  assert.equal(state.report,null);
 });
 
 test('Different reporting month never displays previous totals',()=>{
@@ -174,8 +180,9 @@ test('Initial request failure never fabricates financial data',()=>{
 });
 
 test('Automatic refresh respects browser visibility and cleanup',()=>{
-  assert.match(component, /window\.setInterval\(refresh, 30000\)/);
-  assert.match(component, /document\.visibilityState === "visible"/);
-  assert.match(component, /window\.clearInterval\(timer\)/);
-  assert.match(component, /document\.removeEventListener/);
+  assert.match(ownerReadResource, /minIntervalMs: 15_000/);
+  assert.match(ownerReadResource, /setInterval\(revalidate, 60_000\)/);
+  assert.match(ownerReadResource, /document\.visibilityState === "visible"/);
+  assert.match(ownerReadResource, /window\.clearInterval\(timer\)/);
+  assert.match(ownerReadResource, /document\.removeEventListener\("visibilitychange"/);
 });

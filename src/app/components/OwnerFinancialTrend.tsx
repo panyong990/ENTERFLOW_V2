@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Bar,
   BarChart,
@@ -9,13 +9,13 @@ import {
   YAxis,
 } from "recharts";
 import {
-  RefreshCw,
   TrendingUp,
   TrendingDown,
   Minus,
   ArrowRight,
 } from "lucide-react";
 import { api } from "../api/client";
+import { useOwnerReadResource } from "./owner/useOwnerReadResource";
 
 type FinancialMetric =
   | "invoicedSales"
@@ -238,9 +238,11 @@ function ComparisonCard({
 
 export function OwnerFinancialTrend({
   month,
+  enabled = true,
   onOpen,
 }: {
   month: string;
+  enabled?: boolean;
   onOpen: (
     metric: FinancialMetric,
     month: string,
@@ -251,106 +253,38 @@ export function OwnerFinancialTrend({
   const [series, setSeries] =
     useState<DisplaySeries>("both");
 
-  const [data, setData] = useState<TrendData | null>(null);
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState("");
-  const [revision, setRevision] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let inFlight = false;
-
-    setError("");
-
-    const load = async () => {
-      if (inFlight || controller.signal.aborted) return;
-
-      inFlight = true;
-      setBusy(true);
-
-      try {
-        const params = new URLSearchParams({
-          month,
-          months: range,
-        });
-
-        const result = await api<TrendData>(
-          `/api/owner/analytics/trends?${params}`,
-          { signal: controller.signal },
-        );
-
-        if (controller.signal.aborted) return;
-
-        if (
-          result.period.month !== month ||
-          result.months !== Number(range) ||
-          !Array.isArray(result.series) ||
-          result.series.length !== Number(range) ||
-          !result.series.every(validBucket) ||
-          result.series.at(-1)?.month !== month ||
-          !validBucket(result.comparison.current) ||
-          !validBucket(result.comparison.previous) ||
-          !["elapsed_days", "full_month"].includes(
-            result.comparison.basis,
-          )
-        ) {
-          throw new Error("Unexpected trend response");
-        }
-
-        setData(result);
-        setError("");
-      } catch {
-        if (!controller.signal.aborted) {
-          setData(null);
-          setError(
-            "Financial trends could not be loaded. Please retry.",
-          );
-        }
-      } finally {
-        inFlight = false;
-
-        if (!controller.signal.aborted) {
-          setBusy(false);
-        }
-      }
-    };
-
-    void load();
-
-    const refreshVisible = () => {
-      if (document.visibilityState === "visible") {
-        void load();
-      }
-    };
-
-    const timer = window.setInterval(
-      refreshVisible,
-      30000,
-    );
-
-    window.addEventListener("focus", refreshVisible);
-    document.addEventListener(
-      "visibilitychange",
-      refreshVisible,
-    );
-
-    return () => {
-      controller.abort();
-      window.clearInterval(timer);
-      window.removeEventListener("focus", refreshVisible);
-
-      document.removeEventListener(
-        "visibilitychange",
-        refreshVisible,
+  const trend = useOwnerReadResource(
+    JSON.stringify(["owner-trends", month, range]),
+    enabled,
+    async signal => {
+      const params = new URLSearchParams({ month, months: range });
+      const result = await api<TrendData>(
+        `/api/owner/analytics/trends?${params}`,
+        { signal },
       );
-    };
-  }, [month, range, revision]);
 
-  const result =
-    data?.period.month === month &&
-    data.months === Number(range)
-      ? data
-      : null;
+      if (
+        result.period.month !== month ||
+        result.months !== Number(range) ||
+        !Array.isArray(result.series) ||
+        result.series.length !== Number(range) ||
+        !result.series.every(validBucket) ||
+        result.series.at(-1)?.month !== month ||
+        !validBucket(result.comparison.current) ||
+        !validBucket(result.comparison.previous) ||
+        !["elapsed_days", "full_month"].includes(
+          result.comparison.basis,
+        )
+      ) {
+        throw new Error("Unexpected trend response");
+      }
+
+      return result;
+    },
+    { fallbackError: "Financial trends could not be loaded." },
+  );
+  const result = trend.data;
+  const error = trend.error;
 
   const visibleSeries = financialSeries.filter(
     item => series === "both" || series === item.key,
@@ -425,18 +359,6 @@ export function OwnerFinancialTrend({
             <option value="12">Last 12 months</option>
           </select>
 
-          <button
-            type="button"
-            aria-label="Refresh financial trends"
-            disabled={busy}
-            onClick={() => setRevision(value => value + 1)}
-            className="rounded-md border border-slate-200 p-2 hover:bg-slate-50 disabled:opacity-50"
-          >
-            <RefreshCw
-              size={14}
-              className={busy ? "animate-spin" : ""}
-            />
-          </button>
         </div>
       </div>
 
@@ -445,24 +367,24 @@ export function OwnerFinancialTrend({
           role="alert"
           className="mt-4 rounded-lg border border-red-200 bg-red-50 p-4 font-dm text-sm text-red-700"
         >
-          {error}
-
+          {error} Showing the last successfully loaded trend when available.
           <button
             type="button"
-            onClick={() => setRevision(value => value + 1)}
+            onClick={() => void trend.refresh()}
             className="ml-3 font-semibold underline"
           >
             Retry
           </button>
         </div>
-      ) : !result ? (
+      ) : null}
+      {!result && !error ? (
         <p
           role="status"
           className="py-12 text-center font-dm text-sm text-slate-500"
         >
           Loading financial trends...
         </p>
-      ) : (
+      ) : result ? (
         <>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {([
@@ -714,7 +636,7 @@ export function OwnerFinancialTrend({
               })} (PHT)
           </p>
         </>
-      )}
+      ) : null}
     </section>
   );
 }

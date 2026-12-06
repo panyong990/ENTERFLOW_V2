@@ -19,6 +19,7 @@ import { RealWarehouseStockRequests } from "./RealWarehouseStockRequests";
 import { RealWarehouseShortages } from "./RealWarehouseShortages";
 import { createInventoryMaterial as createInventoryMaterialRequest, updateInventoryMaterial as updateInventoryMaterialRequest } from "../api/inventory";
 import { materialObservationFields } from "../store/inventoryModel.js";
+import { useWarehouseRevalidation } from "./useWarehouseRevalidation";
 
 const STOCK_REASONS = [
   "Restocked from supplier",
@@ -37,7 +38,7 @@ type RealMaterialCreate = { name: string; category: PartCategory | null; unit: s
 /* ─────────── Component ─────────── */
 
 export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finished" }) {
-  const { rawMaterials, finishedGoods: fg, updateMaterial, addMaterial, inventoryLoading, inventoryError, refreshInventory } = useMaterials();
+  const { rawMaterials, finishedGoods: fg, updateMaterial, addMaterial, inventoryLoading, inventoryError, refreshInventory, synchronizeInventory } = useMaterials();
   const { role, mode } = useSession();
   const realMode = mode === "real";
   const { inquiries, completedJOs } = useOrders();
@@ -65,6 +66,49 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
 
   const [showStockRequests, setShowStockRequests] = useState(false);
   const [showMaterialShortages, setShowMaterialShortages] = useState(false);
+  const [hasInventorySnapshot, setHasInventorySnapshot] = useState(false);
+  const warehouseRevalidation = useWarehouseRevalidation({
+    enabled: realMode && role === "warehouse" && tab === "raw",
+    refresh: async () => {
+      await synchronizeInventory();
+      return true;
+    },
+    onError: () => {
+      // The shared inventory provider owns the error state and last confirmed snapshot.
+    }
+  });
+  const operationsRevalidation = useWarehouseRevalidation({
+    enabled: realMode && isOperationsReadOnly,
+    scopeKey: JSON.stringify([mode, role]),
+    initialRequest: false,
+    refresh: async () => {
+      await synchronizeInventory();
+      return true;
+    },
+    onError: () => {
+      // The shared inventory provider owns the error state and last confirmed snapshot.
+    }
+  });
+
+  useEffect(() => {
+    if (!realMode || !isOperationsReadOnly) {
+      setHasInventorySnapshot(false);
+    } else if (!inventoryLoading && !inventoryError) {
+      setHasInventorySnapshot(true);
+    }
+  }, [inventoryError, inventoryLoading, isOperationsReadOnly, realMode]);
+
+  useEffect(() => {
+    if (!(editing || showAdd || showStockRequests || showMaterialShortages)) return;
+    return warehouseRevalidation.protection.acquire("warehouse-inventory-workflow");
+  }, [
+    editing,
+    showAdd,
+    showMaterialShortages,
+    showStockRequests,
+    warehouseRevalidation.protection
+  ]);
+
   const warehouseStockRequestCount = stockRequests.filter((request) => request.status === "pending" || request.status === "update_requested").length;
   const inventorySummary = useMemo(() => {
     const statuses = [
@@ -124,23 +168,13 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
 
   const activeFilterCount = Number(Boolean(categoryFilter)) + Number(Boolean(statusFilter));
 
-  useEffect(() => {
-    if (!realMode || !isOperationsReadOnly) return;
-
-    const revalidate = () => {
-      if (document.visibilityState === "visible") {
-        refreshInventory();
-      }
-    };
-
-    window.addEventListener("focus", revalidate);
-    document.addEventListener("visibilitychange", revalidate);
-
-    return () => {
-      window.removeEventListener("focus", revalidate);
-      document.removeEventListener("visibilitychange", revalidate);
-    };
-  }, [realMode, isOperationsReadOnly, refreshInventory]);
+  const retryInventory = () => {
+    if (realMode && isOperationsReadOnly) {
+      void operationsRevalidation.request(true);
+    } else {
+      refreshInventory();
+    }
+  };
 
   const toggleCat = (c: PartCategory | "uncategorized") => {
     setCollapsedCats((prev) => {
@@ -352,11 +386,11 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
       <div className="px-8 py-8 flex flex-col gap-6">
         {readOnly && role !== "warehouse" && (
           <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4" aria-label="Inventory summary">
-            <InventoryMetric label="Total Inventory Items" value={realMode && (inventoryLoading || inventoryError || !isOperationsReadOnly) ? "—" : inventorySummary.total} icon={<Boxes size={18} />} accent="#1A2B4A" />
-            <InventoryMetric label="In Stock" value={realMode && (inventoryLoading || inventoryError || !isOperationsReadOnly) ? "—" : inventorySummary.inStock} icon={<CheckCircle2 size={18} />} accent="#15803D" />
-            <InventoryMetric label="Low Stock" value={realMode && (inventoryLoading || inventoryError || !isOperationsReadOnly) ? "—" : inventorySummary.lowStock} icon={<AlertTriangle size={18} />} accent="#C2410C" />
-            <InventoryMetric label="Out of Stock" value={realMode && (inventoryLoading || inventoryError || !isOperationsReadOnly) ? "—" : inventorySummary.outOfStock} icon={<CircleX size={18} />} accent="#991B1B" />
-            {realMode && isOperationsReadOnly && !inventoryLoading && !inventoryError && inventorySummary.unavailable > 0 && (
+            <InventoryMetric label="Total Inventory Items" value={realMode && (!isOperationsReadOnly || !hasInventorySnapshot) ? "—" : inventorySummary.total} icon={<Boxes size={18} />} accent="#1A2B4A" />
+            <InventoryMetric label="In Stock" value={realMode && (!isOperationsReadOnly || !hasInventorySnapshot) ? "—" : inventorySummary.inStock} icon={<CheckCircle2 size={18} />} accent="#15803D" />
+            <InventoryMetric label="Low Stock" value={realMode && (!isOperationsReadOnly || !hasInventorySnapshot) ? "—" : inventorySummary.lowStock} icon={<AlertTriangle size={18} />} accent="#C2410C" />
+            <InventoryMetric label="Out of Stock" value={realMode && (!isOperationsReadOnly || !hasInventorySnapshot) ? "—" : inventorySummary.outOfStock} icon={<CircleX size={18} />} accent="#991B1B" />
+            {realMode && isOperationsReadOnly && hasInventorySnapshot && inventorySummary.unavailable > 0 && (
               <p className="col-span-full font-dm text-xs text-slate-500">
                 {inventorySummary.unavailable} inventory item(s) have unverified stock information and are excluded from the confirmed stock-status counts.
               </p>
@@ -368,11 +402,13 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
           <>
             {realMode && inventoryError && (
               <p role="alert" className="font-dm text-sm text-red-800">
-                Authenticated inventory could not be loaded. {inventoryError}
-                <button type="button" onClick={refreshInventory} className="ml-2 underline">Retry</button>
+                {isOperationsReadOnly && hasInventorySnapshot
+                  ? "Inventory refresh failed; showing the last confirmed snapshot."
+                  : "Authenticated inventory could not be loaded."} {inventoryError}
+                <button type="button" onClick={retryInventory} className="ml-2 underline">Retry</button>
               </p>
             )}
-            {realMode && inventoryLoading && <p role="status" className="font-dm text-sm text-slate-500">Loading inventory…</p>}
+            {realMode && inventoryLoading && <p role="status" className="font-dm text-sm text-slate-500">{isOperationsReadOnly && hasInventorySnapshot ? "Refreshing inventory…" : "Loading inventory…"}</p>}
             <div className="flex items-center gap-2">
               <div className="relative max-w-md flex-1">
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "#94A3B8" }} />

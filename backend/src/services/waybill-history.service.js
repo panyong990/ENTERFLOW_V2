@@ -1,3 +1,4 @@
+import { purchaseOrderReferenceSql } from '../phase2/purchase-order-reference.js';
 import { jobOrderReferenceSql } from '../phase2/job-order-reference.js';
 import {
   ok, read, rows, id, requireThat, paging, failure
@@ -115,10 +116,10 @@ export function createWaybillHistoryService({ db }) {
             ${jobOrderReferenceSql()} jo,
             c.company_name client,
             dm.method_name method,
-            p.po_no po,
+            ${purchaseOrderReferenceSql('p.po_id')} po,
             (
               SELECT CASE WHEN COUNT(*)=1
-                THEN MAX(si.invoice_no)
+                THEN MAX(CONCAT('INV-',LPAD(CAST(si.invoice_id AS CHAR),GREATEST(3,CHAR_LENGTH(CAST(si.invoice_id AS CHAR))),'0')))
                 ELSE NULL END
               FROM sales_invoice si
               WHERE si.po_id=p.po_id

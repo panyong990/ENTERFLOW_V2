@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useSession } from '../../store/session';
 import {
   getOperationsDashboard,
   type OperationsDashboardData
 } from '../../api/operationsDashboard';
+import { useWarehouseRevalidation } from '../useWarehouseRevalidation';
 
 export function useOperationsDashboard(enabled: boolean) {
   const { userId, role } = useSession();
@@ -21,71 +22,36 @@ export function useOperationsDashboard(enabled: boolean) {
     error: false
   });
 
-  const request = useRef<AbortController | null>(null);
+  const revalidation = useWarehouseRevalidation({
+    enabled,
+    scopeKey: key,
+    refresh: async (signal, { commit }) => {
+      const data = await getOperationsDashboard(signal);
+      return commit(() => setState({
+        key,
+        data,
+        loading: false,
+        error: false
+      }));
+    },
+    onError: () => setState(previous => ({
+      key,
+      data: previous.key === key ? previous.data : null,
+      loading: false,
+      error: true
+    }))
+  });
 
   const refresh = useCallback(() => {
-    if (!enabled || request.current) return;
-
-    const controller = new AbortController();
-    request.current = controller;
-
+    if (!enabled) return;
     setState(previous => ({
       key,
       data: previous.key === key ? previous.data : null,
-      loading: true,
+      loading: previous.key !== key || previous.data === null,
       error: false
     }));
-
-    getOperationsDashboard(controller.signal)
-      .then(data => {
-        if (!controller.signal.aborted) {
-          setState({
-            key,
-            data,
-            loading: false,
-            error: false
-          });
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setState({
-            key,
-            data: null,
-            loading: false,
-            error: true
-          });
-        }
-      })
-      .finally(() => {
-        if (request.current === controller) {
-          request.current = null;
-        }
-      });
-  }, [enabled, key]);
-
-  useEffect(() => {
-    if (!enabled) return;
-
-    refresh();
-
-    const revalidate = () => {
-      if (document.visibilityState === 'visible') {
-        refresh();
-      }
-    };
-
-    window.addEventListener('focus', revalidate);
-    document.addEventListener('visibilitychange', revalidate);
-
-    return () => {
-      request.current?.abort();
-      request.current = null;
-
-      window.removeEventListener('focus', revalidate);
-      document.removeEventListener('visibilitychange', revalidate);
-    };
-  }, [enabled, refresh]);
+    void revalidation.request(true);
+  }, [enabled, key, revalidation.request]);
 
   return {
     data: enabled && state.key === key ? state.data : null,

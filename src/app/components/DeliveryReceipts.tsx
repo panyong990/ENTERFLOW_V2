@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { RecordPagination } from "./RecordPagination";
+import { useDeliveryReceiptNavigation } from "./accounting/useDeliveryReceiptNavigation";
+import { useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -36,8 +38,6 @@ import { NotificationBell } from "./NotificationBell";
 import { useSession } from "../store/session";
 import { SecureDocumentPreview } from "./SecureDocumentPreview";
 import {
-  listAccountingDeliveryReceipts,
-  getAccountingDeliveryReceipt,
   generateAccountingDeliveryReceipt,
   sendAccountingDeliveryReceipt,
   accountingReceiptDocumentPath,
@@ -60,6 +60,16 @@ function isSignedDRReceived(inquiry: Inquiry): boolean {
 }
 
 function isFulfillmentCompleted(inquiry: Inquiry): boolean {
+  const live = liveReceiptOf(inquiry);
+
+  if (live) {
+    return (
+      (live.status === "delivered" || live.status === "picked_up")
+      && Boolean(live.signedReceiptDocumentId)
+      && Boolean(live.signedReceiptReceivedAt)
+    );
+  }
+
   return isSignedDRReceived(inquiry)
     && Boolean(inquiry.fulfillmentCompletedAt)
     && inquiry.fulfillmentCompletedAt === inquiry.signedDeliveryReceiptReceivedAt;
@@ -497,6 +507,11 @@ function LiveReceiptDocument({
 }
 
 export function DeliveryReceipts() {
+  const session = useSession();
+  return <DeliveryReceiptsWorkspace key={JSON.stringify([session.mode,session.role,session.userId])} />;
+}
+
+function DeliveryReceiptsWorkspace() {
   const { inquiriesByStage, generateDeliveryReceipt, sendDeliveryReceiptToLogistics } = useOrders();
   const { mode } = useSession();
   const realMode = mode === "real";
@@ -513,64 +528,12 @@ export function DeliveryReceipts() {
   const generationInProgress = useRef(false);
   const logisticsSendInProgress = useRef(false);
 
-  const [liveDeliveries,setLiveDeliveries] = useState<LiveReceiptInquiry[]>([]);
-  const [liveLoading,setLiveLoading] = useState(realMode);
-  const [liveError,setLiveError] = useState("");
-  const [liveLimited,setLiveLimited] = useState(false);
-  const loadVersion = useRef(0);
-
-  const refreshLive = useCallback(async (signal?: AbortSignal) => {
-    const version = ++loadVersion.current;
-    setLiveLoading(true);
-    setLiveError("");
-    try {
-      const list = await listAccountingDeliveryReceipts(signal);
-      const details: AccountingDeliveryReceipt[] = [];
-
-      for (let offset=0; offset<list.length; offset+=8) {
-        const batch = await Promise.all(
-          list.slice(offset,offset+8).map(row =>
-            getAccountingDeliveryReceipt(row.id,signal)
-          )
-        );
-        details.push(...batch);
-      }
-
-      if (signal?.aborted || version !== loadVersion.current) return false;
-
-      setLiveDeliveries(details.map(adaptLiveReceipt));
-      setLiveLimited(list.length >= 100);
-      return true;
-    } catch (error) {
-      if (!signal?.aborted && version === loadVersion.current) {
-        console.error("[Accounting DR] Load failed:", error);
-        const detail = error instanceof Error
-          ? error.name + ": " + error.message
-          : String(error);
-        setLiveError(detail);
-      }
-      return false;
-    } finally {
-      if (!signal?.aborted && version === loadVersion.current) {
-        setLiveLoading(false);
-      }
-    }
-  },[]);
-
-  useEffect(() => {
-    if (!realMode) {
-      ++loadVersion.current;
-      setLiveDeliveries([]);
-      return;
-    }
-
-    const controller = new AbortController();
-    void refreshLive(controller.signal);
-    return () => {
-      controller.abort();
-      ++loadVersion.current;
-    };
-  },[realMode,refreshLive]);
+  const navigation = useDeliveryReceiptNavigation(realMode,query,filter,sortOrder,expandedDeliveryId,Boolean(pendingGenerationId||pendingLogisticsSendId||isGenerating||isSendingToLogistics));
+  const liveDeliveries = useMemo(()=>navigation.items.map(adaptLiveReceipt),[navigation.items]);
+  const liveLoading = navigation.loading;
+  const liveError = navigation.error;
+  const liveActionBlocked=liveLoading||Boolean(liveError)||navigation.detailLoading||Boolean(navigation.detailError);
+  const refreshLive = navigation.refresh;
 
   const deliveries = useMemo(
     () => realMode ? liveDeliveries : inquiriesByStage([...deliveryStages])
@@ -579,15 +542,16 @@ export function DeliveryReceipts() {
     [realMode,liveDeliveries,inquiriesByStage],
   );
 
-  const counts = useMemo(() => ({
+  const demoCounts = useMemo(() => ({
     ready: deliveries.filter((inquiry) => !inquiry.deliveryReceiptNumber).length,
     generated: deliveries.filter((inquiry) => Boolean(inquiry.deliveryReceiptNumber)).length,
     signed: deliveries.filter(isSignedDRReceived).length,
     fulfilled: deliveries.filter(isFulfillmentCompleted).length,
   }), [deliveries]);
 
+  const counts = realMode ? navigation.data?.summary : demoCounts;
   const normalizedQuery = query.trim().toLocaleLowerCase();
-  const visible = deliveries
+  const visible = realMode ? deliveries : deliveries
     .filter((inquiry) => matchesFilter(inquiry, filter))
     .filter((inquiry) => {
       if (!normalizedQuery) return true;
@@ -641,7 +605,7 @@ export function DeliveryReceipts() {
     setIsGenerating(true);
     try {
       if (realMode) {
-        if (liveLoading || liveError) return;
+        if (liveActionBlocked) return;
         await generateAccountingDeliveryReceipt(inquiry.id);
         setPendingGenerationId(null);
         const refreshed = await refreshLive();
@@ -689,7 +653,7 @@ export function DeliveryReceipts() {
     setIsSendingToLogistics(true);
     try {
       if (realMode) {
-        if (liveLoading || liveError) return;
+        if (liveActionBlocked) return;
         await sendAccountingDeliveryReceipt(inquiry.id);
         setPendingLogisticsSendId(null);
         const refreshed = await refreshLive();
@@ -741,28 +705,12 @@ export function DeliveryReceipts() {
         <NotificationBell />
       </header>
 
-      {realMode && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3 sm:px-8">
-          <div role="status" className="font-dm text-xs text-slate-600">
-            {liveLoading ? "Loading Delivery Receipts..." :
-              liveError ? liveError :
-              liveLimited ? "Showing the latest 100 deliveries." :
-              "Live Accounting Delivery Receipts"}
-          </div>
-          <button onClick={() => void refreshLive()}
-            disabled={liveLoading || isGenerating || isSendingToLogistics}
-            className="rounded-md border border-slate-300 px-3 py-2 font-dm text-xs font-bold text-[#1A2B4A] disabled:opacity-50">
-            REFRESH
-          </button>
-        </div>
-      )}
-
       <div className="flex flex-col gap-6 px-5 py-6 sm:px-8 sm:py-8">
         <section aria-label="Delivery Receipt summaries" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-          <SummaryCard label="Ready for DR" count={realMode && (liveLoading || liveError) ? "-" : counts.ready} icon={FileText} tone="bg-amber-50 text-amber-700" />
-          <SummaryCard label="DR Generated" count={realMode && (liveLoading || liveError) ? "-" : counts.generated} icon={Receipt} tone="bg-blue-50 text-blue-700" />
-          <SummaryCard label="Signed DR Received" count={realMode && (liveLoading || liveError) ? "-" : counts.signed} icon={FileCheck2} tone="bg-green-50 text-green-700" />
-          <SummaryCard label="Fulfillment Completed" count={realMode ? "-" : counts.fulfilled} icon={ClipboardCheck} tone="bg-emerald-50 text-emerald-700" />
+          <SummaryCard label="Ready for DR" count={counts?.ready ?? "-"} icon={FileText} tone="bg-amber-50 text-amber-700" />
+          <SummaryCard label="DR Generated" count={counts?.generated ?? "-"} icon={Receipt} tone="bg-blue-50 text-blue-700" />
+          <SummaryCard label="Signed DR Received" count={counts?.signed ?? "-"} icon={FileCheck2} tone="bg-green-50 text-green-700" />
+          <SummaryCard label="Fulfillment Completed" count={counts?.fulfilled ?? "-"} icon={ClipboardCheck} tone="bg-emerald-50 text-emerald-700" />
         </section>
 
         <section className="overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-sm">
@@ -773,7 +721,7 @@ export function DeliveryReceipts() {
                 return (
                   <button
                     key={item.id}
-                    onClick={() => setFilter(item.id)}
+                    onClick={() => { setFilter(item.id); navigation.setPage(1); setExpandedDeliveryId(null); }}
                     aria-pressed={active}
                     className={`rounded-md px-3 py-2 font-dm text-[10px] font-extrabold tracking-wide transition-colors sm:text-xs ${
                       active ? "bg-[#1A2B4A] text-white shadow-sm" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
@@ -789,7 +737,7 @@ export function DeliveryReceipts() {
                 <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   value={query}
-                  onChange={(event) => setQuery(event.target.value)}
+                  onChange={(event) => { setQuery(event.target.value); navigation.setPage(1); setExpandedDeliveryId(null); }}
                   placeholder="Search DR, JO, PO, or client..."
                   aria-label="Search DR, JO, PO, or client"
                   className="w-full rounded-lg border border-slate-200 bg-white py-2.5 pl-9 pr-3 font-dm text-[13px] outline-none transition focus:border-[#1A2B4A] focus:ring-2 focus:ring-[#1A2B4A]/10"
@@ -797,7 +745,7 @@ export function DeliveryReceipts() {
               </label>
               <label className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 font-dm text-xs text-slate-500">
                 <span className="shrink-0 font-bold">SORT</span>
-                <select value={sortOrder} onChange={(event) => setSortOrder(event.target.value as SortOrder)} className="min-w-0 flex-1 bg-transparent py-2.5 font-semibold text-slate-800 outline-none">
+                <select value={sortOrder} onChange={(event) => { setSortOrder(event.target.value as SortOrder); navigation.setPage(1); setExpandedDeliveryId(null); }} className="min-w-0 flex-1 bg-transparent py-2.5 font-semibold text-slate-800 outline-none">
                   <option value="newest">Newest First</option>
                   <option value="oldest">Oldest First</option>
                 </select>
@@ -807,10 +755,12 @@ export function DeliveryReceipts() {
 
           <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3 sm:px-5">
             <div className="font-dm text-sm font-bold text-slate-800">Handover deliveries</div>
-            <div className="font-dm text-xs text-slate-500">{realMode && (liveLoading || liveError) ? "-" : `${visible.length} ${visible.length === 1 ? "record" : "records"}`}</div>
+            <div className="font-dm text-xs text-slate-500">{realMode && (liveLoading || liveError) ? "-" : `${realMode ? navigation.data?.total ?? "-" : visible.length} records`}</div>
           </div>
 
-          {visible.length === 0 ? (
+          {realMode && liveLoading && <div role="status" className="px-5 py-2 text-xs text-slate-500">{navigation.data ? "Updating deliveries..." : "Loading deliveries..."}</div>}
+          {realMode && liveError && <div role="alert" className="px-5 py-3 text-sm text-red-700">{liveError} <button onClick={()=>void refreshLive()} className="underline">Retry</button></div>}
+          {realMode && !navigation.data && (liveLoading || liveError) ? null : visible.length === 0 ? (
             <div className="flex flex-col items-center px-6 py-14 text-center">
               <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-500"><Truck size={20} /></div>
               <div className="font-syne mt-4 text-sm font-bold text-slate-800">{realMode && liveLoading ? "Loading deliveries..." : realMode && liveError ? ("Delivery records could not be loaded: " + liveError) : emptyMessage}</div>
@@ -864,7 +814,9 @@ export function DeliveryReceipts() {
                       </div>
                     </button>
 
-                    {isExpanded && <div id={detailsId} className="mt-4 rounded-lg border border-slate-100 bg-slate-50/70 px-3 pb-3 pt-4">
+                    {isExpanded && realMode && navigation.detailLoading && <p role="status">Loading delivery details...</p>}
+                    {isExpanded && realMode && navigation.detailError && <p role="alert">{navigation.detailError} <button onClick={()=>void navigation.retryDetail()}>Retry details</button></p>}
+                    {isExpanded && (!realMode || navigation.detailReady || (!navigation.detailLoading && !navigation.detailError)) && <div id={detailsId} className="mt-4 rounded-lg border border-slate-100 bg-slate-50/70 px-3 pb-3 pt-4">
                     <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                       <div className="min-w-0 flex-1">
                         <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -895,7 +847,7 @@ export function DeliveryReceipts() {
                             ) : (
                               <button
                                 onClick={() => setPendingLogisticsSendId(inquiry.id)}
-                                disabled={!inquiry.waybillPrintedAt || (realMode && (liveLoading || Boolean(liveError)))}
+                                disabled={!inquiry.waybillPrintedAt || (realMode && liveActionBlocked)}
                                 title={!inquiry.waybillPrintedAt ? "A printed Warehouse Waybill is required before sending to Logistics." : undefined}
                                 className="inline-flex items-center gap-2 rounded-md border border-[#1A2B4A] bg-white px-3 py-2.5 font-dm text-xs font-bold text-[#1A2B4A] shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                               >
@@ -906,7 +858,7 @@ export function DeliveryReceipts() {
                         ) : (
                           <button
                             onClick={() => requestGenerate(inquiry)}
-                            disabled={realMode && (liveLoading || Boolean(liveError))}
+                            disabled={realMode && liveActionBlocked}
                             className="inline-flex items-center gap-2 rounded-md bg-[#1A2B4A] px-4 py-3 font-dm text-xs font-bold text-white shadow-sm transition hover:bg-[#263d62]"
                           >
                             <FileText size={14} /> GENERATE DELIVERY RECEIPT
@@ -960,6 +912,7 @@ export function DeliveryReceipts() {
               })}
             </div>
           )}
+          {realMode && navigation.data && <RecordPagination page={navigation.page} total={navigation.data.total} pageSize={6} label="records" onPage={page=>{navigation.setPage(page);setExpandedDeliveryId(null);}} disabled={liveLoading} />}
         </section>
       </div>
 
@@ -1034,7 +987,7 @@ export function DeliveryReceipts() {
               CANCEL
             </AlertDialogCancel>
             <AlertDialogAction
-              disabled={isGenerating || !pendingGeneration || (realMode && (liveLoading || Boolean(liveError)))}
+              disabled={isGenerating || !pendingGeneration || (realMode && liveActionBlocked)}
               className="font-dm bg-[#1A2B4A] text-white hover:bg-[#263d62]"
               onClick={(event) => {
                 event.preventDefault();
@@ -1077,7 +1030,7 @@ export function DeliveryReceipts() {
               CANCEL
             </AlertDialogCancel>
             <AlertDialogAction
-              disabled={isSendingToLogistics || !pendingLogisticsSend || (realMode && (liveLoading || Boolean(liveError)))}
+              disabled={isSendingToLogistics || !pendingLogisticsSend || (realMode && liveActionBlocked)}
               className="font-dm bg-[#1A2B4A] text-white hover:bg-[#263d62]"
               onClick={(event) => {
                 event.preventDefault();

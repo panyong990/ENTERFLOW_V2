@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 const screen = await read('./SalesOrders.tsx');
 const adapter = await read('./sales/useOriginalSalesAdapter.ts');
+const readResource = await read('./sales/useSalesReadResource.ts');
 const actions = await read('./sales/LiveSalesActions.tsx');
 const details = await read('./sales/SalesDocumentSections.tsx');
 const orderHook = await read('./useSalesOrders.ts');
@@ -56,7 +57,7 @@ test('Sales document history uses associated quotation and purchase-order record
 });
 
 test('Authenticated Sales details load only returned product specifications', () => {
-  assert.match(actions, /useSalesOrderDetail\(true, inquiry\.id\)/);
+  assert.match(actions, /useSalesOrderDetail\(true, inquiry\.id, action === "quotation"\)/);
   assert.match(details, /const items = Array\.isArray\(detail\?\.items\)/);
   assert.match(details, /items\.map\(item => <ItemCard/);
   assert.match(details, /No product specifications are available for this order/);
@@ -85,8 +86,9 @@ test('Sales order detail reads actual Job Orders and production events without i
 });
 
 test('Sales list and detail requests cancel stale reads and expose retry paths', () => {
-  assert.match(adapter, /new AbortController\(\)/);
-  assert.match(adapter, /return\s*\(\)\s*=>\s*(?:\{[^}]*?controller\.abort\(\)|controller\.abort\(\))/);
+  assert.match(adapter, /useSalesReadResource/);
+  assert.match(readResource, /controller\.dispose\(\)/);
+  assert.match(readResource, /context\.commit/);
   assert.match(details, /onClick=\{retry\}/);
   assert.match(actions, /remote\.retry/);
   assert.match(orderHook, /new AbortController\(\)/);
@@ -95,6 +97,7 @@ test('Sales list and detail requests cancel stale reads and expose retry paths',
 });
 
 test('SalesOrders keeps the Demo workflow isolated from its authenticated branch', () => {
+  assert.match(screen, /if \(live && appliedLiveTarget\.current === targetInquiryId\) return/);
   assert.match(screen, /session\.mode === "real" && session\.role === "sales"\) return <ApiSalesOrders/);
   assert.match(screen, /return <DemoSalesOrders targetInquiryId=\{targetInquiryId\} \/>/);
   assert.match(screen, /session\.mode === "real"\) return <OperationsSalesMonitoring/);

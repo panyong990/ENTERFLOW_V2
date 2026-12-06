@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client";
 import { getLogisticsShipment, listLogisticsShipments, pageLogisticsShipments, type ShipmentFilters, type LogisticsShipment } from "../api/logisticsShipments";
 import type { Inquiry } from "../store/orders";
 import { useSession } from "../store/session";
+import { createRevalidationController } from "../lib/revalidationController.mjs";
+import { createRevalidationProtection } from "../lib/revalidationProtection.mjs";
 
 // A read projection, not an Inquiry inserted into the Demo order store.
 export type LogisticsRecord = (Inquiry & { shipment?: never }) | (
@@ -77,72 +79,166 @@ function message(cause: unknown): string {
   return cause instanceof ApiError ? cause.message : "Logistics shipments are unavailable.";
 }
 
+function bindAutomaticRefresh(controller: ReturnType<typeof createRevalidationController>) {
+  const refresh = () => {
+    if (document.visibilityState === "hidden") {
+      controller.defer();
+      return;
+    }
+    if (controller.pending) void controller.resume();
+    else void controller.request();
+  };
+  const changed = () => {
+    if (document.visibilityState === "hidden") {
+      controller.defer();
+      return;
+    }
+    void controller.request({ force: true });
+  };
+  const timer = window.setInterval(refresh, 60_000);
+  window.addEventListener("focus", refresh);
+  document.addEventListener("visibilitychange", refresh);
+  window.addEventListener("enterflow:logistics-changed", changed);
+  return () => {
+    window.clearInterval(timer);
+    window.removeEventListener("focus", refresh);
+    document.removeEventListener("visibilitychange", refresh);
+    window.removeEventListener("enterflow:logistics-changed", changed);
+  };
+}
+
 export function useRealLogisticsShipments(enabled: boolean, selectedId: string | null = null, filters?: ShipmentFilters) {
   const { userId, role } = useSession();
   const scope = enabled ? JSON.stringify([userId, role]) : "";
-  const [version, setVersion] = useState(0);
-  const [detailVersion, setDetailVersion] = useState(0);
+  const protectionRef = useRef(createRevalidationProtection());
+  const protection = protectionRef.current;
   const filterKey = JSON.stringify(filters);
-  const listKey = JSON.stringify([scope, version, filterKey]);
-  const detailKey = JSON.stringify([scope, version, selectedId, detailVersion]);
-  const detailScope = JSON.stringify([scope,selectedId]);
-  const [list, setList] = useState<{ key: string; rows: LogisticsShipment[]; total?: number; page?: number; loading: boolean; error: string }>({ key: "", rows: [], loading: true, error: "" });
-  const [detail, setDetail] = useState<{ key: string; scope?: string; row: LogisticsShipment | null; loading: boolean; error: string }>({ key: "", row: null, loading: true, error: "" });
+  const listKey = JSON.stringify([scope, filterKey]);
+  const detailScope = JSON.stringify([scope, selectedId]);
+  const [list, setList] = useState<{
+    key: string;
+    rows: LogisticsShipment[];
+    total?: number;
+    page?: number;
+    loaded: boolean;
+    loading: boolean;
+    error: string;
+  }>({ key: "", rows: [], loaded: false, loading: true, error: "" });
+  const [detail, setDetail] = useState<{
+    key: string;
+    row: LogisticsShipment | null;
+    loaded: boolean;
+    loading: boolean;
+    error: string;
+  }>({ key: "", row: null, loaded: false, loading: true, error: "" });
+  const listController = useRef<ReturnType<typeof createRevalidationController> | null>(null);
+  const detailController = useRef<ReturnType<typeof createRevalidationController> | null>(null);
+  const refresh = useCallback(() => listController.current?.request({ force: true }) ?? Promise.resolve(false), []);
+  const retryDetail = useCallback(() => detailController.current?.request({ force: true }) ?? Promise.resolve(false), []);
 
   useEffect(() => {
     if (!enabled) {
-      setList({ key: "", rows: [], loading: false, error: "" });
+      setList({ key: "", rows: [], loaded: false, loading: false, error: "" });
       return;
     }
-    const controller = new AbortController();
-    setList({ key: listKey, rows: [], loading: true, error: "" });
-    const request = filters ? pageLogisticsShipments(filters,controller.signal) : listLogisticsShipments({limit:100,signal:controller.signal}).then(rows=>({items:rows,total:rows.length,page:1}));
-    request.then(result => {
-      if (!controller.signal.aborted) setList({ key: listKey, rows: result.items, total: result.total, page: result.page, loading: false, error: "" });
-    }).catch(cause => {
-      if (!controller.signal.aborted) setList({ key: listKey, rows: [], loading: false, error: message(cause) });
+    const controller = createRevalidationController({
+      minIntervalMs: 15_000,
+      isVisible: () => document.visibilityState !== "hidden",
+      protection,
+      refresh: async (signal, context) => {
+        setList(current => ({
+          key: listKey,
+          rows: current.key === listKey ? current.rows : [],
+          total: current.key === listKey ? current.total : undefined,
+          page: current.key === listKey ? current.page : undefined,
+          loaded: current.key === listKey && current.loaded,
+          loading: true,
+          error: "",
+        }));
+        const result = filters
+          ? await pageLogisticsShipments(filters, signal)
+          : await listLogisticsShipments({ limit: 100, signal }).then(rows => ({ items: rows, total: rows.length, page: 1 }));
+        return context.commit(() => setList({
+          key: listKey,
+          rows: result.items,
+          total: result.total,
+          page: result.page,
+          loaded: true,
+          loading: false,
+          error: "",
+        }));
+      },
+      onError: cause => setList(current => ({
+        key: listKey,
+        rows: current.key === listKey ? current.rows : [],
+        total: current.key === listKey ? current.total : undefined,
+        page: current.key === listKey ? current.page : undefined,
+        loaded: current.key === listKey && current.loaded,
+        loading: false,
+        error: message(cause),
+      })),
     });
-    return () => controller.abort();
-  }, [enabled, listKey]);
-
-  useEffect(() => {
-    if (!enabled || typeof window === 'undefined') return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const refresh = () => {
-      if (document.visibilityState === 'hidden' || timer !== undefined) return;
-      timer = setTimeout(() => { timer=undefined; setVersion(value=>value+1); },150);
+    listController.current = controller;
+    const unbind = bindAutomaticRefresh(controller);
+    void controller.request({ force: true });
+    return () => {
+      unbind();
+      controller.dispose();
+      if (listController.current === controller) listController.current = null;
     };
-    window.addEventListener('focus',refresh);
-    document.addEventListener('visibilitychange',refresh);
-    window.addEventListener('enterflow:logistics-changed',refresh);
-    return () => { clearTimeout(timer); window.removeEventListener('focus',refresh); document.removeEventListener('visibilitychange',refresh); window.removeEventListener('enterflow:logistics-changed',refresh); };
-  },[enabled,scope]);
+  }, [enabled, listKey, protection]);
 
   useEffect(() => {
     if (!enabled || selectedId === null) {
-      setDetail({ key: "", row: null, loading: false, error: "" });
+      setDetail({ key: "", row: null, loaded: false, loading: false, error: "" });
       return;
     }
-    const controller = new AbortController();
-    setDetail(previous=>({key:detailKey,scope:detailScope,row:previous.scope===detailScope?previous.row:null,loading:true,error:''}));
-    getLogisticsShipment(selectedId, controller.signal).then(row => {
-      if (!controller.signal.aborted) setDetail({ key: detailKey, scope:detailScope, row, loading: false, error: "" });
-    }).catch(cause => {
-      if (!controller.signal.aborted) setDetail({ key: detailKey, scope:detailScope, row: null, loading: false, error: message(cause) });
+    const controller = createRevalidationController({
+      minIntervalMs: 15_000,
+      isVisible: () => document.visibilityState !== "hidden",
+      protection,
+      refresh: async (signal, context) => {
+        setDetail(current => ({
+          key: detailScope,
+          row: current.key === detailScope ? current.row : null,
+          loaded: current.key === detailScope && current.loaded,
+          loading: true,
+          error: "",
+        }));
+        const row = await getLogisticsShipment(selectedId, signal);
+        return context.commit(() => setDetail({ key: detailScope, row, loaded: true, loading: false, error: "" }));
+      },
+      onError: cause => setDetail(current => ({
+        key: detailScope,
+        row: current.key === detailScope ? current.row : null,
+        loaded: current.key === detailScope && current.loaded,
+        loading: false,
+        error: message(cause),
+      })),
     });
-    return () => controller.abort();
-  }, [enabled, selectedId, detailKey]);
+    detailController.current = controller;
+    const unbind = bindAutomaticRefresh(controller);
+    void controller.request({ force: true });
+    return () => {
+      unbind();
+      controller.dispose();
+      if (detailController.current === controller) detailController.current = null;
+    };
+  }, [enabled, selectedId, detailScope, protection]);
 
   return {
-    total: enabled && list.key === listKey ? list.total ?? 0 : 0,
-    page: enabled && list.key === listKey ? list.page ?? filters?.page ?? 1 : filters?.page ?? 1,
-    rows: enabled && list.key === listKey ? list.rows : [],
-    loading: enabled && (list.key !== listKey || list.loading),
+    total: enabled && list.key === listKey && list.loaded ? list.total ?? 0 : 0,
+    page: enabled && list.key === listKey && list.loaded ? list.page ?? filters?.page ?? 1 : filters?.page ?? 1,
+    rows: enabled && list.key === listKey && list.loaded ? list.rows : [],
+    hasSnapshot: enabled && list.key === listKey && list.loaded,
+    loading: enabled && (list.key !== listKey || list.loading && !list.loaded),
+    refreshing: enabled && list.key === listKey && list.loading && list.loaded,
     error: enabled && list.key === listKey ? list.error : "",
-    detail: enabled && selectedId !== null && detail.scope === detailScope ? detail.row : null,
-    detailLoading: enabled && selectedId !== null && (detail.key !== detailKey || detail.loading),
-    detailError: enabled && selectedId !== null && detail.key === detailKey ? detail.error : "",
-    refresh: () => setVersion(value => value + 1),
-    retryDetail: () => setDetailVersion(value => value + 1),
+    detail: enabled && selectedId !== null && detail.key === detailScope && detail.loaded ? detail.row : null,
+    detailLoading: enabled && selectedId !== null && (detail.key !== detailScope || detail.loading && !detail.loaded),
+    detailError: enabled && selectedId !== null && detail.key === detailScope ? detail.error : "",
+    refresh,
+    retryDetail,
+    protection,
   };
 }

@@ -4324,7 +4324,7 @@ function clientInvoiceStatus(row: ReturnType<typeof inquiryToClientInvoice>): Cl
 function ClientAccountingTab({ clientName, focusInvoiceId }: { clientName: string; focusInvoiceId?: string | null }) {
   const { realMode } = useClientData();
   const { byClient, submitPayment } = useOrders("invoices");
-  const { settings } = useSettings(realMode);
+  const { settings, paymentMethodsError, refreshPaymentMethods } = useSettings(realMode);
   const bank = settings.bankDetails;
   const { push: pushNotif } = useNotifications();
   const [receiptForm, setReceiptForm] = useState<Record<string, { amount: string; reference: string; note: string; file: string; receiptDataUrl?: string; sourceFile?: File; methodId?: string }>>({});
@@ -4456,6 +4456,11 @@ function ClientAccountingTab({ clientName, focusInvoiceId }: { clientName: strin
           </button>
         )}
       </div>
+      {realMode && paymentMethodsError && (
+        <div role="alert" className="font-dm rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
+          Payment methods could not be refreshed. <button type="button" className="underline" onClick={() => void refreshPaymentMethods()}>Retry</button>
+        </div>
+      )}
       <div className="grid grid-cols-4 gap-4">
         {pill("Total Invoices", String(rows.length))}
         {pill("Paid", String(historyRows.length), "#16A34A")}

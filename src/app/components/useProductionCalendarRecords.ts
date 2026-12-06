@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client";
 import { listProductionJobOrders } from "../api/productionJobOrders.js";
-import { startProductionAutoRefresh } from "./productionAutoRefresh.js";
+import {
+  PRODUCTION_AUTO_REFRESH_OPTIONS,
+  startProductionAutoRefresh
+} from "./productionAutoRefresh.js";
 import { readProductionCalendarRecords } from "./productionCalendarModel.mjs";
 
 export interface CalendarJob {
@@ -59,8 +62,8 @@ export function useProductionCalendarRecords(
     }
     void load();
     const stop = startProductionAutoRefresh(() => {
-      if (polling.current) void load();
-    });
+      if (polling.current) return load();
+    }, window, document, PRODUCTION_AUTO_REFRESH_OPTIONS);
     return () => {
       stop();
       controller.abort();

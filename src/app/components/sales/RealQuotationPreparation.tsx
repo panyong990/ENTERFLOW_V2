@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ItemCard } from './SalesDocumentSections';
 import { manilaDate, quotationValidityDate, quotationDaysBetween } from '../../../../shared/quotationValidity.mjs';
 import { stockAvailabilityQuantityLabel } from "../../store/inventoryModel.js";
-import { RefreshCw } from "lucide-react";
-import { saveSalesQuotationDraft, sendSalesQuotation } from "../../api/salesOrders.js";
+
+import { getSalesOrder, mapSalesOrder, saveSalesQuotationDraft, sendSalesQuotation } from "../../api/salesOrders.js";
 import { ApiError } from "../../api/client";
 import { useSalesStockAvailability, type SalesOrderDetail, type SalesStockAssessment } from "../useSalesOrders";
 import { CostEstimationPanel } from "../CostEstimationPanel";
@@ -57,7 +57,23 @@ export function RealQuotationPreparation({ orderId, detail, onClose, onSaved }: 
   return <QuotationPreparationForm key={orderId} orderId={orderId} detail={detail} onClose={onClose} onSaved={onSaved} history={history} />;
 }
 
-function QuotationPreparationForm({ orderId, detail, onClose, onSaved, history }: Props & { history: SalesQuotation[] }) {
+function QuotationPreparationForm({ orderId, detail: incomingDetail, onClose, onSaved, history }: Props & { history: SalesQuotation[] }) {
+  const [detail] = useState(() => incomingDetail);
+  const [freshnessConflict, setFreshnessConflict] = useState(false);
+
+  const differsFromOriginal = (current: SalesOrderDetail) =>
+    current.revision !== detail.revision ||
+    current.stageCode !== detail.stageCode ||
+    current.archivedAt !== detail.archivedAt ||
+    current.archived !== detail.archived ||
+    current.status !== detail.status ||
+    current.latestQuotationReference !== detail.latestQuotationReference ||
+    current.latestQuotationRevision !== detail.latestQuotationRevision ||
+    current.latestQuotationStatus !== detail.latestQuotationStatus ||
+    JSON.stringify(current.items) !== JSON.stringify(detail.items);
+
+  const orderChanged =
+    freshnessConflict || differsFromOriginal(incomingDetail);
   const restored = useMemo(() => restoreQuotationInputs(history, detail.items), [history, detail.items]);
   const { rawMaterials } = useMaterials();
     const restoredBoms = useMemo<Record<number, BOMLine[]>>(() => {
@@ -123,6 +139,7 @@ function QuotationPreparationForm({ orderId, detail, onClose, onSaved, history }
 
   const [appliedBoms, setAppliedBoms] =
     useState<Record<number, BOMLine[]>>(() => restoredBoms);
+  const explicitlyAppliedProducts = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     setAppliedBoms(current => {
@@ -132,7 +149,10 @@ function QuotationPreparationForm({ orderId, detail, onClose, onSaved, history }
       for (const [key, bom] of Object.entries(restoredBoms)) {
         const index = Number(key);
 
-        if (!next[index]?.length) {
+        if (
+          !explicitlyAppliedProducts.current.has(index) &&
+          !next[index]?.length
+        ) {
           next[index] = bom.map(line => ({ ...line }));
           changed = true;
         }
@@ -191,6 +211,10 @@ const pcs = data.units.find(
   const inquiry = useMemo(() => ({ ...inquiryDraft(detail), quotationDoc: restored.document as QuotationDoc | undefined, productsCostConfig: detail.items.map((_, index) => costs[index] ?? null) }), [detail, costs, restored]);
   const prepare = async (status: "draft" | "sent", doc: QuotationDoc) => {
     if (lock.current || uncertain || quotationWriteBlocked(orderId)) return;
+    if (orderChanged) {
+      setError("The order changed while this quotation was open. Your edits are retained. Review the latest order before saving or sending.");
+      return;
+    }
     if (uomLoading) {
   setError("Unit-of-measure data is still loading. Please try again.");
   return;
@@ -299,6 +323,27 @@ for (let index = 0; index < detail.items.length; index++) {
 }
 
     lock.current = true; setSaving(true);
+
+    // A failed read must never be treated as an uncertain write.
+    try {
+      const current = mapSalesOrder(
+        await getSalesOrder(orderId) as SalesOrderDetail
+      ) as SalesOrderDetail;
+
+      if (differsFromOriginal(current)) {
+        setFreshnessConflict(true);
+        setError("The order or quotation changed. Your edits are retained. Review the latest order before saving or sending.");
+        lock.current = false;
+        setSaving(false);
+        return;
+      }
+    } catch {
+      setError("Current order details could not be verified. Your edits are retained. Try saving or sending again when the connection is available.");
+      lock.current = false;
+      setSaving(false);
+      return;
+    }
+
     try {
       const persist = status === "draft" ? saveSalesQuotationDraft : sendSalesQuotation;
       const result = await persist(orderId, {
@@ -362,6 +407,7 @@ discountPercent: config.discountPct ?? 0,
       <button type="button" disabled={checkingOutcome} onClick={() => void checkOutcome()}>{checkingOutcome ? 'Checking…' : 'Check saved quotation state'}</button>
       {error && <p>{error}</p>}
     </section>}
+    {orderChanged && <p role="alert" className="mb-3 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">The order has changed since this quotation was opened. Your edits are retained, but saving and sending are blocked until the latest order is reviewed.</p>}
     <fieldset disabled={saving || uncertain} className="min-w-0">
     {restored.latest && <p className="mb-3 text-xs text-slate-600">Starting from {restored.latest.revisionDisplayReference || restored.latest.reference}, revision {restored.latest.revisionNumber}. Saving creates a new revision; prices are recalculated from current records.</p>}
     <div className="flex gap-1 border-b border-slate-200 mb-5 -mt-2" role="tablist" aria-label="Quotation preparation">
@@ -369,7 +415,7 @@ discountPercent: config.discountPct ?? 0,
     </div>
     {error && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     <div hidden={activeTab!=="inquiry"}><InquiryDetailsTab inquiry={inquiry} isNew={false} productDetails={<div className="grid min-w-0 gap-3">{detail.items.map(item => <ItemCard key={item.id} item={item} orderId={orderId} />)}</div>} />
-        <section className="rounded-lg border border-slate-200 bg-white p-4"><div className="flex flex-wrap items-start justify-between gap-3"><SectionTitle title="Stock availability" detail="Read-only check" /><button type="button" onClick={stock.refresh} disabled={stock.loading} className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 font-dm text-xs font-bold text-[#1A2B4A] hover:bg-slate-50 disabled:opacity-50"><RefreshCw size={12} className={stock.loading ? "animate-spin" : ""} /> Refresh</button></div>{stock.loading && <p role="status" className="mt-4 rounded-md bg-slate-50 p-3 font-dm text-xs text-slate-500">Checking recorded inventory…</p>}{stock.error && <p role="alert" className="mt-4 rounded-md border border-red-200 bg-red-50 p-3 font-dm text-xs text-red-800">{stock.error}</p>}{stock.data && !stock.error && <div className="mt-4"><div className={`rounded-md border p-3 ${stock.data.overallStatus === "available" ? "border-emerald-200 bg-emerald-50 text-emerald-900" : stock.data.overallStatus === "insufficient" || stock.data.overallStatus === "partially_available" ? "border-amber-200 bg-amber-50 text-amber-950" : "border-slate-200 bg-slate-50 text-slate-700"}`}><p className="font-dm text-sm font-bold">{stock.data.overallStatus === "available" ? "Available for the requested products" : stock.data.overallStatus === "insufficient" || stock.data.overallStatus === "partially_available" ? "Some required stock is insufficient" : "Availability cannot be fully confirmed"}</p><p className="mt-1 font-dm text-[11px] opacity-80">Informational only · no stock is reserved or deducted.</p></div><div className="mt-3 space-y-2">{stock.data.assessments.map(assessment => <div key={`${assessment.itemId}-${assessment.specificationId}`} className={`flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 ${availabilityTone(assessment.status)}`}><div><p className="font-dm text-xs font-bold">{assessment.description}</p><p className="mt-1 font-dm text-[11px] opacity-80">Required {assessment.requiredQuantity} {assessment.unit || "units"} · {stockAvailabilityQuantityLabel(assessment)}</p></div><span className="font-dm text-[11px] font-bold">{availabilityLabel(assessment.status)}</span></div>)}</div>{stock.data.unmappedItems.length > 0 && <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 font-dm text-xs text-amber-950"><p className="font-bold">Unmapped requirements</p><p className="mt-1">{stock.data.unmappedItems.length} product requirement{stock.data.unmappedItems.length === 1 ? "" : "s"} could not be matched to inventory. This does not mean stock is available.</p></div>}<p className="mt-3 font-dm text-[10px] text-slate-400">Checked {new Date(stock.data.checkedAt).toLocaleString()}</p></div>}</section>
+        <section className="rounded-lg border border-slate-200 bg-white p-4"><div className="flex flex-wrap items-start justify-between gap-3"><SectionTitle title="Stock availability" detail="Read-only check" /></div>{stock.loading && <p role="status" className="mt-4 rounded-md bg-slate-50 p-3 font-dm text-xs text-slate-500">Checking recorded inventory…</p>}{stock.error && <p role="alert" className="mt-4 rounded-md border border-red-200 bg-red-50 p-3 font-dm text-xs text-red-800">{stock.error} <button type="button" onClick={stock.refresh} disabled={stock.loading} className="ml-2 font-bold underline">Retry</button></p>}{stock.data && <div className="mt-4">{stock.error && <p role="status" className="mb-3 text-xs font-medium text-amber-800">Showing the last successful stock check. Current availability could not be confirmed.</p>}<div className={`rounded-md border p-3 ${stock.data.overallStatus === "available" ? "border-emerald-200 bg-emerald-50 text-emerald-900" : stock.data.overallStatus === "insufficient" || stock.data.overallStatus === "partially_available" ? "border-amber-200 bg-amber-50 text-amber-950" : "border-slate-200 bg-slate-50 text-slate-700"}`}><p className="font-dm text-sm font-bold">{stock.data.overallStatus === "available" ? "Available for the requested products" : stock.data.overallStatus === "insufficient" || stock.data.overallStatus === "partially_available" ? "Some required stock is insufficient" : "Availability cannot be fully confirmed"}</p><p className="mt-1 font-dm text-[11px] opacity-80">Informational only · no stock is reserved or deducted.</p></div><div className="mt-3 space-y-2">{stock.data.assessments.map(assessment => <div key={`${assessment.itemId}-${assessment.specificationId}`} className={`flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 ${availabilityTone(assessment.status)}`}><div><p className="font-dm text-xs font-bold">{assessment.description}</p><p className="mt-1 font-dm text-[11px] opacity-80">Required {assessment.requiredQuantity} {assessment.unit || "units"} · {stockAvailabilityQuantityLabel(assessment)}</p></div><span className="font-dm text-[11px] font-bold">{availabilityLabel(assessment.status)}</span></div>)}</div>{stock.data.unmappedItems.length > 0 && <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 font-dm text-xs text-amber-950"><p className="font-bold">Unmapped requirements</p><p className="mt-1">{stock.data.unmappedItems.length} product requirement{stock.data.unmappedItems.length === 1 ? "" : "s"} could not be matched to inventory. This does not mean stock is available.</p></div>}<p className="mt-3 font-dm text-[10px] text-slate-400">Checked {new Date(stock.data.checkedAt).toLocaleString()}</p></div>}</section>
     <div className="mt-4 flex justify-end border-t border-slate-200 pt-4"><button type="button" onClick={() => setActiveTab("cost")} className="rounded-md bg-[#C8102E] px-4 py-2.5 text-sm font-bold text-white">Start Quotation</button></div>
     </div>
     <div hidden={activeTab!=="cost"}>
@@ -378,6 +424,7 @@ discountPercent: config.discountPct ?? 0,
     setDirtyProducts(current => new Set(current).add(index));
     setEstimatedUnitPrices(current => ({ ...current, [index]: Number.NaN }));
   }} onApply={data => {
+  explicitlyAppliedProducts.current.add(data.productIndex);
   setCosts(current => ({
     ...current,
     [data.productIndex]: data.costConfig
@@ -401,7 +448,7 @@ discountPercent: config.discountPct ?? 0,
 
   setActiveTab("quote");
 }} /></div>
-    <div hidden={activeTab!=="quote"}><QuotationBuilder inquiry={inquiry} manufacturingUnitCost={Number.NaN} productsManufacturingUnitCosts={previewUnitPrices} vatType={costs[0]?.vatType ?? "Exclusive"} onSendToClient={() => {}} serverPreparation={{busy:saving,initialValidityDays:restored.latest && ["draft","approved"].includes(restored.latest.status) ? quotationDaysBetween(restored.latest.issuedOn, restored.latest.validUntil) : undefined,onSaveDraft:doc => void prepare("draft",doc),onSendToClient:doc => void prepare("sent",doc)}} /></div>
+    <div hidden={activeTab!=="quote"}><QuotationBuilder inquiry={inquiry} manufacturingUnitCost={Number.NaN} productsManufacturingUnitCosts={previewUnitPrices} vatType={costs[0]?.vatType ?? "Exclusive"} onSendToClient={() => {}} serverPreparation={{busy:saving || orderChanged,initialValidityDays:restored.latest && ["draft","approved"].includes(restored.latest.status) ? quotationDaysBetween(restored.latest.issuedOn, restored.latest.validUntil) : undefined,onSaveDraft:doc => void prepare("draft",doc),onSendToClient:doc => void prepare("sent",doc)}} /></div>
     </fieldset>
   </ModalShell>;
 }

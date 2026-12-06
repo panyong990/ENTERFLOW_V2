@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -7,7 +7,6 @@ import {
   Clock3,
   Factory,
   Package,
-  RefreshCw,
   Truck,
   Wallet,
   TrendingUp,
@@ -17,6 +16,7 @@ import { api } from "../api/client";
 import { OwnerMetricDrawer } from "./OwnerMetricDrawer";
 import { OwnerFinancialTrend } from "./OwnerFinancialTrend";
 import { OwnerDepartmentHighlights, type DepartmentView } from "./OwnerDepartmentHighlights";
+import { useOwnerReadResource } from "./owner/useOwnerReadResource";
 
 type PeriodMetrics = {
   invoicedSales: string;
@@ -244,87 +244,36 @@ export function RealOwnerOverview({
   month: string;
   onNavigate: (view: DepartmentView) => void;
 }) {
-  const [data, setData] = useState<Overview | null>(null);
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState("");
-  const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<MetricKey>("invoicedSales");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMonth, setDrawerMonth] = useState(month);
+
+  const overview = useOwnerReadResource(
+    JSON.stringify(["owner-overview", month]),
+    !drawerOpen,
+    async signal => {
+      const result = await api<Overview>(
+        `/api/owner/analytics/overview?month=${encodeURIComponent(month)}`,
+        { signal },
+      );
+
+      if (result.period.month !== month) {
+        throw new Error("Reporting period mismatch");
+      }
+
+      return result;
+    },
+    { fallbackError: "Analytics could not be loaded." },
+  );
+  const data = overview.data;
+  const busy = overview.loading;
+  const error = overview.error;
 
   const openMetric = (metric: Metric, targetMonth = month) => {
     setSelected(metric.key);
     setDrawerMonth(targetMonth);
     setDrawerOpen(true);
   };
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let inFlight = false;
-
-    const load = async () => {
-      if (controller.signal.aborted || inFlight) return;
-
-      inFlight = true;
-      setBusy(true);
-
-      try {
-        const result = await api<Overview>(
-          `/api/owner/analytics/overview?month=${encodeURIComponent(month)}`,
-          { signal: controller.signal },
-        );
-
-        if (controller.signal.aborted) return;
-
-        if (result.period.month !== month) {
-          throw new Error("Reporting period mismatch");
-        }
-
-        setData(result);
-        setError("");
-      } catch {
-        if (!controller.signal.aborted) {
-          setData(null);
-          setError(
-            "Analytics could not be loaded. Refresh to retry.",
-          );
-        }
-      } finally {
-        inFlight = false;
-
-        if (!controller.signal.aborted) {
-          setBusy(false);
-        }
-      }
-    };
-
-    void load();
-
-    const refreshVisible = () => {
-      if (document.visibilityState === "visible") {
-        void load();
-      }
-    };
-
-    const timer = window.setInterval(refreshVisible, 30000);
-
-    window.addEventListener("focus", refreshVisible);
-
-    document.addEventListener(
-      "visibilitychange",
-      refreshVisible,
-    );
-
-    return () => {
-      controller.abort();
-      window.clearInterval(timer);
-      window.removeEventListener("focus", refreshVisible);
-      document.removeEventListener(
-        "visibilitychange",
-        refreshVisible,
-      );
-    };
-  }, [month, revision]);
 
   const metrics = [
     ...periodCards,
@@ -357,28 +306,23 @@ export function RealOwnerOverview({
             </p>
           </div>
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => setRevision(value => value + 1)}
-            className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 font-dm text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-          >
-            <RefreshCw
-              size={14}
-              className={busy ? "animate-spin" : ""}
-              aria-hidden="true"
-            />
-            {busy ? "Updating..." : "Refresh"}
-          </button>
         </div>
 
         {error && (
-          <p
+          <div
             role="alert"
-            className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 font-dm text-sm text-red-700"
+            className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-3 font-dm text-sm text-red-700"
           >
-            {error}
-          </p>
+            <span>{error} Showing the last successfully loaded overview when available.</span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void overview.refresh()}
+              className="rounded border border-red-300 px-3 py-1.5 font-semibold disabled:opacity-50"
+            >
+              Retry
+            </button>
+          </div>
         )}
 
         {busy && !data && !error && (
@@ -486,6 +430,7 @@ export function RealOwnerOverview({
       {/* Independent full-width financial trends */}
       <OwnerFinancialTrend
           month={month}
+          enabled={!drawerOpen}
           onOpen={(metric, targetMonth) => {
             const definition = periodCards.find(
               item => item.key === metric,
@@ -505,7 +450,7 @@ export function RealOwnerOverview({
               displayValue(metric, data),
             ]),
           )}
-          revision={revision}
+          enabled={!drawerOpen}
           onNavigate={onNavigate}
         />
       {drawerOpen && (

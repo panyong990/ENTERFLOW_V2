@@ -2,7 +2,8 @@ import { useMemo, useState, type FormEvent } from "react";
 import { AlertCircle, Building2, Check, KeyRound, Pencil, Plus, Power, Search, ShieldCheck, SlidersHorizontal, UserRound, UserRoundCog, Users, X } from "lucide-react";
 import { Toaster, toast } from "sonner";
 import { getAccounts, getEmployeeDirectory, saveAccounts, type Account, type AccountRole, type EmployeeDirectoryEntry } from "../store/accounts";
-import { useOwnerEmployeeDirectory } from "./admin/useDirectory";
+import { listOwnerEmployeeDirectory } from "../api/ownerEmployeeDirectory";
+import { useOwnerReadResource } from "./owner/useOwnerReadResource";
 import { useSession } from "../store/session";
 import { ownerContent, ownerHeader } from "./ownerWorkspace";
 import { Unauthorized } from "./Unauthorized";
@@ -101,8 +102,14 @@ function EmployeeDirectory() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [selectedEmployee, setSelectedEmployee] = useState<DirectoryEmployee | null>(null);
-  const remote = useOwnerEmployeeDirectory(realMode, { q: query, department: departmentFilter, role: roleFilter, status: statusFilter, page, pageSize: workforcePageSize });
-  const result = !remote.loading && !remote.error ? remote.data : null;
+  const directoryFilters = { q: query, department: departmentFilter, role: roleFilter, status: statusFilter, page, pageSize: workforcePageSize };
+  const remote = useOwnerReadResource(
+    JSON.stringify(directoryFilters),
+    realMode,
+    signal => listOwnerEmployeeDirectory(directoryFilters, signal),
+    { fallbackError: "Authorized employee records could not be loaded." },
+  );
+  const result = remote.data;
   const employees: DirectoryEmployee[] = realMode
     ? (result?.items ?? []).map((employee) => ({
       id: employee.id,
@@ -185,7 +192,6 @@ function EmployeeDirectory() {
           </div>
           <div className="flex items-center gap-3">
             <div aria-live="polite" className="font-dm text-sm font-semibold text-slate-600">{matchedEmployees == null ? "Matches unavailable" : `${matchedEmployees} matching employees`}</div>
-            {realMode && <button type="button" onClick={remote.refresh} disabled={remote.loading} className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-dm text-xs font-semibold text-slate-700 disabled:opacity-50">Refresh</button>}
           </div>
         </div>
       </header>

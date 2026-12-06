@@ -1,19 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useSalesReadResource } from './useSalesReadResource';
 import { listSalesTopClients, formatSalesRevenue, type SalesTopClientsResponse } from '../../api/salesTopClients';
 
 export function TopClientsTable() {
-  const [result, setResult] = useState<SalesTopClientsResponse | null>(null);
-  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    setState('loading');
-    listSalesTopClients(controller.signal).then(data => {
-      if (!controller.signal.aborted) { setResult(data); setState('ready'); }
-    }).catch(() => { if (!controller.signal.aborted) setState('error'); });
-    return () => controller.abort();
-  }, [retry]);
-  return <div className="overflow-x-auto"><table className="w-full min-w-[540px]">
+  const remote=useSalesReadResource<SalesTopClientsResponse>('sales-top-clients',true,listSalesTopClients);
+  const result=remote.data;
+  const state=result?'ready':remote.error?'error':'loading';
+  return <div className="overflow-x-auto">{result && remote.error && <p role="alert" className="px-4 py-2 text-sm text-red-700">Client ranking could not be updated. Showing the last successful records. <button onClick={()=>void remote.refresh()} className="underline">Retry</button></p>}<table className="w-full min-w-[540px]">
     <thead style={{ backgroundColor: '#F4F6F9' }}><tr>
       {['Rank', 'Client', 'Total Orders', 'Revenue', 'Last Order', 'Status'].map(heading =>
         <th key={heading} className="font-dm text-left px-4 py-2.5" style={{ fontSize: 11, fontWeight: 600, color: '#64748B', letterSpacing: 0.4, textTransform: 'uppercase' }}>{heading}</th>)}
@@ -29,7 +21,7 @@ export function TopClientsTable() {
       </tr>)}
       {(state !== 'ready' || !result?.items.length) && <tr><td colSpan={6} className="border-t border-slate-200/70 px-4 py-8 text-center text-sm text-slate-500">
         <p role={state === 'error' ? 'alert' : 'status'}>{state === 'loading' ? 'Loading client ranking...' : state === 'error' ? 'Client ranking is unavailable.' : 'No purchase orders received in the last 12 months.'}</p>
-        {state === 'error' && <button type="button" onClick={() => setRetry(value => value + 1)} className="mt-3 rounded border border-slate-300 px-3 py-1.5 font-semibold">Retry</button>}
+        {state === 'error' && <button type="button" onClick={()=>void remote.refresh()} className="mt-3 rounded border border-slate-300 px-3 py-1.5 font-semibold">Retry</button>}
       </td></tr>}
     </tbody>
   </table></div>;

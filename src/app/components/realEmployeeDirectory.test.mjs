@@ -6,14 +6,24 @@ const read = (path) => fs.readFileSync(new URL(`./${path}`, import.meta.url), "u
 
 test("Employee Directory uses the authenticated employee API in Real Mode without Demo fallback", () => {
   const source = read("UserManagementView.tsx");
-  assert.match(source, /useOwnerEmployeeDirectory\(realMode/);
+  assert.match(source, /useOwnerReadResource/);
+  assert.match(source, /listOwnerEmployeeDirectory\(directoryFilters, signal\)/);
   assert.match(read("../api/ownerEmployeeDirectory.ts"), /\/api\/owner\/employees/);
   assert.match(source, /result\?\.items/);
   assert.match(source, /remote\.error/);
   assert.match(source, /remote\.refresh/);
   assert.match(source, /realMode \? \[\] : getEmployeeDirectory\(\)/);
-  assert.match(source, /!remote\.loading && !remote\.error \? remote\.data : null/);
+  assert.match(source, /const result = remote\.data/);
+  assert.match(source, /useOwnerReadResource/);
   assert.match(source, /count \?\? "—"/);
+});
+
+test("Owner employee directory refresh keeps scoped snapshots and pagination", () => {
+  const source = read("UserManagementView.tsx");
+  assert.match(source, /JSON\.stringify\(directoryFilters\)/);
+  assert.match(source, /page, pageSize: workforcePageSize/);
+  assert.match(source, /remote\.error && !remote\.loading/);
+  assert.doesNotMatch(source, /onClick=\{remote\.refresh\} disabled=\{remote\.loading\}/);
 });
 
 test("Employee Directory supports real filtering, pagination, contact fields, and detail presentation", () => {
@@ -43,15 +53,17 @@ test("Employee Directory remains separate from Admin Employee Management and pre
   assert.match(read("../role-access.js"), /owner: \[.*users/);
 });
 
-test("Owner dashboard uses the Owner API instead of the Sales-only dashboard route", () => {
-  const source = read("AnalyticsFullView.tsx");
-  assert.match(source, /'\/api\/owner\/dashboard', realMode && role === 'owner'/);
+test("Owner executive overview uses the authorized Owner analytics API", () => {
+  const source = read("RealOwnerOverview.tsx");
+  assert.match(source, /\/api\/owner\/analytics\/overview\?month=/);
+  assert.match(read("AnalyticsFullView.tsx"), /<RealOwnerOverview key=\{reportMonth\}/);
   assert.doesNotMatch(source, /\/api\/sales\//);
 });
 
-test("Owner dashboard KPI cards use established server aggregates instead of local Demo stores", () => {
-  const source = read("AnalyticsFullView.tsx");
-  for (const field of ['pendingInquiries', 'quotationsSent', 'purchaseOrdersReceived', 'verifiedRevenue']) assert.ok(source.includes(`overview?.${field}`) || source.includes(`overview.${field}`));
-  assert.match(source, /This selector does not filter the overview/);
-  assert.match(source, /onClick=\{owner\.refresh\}/);
+test("Owner executive metrics use server aggregates and preserve period/live semantics", () => {
+  const source = read("RealOwnerOverview.tsx");
+  assert.match(source, /periodMetrics: PeriodMetrics/);
+  assert.match(source, /liveSnapshot: LiveSnapshot/);
+  assert.match(source, /useOwnerReadResource/);
+  assert.doesNotMatch(source, /useOrders|useMaterials|localStorage|sessionStorage/);
 });

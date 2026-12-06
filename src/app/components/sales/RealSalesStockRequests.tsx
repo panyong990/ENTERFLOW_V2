@@ -1,6 +1,7 @@
+import { useStockRequestRevalidation } from "../useStockRequestRevalidation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus } from "lucide-react";
-import { createStockRequest, listStockRequests } from "../../api/stockRequests.js";
+import { createStockRequest } from "../../api/stockRequests.js";
 import { getSalesStockAvailability } from "../../api/salesOrders.js";
 import { StockRequestsModal, type StockRequestPresentation } from "../StockRequestsModal";
 import { useMaterials } from "../../store/materials";
@@ -125,22 +126,11 @@ export function RealSalesStockRequests({
     [rawMaterials]
   );
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const result = await listStockRequests();
-      setRequests(result as ApiRequest[]);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to load Stock Requests.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const { load, acquire } = useStockRequestRevalidation({
+    apply: setRequests, setLoading, setError,
+  });
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+
 
   useEffect(() => {
     setShortages([]);
@@ -190,6 +180,7 @@ export function RealSalesStockRequests({
     ) return;
 
     lock.current = true;
+    const release = acquire("sales-stock-submission");
     setSubmitting(true);
     setSubmitError("");
     setSuccess("");
@@ -206,6 +197,7 @@ export function RealSalesStockRequests({
       setSuccess("Stock Request submitted to Warehouse.");
       setShowNewRequest(false);
       setOrderId("");
+      release();
       await load();
     } catch (cause) {
       const failure = cause as {
@@ -225,6 +217,7 @@ const unknown =
           : failure.message ?? "Stock Request submission failed."
       );
     } finally {
+      release();
       lock.current = false;
       setSubmitting(false);
     }

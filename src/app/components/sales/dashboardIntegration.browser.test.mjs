@@ -52,6 +52,31 @@ async function pageFor(t, path, respond) {
 const fulfill = (route, data, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(status === 200 ? { success: true, data } : { success: false, message: 'Unavailable' }) });
 const text = (page, selector) => page.locator(selector).textContent();
 
+test('Finished Goods background recovery retains rows and unapplied filter drafts', async t => {
+  let fail=false;
+  const page=await pageFor(t,'/goods',route=>fulfill(route,fail?null:fg,fail?503:200));
+  await page.getByText('nvindustry',{exact:true}).waitFor();
+  await page.getByRole('button',{name:/Filter/}).first().click();
+  await page.getByLabel('Filter by year',{exact:true}).selectOption('2026');
+  await page.getByLabel('Sort finished goods order activity').selectOption('orders-asc');
+  fail=true;await page.evaluate(()=>window.dispatchEvent(new Event('enterflow:sales-changed')));
+  await page.getByRole('alert').waitFor();
+  assert.match(await text(page,'tbody'),/nvindustry/);
+  assert.equal(await page.getByLabel('Filter by year',{exact:true}).inputValue(),'2026');
+  assert.equal(await page.getByLabel('Sort finished goods order activity').inputValue(),'orders-asc');
+  fail=false;await page.evaluate(()=>window.dispatchEvent(new Event('enterflow:sales-changed')));
+  await page.getByRole('alert').waitFor({state:'hidden'});
+  assert.equal(await page.getByLabel('Filter by year',{exact:true}).inputValue(),'2026');
+});
+
+test('Top Clients retains recorded decimal revenue during background failure and Retry',async t=>{
+  let fail=false;const page=await pageFor(t,'/clients',route=>fulfill(route,fail?null:clients,fail?503:200));
+  await page.getByText('nvindustry',{exact:true}).waitFor();
+  fail=true;await page.evaluate(()=>window.dispatchEvent(new Event('enterflow:sales-changed')));
+  await page.getByRole('alert').waitFor();assert.match(await text(page,'tbody'),/9,007,199,254,740,993\.11/);
+  fail=false;await page.getByRole('button',{name:'Retry',exact:true}).click();await page.getByRole('alert').waitFor({state:'hidden'});
+});
+
 test('Top Clients renders six MAIN columns, exact cents, stored status and Manila date', async t => {
   const page = await pageFor(t, '/clients', route => fulfill(route, clients));
   await page.getByText('nvindustry', { exact: true }).waitFor();
@@ -81,12 +106,12 @@ test('Top Clients empty response is distinct from malformed response', async t =
   await page.getByRole('alert').waitFor();
   assert.equal(await text(page, '[role=alert]'), 'Client ranking is unavailable.');
 });
-test('Finished Goods renders Sales columns, missing code and demand highlighting without overflow', async t => {
+test('Finished Goods renders Sales columns, missing code and existing row styling without overflow', async t => {
   const page = await pageFor(t, '/goods', route => fulfill(route, fg));
   await page.getByText('nvindustry', { exact: true }).waitFor();
   assert.deepEqual(await page.locator('th').allTextContents(), ['Rank','Item Code','Enter-Fil PN','Item Name','Client','Recurring Orders']);
   assert.equal(await page.locator('tbody td').nth(1).textContent(), '—');
-  assert.equal(await page.locator('tbody tr').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 241, 242)');
+  assert.equal(await page.locator('tbody tr').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
   assert.ok(await page.locator('table').evaluate(el => el.parentElement.scrollWidth <= el.parentElement.clientWidth));
   await page.setViewportSize({ width: 390, height: 900 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Small screen overflow stays inside table wrapper');

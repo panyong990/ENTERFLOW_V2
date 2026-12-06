@@ -234,7 +234,7 @@ requireThat(!existingRequest, 'DUPLICATE_REQUEST');
       }
       // Derive requirements from the current persisted quotation, not the client.
       const currentQuote = await one(c,
-        'SELECT CAST(quotation_id AS CHAR) id FROM quotation WHERE inquiry_id=? AND is_current=1 FOR UPDATE',
+        'SELECT CAST(quotation_id AS CHAR) id,quotation_no reference FROM quotation WHERE inquiry_id=? AND is_current=1 FOR UPDATE',
         [i.id]);
       requireThat(currentQuote, 'MATERIAL_COSTING_INCOMPLETE');
       requireThat(!body.quotationId || body.quotationId === currentQuote.id, 'QUOTATION_STALE');
@@ -346,14 +346,14 @@ requireThat(!existingRequest, 'DUPLICATE_REQUEST');
       await audit(c, a, 'stock_request.created', 'stock_request', request, null, {
         inquiryId: i.id,
         lineCount: body.lines.length,
-        quotationId: quote?.id ?? null,
-        clientReference: quote?.reference ?? null
+        quotationId: currentQuote.id,
+        clientReference: currentQuote.reference ?? null
       });
       return ok({
         id: request,
         reference: `SR-${request}`,
         status: 'pending',
-        clientReference: quote?.reference ?? null
+        clientReference: currentQuote.reference ?? null
       });
     }),
     list: actor => read(db, async c => {
@@ -382,18 +382,238 @@ requireThat(!existingRequest, 'DUPLICATE_REQUEST');
         LEFT JOIN client c ON c.client_id = i.client_id
         LEFT JOIN user_account requester ON requester.user_id = sr.requested_by_user_id
         ORDER BY sr.request_date DESC`);
-      for (const r of requests) r.lines = await rows(c, `SELECT CAST(s.stock_request_item_id AS CHAR) id,CAST(s.raw_material_id AS CHAR) materialId,m.material_name materialName,s.qty_requested requiredQuantity,s.stock_at_request stockAtRequest,s.shortage_at_request shortageAtRequest,s.quantity_status_at_request quantityStatus,s.qty_available currentQuantity,s.available_quantity_status availableQuantityStatus,s.observed_at respondedAt,CASE WHEN m.quantity_status='verified' AND m.is_active=1 AND m.uom_id=s.uom_id THEN m.qty_in_stock ELSE NULL END liveStockQuantity,m.quantity_status liveQuantityStatus FROM stock_request_item s JOIN raw_material m ON m.material_id=s.raw_material_id WHERE s.stock_request_id=? ORDER BY s.stock_request_item_id`, [r.id]);
+      for (const r of requests) r.lines = await rows(c, `SELECT CAST(s.stock_request_item_id AS CHAR) id,CAST(s.raw_material_id AS CHAR) materialId,m.material_name materialName,s.qty_requested requiredQuantity,s.stock_at_request stockAtRequest,s.shortage_at_request shortageAtRequest,s.quantity_status_at_request quantityStatus,s.qty_available currentQuantity,s.available_quantity_status availableQuantityStatus,s.observed_at respondedAt,observer.full_name respondedBy,CAST(s.observed_by_user_id AS CHAR) responderId,CASE WHEN m.quantity_status='verified' AND m.is_active=1 AND m.uom_id=s.uom_id THEN m.qty_in_stock ELSE NULL END liveStockQuantity,m.quantity_status liveQuantityStatus FROM stock_request_item s JOIN raw_material m ON m.material_id=s.raw_material_id LEFT JOIN user_account observer ON observer.user_id=s.observed_by_user_id WHERE s.stock_request_id=? ORDER BY s.stock_request_item_id`, [r.id]);
       for (const r of requests) for (const line of r.lines) line.latestResponse = line.respondedAt ? {
         currentQuantity: line.currentQuantity,
         shortageQuantity: line.currentQuantity === null ? null : format(decimal(line.requiredQuantity) > decimal(line.currentQuantity) ? decimal(line.requiredQuantity) - decimal(line.currentQuantity) : 0n),
-        respondedAt: line.respondedAt
+        respondedAt: line.respondedAt,
+        respondedBy: line.respondedBy ?? null,
+        responderId: line.responderId ?? null
       } : null;
       return ok(requests);
+    }),
+    verifyReplenishment: (actor, requestId, operationId) => read(db, async c => {
+      requireThat(
+        actor?.accountType === 'employee' &&
+        actor.roleCode === 'warehouse',
+        'FORBIDDEN'
+      );
+
+      requireThat(id(requestId));
+
+      requireThat(
+        typeof operationId === 'string' &&
+        /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(operationId)
+      );
+
+      const normalized = operationId.toLowerCase();
+      const prefix = 'sr:' + normalized + ':';
+
+      const request = await one(c,
+        'SELECT CAST(stock_request_id AS CHAR) id FROM stock_request WHERE stock_request_id=?',
+        [requestId]
+      );
+
+      requireThat(request, 'NOT_FOUND');
+
+      // Read both sources in one SQL statement so that
+      // a concurrent commit cannot split the evidence.
+
+      const evidence = await rows(c, `
+        SELECT
+          'audit' evidenceType,
+          CAST(subject_id AS CHAR) requestId,
+          CAST(actor_user_id AS CHAR) actorId,
+          after_value auditValue,
+          NULL operationKey,
+          NULL materialId,
+          NULL beforeQuantity,
+          NULL afterQuantity,
+          NULL addedQuantity
+        FROM audit_event
+        WHERE subject_type='stock_request'
+          AND action='stock_request.processed'
+          AND LOWER(JSON_UNQUOTE(
+            JSON_EXTRACT(after_value, '$.operationId')
+          ))=?
+        UNION ALL
+        SELECT
+          'movement',
+          NULL,
+          CAST(performed_by_user_id AS CHAR),
+          NULL,
+          operation_key,
+          CAST(raw_material_id AS CHAR),
+          CAST(qty_before AS CHAR),
+          CAST(qty_after AS CHAR),
+          CAST(qty_change AS CHAR)
+        FROM stock_movement
+        WHERE operation_key LIKE ?
+      `, [normalized, prefix + '%']);
+
+      const audits = evidence.filter(
+        row => row.evidenceType === 'audit'
+      );
+
+      const movements = evidence.filter(
+        row => row.evidenceType === 'movement'
+      );
+
+      const response = state => ok({
+        requestId,
+        operationId: normalized,
+        state
+      });
+
+      if (audits.length === 0 && movements.length === 0) {
+        return response('not_recorded');
+      }
+
+      if (
+        audits.length !== 1 ||
+        String(audits[0].requestId) !== requestId ||
+        String(audits[0].actorId) !== String(actor.userId)
+      ) {
+        return response('inconsistent');
+      }
+
+      const event = audits[0];
+      let payload;
+
+      try {
+        payload = typeof event.auditValue === 'string'
+          ? JSON.parse(event.auditValue)
+          : event.auditValue;
+
+        const changes = payload?.inventoryChanges;
+
+        if (
+          payload?.inventoryModified !== true ||
+          String(payload.operationId).toLowerCase() !== normalized ||
+          !Array.isArray(changes) ||
+          changes.length === 0 ||
+          changes.length !== movements.length ||
+          !['updated', 'update_requested'].includes(payload.status)
+        ) {
+          return response('inconsistent');
+        }
+
+        const keys = new Set();
+
+        for (const change of changes) {
+          const key = prefix + String(change.materialId);
+
+          if (
+            change.operationKey !== key ||
+            keys.has(key)
+          ) {
+            return response('inconsistent');
+          }
+
+          keys.add(key);
+
+          const matching = movements.filter(
+            movement => movement.operationKey === key
+          );
+
+          if (matching.length !== 1) {
+            return response('inconsistent');
+          }
+
+          const movement = matching[0];
+
+          if (
+            String(movement.actorId) !== String(event.actorId) ||
+            String(movement.materialId) !== String(change.materialId) ||
+            movement.beforeQuantity === null ||
+            movement.afterQuantity === null ||
+            movement.addedQuantity === null
+          ) {
+            return response('inconsistent');
+          }
+
+          const before = decimal(change.before);
+          const added = decimal(change.added);
+          const after = decimal(change.after);
+
+          if (
+            before < 0n ||
+            added <= 0n ||
+            after !== before + added ||
+            decimal(movement.beforeQuantity) !== before ||
+            decimal(movement.addedQuantity) !== added ||
+            decimal(movement.afterQuantity) !== after
+          ) {
+            return response('inconsistent');
+          }
+        }
+
+        return ok({
+          requestId,
+          operationId: normalized,
+          state: 'committed',
+          status: payload.status,
+          inventoryChanges: changes
+        });
+
+      } catch {
+        return response('inconsistent');
+      }
     }),
     process: (actor, requestId, body) => transaction(db, actor, ['warehouse'], async (c, a) => {
       requireThat(id(requestId));
 
-      object(body, ['status', 'lines', 'inventoryUpdates', 'reason']);
+      object(body, [
+        'status', 'lines', 'inventoryUpdates',
+        'reason', 'replenishment'
+      ]);
+
+      // Legacy inventoryUpdates remains non-authoritative.
+      // Only an explicit replenishment command can modify stock.
+      const command = body.replenishment;
+      const replenishments = new Map();
+
+      if (command !== undefined) {
+        object(command, [
+          'confirmed', 'operationId', 'reason', 'items'
+        ]);
+
+        requireThat(command.confirmed === true);
+
+        requireThat(
+          typeof command.operationId === 'string' &&
+          /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(command.operationId)
+        );
+
+        text(command.reason, 150);
+
+        requireThat(
+          Array.isArray(command.items) &&
+          command.items.length > 0 &&
+          command.items.length <= 100
+        );
+
+        for (const update of command.items) {
+          object(update, [
+            'materialId',
+            'expectedQuantity',
+            'addedQuantity'
+          ]);
+
+          requireThat(id(update.materialId));
+          requireThat(!replenishments.has(update.materialId));
+
+          const expected = decimal(update.expectedQuantity);
+          const added = decimal(update.addedQuantity);
+
+          requireThat(expected >= 0n && added > 0n);
+
+          replenishments.set(update.materialId, {
+            expected,
+            added
+          });
+        }
+      }
 
       // Compatibility with the existing client during UI integration.
       // Submitted quantities and statuses are never authoritative.
@@ -424,6 +644,17 @@ requireThat(!existingRequest, 'DUPLICATE_REQUEST');
 
       requireThat(lines.length > 0);
 
+      const requestedMaterials = new Set(
+        lines.map(line => String(line.raw_material_id))
+      );
+
+      requireThat(
+        [...replenishments.keys()].every(
+          materialId => requestedMaterials.has(materialId)
+        )
+      );
+
+      const inventoryChanges = [];
       const observations = [];
       let allSufficient = true;
 
@@ -436,6 +667,85 @@ requireThat(!existingRequest, 'DUPLICATE_REQUEST');
         requireThat(material, 'MATERIAL_NOT_FOUND');
         requireThat(Number(material.is_active) === 1, 'MATERIAL_NOT_FOUND');
         requireThat(String(material.uom_id) === String(line.uom_id), 'INVALID_STATE');
+
+        const replenishment = replenishments.get(
+          String(line.raw_material_id)
+        );
+
+        if (replenishment) {
+          requireThat(
+            material.quantity_status === 'verified' &&
+            material.qty_in_stock !== null,
+            'INVENTORY_UNAVAILABLE'
+          );
+
+          const operationKey =
+            'sr:' + command.operationId.toLowerCase() +
+            ':' + String(line.raw_material_id);
+
+          const existing = await one(c,
+            'SELECT movement_id FROM stock_movement WHERE operation_key=?',
+            [operationKey]
+          );
+
+          requireThat(!existing, 'DUPLICATE_REQUEST');
+
+          const before = decimal(material.qty_in_stock);
+
+          requireThat(
+            before === replenishment.expected,
+            'STALE_RECORD'
+          );
+
+          const unit = await one(c,
+            'SELECT abbreviation FROM unit_of_measure WHERE uom_id=?',
+            [String(material.uom_id)]
+          );
+
+          requireThat(unit, 'REFERENCE_DATA_MISSING');
+
+          const wholeUnits = new Set([
+            'pc', 'pcs', 'sheet', 'plate', 'box',
+            'bag', 'sack', 'set', 'sets', 'bundle',
+            'roll', 'pc/gal'
+          ]);
+
+          const after = before + replenishment.added;
+          requireThat(after >= 0n && after <= 999999999999999n, 'VALIDATION_ERROR');
+
+          if (wholeUnits.has(
+            String(unit.abbreviation).trim().toLowerCase()
+          )) {
+            requireThat(replenishment.added % 10000n === 0n);
+            requireThat(after % 10000n === 0n);
+          }
+
+          const reason = 'SR-' + requestId + ': ' +
+            text(command.reason, 150);
+
+          requireThat(reason.length <= 200);
+
+          await recordObservation(
+            c,
+            a,
+            String(line.raw_material_id),
+            material,
+            format(after),
+            reason,
+            String(material.uom_id),
+            operationKey
+          );
+
+          inventoryChanges.push({
+            materialId: String(line.raw_material_id),
+            before: format(before),
+            added: format(replenishment.added),
+            after: format(after),
+            operationKey
+          });
+
+          material.qty_in_stock = format(after);
+        }
 
         const verified =
           material.quantity_status === 'verified' &&
@@ -494,7 +804,11 @@ requireThat(!existingRequest, 'DUPLICATE_REQUEST');
         status: nextStatus,
         observations,
         source: 'verified_inventory',
-        inventoryModified: false
+        inventoryModified: inventoryChanges.length > 0,
+        ...(inventoryChanges.length > 0 ? {
+          inventoryChanges,
+          operationId: command.operationId
+        } : {})
       });
 
       return ok({

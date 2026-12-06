@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   ArrowRight,
   ChevronLeft,
@@ -8,6 +8,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { api } from "../api/client";
+import { useOwnerReadResource } from "./owner/useOwnerReadResource";
 
 type Section = "clients" | "invoices" | "payments";
 
@@ -225,19 +226,6 @@ export function RealOwnerPayments({
     name: string;
   } | null>(null);
 
-  const [revision, setRevision] = useState(0);
-
-  const [result, setResult] = useState<{
-    key: string;
-    scopeKey: string;
-    report: Report;
-  } | null>(null);
-
-  const [failure, setFailure] = useState<{
-    key: string;
-    message: string;
-  } | null>(null);
-
   const clientId =
     section === "clients" ? null : client?.id ?? null;
 
@@ -246,72 +234,54 @@ export function RealOwnerPayments({
     receivableStatus, search
   ]);
 
-  const requestKey = JSON.stringify([
-    month, section, page, pageSize, clientId, revision, receivableStatus, search
-  ]);
+  const requestKey = scopeKey;
+  const resource = useOwnerReadResource(
+    scopeKey,
+    true,
+    async signal => {
+      const query = new URLSearchParams({
+        month,
+        section,
+        page: String(page),
+        pageSize: String(pageSize),
+      });
 
-  useEffect(() => {
-    const controller = new AbortController();
+      if (clientId) query.set("clientId", clientId);
+      if (search) query.set("search", search);
 
-    const query = new URLSearchParams({
-      month,
-      section,
-      page: String(page),
-      pageSize: String(pageSize),
-    });
-
-    if (clientId) query.set("clientId", clientId);
-    if (search) query.set("search", search);
-
-    if (section === "invoices" && receivableStatus) {
-      query.set("receivableStatus", receivableStatus);
-    }
-
-    async function load() {
-      try {
-        const report = await api<Report>(
-          `/api/owner/analytics/payments?${query.toString()}`,
-          { signal: controller.signal }
-        );
-
-        if (controller.signal.aborted) return;
-
-        if (
-          report.period.month !== month ||
-          report.records.section !== section ||
-          report.records.page !== page ||
-          report.records.pageSize !== pageSize ||
-          report.records.clientId !== clientId ||
-          (report.records.search ?? "") !== search ||
-          (report.records.receivableStatus ?? null) !== receivableStatus ||
-          !report.receivables ||
-          !Array.isArray(report.records.items)
-        ) {
-          throw new Error("Payment report scope mismatch");
-        }
-
-        setResult({ key: requestKey, scopeKey, report });
-        setFailure(null);
-      } catch {
-        if (controller.signal.aborted) return;
-
-        // Retain the last successful response.
-        // Its scope and freshness are checked before rendering.
-
-        setFailure({
-          key: requestKey,
-          message:
-            "Payment records could not be loaded or verified. Retrying automatically.",
-        });
+      if (section === "invoices" && receivableStatus) {
+        query.set("receivableStatus", receivableStatus);
       }
-    }
 
-    void load();
+      const report = await api<Report>(
+        `/api/owner/analytics/payments?${query.toString()}`,
+        { signal }
+      );
 
-    return () => controller.abort();
-  }, [
-    month, section, page, pageSize, clientId, receivableStatus, search, requestKey, scopeKey
-  ]);
+      if (
+        report.period.month !== month ||
+        report.records.section !== section ||
+        report.records.page !== page ||
+        report.records.pageSize !== pageSize ||
+        report.records.clientId !== clientId ||
+        (report.records.search ?? "") !== search ||
+        (report.records.receivableStatus ?? null) !== receivableStatus ||
+        !report.receivables ||
+        !Array.isArray(report.records.items)
+      ) {
+        throw new Error("Payment report scope mismatch");
+      }
+
+        return report;
+    },
+    { fallbackError: "Payment records could not be loaded or verified." },
+  );
+  const result = resource.data
+    ? { key: requestKey, scopeKey, report: resource.data }
+    : null;
+  const failure = resource.error
+    ? { key: requestKey, message: resource.error }
+    : null;
 
   const error =
     failure?.key === requestKey ? failure.message : "";
@@ -324,34 +294,12 @@ export function RealOwnerPayments({
         : null;
 
   const report =
-    result?.report.period.month === month
+    result?.scopeKey === scopeKey &&
+    result.report.period.month === month
       ? result.report
       : null;
 
-  const busy = result?.key !== requestKey && !error;
-
-  useEffect(() => {
-    if (busy) return;
-
-    const refresh = () => {
-      if (document.visibilityState === "visible") {
-        setRevision(value => value + 1);
-      }
-    };
-
-    const timer = window.setInterval(refresh, 30000);
-
-    document.addEventListener(
-      "visibilitychange", refresh
-    );
-
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener(
-        "visibilitychange", refresh
-      );
-    };
-  }, [busy, requestKey]);
+  const busy = resource.loading;
 
   function chooseSection(next: Section) {
     setSearch("");
@@ -468,6 +416,14 @@ export function RealOwnerPayments({
             {error}
             {report && " Showing the last successfully loaded company totals."}
           </span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void resource.refresh()}
+            className="ml-auto rounded border border-red-300 px-3 py-1.5 font-semibold disabled:opacity-50"
+          >
+            Retry
+          </button>
         </div>
       )}
 

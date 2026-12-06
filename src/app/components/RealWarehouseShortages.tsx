@@ -1,10 +1,11 @@
 import { useEffect, useState, useRef } from "react";
-import { X, RefreshCw, PackageMinus } from "lucide-react";
+import { X, PackageMinus } from "lucide-react";
 import { useMaterials } from "../store/materials";
 import {
   listWarehouseShortages,
   supplyWarehouseShortage
 } from "../api/warehouseShortages.js";
+import { useWarehouseRevalidation } from "./useWarehouseRevalidation";
 
 type Report = {
   id: string;
@@ -61,27 +62,30 @@ export function RealWarehouseShortages({
   const [uncertain, setUncertain] = useState(false);
   const lock = useRef(false);
 
-  async function load() {
-    setLoading(true);
-    setError("");
-
-    try {
-      const result = await listWarehouseShortages();
-      setReports(result);
-      return result as Report[];
-    } catch (cause) {
+  const revalidation = useWarehouseRevalidation({
+    enabled: true,
+    refresh: async (signal, { commit }) => {
+      const result = await listWarehouseShortages(signal);
+      return commit(() => {
+        setReports(result as Report[]);
+        setError("");
+        setLoading(false);
+      });
+    },
+    onError: cause => {
+      setLoading(false);
       setError(cause instanceof Error
         ? cause.message
         : "Unable to load material shortages.");
-      return null;
-    } finally {
-      setLoading(false);
     }
-  }
+  });
 
   useEffect(() => {
-    void load();
-  }, []);
+    if (!saving && !confirming) return;
+    return revalidation.protection.acquire(
+      saving ? "shortage-supply" : "shortage-confirmation"
+    );
+  }, [confirming, revalidation.protection, saving]);
 
   const selected = reports.find(r => r.id === selectedId);
 
@@ -107,10 +111,7 @@ export function RealWarehouseShortages({
 
       setConfirming(false);
       setMessage("Materials supplied. Awaiting Production confirmation.");
-
-      const latest = await load();
-      if (!latest) setUncertain(true);
-
+      void revalidation.request(true);
       await refreshInventory();
     } catch (cause) {
       setUncertain(true);
@@ -127,9 +128,9 @@ export function RealWarehouseShortages({
   async function checkLatest() {
     if (lock.current) return;
 
-    const latest = await load();
+    const refreshed = await revalidation.request(true);
 
-    if (latest) {
+    if (refreshed) {
       setUncertain(false);
       setConfirming(false);
       await refreshInventory();
@@ -171,6 +172,15 @@ export function RealWarehouseShortages({
           {error && (
             <div role="alert" className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
               {error}
+                {!uncertain && (
+                  <button
+                    type="button"
+                    className="ml-2 underline"
+                    onClick={() => void revalidation.request(true)}
+                  >
+                    Retry
+                  </button>
+                )}
             </div>
           )}
 
@@ -181,8 +191,16 @@ export function RealWarehouseShortages({
           )}
 
           {uncertain && (
-            <div className="mb-4 rounded-md bg-amber-50 p-3 text-sm text-amber-800">
-              Refresh the latest report status before attempting another supply.
+            <div className="mb-4 flex items-center justify-between gap-3 rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+              <span>Check the latest report status before attempting another supply.</span>
+              <button
+                type="button"
+                disabled={loading || saving}
+                onClick={() => void checkLatest()}
+                className={secondary}
+              >
+                CHECK LATEST
+              </button>
             </div>
           )}
 
@@ -209,13 +227,6 @@ export function RealWarehouseShortages({
               </button>
             )}
 
-            <button type="button"
-              disabled={loading || saving}
-              onClick={() => void checkLatest()}
-              className={secondary + " ml-auto flex items-center gap-2"}>
-              <RefreshCw size={14}/>
-              REFRESH
-            </button>
           </div>
 
           {loading ? (

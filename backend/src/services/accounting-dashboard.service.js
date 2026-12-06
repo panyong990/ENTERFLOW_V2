@@ -67,8 +67,118 @@ export function buildAccountingDashboard(invoices, payments, period) {
     collectedPaymentCount, upcomingDueDates, partialPayments };
 }
 
+
+export function buildLedgerSummary(invoices) {
+  let totalBilled = 0n;
+  let pendingCollection = 0n;
+  let paidAndClosed = 0n;
+  let totalInvoices = 0;
+  let pendingInvoices = 0;
+  const seen = new Set();
+
+  for (const invoice of invoices) {
+    if (!['issued', 'partially_paid', 'paid'].includes(invoice.status)) continue;
+
+    if (!id(invoice.id) || seen.has(invoice.id)) {
+      throw Error('Invalid or duplicate invoice identity');
+    }
+
+    seen.add(invoice.id);
+
+    const amount = decimal(invoice.amount, 2);
+    const verified = aggregateCents(invoice.verifiedAmount);
+    const outstanding = amount > verified ? amount - verified : 0n;
+
+    if (![0, 1, false, true, '0', '1'].includes(invoice.hasPendingProof)) {
+      throw Error('Invalid payment proof state');
+    }
+
+    const hasPendingProof =
+      invoice.hasPendingProof === true ||
+      invoice.hasPendingProof === 1 ||
+      invoice.hasPendingProof === '1';
+
+    totalInvoices++;
+    totalBilled += amount;
+
+    if (issuedStatuses.has(invoice.status)) {
+      pendingCollection += outstanding;
+    }
+
+    if (
+      invoice.status === 'paid' &&
+      outstanding === 0n &&
+      !hasPendingProof
+    ) {
+      paidAndClosed += amount;
+    } else {
+      pendingInvoices++;
+    }
+  }
+
+  return {
+    totalInvoices,
+    totalBilled: format(totalBilled, 2),
+    pendingCollection: format(pendingCollection, 2),
+    paidAndClosed: format(paidAndClosed, 2),
+    pendingInvoices
+  };
+}
+
 export function createAccountingDashboardService({ db, now = () => new Date() }) {
-  return { async dashboard(actor, query = {}) {
+  return {
+    async ledgerSummary(actor, query = {}) {
+      if (
+        actor?.accountType !== 'employee' ||
+        actor.roleCode !== 'accounting' ||
+        !id(actor.userId)
+      ) {
+        return { success: false, code: 'FORBIDDEN' };
+      }
+
+      if (
+        !query ||
+        typeof query !== 'object' ||
+        Array.isArray(query) ||
+        Object.keys(query).length
+      ) {
+        return { success: false, code: 'VALIDATION_ERROR' };
+      }
+
+      try {
+        return await readWarehouseSnapshot(db, async connection => {
+          const invoices = await rows(connection, `
+            SELECT
+              CAST(v.invoice_id AS CHAR) id,
+              v.total_amount amount,
+              v.status,
+              COALESCE(approved.verifiedAmount, 0.00) verifiedAmount,
+              EXISTS(
+                SELECT 1
+                FROM proof_of_payment rp
+                WHERE rp.invoice_id = v.invoice_id
+                  AND rp.review_status = 'pending'
+              ) hasPendingProof
+            FROM ${invoiceFrom}
+            JOIN client c ON c.client_id = i.client_id
+            LEFT JOIN (
+              SELECT invoice_id, SUM(amount) verifiedAmount
+              FROM payment_transaction
+              WHERE approval_status = 'approved'
+              GROUP BY invoice_id
+            ) approved ON approved.invoice_id = v.invoice_id
+            WHERE v.status IN ('issued', 'partially_paid', 'paid')
+            ORDER BY v.invoice_id
+          `);
+
+          return ok(buildLedgerSummary(invoices));
+        });
+      } catch (error) {
+        return failure(error);
+      }
+    },
+
+    async dashboard(actor, query = {}) {
     if (actor?.accountType !== 'employee' || actor.roleCode !== 'accounting' || !id(actor.userId)) return { success: false, code: 'FORBIDDEN' };
     if (!query || typeof query !== 'object' || Array.isArray(query) || Object.keys(query).length) return { success: false, code: 'VALIDATION_ERROR' };
     try {

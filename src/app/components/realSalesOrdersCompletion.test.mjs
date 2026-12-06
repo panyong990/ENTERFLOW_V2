@@ -15,7 +15,8 @@ test("Real Sales uses the original pipeline and archive sections with authentica
   assert.match(screen, /Retry affected orders/);
   assert.match(adapter, /fulfillmentCompletedAt/);
   assert.match(adapter, /listSalesOrders/);
-  assert.match(adapter, /addEventListener\('focus', update\)/);
+  assert.match(adapter, /useSalesReadResource/);
+  assert.match(read("sales/useSalesReadResource.ts"), /addEventListener\('focus',update\)/);
   assert.doesNotMatch(screen, /authenticated Sales API returned no inquiries or orders/);
 });
 

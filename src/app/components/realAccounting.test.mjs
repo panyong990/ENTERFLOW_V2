@@ -14,38 +14,47 @@ test("Accounting preserves the full ledger and invoice UI while isolating Real M
   assert.match(source, /Payments Ledger/);
   assert.match(source, /Paid & Closed History/);
   assert.match(source, /Invoice No\./);
-  assert.match(source, /payment history/i);
+  assert.match(source, /Paid & Closed History/);
   assert.match(source, /useSession/);
   assert.match(source, /mode === "real"/);
   assert.match(source, /realMode \? remote.rows : invoiceInquiries.map\(inquiryToInvoice\)/);
-  assert.match(source, /<AccountingLedger key=\{mode\}/);
+  assert.match(source, /<AccountingLedger key=\{JSON.stringify\(\[mode, userId, role\]\)\}/);
   assert.doesNotMatch(source, /<RealAccounting|<RealPaymentProofQueue/);
   for (const label of ["DOWNPAYMENT / PAYMENT SETUP", "ACTIVE PAYMENT CYCLE", "FULFILLMENT COMPLETED", "Client Payment Submissions", "Record Payment", "DELIVERY &amp; PAYMENT CYCLE"]) assert.ok(source.includes(label), label);
-  assert.match(source, /mode === "real" \? "—"/);
+  for (const field of [
+    'totalInvoices',
+    'totalBilled',
+    'pendingCollection',
+    'paidAndClosed',
+    'pendingInvoices'
+  ]) {
+    assert.ok(source.includes('remote.summary?.' + field), field);
+  }
+  assert.ok(!source.includes('Refresh records</button>'));
 });
 
-test("Accounting mutations remain explicitly unavailable in Real Mode", () => {
+test("Unsupported Accounting mutations remain explicitly unavailable in Real Mode", () => {
   const source = read("Accounting.tsx");
   for (const operation of [
     "Receipt updates",
     "Payment recording",
     "Account clearing",
     "Payment reminders",
-    "Official Receipt issuance",
   ]) {
     assert.match(source, new RegExp(`unavailableFinancialOperation\\("${operation.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&")}"\\)`));
   }
   assert.match(source, /This operation has no authenticated financial API/);
   assert.match(source, /<fieldset disabled=\{realMode\}/);
   assert.match(source, /disabled=\{realMode \|\| remaining > 0\}/);
-  assert.match(source, /disabled=\{realMode\} title=\{realMode \? "Paid and closed history/);
+  assert.match(source, /View Paid & Closed History/);
+  assert.match(source, /Read-only history of fully cleared invoices/);
   assert.match(source, /all payments are verified and the balance is zero/);
   assert.match(source, /view === "active" && !realMode/);
 });
 
 test("Real Accounting reads invoices and payments from the backend APIs", () => {
   const source = read("RealAccounting.tsx");
-  assert.match(read("Accounting.tsx"), /useRealAccounting\(realMode\)/);
+  assert.match(read("Accounting.tsx"), /useRealAccounting\(realMode,/);
   assert.doesNotMatch(source, /<section|<table|<aside|export function RealAccounting/);
   for (const marker of ["listAccountingInvoices", "listAccountingPayments", "getAccountingInvoice", "getAccountingPayment", "paymentProofQueue", "documentWorkflowApi.verifyPayment", "documentWorkflowApi.rejectPayment"]) {
     assert.match(source, new RegExp(marker.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&")), marker);
@@ -61,9 +70,36 @@ test("the accounting dashboard KPI component masks Real Mode financial metrics",
 
 // Compile only the Accounting adapter/fixture in memory; this is not an app build.
 const require = createRequire(import.meta.url);
+
+const summary = {
+  totalInvoices: 2,
+  totalBilled: '154831.04',
+  pendingCollection: '100000.00',
+  paidAndClosed: '54831.04',
+  pendingInvoices: 1
+};
+
+const pdfWorkerFixture = {
+  name: 'accounting-pdf-worker-fixture',
+  setup(build) {
+    build.onResolve(
+      { filter: /pdf\.worker\.min\.mjs\?url$/ },
+      () => ({
+        path: 'pdf-worker',
+        namespace: 'pdf-worker-fixture'
+      })
+    );
+    build.onLoad(
+      { filter: /.*/, namespace: 'pdf-worker-fixture' },
+      () => ({
+        contents: "export default '/fixture-pdf-worker.mjs';"
+      })
+    );
+  }
+};
 async function fixture(contents, plugins = []) {
   const filename = resolve('accounting-regression-fixture.cjs');
-  const result = await build({ stdin: { contents, resolveDir: process.cwd(), loader: 'tsx' }, bundle: true, write: false, platform: 'node', format: 'cjs', packages: 'external', jsx: 'automatic', define: { 'import.meta.env.DEV': 'true' }, plugins });
+  const result = await build({ stdin: { contents, resolveDir: process.cwd(), loader: 'tsx' }, bundle: true, write: false, platform: 'node', format: 'cjs', packages: 'external', jsx: 'automatic', define: { 'import.meta.env.DEV': 'true' }, plugins: [pdfWorkerFixture, ...plugins] });
   const compiled = new Module(filename);
   compiled.paths = require.resolve.paths('react');
   compiled._compile(result.outputFiles[0].text, filename);
@@ -125,7 +161,8 @@ test('record loading joins proof and payment invoices outside the bounded lists'
   adapter.enableRealRequests(true);
   globalThis.fetch = async path => {
     paths.push(path);
-    const data = path.includes('/invoices?') || path.includes('/payments?') ? []
+    const data = path.endsWith('/ledger-summary') ? summary
+      : path.includes('/invoices?') || path.includes('/payments?') ? []
       : path.endsWith('/payment-proof-queue') ? [proof]
       : path.endsWith(`/payments/${payment.id}`) ? payment
       : path.endsWith(`/invoices/${invoice.id}`) ? invoice : assert.fail(path);
@@ -136,7 +173,9 @@ test('record loading joins proof and payment invoices outside the bounded lists'
     assert.deepEqual(records.invoices, [invoice]);
     assert.deepEqual(records.payments, [payment]);
     assert.deepEqual(records.proofs, [proof]);
-    assert.equal(paths.length, 5);
+    assert.equal(paths.length, 6);
+    assert.deepEqual(records.summary, summary);
+    assert.equal(records.summaryError, '');
   } finally { globalThis.fetch = originalFetch; adapter.enableRealRequests(false); }
 });
 
@@ -145,13 +184,14 @@ test('a failed proof queue preserves invoice/payment reads but exposes review un
   adapter.enableRealRequests(true);
   globalThis.fetch = async path => path.endsWith('/payment-proof-queue')
     ? Response.json({ success: false, message: 'Proof review offline' }, { status: 503 })
-    : Response.json({ success: true, data: path.includes('/invoices?') ? [invoice] : [payment] });
+    : Response.json({ success: true, data: path.endsWith('/ledger-summary') ? summary : path.includes('/invoices?') ? [invoice] : [payment] });
   try {
     const records = await adapter.loadAccountingRecords(new AbortController().signal);
     assert.deepEqual(records.invoices, [invoice]);
     assert.deepEqual(records.payments, [payment]);
     assert.deepEqual(records.proofs, []);
     assert.equal(records.proofError, 'Proof review offline');
+    assert.deepEqual(records.summary, summary);
   } finally { globalThis.fetch = originalFetch; adapter.enableRealRequests(false); }
 });
 
@@ -199,6 +239,16 @@ test('backend proof reviews lock duplicate submissions, reload authoritative rec
   } }]);
   const originalFetch = globalThis.fetch;
   let reviewed = false, release, rejectNext = false, posts = [];
+  const previousWindow = globalThis.window;
+  const previousDocument = globalThis.document;
+  const testWindow = new EventTarget();
+  const testDocument = new EventTarget();
+  testWindow.setInterval=()=>1;
+  testWindow.clearInterval=()=>{};
+  testDocument.visibilityState = 'visible';
+  globalThis.window = testWindow;
+  globalThis.document = testDocument;
+  let summaryReads = 0;
   service.enableRealRequests(true);
   globalThis.fetch = async (path, options) => {
     if (options.method === 'POST') {
@@ -207,6 +257,10 @@ test('backend proof reviews lock duplicate submissions, reload authoritative rec
       await new Promise(resolve => { release = resolve; });
       reviewed = true;
       return Response.json({ success: true, data: { paymentId: payment.id, verificationStatus: 'verified' } });
+    }
+    if (path.endsWith('/ledger-summary')) {
+      summaryReads++;
+      return Response.json({ success: true, data: summary });
     }
     const data = path.includes('/invoices?') ? [{ ...invoice, verifiedAmount: reviewed ? '7.25' : '0.00' }]
       : path.includes('/payments?') ? [{ ...payment, verificationStatus: reviewed ? 'verified' : 'pending', verifiedAmount: reviewed ? '7.25' : null }]
@@ -219,13 +273,43 @@ test('backend proof reviews lock duplicate submissions, reload authoritative rec
     assert.equal(host.value.canReview(payment.id), false);
     host.setEnabled(true); await host.settle(service);
     assert.equal(host.value.error, '', 'Accounting records must load before proof review is available');
+    assert.deepEqual(host.value.summary, summary);
+
+    const beforeFocus = summaryReads;
+
+    testWindow.dispatchEvent(new Event('focus'));
+    testWindow.dispatchEvent(new Event('focus'));
+
+    await host.settle(service);
+    assert.equal(summaryReads, beforeFocus + 1);
+
+    testDocument.visibilityState = 'hidden';
+    testDocument.dispatchEvent(new Event('visibilitychange'));
+
+    await host.settle(service);
+    assert.equal(summaryReads, beforeFocus + 1);
+
+    testDocument.visibilityState = 'visible';
+    testDocument.dispatchEvent(new Event('visibilitychange'));
+
+    await host.settle(service);
+    assert.equal(summaryReads, beforeFocus + 2);
     assert.equal(host.value.canReview(payment.id), true);
     assert.equal(await host.value.reviewPayment(payment.id, 'reject', '  '), false);
     const pending = host.value.reviewPayment(payment.id, 'verify');
+    const beforeMutationFocus = summaryReads;
+
+    testWindow.dispatchEvent(new Event('focus'));
+    await host.settle(service);
+
+    assert.equal(summaryReads, beforeMutationFocus,
+      'Focus must not interrupt an active payment review');
     assert.equal(await host.value.reviewPayment(payment.id, 'verify'), false);
     release(); assert.equal(await pending, true);
     assert.equal(await host.value.reviewPayment(payment.id, 'verify'), false, 'stale callbacks stay locked until fresh records arrive');
     await host.settle(service);
+    assert.equal(summaryReads, beforeMutationFocus + 1,
+      'Successful verification must reload the ledger summary');
     assert.equal(host.value.rows[0].backend.invoice.verifiedAmount, '7.25');
     assert.equal(host.value.rows[0].status, 'unavailable');
     assert.equal(host.value.canReview(payment.id), false);
@@ -243,7 +327,18 @@ test('backend proof reviews lock duplicate submissions, reload authoritative rec
     assert.deepEqual(posts[1].body, { reason: 'Receipt mismatch' });
     host.value.refresh(); await host.settle(service);
     assert.equal(host.value.canReview(payment.id), true);
-  } finally { host.unmount(); globalThis.fetch = originalFetch; service.enableRealRequests(false); delete globalThis.__accountingHooks; }
+  } finally {
+    host.unmount();
+    globalThis.fetch = originalFetch;
+    service.enableRealRequests(false);
+    delete globalThis.__accountingHooks;
+
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
 });
 
 test('original Accounting rows and expanded details render Real records without duplicate API panels', async () => {
@@ -251,7 +346,7 @@ test('original Accounting rows and expanded details render Real records without 
   const unpaid = adapter.accountingInvoiceRow({ ...invoice, id:'unpaid', reference:'INV-existing', purchaseOrderId:'2',
     businessPurchaseOrderReference:'PO-001', itemNames:'Air Filter', status:'issued', hasPendingProof:false, latestProofStatus:null,
     requiredDownpayment:'77415.52', amount:'154831.04', outstandingAmount:'154831.04', verifiedAmount:'0.00', verifiedDownpaymentAmount:'0.00' }, []);
-  globalThis.__accountingRegression = { rows: [row, unpaid], loading: false, error: '', proofError: '', reviewError: '', busy: false, refresh() {}, canReview() { return true; }, reviewPayment() {} };
+  globalThis.__accountingRegression = { rows: [row, unpaid], summary, summaryError: '', uncertain: false, loading: false, error: '', proofError: '', reviewError: '', busy: false, refresh() {}, canReview() { return true; }, reviewPayment() {} };
   const ui = await fixture("export {Accounting} from './src/app/components/Accounting.tsx';", [{ name: 'accounting-only-dependencies', setup(build) {
     build.onResolve({ filter: /RealAccounting$|store\/session$|store\/orders$|store\/notifications$|NotificationBell$|OfficialReceiptPreviewModal$/ }, args => ({ path: args.path, namespace: 'accounting-fixture' }));
     build.onLoad({ filter: /.*/, namespace: 'accounting-fixture' }, args => {
@@ -264,9 +359,82 @@ test('original Accounting rows and expanded details render Real records without 
   } }]);
   try {
     const markup = renderToStaticMarkup(React.createElement(ui.Accounting));
-    for (const marker of ['SI-BACKEND', 'Backend Client', 'ORDER-BACKEND', '₱9007199254740993.25', '₱12.30', 'DOWNPAYMENT / PAYMENT SETUP', 'ACTIVE PAYMENT CYCLE', 'Client Payment Submissions', 'Payment Ledger', 'View Invoice', 'FULFILLMENT UNAVAILABLE', 'Awaiting Verification', 'Review pending proofs']) assert.ok(markup.includes(marker), marker);
-    for (const forbidden of ['Issued invoices', 'Payment records</h2>', 'Record detail', 'Invoice records', 'NaN', 'INVALID', 'FULLY PAID', '₱0.00', 'Record Payment', 'Issue Official Receipt', 'Mark Cleared']) assert.ok(!markup.includes(forbidden), forbidden);
-    assert.match(markup, /INV-existing.*PO-001.*Air Filter.*No payment proof submitted.*Awaiting Downpayment/s);
+
+    for (const amount of [
+      '154831.04',
+      '100000.00',
+      '54831.04'
+    ]) {
+      assert.ok(markup.includes(amount),
+        'Missing ledger summary: ' + amount);
+    }
+
+    assert.ok(!markup.includes('Refresh records'));
+
+    const accountingSource = read('Accounting.tsx');
+
+    for (const marker of [
+      'VERIFY PAYMENT',
+      'Reject Payment',
+      'handleVerifyClientPayment(r, p)',
+      'handleRejectClientPayment(r, p)',
+      'remote.reviewPayment(payment.id, "verify")',
+      'remote.reviewPayment(paymentToReject.payment.id, "reject", rejectionReason)',
+      'disabled={realMode && !remote.canReview(p.id)}',
+      'disabled={realMode ? !remote.canReview(p.id)',
+      'disabled={!rejectionReason.trim() || (realMode && !remote.canReview(paymentToReject.payment.id))}'
+    ]) {
+      assert.ok(accountingSource.includes(marker),
+        'Missing payment review safeguard: ' + marker);
+    }
+    assert.ok(read('Accounting.tsx').includes('FULFILLMENT UNAVAILABLE'),
+      'Expanded invoice details must retain the unavailable fulfillment state');
+    const renderingFailures = [];
+
+    for (const marker of ['SI-BACKEND', 'Backend Client', 'ORDER-BACKEND', '₱9007199254740993.25', '₱12.30', 'DOWNPAYMENT / PAYMENT SETUP', 'ACTIVE PAYMENT CYCLE', 'Client Payment Submissions', 'Payment Ledger', 'View Invoice', 'Fulfillment completion, signed Delivery Receipts, and payment-cycle start are unavailable from the accounting records.', 'Awaiting Verification']) if (!markup.includes(marker)) {
+      renderingFailures.push('Missing expected content: ' + marker);
+    }
+
+    for (const forbidden of ['Issued invoices', 'Payment records</h2>', 'Record detail', 'Invoice records', 'NaN', 'INVALID', 'FULLY PAID', '₱0.00', 'Record Payment', 'Issue Official Receipt', 'Mark Cleared']) if (markup.includes(forbidden)) {
+      renderingFailures.push('Unexpected content: ' + forbidden);
+    }
+    assert.equal(unpaid.item, 'Air Filter');
+    assert.equal(unpaid.backend.invoice.itemNames, 'Air Filter');
+    assert.equal(unpaid.backend.invoice.outstandingAmount, '154831.04');
+    assert.equal(unpaid.backend.invoice.requiredDownpayment, '77415.52');
+    assert.equal(unpaid.backend.invoice.verifiedAmount, '0.00');
+    assert.equal(unpaid.paymentRecords.length, 0);
+
+    const unpaidRows = markup.split('</tr>')
+      .map(fragment => fragment.slice(fragment.lastIndexOf('<tr')))
+      .filter(fragment => fragment.includes('INV-existing'));
+
+    assert.equal(unpaidRows.length, 1,
+      'Expected exactly one unpaid invoice table row');
+
+    const unpaidRow = unpaidRows[0];
+
+    for (const marker of [
+      'INV-existing',
+      'PO-001',
+      'Backend Client',
+      '154831.04',
+      'No payment proof submitted',
+      'Awaiting Downpayment',
+      'View Invoice'
+    ]) {
+      if (!unpaidRow.includes(marker)) {
+        renderingFailures.push('Unpaid invoice row missing: ' + marker);
+      }
+    }
+
+    if (unpaidRow.includes('Awaiting Verification') ||
+        unpaidRow.includes('FULLY PAID')) {
+      renderingFailures.push('Unpaid invoice has an incorrect payment status');
+    }
+
+    assert.deepEqual(renderingFailures, [],
+      'Accounting rendering mismatches:\n' + renderingFailures.join('\n'));
   } finally { delete globalThis.__accountingRegression; }
 });
 

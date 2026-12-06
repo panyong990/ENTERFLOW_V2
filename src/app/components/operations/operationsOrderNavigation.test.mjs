@@ -107,6 +107,7 @@ function harness(initialQuery, append = true) {
       listeners.get(name)?.delete(fn);
     }
   };
+  const documentTarget = { ...eventTarget, visibilityState: "visible" };
 
   const api = {
     async listOperationsOrderPage(params, signal) {
@@ -165,12 +166,50 @@ function harness(initialQuery, append = true) {
         return api;
       }
 
+      if (name === "../useWarehouseRevalidation") {
+        return {
+          useWarehouseRevalidation(options) {
+            const latest = react.useRef(options);
+            latest.current = options;
+
+            react.useEffect(() => {
+              if (!options.enabled) return;
+
+              const refresh = () => {
+                if (documentTarget.visibilityState !== "visible") return;
+                void latest.current.refresh(
+                  new AbortController().signal,
+                  {
+                    canApply: () => documentTarget.visibilityState === "visible",
+                    commit: apply => {
+                      if (documentTarget.visibilityState !== "visible") return false;
+                      apply();
+                      return true;
+                    }
+                  }
+                );
+              };
+
+              eventTarget.addEventListener("focus", refresh);
+              eventTarget.addEventListener("visibilitychange", refresh);
+
+              return () => {
+                eventTarget.removeEventListener("focus", refresh);
+                eventTarget.removeEventListener("visibilitychange", refresh);
+              };
+            }, [options.enabled, options.scopeKey]);
+
+            return { request: () => Promise.resolve(false) };
+          }
+        };
+      }
+
       throw new Error("Unexpected import: " + name);
     },
     module,
     module.exports,
     eventTarget,
-    { ...eventTarget, visibilityState: "visible" }
+    documentTarget
   );
 
   const hook = module.exports.useOperationsOrderSection;
@@ -349,7 +388,7 @@ test("Revalidation removes records no longer belonging to the section", async ()
   h.cleanup();
 });
 
-test("Failed append preserves records and Retry requests the failed page", async () => {
+test("Automatic refresh preserves the page and failed append still has contextual Retry", async () => {
   const h = harness(pipeline);
   await h.settle();
 
@@ -367,7 +406,17 @@ test("Failed append preserves records and Retry requests the failed page", async
   h.focus();
   await h.settle();
 
-  assert.equal(h.requests.length, before);
+  assert.equal(h.requests.length, before + 1);
+  assert.equal(h.requests.at(-1).page, 1);
+  assert.equal(h.state.rows.length, 10);
+  assert.equal(h.state.error, undefined);
+
+  h.fail(2);
+  h.state.loadMore();
+  await h.settle();
+
+  assert.ok(h.state.error);
+  assert.equal(h.state.rows.length, 10);
 
   h.fail(null);
   h.state.retry();

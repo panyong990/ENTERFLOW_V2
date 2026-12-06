@@ -1,3 +1,4 @@
+import { useSalesReadResource } from "./sales/useSalesReadResource";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { normalizeOperationalAvailability } from "../store/inventoryModel.js";
 import { getSalesOrder, getSalesStockAvailability, listSalesOrders, mapSalesOrder } from "../api/salesOrders.js";
@@ -149,48 +150,13 @@ export interface SalesOrderListResult {
 }
 
 export function useSalesOrders(enabled: boolean, filters: SalesOrderFilters) {
-  const [data, setData] = useState<SalesOrderListResult | null>(null);
-  const [loading, setLoading] = useState(enabled);
-  const [error, setError] = useState("");
-  const [version, setVersion] = useState(0);
-  const sequence = useRef(0);
-  const refresh = useCallback(() => setVersion(value => value + 1), []);
-  const filterKey = JSON.stringify(filters);
-
-  useEffect(() => {
-    if (!enabled) {
-      setLoading(false);
-      return undefined;
-    }
-    const token = ++sequence.current;
-    const controller = new AbortController();
-    setLoading(true);
-    setError("");
-    listSalesOrders(filters, controller.signal)
-      .then(result => {
-        if (token === sequence.current) {
-          const response = result as SalesOrderListResult;
-          setData({ ...response, items: response.items.map(mapSalesOrder) as SalesOrderRow[] });
-        }
-      })
-      .catch(cause => {
-        if (token === sequence.current && !controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Unable to load Sales orders.");
-      })
-      .finally(() => {
-        if (token === sequence.current && !controller.signal.aborted) setLoading(false);
-      });
-    return () => {
-      ++sequence.current;
-      controller.abort();
-    };
-  // filterKey makes each filter value part of the request identity.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, filterKey, version]);
-
-  return { data, loading, error, refresh };
+  return useSalesReadResource<SalesOrderListResult>(JSON.stringify(filters),enabled,async signal=>{
+    const result=await listSalesOrders(filters,signal) as SalesOrderListResult;
+    return {...result,items:result.items.map(mapSalesOrder) as SalesOrderRow[]};
+  });
 }
 
-export function useSalesOrderDetail(enabled: boolean, id: string | null) {
+export function useSalesOrderDetail(enabled: boolean, id: string | null, autoRefresh = false) {
   const [data, setData] = useState<SalesOrderDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -228,6 +194,31 @@ export function useSalesOrderDetail(enabled: boolean, id: string | null) {
     };
   }, [enabled, id, retry, version]);
 
+  useEffect(() => {
+    if (!autoRefresh || !enabled || !id || loading) return;
+
+    let lastRequested = Date.now();
+
+    const revalidate = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastRequested < 15000) return;
+
+      lastRequested = Date.now();
+      retry();
+    };
+
+    const timer = window.setInterval(revalidate, 60000);
+
+    window.addEventListener("focus", revalidate);
+    document.addEventListener("visibilitychange", revalidate);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", revalidate);
+      document.removeEventListener("visibilitychange", revalidate);
+    };
+  }, [autoRefresh, enabled, id, loading, retry]);
+
   return { data, loading, error, retry };
 }
 
@@ -249,5 +240,30 @@ export function useSalesStockAvailability(enabled: boolean, id: string | null) {
       .finally(() => { if (token === sequence.current && !controller.signal.aborted) setLoading(false); });
     return () => { ++sequence.current; controller.abort(); };
   }, [enabled, id, refresh, version]);
+  useEffect(() => {
+    if (!enabled || !id || loading) return;
+
+    let lastRequested = Date.now();
+
+    const revalidate = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastRequested < 15000) return;
+
+      lastRequested = Date.now();
+      refresh();
+    };
+
+    const timer = window.setInterval(revalidate, 60000);
+
+    window.addEventListener("focus", revalidate);
+    document.addEventListener("visibilitychange", revalidate);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", revalidate);
+      document.removeEventListener("visibilitychange", revalidate);
+    };
+  }, [enabled, id, loading, refresh]);
+
   return { data, loading, error, refresh };
 }

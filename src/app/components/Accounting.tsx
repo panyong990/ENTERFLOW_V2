@@ -1,4 +1,5 @@
 import { SecureDocumentPreview } from "./SecureDocumentPreview";
+import {RecordPagination} from './RecordPagination';
 import { Fragment, useState, useEffect, useMemo, useRef } from "react";
 import { FileText, ClipboardList, Search, Plus, CheckCircle2, X, Send, AlertTriangle, ChevronDown, ChevronUp, PlusCircle, Receipt, Eye, History, Pencil, Download } from "lucide-react";
 import { formatMoney, fromMoneyCents, hasValidSignedDeliveryReceipt, paymentSubmissionAllowance, paymentDaysRemaining, paymentRecords, paymentState, poNumberForDisplay, toMoneyCents, useOrders, type Inquiry, type PaymentRecord, type PaymentType } from "../store/orders";
@@ -252,18 +253,17 @@ function downpaymentDisplayStatus(inv: Invoice): GranularStatus {
 }
 
 function KPI({ label, value, accent = "#0F172A" }: { label: string; value: string; accent?: string }) {
-  const { mode } = useSession();
   return (
     <div className="bg-white rounded-xl border border-slate-200/70 p-5" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
       <div className="font-dm" style={{ fontSize: 11, fontWeight: 600, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>{label}</div>
-      <div className="font-syne mt-2" style={{ fontSize: 28, fontWeight: 800, color: accent, lineHeight: 1.1 }}>{mode === "real" ? "—" : value}</div>
+      <div className="font-syne mt-2" style={{ fontSize: 28, fontWeight: 800, color: accent, lineHeight: 1.1 }}>{value}</div>
     </div>
   );
 }
 
 export function Accounting() {
-  const { mode } = useSession();
-  return <AccountingLedger key={mode} />;
+  const { mode, userId, role } = useSession();
+  return <AccountingLedger key={JSON.stringify([mode, userId, role])} />;
 }
 
 function AccountingLedger() {
@@ -287,7 +287,28 @@ function AccountingLedger() {
   const { push: pushNotif } = useNotifications();
   const { name: issuingStaff, mode = "demo" } = useSession();
   const realMode = mode === "real";
-  const remote = useRealAccounting(realMode);
+  const [paymentPage,setPaymentPage]=useState<'overview'|'downpayment'|'active-cycle'>('overview');
+  const [sectionPages,setSectionPages]=useState({'downpayment':1,'active-cycle':1});
+  const [scope,setScope]=useState({q:'',from:'',to:''});
+  const overviewScope=useRef({query:'',dateFrom:'',dateTo:'',downpaymentFilter,activeCycleFilter});
+  useEffect(()=>{
+    if(scope.q===query.trim()&&scope.from===dateFrom&&scope.to===dateTo)return;
+    const timer=setTimeout(()=>{setScope({q:query.trim(),from:dateFrom,to:dateTo});setSectionPages(p=>paymentPage==='overview'?{'downpayment':1,'active-cycle':1}:{...p,[paymentPage]:1});},300);
+    return()=>clearTimeout(timer);
+  },[query,dateFrom,dateTo,scope,paymentPage]);
+  const remote = useRealAccounting(realMode,realMode&&view==='active'?{section:paymentPage,...scope,downpaymentStatus:downpaymentFilter,cycleStatus:activeCycleFilter,downpaymentPage:sectionPages.downpayment,cyclePage:sectionPages['active-cycle']}:undefined,Boolean(paymentToReject||receiptToIssue||editingReceipt));
+  const sectionState=(key:string)=>remote.sections?.[key as 'downpayment'|'active-cycle'];
+  const currentPageState=paymentPage==='overview'?undefined:sectionState(paymentPage);
+  useEffect(()=>{
+    if(paymentPage!=='overview'&&currentPageState?.data&&!currentPageState.loading&&!currentPageState.error&&sectionPages[paymentPage]!==currentPageState.data.page)setSectionPages(p=>({...p,[paymentPage]:currentPageState.data!.page}));
+  },[paymentPage,currentPageState?.data,currentPageState?.loading,currentPageState?.error,sectionPages]);
+  const enterPaymentSection=(key:'downpayment'|'active-cycle')=>{
+    overviewScope.current={query,dateFrom,dateTo,downpaymentFilter,activeCycleFilter};
+    setScope({q:query.trim(),from:dateFrom,to:dateTo});setPaymentPage(key);setSectionPages(p=>({...p,[key]:1}));setOpenId(null);
+  };
+  const backToLedger=()=>{
+    const saved=overviewScope.current;setQuery(saved.query);setDateFrom(saved.dateFrom);setDateTo(saved.dateTo);setScope({q:saved.query.trim(),from:saved.dateFrom,to:saved.dateTo});setDownpaymentFilter(saved.downpaymentFilter);setActiveCycleFilter(saved.activeCycleFilter);setPaymentPage('overview');setOpenId(null);
+  };
   const [invoicePreview, setInvoicePreview] = useState<{ id: string; invoice?: AccountingInvoice; error?: string } | null>(null);
   const openInvoicePreview = async (id: string) => {
     const pending = { id };
@@ -462,7 +483,16 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
         view === "history" ? fullyPaidHistoryRows : activePaymentCycleRows,
       ),
     },
-  ].filter((section) => view !== "history" || section.key !== "downpayment");
+  ].filter((section) => (view !== "history" || section.key !== "downpayment") && (paymentPage==='overview'||section.key===paymentPage))
+    .map(section=>{
+      const state=sectionState(section.key),data=state?.data;
+      const records=realMode&&view==='active'&&remote.sections
+        ? rows.filter(row=>data?.items.some(invoice=>invoice.id===row.id))
+        : section.rows;
+      const total=realMode&&view==='active'&&remote.sections?data?.total??0:records.length;
+      const page=realMode&&view==='active'&&data?data.page:sectionPages[section.key as 'downpayment'|'active-cycle'];
+      return {...section,total,page,rows:view==='history'?records:realMode&&remote.sections?records:paymentPage==='overview'?records.slice(0,5):records.slice((page-1)*10,page*10)};
+    });
 
   /* Auto-overdue notification: fire once per overdue invoice on mount */
   const [overdueNotified, setOverdueNotified] = useState<Set<string>>(new Set());
@@ -928,6 +958,7 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
 
         setReceiptToIssue(null);
 
+        remote.refresh();
         toast.success("Official Receipt issued", {
           description: receipt.reference
         });
@@ -970,6 +1001,7 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
       <header className="bg-white border-b border-slate-200/70 px-8 py-5 sticky top-0 z-10 flex items-start justify-between">
         <div>
           <div className="flex items-center gap-3">
+            {paymentPage!=='overview'&&<button onClick={backToLedger} className="mb-2 font-dm text-xs font-semibold text-slate-500 hover:underline">Back to Payments Ledger</button>}
             {view === "history" && (
               <button onClick={() => setView("active")} className="font-dm flex items-center gap-1 hover:underline" style={{ fontSize: 12, color: "#64748B", fontWeight: 600 }}>
                 ← Back to active
@@ -977,7 +1009,7 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
             )}
           </div>
           <h1 className="font-syne" style={{ fontSize: 28, fontWeight: 800, color: "#0F172A", lineHeight: 1.1 }}>
-            {view === "active" ? "Payments Ledger" : "Paid & Closed History"}
+            {paymentPage!=='overview'?(paymentPage==='downpayment'?'Downpayment / Payment Setup':'Active Payment Cycle'):view === "active" ? "Payments Ledger" : "Paid & Closed History"}
           </h1>
           <p className="font-dm mt-1" style={{ fontSize: 13, color: "#64748B" }}>
             {view === "active"
@@ -986,7 +1018,7 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
           </p>
         </div>
         <div className="flex items-center gap-3">
-          {view === "active" && (
+          {view === "active" && paymentPage==='overview' && (
             <>
               <button
                 onClick={() => { setActiveCycleFilter("ALL"); setOpenId(null); setView("history"); }}
@@ -999,7 +1031,7 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
                 className="flex items-center gap-2 px-4 py-2.5 rounded-lg font-dm hover:opacity-90"
                 style={{ backgroundColor: "#FEF3C7", color: "#B45309", fontSize: 12, fontWeight: 700, border: "1px solid #FDE68A" }}
               >
-                <FileText size={14} /> {realMode ? "—" : rows.filter(r => r.status === "pending").length} Pending Invoices
+                <FileText size={14} /> {realMode ? (remote.summary?.pendingInvoices ?? "—") : rows.filter(r => r.status === "pending").length} Pending Invoices
               </button>
               <button
                 disabled={realMode} title={realMode ? "Payment reminders are unavailable." : undefined} onClick={() => setShowOverdueModal(true)}
@@ -1014,15 +1046,14 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
         </div>
       </header>
 
-      {realMode && <div role="status" className="border-b border-blue-200 bg-blue-50 px-8 py-3 font-dm text-xs text-blue-950">The ledger shows up to 100 invoices and payments, plus records linked to returned proofs. Global totals and account closure are unavailable.</div>}
 
       <div className="px-8 py-8 flex flex-col gap-6">
-        <div className="grid grid-cols-4 gap-6">
-          <KPI label="Total Invoices" value={realMode ? "—" : String(rows.length)} />
-          <KPI label="Total Billed" value={realMode ? "—" : `₱${formatMoney(fromMoneyCents(rows.reduce((sum, row) => sum + toMoneyCents(row.amount), 0)))}`} accent="#1A2B4A" />
-          <KPI label="Pending Collection" value={realMode ? "—" : `₱${formatMoney(fromMoneyCents(rows.filter((row) => row.status === "pending").reduce((sum, row) => sum + toMoneyCents(row.amount), 0)))}`} accent="#D97706" />
-          <KPI label="Paid & Closed" value={realMode ? "—" : `₱${formatMoney(fromMoneyCents(rows.filter((row) => row.status === "paid").reduce((sum, row) => sum + toMoneyCents(row.amount), 0)))}`} accent="#16A34A" />
-        </div>
+        {paymentPage==='overview'&&<div className="grid grid-cols-4 gap-6">
+          <KPI label="Total Invoices" value={realMode ? String(remote.summary?.totalInvoices ?? "—") : String(rows.length)} />
+          <KPI label="Total Billed" value={realMode ? accountingMoney(remote.summary?.totalBilled) : `₱${formatMoney(fromMoneyCents(rows.reduce((sum, row) => sum + toMoneyCents(row.amount), 0)))}`} accent="#1A2B4A" />
+          <KPI label="Pending Collection" value={realMode ? accountingMoney(remote.summary?.pendingCollection) : `₱${formatMoney(fromMoneyCents(rows.filter((row) => row.status === "pending").reduce((sum, row) => sum + toMoneyCents(row.amount), 0)))}`} accent="#D97706" />
+          <KPI label="Paid & Closed" value={realMode ? accountingMoney(remote.summary?.paidAndClosed) : `₱${formatMoney(fromMoneyCents(rows.filter((row) => row.status === "paid").reduce((sum, row) => sum + toMoneyCents(row.amount), 0)))}`} accent="#16A34A" />
+        </div>}
 
         <div className="flex items-center gap-3 flex-wrap">
           <div className="relative flex-1 max-w-md">
@@ -1035,7 +1066,7 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
               style={{ fontSize: 13 }}
             />
           </div>
-          {(view === "history" || realMode) && (
+          {(view === "history" || realMode || paymentPage!=='overview') && (
             <>
               <input
                 type="date"
@@ -1054,7 +1085,7 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
                 style={{ fontSize: 13, color: "#0F172A" }}
                 title="To"
               />
-              <div className="relative">
+              {paymentPage==='overview'&&              <div className="relative">
                 <button
                   disabled={realMode} title={realMode ? "Reporting exports are unavailable." : undefined}
                   onClick={() => setShowMonthPicker(v => !v)}
@@ -1078,12 +1109,12 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
                     </button>
                   </div>
                 )}
-              </div>
+              </div>}
             </>
           )}
         </div>
 
-        {view === "active" && (fulfillmentRows.length > 0 || realMode) && (
+        {paymentPage==='overview' && view === "active" && (fulfillmentRows.length > 0 || realMode) && (
           <section className="rounded-xl border border-slate-200 bg-white p-5">
             <div className="font-syne mb-1" style={{ fontSize: 15, fontWeight: 800, color: "#0F172A" }}>FULFILLMENT COMPLETED · PAYMENT CYCLE</div>
             <p className="font-dm mb-4" style={{ fontSize: 12, color: "#64748B" }}>{realMode ? "Fulfillment completion, signed Delivery Receipts, and payment-cycle start are unavailable from the accounting records." : "Signed-receipt orders awaiting payment-cycle start. Invoice and payment verification controls are unchanged."}</p>
@@ -1156,13 +1187,43 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
         )}
 
         {realMode && <div className="flex flex-wrap items-center gap-3 font-dm text-xs text-slate-600">
-          <button type="button" onClick={remote.refresh} disabled={remote.loading || remote.busy} className="rounded-md border border-slate-200 bg-white px-3 py-2 disabled:opacity-40">{remote.error ? "Retry" : "Refresh records"}</button>
+          {(remote.error || remote.summaryError || remote.proofError || remote.uncertain) && <button type="button" onClick={remote.refresh} disabled={remote.loading || remote.busy} className="rounded-md border border-slate-200 bg-white px-3 py-2 disabled:opacity-40">Retry</button>}
           {remote.loading && <span role="status">Loading Accounting records…</span>}
           {remote.error && <span role="alert">{remote.error}</span>}
+          {remote.summaryError && <span role="alert">Ledger totals unavailable. {remote.summaryError}</span>}
+          {remote.uncertain && !remote.loading && <span role="alert">Payment status requires a fresh record check.</span>}
           {remote.proofError && <span role="alert">Payment-proof review unavailable: {remote.proofError}</span>}
           {remote.reviewError && <span role="alert">{remote.reviewError}</span>}
         </div>}
-        <div className="bg-white rounded-xl border border-slate-200/70 overflow-x-auto" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
+        <div className="flex flex-col gap-6" data-testid="payment-section-cards">
+          {paymentSections.map((section) => (
+            <section key={section.key} aria-label={section.label} className="overflow-hidden rounded-xl border border-slate-200/70 bg-white" style={{boxShadow:'0 1px 2px rgba(15,23,42,0.04)'}}>
+                  <header className="border-t border-slate-200 bg-slate-50 px-4 py-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="font-syne" style={{ fontSize: 13, fontWeight: 800, color: "#0F172A", letterSpacing: 0.4 }}>{section.label}</div>
+                        <div className="flex items-center gap-3">
+                        {view==='active'&&paymentPage==='overview'&&<button type="button" onClick={()=>enterPaymentSection(section.key as 'downpayment'|'active-cycle')} className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-dm text-xs font-semibold">View All</button>}
+                        <select
+                          value={section.key === "downpayment" ? downpaymentFilter : activeCycleFilter}
+                          onChange={(event) => {
+                            if(section.key==='downpayment')setDownpaymentFilter(event.target.value as typeof downpaymentFilter);
+                            else setActiveCycleFilter(event.target.value as typeof activeCycleFilter);
+                            setSectionPages(p=>({...p,[section.key]:1}));
+                          }}
+                          className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-dm outline-none"
+                          style={{ fontSize: 11, fontWeight: 700, color: "#475569" }}
+                          aria-label={`${section.label} status filter`}
+                        >
+                          {(section.key === "downpayment"
+                            ? ["ALL", "AWAITING VERIFICATION", "VERIFIED", "REJECTED", "PAID/COMPLETED"]
+                            : ["ALL", "PENDING", "PARTIAL", "PAID/COMPLETED", "OVERDUE", "AWAITING VERIFICATION", "REJECTED"]
+                          ).map((filter) => <option key={filter} value={filter} disabled={realMode && (section.key === "downpayment" ? filter === "PAID/COMPLETED" : ["PENDING", "PARTIAL", "OVERDUE"].includes(filter))}>{filter === "ALL" ? "All" : filter}</option>)}
+                        </select>
+                        </div>
+                      </div>
+                      <div className="font-dm mt-1" style={{ fontSize: 11, color: "#64748B" }}>{section.description}</div>
+                  </header>
+              <div className="overflow-x-auto">
           <table className={realMode ? "w-full min-w-[960px] table-fixed" : "w-full min-w-[1180px] table-fixed"}>
             <colgroup>
   {realMode ? (
@@ -1196,35 +1257,12 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
                 ))}
               </tr>
             </thead>
-            {paymentSections.map((section) => (
-              <Fragment key={section.key}>
                 <tbody>
-                  <tr>
-                    <td colSpan={8} className="border-t border-slate-200 bg-slate-50 px-4 py-3">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="font-syne" style={{ fontSize: 13, fontWeight: 800, color: "#0F172A", letterSpacing: 0.4 }}>{section.label}</div>
-                        <select
-                          value={section.key === "downpayment" ? downpaymentFilter : activeCycleFilter}
-                          onChange={(event) => section.key === "downpayment"
-                            ? setDownpaymentFilter(event.target.value as typeof downpaymentFilter)
-                            : setActiveCycleFilter(event.target.value as typeof activeCycleFilter)}
-                          className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-dm outline-none"
-                          style={{ fontSize: 11, fontWeight: 700, color: "#475569" }}
-                          aria-label={`${section.label} status filter`}
-                        >
-                          {(section.key === "downpayment"
-                            ? ["ALL", "AWAITING VERIFICATION", "VERIFIED", "REJECTED", "PAID/COMPLETED"]
-                            : ["ALL", "PENDING", "PARTIAL", "PAID/COMPLETED", "OVERDUE", "AWAITING VERIFICATION", "REJECTED"]
-                          ).map((filter) => <option key={filter} value={filter} disabled={realMode && (section.key === "downpayment" ? filter === "PAID/COMPLETED" : ["PENDING", "PARTIAL", "OVERDUE"].includes(filter))}>{filter === "ALL" ? "All" : filter}</option>)}
-                        </select>
-                      </div>
-                      <div className="font-dm mt-1" style={{ fontSize: 11, color: "#64748B" }}>{section.description}</div>
-                    </td>
-                  </tr>
                   {section.rows.length === 0 && (
                     <tr>
                       <td colSpan={8} className="px-4 py-4 font-dm" style={{ fontSize: 12, color: "#94A3B8" }}>
-                        {realMode ? remote.loading ? "Loading Accounting records…" : remote.error ? "Accounting records are unavailable. Retry above." : "No returned records match this payment section and its filters." : "No orders in this payment stage."}
+                        {realMode ? sectionState(section.key) ? sectionState(section.key)?.loading ? "Loading Accounting records\u2026" : sectionState(section.key)?.error || "No returned records match this payment section and its filters." : remote.loading ? "Loading Accounting records\u2026" : remote.error ? "Accounting records are unavailable. Retry above." : "No returned records match this payment section and its filters." : "No orders in this payment stage."}
+                        {realMode&&sectionState(section.key)?.error&&<button onClick={remote.uncertain?remote.refresh:sectionState(section.key)?.retry} className="ml-3 rounded border px-3 py-1">Retry</button>}
                       </td>
                     </tr>
                   )}
@@ -1811,9 +1849,11 @@ const hasNoPendingPaymentProof = (value: unknown): boolean =>
                 );
                   })}
                 </tbody>
-              </Fragment>
-            ))}
-          </table>
+              </table>
+              </div>
+              {view==='active'&&paymentPage!=='overview'&&!sectionState(section.key)?.loading&&(!sectionState(section.key)?.error||Boolean(sectionState(section.key)?.data))&&<RecordPagination disabled={remote.loading||remote.busy} page={section.page} total={section.total} pageSize={10} label="invoices" onPage={page=>setSectionPages(p=>({...p,[section.key]:page}))}/>}
+            </section>
+          ))}
         </div>
       </div>
 

@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { readFile, readdir } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
+import {installAccountingClock} from './revalidationClock.mjs';
 
 // Real Dashboard, hook, adapter and Finance components; only unrelated stores
 // and the notification bell are isolated. HTTP is intercepted; no DB is opened.
@@ -48,13 +49,32 @@ const row = { id:'9007199254740993',reference:'INV-9007199254740993',client:'Per
 const data = { period:{today:'2026-12-04',monthStart:'2026-12-01',monthEndExclusive:'2027-01-01',timeZone:'Asia/Manila'},totalReceivables:'130.00',collectedThisMonth:'20.00',overdueAmount:'50.00',partialPaymentsCount:1,overdueCount:1,collectedPaymentCount:1,upcomingDueDates:[row],partialPayments:[{...row,dueOn:'2026-12-03',daysUntilDue:-1,isOverdue:true}] };
 const empty = { ...data,totalReceivables:'0.00',collectedThisMonth:'0.00',overdueAmount:'0.00',partialPaymentsCount:0,overdueCount:0,collectedPaymentCount:0,upcomingDueDates:[],partialPayments:[] };
 const fulfill = (route, value, status=200) => route.fulfill({status,contentType:'application/json',body:JSON.stringify(status===200?{success:true,data:value}:{success:false,message:'Unavailable'})});
-async function pageFor(t, respond=route=>fulfill(route,data), query='') {
+async function pageFor(t, respond=route=>fulfill(route,data), query='', controlled=false) {
   const page = await browser.newPage({viewport:{width:1440,height:1100}});
   t.after(()=>page.close());
+  if(controlled)await installAccountingClock(page);
   await page.route('**/api/**', respond);
   await page.goto(base+query);
   return page;
 }
+
+test('Finance auto refresh coalesces focus/visibility, skips hidden maintenance and retains exact financial snapshots on failure',async t=>{
+  let calls=0,fail=false,active=0,maximum=0;
+  const page=await pageFor(t,async route=>{assert.equal(route.request().method(),'GET');calls++;active++;maximum=Math.max(maximum,active);await new Promise(r=>setTimeout(r,100));active--;await fulfill(route,fail?null:data,fail?503:200);},'',true);
+  await page.getByText('₱130.00',{exact:true}).waitFor();assert.equal(calls,1);
+  await page.evaluate(()=>{window.accountingAdvance(16_000);window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));});
+  await page.waitForTimeout(180);assert.equal(calls,2);assert.equal(maximum,1);
+  await page.evaluate(()=>{window.accountingHidden=true;window.accountingAdvance(60_000);window.accountingTick();});await page.waitForTimeout(100);assert.equal(calls,2);
+  fail=true;await page.evaluate(()=>{window.accountingHidden=false;document.dispatchEvent(new Event('visibilitychange'));});await page.getByRole('alert').waitFor();assert.equal(calls,3);
+  await page.getByText('₱130.00',{exact:true}).waitFor();assert.equal(await page.getByRole('progressbar').getAttribute('aria-valuenow'),'20');assert.match(await page.getByRole('alert').textContent(),/last successful/);
+  fail=false;await page.getByRole('button',{name:'Retry Finance dashboard'}).click();await page.getByRole('alert').waitFor({state:'hidden'});assert.equal(calls,4);
+});
+
+test('Finance visible maintenance refreshes once per minute without full invoice/detail lists',async t=>{
+  const paths=[];const page=await pageFor(t,route=>{paths.push(new URL(route.request().url()).pathname);return fulfill(route,data);},'',true);
+  await page.getByText('₱130.00',{exact:true}).waitFor();await page.evaluate(()=>{window.accountingAdvance(61_000);window.accountingTick();});await page.waitForTimeout(100);
+  assert.deepEqual(paths,['/api/accounting/dashboard','/api/accounting/dashboard']);
+});
 test('Full Finance Dashboard connects all six original sections with a single request', async t => {
   const paths = [], errors = [];
   const page = await pageFor(t, route=>{paths.push(new URL(route.request().url()).pathname);return fulfill(route,data);});

@@ -1,4 +1,7 @@
-import { startProductionAutoRefresh } from "./productionAutoRefresh.js";
+import {
+  PRODUCTION_AUTO_REFRESH_OPTIONS,
+  startProductionAutoRefresh
+} from "./productionAutoRefresh.js";
 import { useCallback, useEffect, useState } from "react";
 import { CalendarDays, ChevronRight, CircleCheck, Factory, type LucideIcon } from "lucide-react";
 import { getProductionDashboard } from "../api/productionJobOrders.js";
@@ -110,7 +113,10 @@ export function useProductionDashboard(enabled: boolean) {
     void load();
 
     const stop = startProductionAutoRefresh(
-      () => void load(true)
+      () => load(true),
+      window,
+      document,
+      PRODUCTION_AUTO_REFRESH_OPTIONS
     );
 
     return () => {

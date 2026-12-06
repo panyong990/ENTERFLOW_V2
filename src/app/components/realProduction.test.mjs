@@ -17,7 +17,7 @@ test("Real Production retains the original details and stage page with API event
 test("Production detail retry re-fetches the selected detail", () => {
   const source = read("useProductionJobOrders.ts");
   assert.match(source, /const retryDetail = useCallback/);
-  assert.match(source, /\[enabled, selectedId, detailVersion\]/);
+  assert.match(source, /\[enabled, selectedId, detailVersion, refreshOptions\]/);
 });
 
 

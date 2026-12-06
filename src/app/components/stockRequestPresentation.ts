@@ -14,6 +14,8 @@ export type ApiRequestLine = {
     currentQuantity: string | number;
     shortageQuantity: string | number;
     respondedAt: string;
+    respondedBy?: string | null;
+    responderId?: string | null;
   } | null;
 };
 
@@ -57,9 +59,28 @@ export function mapStockRequestRecord(row: ApiRequest, materialUnits: Map<string
     && optionalQuantity(line.latestResponse.shortageQuantity) !== undefined
   );
   const responseDates = row.lines.map((line) => line.latestResponse?.respondedAt).filter((value): value is string => !!value).sort();
+  const recordedResponders = new Set(
+    row.lines.map(line => line.latestResponse?.responderId ?? null)
+  );
+
+  const recordedResponderNames = new Set(
+    row.lines.map(line => line.latestResponse?.respondedBy ?? null)
+  );
+
+  const responderName =
+    recordedResponders.size === 1 &&
+    !recordedResponders.has(null) &&
+    recordedResponderNames.size === 1 &&
+    !recordedResponderNames.has(null)
+      ? [...recordedResponderNames][0]!
+      : recordedResponders.size > 1 &&
+        !recordedResponders.has(null)
+        ? "Multiple employees"
+        : "Not recorded";
+
   const latestResponse = completeResponse ? {
     responseAt: responseDates[responseDates.length - 1] ?? "",
-    respondedBy: "Not recorded",
+    respondedBy: responderName,
     type: row.status === "updated" ? "updated" as const : "initial" as const,
     materials: row.lines.map((line): StockResponseMaterial => {
       const required = requestedMaterials.find((material) => material.materialId === line.materialId)!;

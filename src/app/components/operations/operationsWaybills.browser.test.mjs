@@ -108,8 +108,34 @@ test('Operations Waybill drawer does not expose removed JO document actions or r
 
 test('Returning browser focus refreshes records without polling or a permanent Refresh button',async t=>{
   let calls=0;const page=await open(t,route=>send(route,{...pageData,counts:{...pageData.counts,ready:String(++calls)}}));await page.getByText('WB-ABC',{exact:true}).waitFor();
-  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.waitForResponse(r=>r.url().includes('/api/operations/waybills?'));await page.getByTestId('ready-count').filter({hasText:'2'}).waitFor();
+  await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+16000;window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));Date.now=now;});await page.waitForResponse(r=>r.url().includes('/api/operations/waybills?'));await page.getByTestId('ready-count').filter({hasText:'2'}).waitFor();
   assert.equal(calls,2);assert.equal(await page.getByRole('button',{name:/Refresh/}).count(),0);
+});
+test('Hidden-tab focus and visibility events do not issue a request',async t=>{
+  let calls=0;const page=await open(t,route=>{calls++;return send(route,pageData);});await page.getByText('WB-ABC',{exact:true}).waitFor();
+  await page.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});const now=Date.now;Date.now=()=>now()+16000;window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));Date.now=now;});
+  await page.waitForTimeout(100);assert.equal(calls,1);assert.equal(await page.getByText('WB-ABC',{exact:true}).count(),1);
+});
+test('Background failure retains the list and open drawer; Retry updates only the list',async t=>{
+  let listCalls=0,detailCalls=0;
+  const page=await open(t,route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path==='/api/operations/waybills'){
+      listCalls++;
+      if(listCalls===2)return send(route,null,503);
+      return send(route,{...pageData,counts:{...pageData.counts,ready:listCalls===1?'32':'33'}});
+    }
+    if(path.endsWith('/1')){detailCalls++;return send(route,record);}
+    return send(route,pageData);
+  });
+  await page.getByText('WB-ABC',{exact:true}).waitFor();await page.getByLabel('View JO-100 details').click();
+  const drawer=page.getByRole('dialog',{name:'Waybill details'});await drawer.getByRole('button',{name:'View waybill',exact:true}).waitFor();
+  await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+16000;window.dispatchEvent(new Event('focus'));Date.now=now;});
+  await page.getByRole('alert').waitFor();assert.equal(await page.locator('tbody tr').filter({hasText:'WB-ABC'}).count(),1);assert.equal(await page.getByTestId('ready-count').textContent(),'32');
+  assert.equal(await drawer.isVisible(),true);assert.equal(detailCalls,1);
+  await page.keyboard.press('Escape');await drawer.waitFor({state:'detached'});
+  await page.getByRole('button',{name:'Retry',exact:true}).click();await page.getByTestId('ready-count').filter({hasText:'33'}).waitFor();
+  assert.equal(detailCalls,1);assert.equal(listCalls,3);
 });
 test('Demo Mode preserves original tabs and does not request Real Mode endpoints',async t=>{
   const requests=[];const page=await open(t,route=>{requests.push(route.request().url());return send(route,pageData);},'?demo');await page.getByRole('tab',{name:/Ready for Packing/}).waitFor();

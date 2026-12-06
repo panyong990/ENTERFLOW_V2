@@ -88,7 +88,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
       {realMode && <div role="status" className="border-b border-amber-200 bg-amber-50 px-8 py-3 font-dm text-xs text-amber-950">{available ? (canMarkRead
           ? 'Notifications are loaded from your authenticated account. Read status is saved to the server.'
           : 'Notifications are loaded from the Sales API. Mark-read, dismissal and reply operations are unavailable.') : 'Real notifications are unavailable for this role.'}</div>}
-      {realMode && available && <div className="px-8 pt-4 text-sm text-slate-600">{loading ? <p role="status">Loading notifications…</p> : error ? <p role="alert">{error}</p> : null}<button disabled={loading} onClick={refresh} className="rounded border bg-white px-3 py-2 text-xs font-semibold">{error ? 'Retry notifications' : 'Refresh notifications'}</button></div>}
+      {realMode && available && <div className="px-8 pt-4 text-sm text-slate-600">{loading ? <p role="status">Loading notifications…</p> : error ? <p role="alert">{error}</p> : null}{error && <button disabled={loading} onClick={() => refresh?.(true)} className="rounded border bg-white px-3 py-2 text-xs font-semibold">Retry notifications</button>}</div>}
 
       <div className="px-8 py-8 flex flex-col gap-5">
         {/* Stats + actions */}

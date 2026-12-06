@@ -49,7 +49,6 @@ export function WaybillScanner() {
   const realMode = mode === "real";
   const realScanTargetRef=useRef<WarehouseScanTarget|null>(null);
   const [realScanTarget,setRealScanTarget]=useState<WarehouseScanTarget|null>(null);
-  const [realDispatchRefresh,setRealDispatchRefresh]=useState(0);
   const [realDispatchBusy,setRealDispatchBusy]=useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [scanPopup, setScanPopup] = useState<DispatchRow | null>(null);
@@ -496,7 +495,6 @@ export function WaybillScanner() {
               <p className="font-dm mt-0.5" style={{ fontSize: 12, color: "#64748B" }}>Print or reprint dispatch labels for finished production items before they ship.</p>
             </div>
             <div className="flex items-center gap-2 w-full md:w-auto">
-              {realMode&&<button type="button" disabled={realDispatchBusy} onClick={()=>setRealDispatchRefresh(value=>value+1)} className="font-dm rounded-md border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold disabled:opacity-50">Refresh</button>}
               <div className="relative w-full md:w-72">
                 <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "#94A3B8" }} />
                 <input
@@ -545,7 +543,7 @@ export function WaybillScanner() {
               </div>
             </div>
           </div>
-          {realMode ? <RealWarehouseWaybillRecords onScanTargetChange={handleScanTargetChange} search={dispatchSearch} dateFilter={dispatchDateFilter} refreshKey={realDispatchRefresh} onBusyChange={setRealDispatchBusy}/> : (
+          {realMode ? <RealWarehouseWaybillRecords onScanTargetChange={handleScanTargetChange} search={dispatchSearch} dateFilter={dispatchDateFilter} onBusyChange={setRealDispatchBusy} autoRevalidation/> : (
           <div className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
             <table className="w-full">
               <thead style={{ backgroundColor: "#F4F6F9" }}>

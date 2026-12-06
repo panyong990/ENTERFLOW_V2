@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { getSalesOrder, listSalesOrders, mapSalesOrder, rejectSalesInquiry, reviewSalesCancellation } from "../../api/salesOrders.js";
 import type { SalesOrderDetail, SalesOrderListResult, SalesOrderRow } from "../useSalesOrders";
 import type { Inquiry } from "../../store/orders";
 import { inquiryDraft } from "./drafts";
 import { usePipelineDetails } from "./usePipelineDetails";
+import { useSalesReadResource } from "./useSalesReadResource";
 import { uncertainWrite } from "./cancellationModel.mjs";
 import { useSalesInvoiceGeneration } from "./useSalesInvoiceGeneration";
 
@@ -49,47 +50,27 @@ export function salesHistoryBucket(record: Inquiry) {
 // publishing a snapshot so history and column counts never silently truncate.
 export function useOriginalSalesAdapter() {
   const invoiceGeneration = useSalesInvoiceGeneration();
-  const [state, setState] = useState<{ rows?: SalesOrderRow[]; loading: boolean; error: string }>({ loading: true, error: "" });
-  const [version, setVersion] = useState(0);
-  const readInProgress = useRef(false);
-  const refresh = useCallback(() => setVersion(value => value + 1), []);
-  useEffect(() => {
-    const controller = new AbortController();
-    readInProgress.current = true;
-    setState(current => ({ ...current, loading: !current.rows, error: "" }));
-    void (async () => {
-      const rows: SalesOrderRow[] = [];
-      let page = 1;
-      while (!controller.signal.aborted) {
-        const result = await listSalesOrders({ q: "", status: "all", stage: "all", sort: "submitted-desc", page, pageSize: 100 }, controller.signal) as SalesOrderListResult;
-        if (!Array.isArray(result.items) || !Number.isSafeInteger(result.total) || result.total < 0 || !Number.isSafeInteger(result.pageSize) || result.pageSize < 1 || result.page !== page) throw new Error("Sales records could not be verified. Retry loading the pipeline.");
-        rows.push(...result.items.map(mapSalesOrder));
-        if (page * result.pageSize >= result.total) break;
-        if (!result.items.length) throw new Error("Sales records changed while loading. Retry the pipeline.");
-        page += 1;
-      }
-      if (!controller.signal.aborted) setState({ rows: Array.from(new Map(rows.map(row => [row.id, row])).values()), loading: false, error: "" });
-    })().catch(cause => { if (!controller.signal.aborted) setState(current => ({ ...current, loading: false, error: cause instanceof Error ? cause.message : "Sales records unavailable." })); })
-      .finally(() => { if (!controller.signal.aborted) readInProgress.current = false; });
-    return () => { controller.abort(); readInProgress.current = false; };
-  }, [version]);
-  useEffect(() => {
-    let lastRefresh = 0;
-    const update = () => {
-      if (document.visibilityState === 'hidden' || readInProgress.current || Date.now() - lastRefresh < 3000) return;
-      lastRefresh = Date.now();
-      refresh();
-    };
-    window.addEventListener("enterflow:client-inquiry-submitted", refresh);
-    window.addEventListener('focus', update);
-    document.addEventListener('visibilitychange', update);
-    return () => {
-      window.removeEventListener("enterflow:client-inquiry-submitted", refresh);
-      window.removeEventListener('focus', update);
-      document.removeEventListener('visibilitychange', update);
-    };
-  }, [refresh]);
-  const details = usePipelineDetails(state.rows, !state.loading && !state.error);
+  const remote = useSalesReadResource<SalesOrderRow[]>("sales-pipeline",true,async signal=>{
+    const rows:SalesOrderRow[]=[];
+    let page=1;
+    while(!signal.aborted){
+      const result=await listSalesOrders({ q: "", status: "all", stage: "all", sort: "submitted-desc", page, pageSize: 100 },signal) as SalesOrderListResult;
+      if(!Array.isArray(result.items)||!Number.isSafeInteger(result.total)||result.total<0||!Number.isSafeInteger(result.pageSize)||result.pageSize<1||result.page!==page)throw new Error("Sales records could not be verified. Retry loading the pipeline.");
+      rows.push(...result.items.map(mapSalesOrder));
+      if (page * result.pageSize >= result.total) break;
+      if(!result.items.length)throw new Error("Sales records changed while loading. Retry the pipeline.");
+      page++;
+    }
+    return Array.from(new Map(rows.map(row=>[row.id,row])).values());
+  });
+  const state={rows:remote.data??undefined,loading:remote.loading,error:remote.error};
+  const refresh=remote.refresh;
+  const details=usePipelineDetails(state.rows,Boolean(state.rows));
+  const refreshOrder=useCallback(async(id:string)=>{
+    const result=await details.refreshOrder(id);
+    void refresh();
+    return result;
+  },[details.refreshOrder,refresh]);
   const records = useMemo(() => (state.rows ?? []).map(row => {
     const detail = details.records[row.id];
     return originalSalesInquiry(detail ? { ...row, ...detail } : row, detail);
@@ -105,12 +86,12 @@ export function useOriginalSalesAdapter() {
     try {
       const detail = mapSalesOrder(await getSalesOrder(inquiry.id)) as SalesOrderDetail;
       await operation(detail);
-      void details.refreshOrder(inquiry.id);
+      void refreshOrder(inquiry.id);
       return true;
     } catch (cause) {
       if (uncertainWrite(cause)) uncertain.current.add(inquiry.id);
       setActionError(cause instanceof Error ? cause.message : "The action could not be confirmed.");
-      void details.refreshOrder(inquiry.id);
+      void refreshOrder(inquiry.id);
       return false;
     } finally { locks.current.delete(inquiry.id); setBusy(locks.current.size > 0); }
   };
@@ -126,7 +107,7 @@ export function useOriginalSalesAdapter() {
     await reviewSalesCancellation(inquiry.id, String(request.id), decision);
   });
   return {
-    ...state, ...invoiceGeneration, details, refresh, refreshOrder: details.refreshOrder, actionError, busy, reject, cancel,
+    ...state, ...invoiceGeneration, details, refresh, refreshOrder, actionError, busy, reject, cancel,
     inquiries: records.filter(record => salesHistoryBucket(record) === "pipeline"),
     archivedInquiries: records.filter(record => salesHistoryBucket(record) === "archive"),
     completedJOs: records.filter(record => salesHistoryBucket(record) === "completed"),

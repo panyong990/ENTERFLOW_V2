@@ -1,5 +1,6 @@
-import {useEffect,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {api} from "../api/client";
+import {createRevalidationController} from "../lib/revalidationController.mjs";
 import {AdminFeedback} from "./admin/AdminFeedback";
 import { ShieldCheck } from "lucide-react";
 import { allowedFor } from "./Sidebar";
@@ -30,10 +31,47 @@ const moduleNames: Record<string, string> = {
 };
 
 interface RoleMetadata {roles:{code:string;label:string;modules?:{code:string;label:string}[];permissions:Record<string,string[]>}[];mismatches:string[]}
+type RefreshContext={commit:(apply:()=>void)=>boolean};
 export function RolesPermissions() {
   const { role,mode } = useSession();
-  const real=mode==='real';const [metadata,setMetadata]=useState<RoleMetadata|null>(null);const [error,setError]=useState('');const [loading,setLoading]=useState(real);const [version,setVersion]=useState(0);
-  useEffect(()=>{if(!real)return;let live=true;setLoading(true);setError('');api<RoleMetadata>('/api/admin/roles').then(result=>{if(live)setMetadata(result);}).catch(cause=>{if(live)setError(cause.message);}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[real,version]);
+  const real=mode==='real';const [metadata,setMetadata]=useState<RoleMetadata|null>(null);const [error,setError]=useState('');const [loading,setLoading]=useState(real);const hasSnapshot=useRef(false);const controller=useRef<ReturnType<typeof createRevalidationController>|null>(null);
+  const refresh=()=>controller.current?.request({force:true})??Promise.resolve(false);
+  useEffect(()=>{
+    if(!real||role!=='admin')return;
+    const visible=()=>document.visibilityState==='visible';
+    const instance=createRevalidationController({
+      minIntervalMs:15_000,
+      isVisible:visible,
+      refresh:async(signal:AbortSignal,context:RefreshContext)=>{
+        context.commit(()=>setLoading(!hasSnapshot.current));
+        try {
+          const result=await api<RoleMetadata>('/api/admin/roles',{signal});
+          if(signal.aborted)return false;
+          return context.commit(()=>{setMetadata(result);hasSnapshot.current=true;setError('');setLoading(false);});
+        } catch(cause) {
+          if(signal.aborted)return false;
+          context.commit(()=>{setError(cause instanceof Error?cause.message:'Role configuration is unavailable.');setLoading(false);});
+          return false;
+        }
+      },
+    });
+    controller.current=instance;
+    const update=()=>{if(!visible())return;if(instance.pending)void instance.resume();else void instance.request();};
+    const onAdminChanged=()=>void instance.request({force:true});
+    const timer=window.setInterval(update,60_000);
+    window.addEventListener('focus',update);
+    window.addEventListener('enterflow:admin-changed',onAdminChanged);
+    document.addEventListener('visibilitychange',update);
+    void instance.request({force:true});
+    return()=>{
+      window.clearInterval(timer);
+      window.removeEventListener('focus',update);
+      window.removeEventListener('enterflow:admin-changed',onAdminChanged);
+      document.removeEventListener('visibilitychange',update);
+      instance.dispose();
+      if(controller.current===instance)controller.current=null;
+    };
+  },[real,role]);
   const mismatches=real&&metadata
     ? roleConfigurationWarnings(metadata.roles,metadata.mismatches)
     : [];
@@ -51,7 +89,7 @@ export function RolesPermissions() {
         </div>
       </header>
       <section className="mx-auto max-w-[1600px] px-5 py-6 sm:px-8 sm:py-8">
-        {real&&<AdminFeedback loading={loading} error={error} retry={()=>setVersion(v=>v+1)} />}
+        {real&&<AdminFeedback loading={loading} error={error} retry={()=>void refresh()} />}
         {real&&mismatches.length>0&&<div role="alert" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><p className="font-semibold">Configuration differences detected; no records were changed.</p>{mismatches.map((message,index)=><p key={index}>{message}</p>)}</div>}
         <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
           <div className="border-b border-slate-100 px-4 py-4 sm:px-5">

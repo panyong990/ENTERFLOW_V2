@@ -1,5 +1,5 @@
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type LucideIcon,
   AlertCircle,
@@ -21,6 +21,7 @@ import {
 import { roleMetas } from "./Login";
 import { useSession } from "../store/session";
 import { api } from "../api/client";
+import { createRevalidationController } from "../lib/revalidationController.mjs";
 import { Unauthorized } from "./Unauthorized";
 
 interface Activity {
@@ -49,6 +50,9 @@ interface Metric {
 }
 
 const INITIAL_ACTIVITY_COUNT = 5;
+type RefreshContext = {
+  commit: (apply: () => void) => boolean;
+};
 
 function getDashboardCounts(accounts: Account[]): DashboardCounts {
   const employees = accounts.filter(
@@ -124,16 +128,15 @@ function AdminDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [showAllActivity, setShowAllActivity] = useState(false);
+  const hasSnapshot = useRef(false);
+  const controller = useRef<ReturnType<typeof createRevalidationController> | null>(null);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
-
+  const refreshDemo = useCallback(() => {
+    setLoading(!hasSnapshot.current);
     try {
-      const data = real
-        ? await api<DashboardCounts>("/api/admin/dashboard")
-        : getDashboardCounts(getAccounts());
-
+      const data = getDashboardCounts(getAccounts());
       setCounts(data);
+      hasSnapshot.current = true;
       setError("");
     } catch (cause) {
       setError(
@@ -144,23 +147,69 @@ function AdminDashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [real]);
+  }, []);
+
+  const refresh = useCallback(() => {
+    if (real) {
+      return controller.current?.request({ force: true }) ?? Promise.resolve(false);
+    }
+    refreshDemo();
+    return Promise.resolve(true);
+  }, [real, refreshDemo]);
 
   useEffect(() => {
-    void refresh();
-
     if (!real) {
-      return subscribeToAccounts(refresh);
+      refreshDemo();
+      return subscribeToAccounts(refreshDemo);
     }
 
-    window.addEventListener("enterflow:admin-changed", refresh);
-    window.addEventListener("focus", refresh);
+    const visible = () => document.visibilityState === "visible";
+    const instance = createRevalidationController({
+      minIntervalMs: 15_000,
+      isVisible: visible,
+      refresh: async (signal: AbortSignal, context: RefreshContext) => {
+        context.commit(() => setLoading(!hasSnapshot.current));
+        try {
+          const data = await api<DashboardCounts>("/api/admin/dashboard", { signal });
+          if (signal.aborted) return false;
+          return context.commit(() => {
+            setCounts(data);
+            hasSnapshot.current = true;
+            setError("");
+            setLoading(false);
+          });
+        } catch (cause) {
+          if (signal.aborted) return false;
+          context.commit(() => {
+            setError(cause instanceof Error ? cause.message : "Unable to load account data.");
+            setLoading(false);
+          });
+          return false;
+        }
+      },
+    });
+    controller.current = instance;
+    const update = () => {
+      if (!visible()) return;
+      if (instance.pending) void instance.resume();
+      else void instance.request();
+    };
+    const onAdminChanged = () => void instance.request({ force: true });
+    const timer = window.setInterval(update, 60_000);
+    window.addEventListener("focus", update);
+    window.addEventListener("enterflow:admin-changed", onAdminChanged);
+    document.addEventListener("visibilitychange", update);
+    void instance.request({ force: true });
 
     return () => {
-      window.removeEventListener("enterflow:admin-changed", refresh);
-      window.removeEventListener("focus", refresh);
+      window.clearInterval(timer);
+      window.removeEventListener("focus", update);
+      window.removeEventListener("enterflow:admin-changed", onAdminChanged);
+      document.removeEventListener("visibilitychange", update);
+      instance.dispose();
+      if (controller.current === instance) controller.current = null;
     };
-  }, [refresh, real]);
+  }, [real, refreshDemo]);
 
   const metrics: Metric[] = counts
     ? [

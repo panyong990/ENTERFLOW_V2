@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { NotificationBell } from "./NotificationBell";
 import { buildWaybillHistory } from "./waybillData";
 import { listWarehouseWaybillHistory, toHistoryRow } from "../api/warehouseWaybillHistory";
+import { useWarehouseRevalidation } from "./useWarehouseRevalidation";
 
 export function WaybillHistory() {
   const { inquiriesByStage } = useOrders();
@@ -19,7 +20,7 @@ export function WaybillHistory() {
   const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
 
   const [historyPage, setHistoryPage] = useState(1);
-  const [historyRefresh, setHistoryRefresh] = useState(0);
+  const [requestSearch, setRequestSearch] = useState("");
 
   const [historyState, setHistoryState] = useState<{
     key: string;
@@ -30,65 +31,47 @@ export function WaybillHistory() {
 
   const historySearch = logQuery.trim();
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setRequestSearch(historySearch), 200);
+    return () => window.clearTimeout(timer);
+  }, [historySearch]);
+
   const historyKey = JSON.stringify([
     historySearch,
     logDateFilter,
-    historyPage,
-    historyRefresh
+    historyPage
   ]);
 
-  useEffect(() => {
-    if (!realMode) {
-      setHistoryState(null);
-      return;
-    }
-
-    const controller = new AbortController();
-    let active = true;
-
-    const timer = window.setTimeout(async () => {
-      try {
-        const result = await listWarehouseWaybillHistory(
-          historySearch,
-          logDateFilter,
-          historyPage,
-          controller.signal
-        );
-
-        const rows = result.items.map(toHistoryRow);
-
-        if (active) {
-          setHistoryState({
-            key: historyKey,
-            rows,
-            hasMore: result.hasMore,
-            error: false
-          });
-        }
-      } catch {
-        if (active) {
-          setHistoryState({
-            key: historyKey,
-            rows: [],
-            hasMore: false,
-            error: true
-          });
-        }
-      }
-    }, 200);
-
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [
-    realMode,
-    historySearch,
+  const requestKey = JSON.stringify([
+    requestSearch,
     logDateFilter,
-    historyPage,
-    historyKey
+    historyPage
   ]);
+  const historyRefresh = useWarehouseRevalidation({
+    enabled: realMode,
+    scopeKey: requestKey,
+    refresh: async (signal, { commit }) => {
+      const result = await listWarehouseWaybillHistory(
+        requestSearch,
+        logDateFilter,
+        historyPage,
+        signal
+      );
+      const rows = result.items.map(toHistoryRow);
+
+      return commit(() => setHistoryState({
+        key: requestKey,
+        rows,
+        hasMore: result.hasMore,
+        error: false
+      }));
+    },
+    onError: () => setHistoryState(current =>
+      current?.key === requestKey
+        ? { ...current, error: true }
+        : { key: requestKey, rows: [], hasMore: false, error: true }
+    )
+  });
 
   const currentHistory =
     historyState?.key === historyKey ? historyState : null;
@@ -144,7 +127,7 @@ export function WaybillHistory() {
           <button
             type="button"
             className="rounded-md border border-amber-300 bg-white px-3 py-1.5 font-semibold"
-            onClick={() => setHistoryRefresh(value => value + 1)}
+            onClick={() => void historyRefresh.request(true)}
           >
             Retry
           </button>

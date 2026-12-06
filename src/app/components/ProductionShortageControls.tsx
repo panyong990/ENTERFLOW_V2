@@ -26,12 +26,13 @@ const validId = (value: unknown): value is string =>
   BigInt(value) <= 18446744073709551615n;
 
 export function ProductionShortageControls({
-  record, busy, onMutation, leadingAction
+  record, busy, onMutation, leadingAction, targetShortageId
 }: {
   record: ProductionJobOrder;
   busy: boolean;
   onMutation: (request: () => Promise<unknown>) => Promise<boolean>;
   leadingAction?: React.ReactNode;
+  targetShortageId?: string;
 }) {
   const [reporting, setReporting] = useState(false);
   const [materials, setMaterials] = useState<Material[]>([]);
@@ -83,6 +84,13 @@ export function ProductionShortageControls({
 
   const reports = Array.isArray(record.shortages)
     ? record.shortages as Shortage[] : null;
+
+  useEffect(() => {
+    if (!targetShortageId || !reports?.some(row => row.id === targetShortageId)) return;
+    const target = document.getElementById(`production-shortage-${targetShortageId}`);
+    target?.scrollIntoView({block: "center"});
+    target?.focus();
+  }, [targetShortageId, reports]);
 
   const selectedMaterial = materials.find(
     row => row.id === materialId
@@ -278,7 +286,7 @@ export function ProductionShortageControls({
       )}
 
       {unresolved.map(row => (
-        <div key={row.id} className="mt-3 rounded-lg border border-slate-200 p-3">
+        <div id={`production-shortage-${row.id}`} key={row.id} tabIndex={-1} aria-current={targetShortageId === row.id ? "location" : undefined} className={`mt-3 rounded-lg border p-3 ${targetShortageId === row.id ? "border-blue-500 ring-2 ring-blue-200" : "border-slate-200"}`}>
           <p className="font-semibold">{row.materialName}</p>
           <p className="mt-1 text-slate-600">
             Missing: {row.quantityNeeded} {row.unit ?? ""}

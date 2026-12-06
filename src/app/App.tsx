@@ -20,7 +20,7 @@ import { AdminDashboard } from "./components/AdminDashboard";
 import { Clients } from "./components/Clients";
 import { Settings } from "./components/Settings";
 import { NotificationsCenter } from "./components/NotificationsCenter";
-import { AnalyticsFullView } from "./components/AnalyticsFullView";
+import { AnalyticsFullView, type ViewKey } from "./components/AnalyticsFullView";
 import { ClientPortal } from "./components/ClientPortal";
 import { Login, type Role } from "./components/Login";
 import { Unauthorized } from "./components/Unauthorized";
@@ -41,12 +41,24 @@ interface Session { role: Role; name: string }
 function Shell({session,onLogout}: {session:Session;onLogout:()=>void}) {
   const [active, setActive] = useState(landingFor[session.role]);
   const [targetInquiryId, setTargetInquiryId] = useState<string | undefined>();
+  const [targetStockRequestId, setTargetStockRequestId] = useState<string | undefined>();
+  const [targetInvoiceId, setTargetInvoiceId] = useState<string | undefined>();
+  const [targetProductionJobOrderId, setTargetProductionJobOrderId] = useState<string | undefined>();
+  const [targetProductionShortageId, setTargetProductionShortageId] = useState<string | undefined>();
+  const [targetLogisticsDeliveryId, setTargetLogisticsDeliveryId] = useState<string | undefined>();
+  const [ownerAnalyticsView, setOwnerAnalyticsView] = useState<ViewKey>("all");
   const { inquiries } = useOrders();
   const { unreadFor, isReadFor } = useNotifications();
 
   const logout = onLogout;
-  const navigate = (id: string, inquiryId?: string) => {
+  const navigate = (id: string, inquiryId?: string, stockRequestId?: string) => {
+    if (session.role === 'owner' && id === 'analytics' && ['all','revenue','sales','production','inventory','logistics','payments','reports'].includes(stockRequestId ?? '')) setOwnerAnalyticsView(stockRequestId as ViewKey);
     setTargetInquiryId(inquiryId);
+    setTargetStockRequestId(stockRequestId);
+    setTargetInvoiceId(id === "accounting" ? inquiryId : undefined);
+    setTargetProductionJobOrderId(id === "production" && session.role === "production" ? inquiryId : undefined);
+    setTargetProductionShortageId(id === "production" && session.role === "production" ? stockRequestId : undefined);
+    setTargetLogisticsDeliveryId(id === "logistics" && session.role === "logistics" ? inquiryId : undefined);
     setActive(resolveWorkspaceRoute(session.role, id));
   };
 
@@ -66,26 +78,26 @@ function Shell({session,onLogout}: {session:Session;onLogout:()=>void}) {
   const badges: Record<string, number> = { sales: poCount + inquiryCount };
 
   const screen = !isAllowed ? <Unauthorized /> :
-    active === "sales" ? <SalesOrders targetInquiryId={targetInquiryId} /> :
+    active === "sales" ? <SalesOrders targetInquiryId={targetInquiryId} targetStockRequestId={targetStockRequestId} /> :
     active === "production" && role === "operations" ? <OperationsProductionFloor /> :
-    active === "production" ? <ProductionFloor /> :
+    active === "production" ? <ProductionFloor targetJobOrderId={role === "production" ? targetProductionJobOrderId : undefined} targetShortageId={role === "production" ? targetProductionShortageId : undefined} /> :
     active === "inventory" || active === "inventory-finished"
-      ? <Inventory key={active} initialTab={active === "inventory-finished" ? "finished" : "raw"} /> :
+      ? <Inventory key={active} initialTab={active === "inventory-finished" ? "finished" : "raw"} targetStockRequestId={role === "warehouse" ? targetStockRequestId : undefined} targetShortageId={role === "warehouse" ? targetInquiryId : undefined} /> :
     active === "waybill" && role === "operations" ? <WaybillMonitoring /> :
-    active === "waybill" ? <WaybillScanner /> :
+    active === "waybill" ? <WaybillScanner targetInquiryId={role === "warehouse" ? targetInquiryId : undefined} /> :
     active === "waybill-history" ? <WaybillHistory /> :
     active === "logistics-active-jobs" ? <LogisticsActiveJobs onBack={() => setActive("dashboard")} /> :
     active === "logistics" && role === "operations" ? <OperationsLogistics /> :
-    active === "logistics" ? <Logistics /> :
+    active === "logistics" ? <Logistics targetDeliveryId={role === "logistics" ? targetLogisticsDeliveryId : undefined} /> :
     active === "dashboard" && role === "admin" ? <AdminDashboard /> :
     active === "delivery-receipts" ? <DeliveryReceipts targetDeliveryId={targetInquiryId} /> :
-    active === "accounting" ? <Accounting /> :
+    active === "accounting" ? <Accounting targetInvoiceId={targetInvoiceId} /> :
     active === "users" ? <UserManagementView /> :
     active === "employee-management" ? <EmployeeManagement /> :
     active === "roles" ? <RolesPermissions /> :
     active === "clients" ? role === "admin" ? <ClientManagement /> : <Clients /> :
     active === "notifications" ? <NotificationsCenter /> :
-    active === "analytics" ? <AnalyticsFullView /> :
+    active === "analytics" ? <AnalyticsFullView key={session.role === 'owner' ? ownerAnalyticsView : 'all'} initialView={session.role === 'owner' ? ownerAnalyticsView : 'all'} /> :
     active === "settings" ? <Settings /> :
     <Dashboard variant={role} onNavigate={navigate} />;
 

@@ -1361,14 +1361,14 @@ function productDetails(product: ProductLine) {
   return parts.join(" · ") || "Standard specification";
 }
 
-export function SalesOrders({ targetInquiryId }: { targetInquiryId?: string } = {}) {
+export function SalesOrders({ targetInquiryId, targetStockRequestId }: { targetInquiryId?: string; targetStockRequestId?: string } = {}) {
   const session = useSession();
-  if (session.mode === "real" && session.role === "sales") return <ApiSalesOrders targetInquiryId={targetInquiryId} />;
+  if (session.mode === "real" && session.role === "sales") return <ApiSalesOrders targetInquiryId={targetInquiryId} targetStockRequestId={targetStockRequestId} />;
   if (session.mode === "real" && session.role === "operations") {
     return <ApiOperationsSalesMonitoring />;
   }
   if (session.mode === "real") return <OperationsSalesMonitoring inquiries={[]} completedJOs={[]} unavailable="Sales monitoring is unavailable for this role." />;
-  return <DemoSalesOrders targetInquiryId={targetInquiryId} />;
+  return <DemoSalesOrders targetInquiryId={targetInquiryId} targetStockRequestId={targetStockRequestId} />;
 }
 
 
@@ -1829,19 +1829,19 @@ function RestrictedOperationsDetail({
   );
 }
 
-function ApiSalesOrders({ targetInquiryId }: { targetInquiryId?: string }) {
+function ApiSalesOrders({ targetInquiryId, targetStockRequestId }: { targetInquiryId?: string; targetStockRequestId?: string }) {
   const live = useOriginalSalesAdapter();
-  return <OriginalSalesOrders targetInquiryId={targetInquiryId} live={live} />;
+  return <OriginalSalesOrders targetInquiryId={targetInquiryId} targetStockRequestId={targetStockRequestId} live={live} />;
 }
 
-function DemoSalesOrders({ targetInquiryId }: { targetInquiryId?: string }) {
+function DemoSalesOrders({ targetInquiryId, targetStockRequestId }: { targetInquiryId?: string; targetStockRequestId?: string }) {
   const orders = useOrders();
   const materials = useMaterials();
   const stock = useStockRequests();
   const notifications = useNotifications();
   const session = useSession();
   if (session.role === "operations") return <OperationsSalesMonitoring inquiries={orders.inquiries} completedJOs={orders.completedJOs} />;
-  return <OriginalSalesOrders targetInquiryId={targetInquiryId} demo={{ orders, materials, stockRequests: stock.requests, pushNotif: notifications.push }} />;
+  return <OriginalSalesOrders targetInquiryId={targetInquiryId} targetStockRequestId={targetStockRequestId} demo={{ orders, materials, stockRequests: stock.requests, pushNotif: notifications.push }} />;
 }
 
 type DemoSalesAdapter = {
@@ -1851,7 +1851,7 @@ type DemoSalesAdapter = {
   pushNotif: ReturnType<typeof useNotifications>["push"];
 };
 
-export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInquiryId?: string; demo?: DemoSalesAdapter; live?: OriginalSalesAdapter }) {
+export function OriginalSalesOrders({ targetInquiryId, targetStockRequestId, demo, live }: { targetInquiryId?: string; targetStockRequestId?: string; demo?: DemoSalesAdapter; live?: OriginalSalesAdapter }) {
   const inquiries = live?.inquiries ?? demo!.orders.inquiries;
   const archivedInquiries = live?.archivedInquiries ?? demo!.orders.archivedInquiries;
   const completedJOs = live?.completedJOs ?? demo!.orders.completedJOs;
@@ -1910,6 +1910,10 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
     setQuery(target.code);
     setExpandedCards((current) => ({ ...current, quotation: target.id }));
   }, [inquiries, targetInquiryId]);
+
+  useEffect(() => {
+    if (targetStockRequestId) setShowStockRequests(true);
+  }, [targetStockRequestId]);
 
   const salesStockRequestCount = stockRequests.filter((request) => request.status === "responded" || request.status === "updated").length;
   const pendingCancellationRecords = inquiries.filter((inquiry) => Boolean(inquiry.pendingCancellation));
@@ -2393,7 +2397,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
           onSend={() => sendInvoiceToClient(generating, () => setGenerateId(null))}
         />
       )}
-      {showStockRequests && (live ? <RealSalesStockRequests rows={live.rows ?? []} onClose={() => setShowStockRequests(false)} /> : <StockRequestsModal mode="sales" onClose={() => setShowStockRequests(false)} />)}
+      {showStockRequests && (live ? <RealSalesStockRequests rows={live.rows ?? []} initialRequestId={targetStockRequestId} onClose={() => setShowStockRequests(false)} /> : <StockRequestsModal mode="sales" initialRequestId={targetStockRequestId} onClose={() => setShowStockRequests(false)} />)}
       {liveAction && live && <LiveSalesModal key={`${liveAction.inquiry.id}-${liveAction.action}`} inquiry={liveAction.inquiry} action={liveAction.action} confirmedInvoice={live.invoiceActions[liveAction.inquiry.id]?.invoice} onClose={() => setLiveAction(null)} onSaved={() => void live.refreshOrder(liveAction.inquiry.id)} renderJO={(inquiry, footer, context) => <GenerateJOModal inquiry={inquiry} real={{ footer, ...context }} onClose={() => setLiveAction(null)} onConfirm={() => {}} />} />}
       {generatingJO && (
         <GenerateJOModal

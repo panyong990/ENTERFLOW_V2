@@ -148,7 +148,8 @@ export function createProductionJobOrdersService({
         if (unresolvedCount === 0) {
           await notifyProductionEvent(
             c,'shortages_resolved',
-            `${job.reference ?? `JO ID ${target}`}: All material shortages resolved. Production may resume.`
+            `${job.reference ?? `JO ID ${target}`}: Material shortage report ${reportId}. All material shortages resolved. Production may resume.`,
+            {excludeUserId:a.userId,excludeRole:a.roleCode}
           );
         }
 

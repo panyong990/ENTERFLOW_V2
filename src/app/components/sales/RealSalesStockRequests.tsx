@@ -94,9 +94,11 @@ const formatQuantity = (value: number) =>
 export function RealSalesStockRequests({
   onClose,
   rows,
+  initialRequestId,
 }: {
   onClose: () => void;
   rows: SalesOrderRow[];
+  initialRequestId?: string;
 }) {
   const { rawMaterials } = useMaterials();
   const [requests, setRequests] = useState<ApiRequest[]>([]);
@@ -378,6 +380,7 @@ const unknown =
   return (
     <StockRequestsModal
       mode="sales"
+      initialRequestId={initialRequestId}
       onClose={onClose}
       adapter={{
         requests: presentedRequests as StockRequestPresentation[],

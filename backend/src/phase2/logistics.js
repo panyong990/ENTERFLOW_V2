@@ -473,7 +473,7 @@ export function createDeliveryOperations({
           await audit(c, a, 'delivery.handed_off', 'delivery', target, null, {
             receiptId: receipt
           });
-          await notifyRole(c, 'logistics', 'Delivery handed off', target, 'delivery');
+          await notifyRole(c, 'logistics', 'Delivery handed off', `Delivery #${target}: Ready for Logistics dispatch.`, 'delivery');
         }
       }
       return ok({
@@ -545,7 +545,7 @@ export function createDeliveryOperations({
         );
 
         await notifyRole(
-          c,'logistics','Delivery handed off',target,'delivery'
+          c,'logistics','Delivery handed off',`Delivery #${target}: Ready for Logistics dispatch.`,'delivery'
         );
 
         return ok({

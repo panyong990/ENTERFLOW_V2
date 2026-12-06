@@ -9,6 +9,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clock3,
+  ChevronDown,
   ExternalLink,
   FileCheck2,
   FileText,
@@ -1590,10 +1591,10 @@ function DemoLogisticsActiveJobs({
   );
 }
 
-function LogisticsPage() {
+function LogisticsPage({targetDeliveryId}:{targetDeliveryId?:string}) {
   const { mode } = useSession();
   const realMode = mode === "real";
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(targetDeliveryId ?? null);
   const [query, setQuery] = useState("");
   const [view, setView] = useState<LogisticsView>("active");
   const [activeDateFilter, setActiveDateFilter] =
@@ -1618,6 +1619,9 @@ function LogisticsPage() {
   const dateFilter=view==='active'?activeDateFilter:historyDateFilter;
   useEffect(()=>{if(query.trim()===debouncedQuery)return;const timer=setTimeout(()=>{setDebouncedQuery(query.trim());setPages({active:1,history:1});},300);return()=>clearTimeout(timer);},[query,debouncedQuery]);
   const remote = useRealLogisticsShipments(realMode, openId, {view,page:pages[view],pageSize:10,q:debouncedQuery,status:statuses[view],dateFilter});
+
+  useEffect(()=>{if(realMode&&targetDeliveryId){setOpenId(targetDeliveryId);setPages({active:1,history:1});}},[realMode,targetDeliveryId]);
+  useEffect(()=>{if(realMode&&targetDeliveryId&&openId===targetDeliveryId&&remote.detail)setView(isCompletedLogisticsShipment(remote.detail)?'history':'active');},[realMode,targetDeliveryId,openId,remote.detail]);
 
   useEffect(()=>{if(realMode&&!remote.loading&&!remote.error&&remote.page!==pages[view])setPages(p=>({...p,[view]:remote.page}));},[realMode,remote.loading,remote.error,remote.page,view,pages]);
 
@@ -1985,31 +1989,33 @@ function LogisticsPage() {
             />
           </label>
 
-          <label className="font-dm flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-500">
+          <label className="font-dm flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-500 focus-within:border-[#1A2B4A]/40 focus-within:ring-2 focus-within:ring-[#1A2B4A]/10">
             <span className="font-bold">DATE</span>
 
             <select
               value={selectedDateFilter}
               onChange={(event) => {setSelectedDateFilter(event.target.value as DateFilter);setPages(p=>({...p,[view]:1}));}}
-              className="bg-transparent py-2.5 font-semibold text-slate-800 outline-none"
+              className="appearance-none border-0 bg-transparent py-2.5 pl-1 pr-1 font-semibold text-slate-800 outline-none focus:outline-none focus:ring-0"
             >
               <option value="today">Today</option>
               <option value="7days">Last 7 days</option>
               <option value="30days">Last 30 days</option>
               <option value="all">All dates</option>
             </select>
+            <ChevronDown aria-hidden="true" size={13} className="pointer-events-none text-slate-400" />
           </label>
 
           {realMode && <>
-            <label className="font-dm flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-500">
+            <label className="font-dm flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-500 focus-within:border-[#1A2B4A]/40 focus-within:ring-2 focus-within:ring-[#1A2B4A]/10">
               <span className="font-bold">STATUS</span>
-              <select aria-label="Shipment status" value={statuses[view]} onChange={event => {setStatuses(p=>({...p,[view]:event.target.value}));setPages(p=>({...p,[view]:1}));}} className="bg-transparent py-2.5 font-semibold text-slate-800 outline-none">
+              <select aria-label="Shipment status" value={statuses[view]} onChange={event => {setStatuses(p=>({...p,[view]:event.target.value}));setPages(p=>({...p,[view]:1}));}} className="appearance-none border-0 bg-transparent py-2.5 pl-1 pr-1 font-semibold text-slate-800 outline-none focus:outline-none focus:ring-0">
                 <option value="">All statuses</option>
                 <option value="pending">Pending</option>
                 <option value="in_transit">In transit</option>
                 <option value="picked_up">Picked up</option>
                 <option value="delivered">Delivered</option>
               </select>
+              <ChevronDown aria-hidden="true" size={13} className="pointer-events-none text-slate-400" />
             </label>
           </>}
 
@@ -2199,9 +2205,9 @@ function LogisticsPage() {
   );
 }
 
-export function Logistics() {
+export function Logistics({targetDeliveryId}:{targetDeliveryId?:string}={}) {
   const { mode, role, userId } = useSession();
-  return <LogisticsPage key={JSON.stringify([mode, role, userId])} />;
+  return <LogisticsPage key={JSON.stringify([mode, role, userId])} targetDeliveryId={role === 'logistics' ? targetDeliveryId : undefined} />;
 }
 
 function OperationsDeliveryDetails({

@@ -43,7 +43,7 @@ function cameraErrorMessage(error: unknown): string {
   return "The camera scanner could not be started. Check your camera connection and browser permissions, then try again.";
 }
 
-export function WaybillScanner() {
+export function WaybillScanner({ targetInquiryId }: { targetInquiryId?: string } = {}) {
   const { inquiriesByStage, updateInquiry } = useOrders();
   const { mode } = useSession();
   const realMode = mode === "real";
@@ -71,6 +71,9 @@ export function WaybillScanner() {
   /* DERIVED: live ready-for-dispatch JOs from production */
   const readyInquiries = useMemo(() => inquiriesByStage(["ready_for_dispatch"]), [inquiriesByStage]);
   const ready: DispatchRow[] = useMemo(() => readyInquiries.map(inquiryToDispatchRow), [readyInquiries]);
+  useEffect(() => {
+    if (targetInquiryId && ready.some(row => row.id === targetInquiryId)) setSelectedId(targetInquiryId);
+  }, [targetInquiryId, ready]);
   const filteredReady = useMemo(() => {
     const query = dispatchSearch.trim().toLocaleLowerCase();
     const today = new Date();

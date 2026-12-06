@@ -11,7 +11,8 @@ export interface SalesDashboardData {
 }
 export interface SalesNotification {
   id: string; category: string; title: string; message: string; type: string | null;
-  orderId: string | null; createdAt: string; readAt: string | null; isRead: boolean;
+  orderId: string | null; stockRequestId?: string | null; invoiceId?: string | null; deliveryId?: string | null;
+  createdAt: string; readAt: string | null; isRead: boolean;
 }
 export interface SalesNotificationResult { items: SalesNotification[]; total: number; page: number; pageSize: number }
 

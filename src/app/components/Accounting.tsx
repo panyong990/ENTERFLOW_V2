@@ -354,12 +354,12 @@ function KPI({ label, value, unavailable = false, accent = "#0F172A" }: { label:
   );
 }
 
-export function Accounting() {
+export function Accounting({ targetInvoiceId }: { targetInvoiceId?: string } = {}) {
   const { mode } = useSession();
-  return <AccountingLedger key={mode} />;
+  return <AccountingLedger key={mode} targetInvoiceId={targetInvoiceId} />;
 }
 
-function AccountingLedger() {
+function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
   const [query, setQuery] = useState("");
   const [payments, setPayments] = useState<Record<string, PaymentEntry[]>>({});
   const [newPmt, setNewPmt] = useState<Record<string, { amount: string; method: string; ref: string; datePaid: string }>>({});
@@ -395,6 +395,9 @@ function AccountingLedger() {
       setInvoicePreview(current => current === pending ? { id, error: "Invoice preview could not be loaded." } : current);
     }
   };
+  useEffect(() => {
+    if (realMode && targetInvoiceId) void openInvoicePreview(targetInvoiceId);
+  }, [realMode, targetInvoiceId]);
   const unavailableFinancialOperation = (operation: string) => {
     toast.info(`${operation} is unavailable`, { description: "This operation has no authenticated financial API; nothing was saved." });
   };

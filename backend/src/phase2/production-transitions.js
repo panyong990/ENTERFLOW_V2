@@ -476,7 +476,8 @@ async function applyTransition(
         allDone ? 'all_stages_completed' : 'stage_completed',
         allDone
           ? `${jobReference}: All nine stages completed.`
-          : `${jobReference}: ${previousStage.label} completed.`
+          : `${jobReference}: ${previousStage.label} completed.`,
+        {excludeUserId:actor.userId,excludeRole:actor.roleCode}
       );
     }
 

@@ -24,10 +24,13 @@ test("General Notifications Center preserves its original interface", () => {
   assert.match(source,/History totals cover all loaded notifications/);
 });
 
-test("Accounting notifications omit the manual refresh button while retaining load errors and automatic refresh",()=>{
+test("Sales and Accounting omit manual refresh while retaining errors and automatic refresh",()=>{
   const center=read("NotificationsCenter.tsx");
   const provider=read("../store/notifications.tsx");
-  assert.match(center,/role !== 'accounting' && <button disabled=\{loading\} onClick=\{refresh\}/);
+  assert.match(center,/role !== 'accounting' && role !== 'sales' && role !== 'warehouse' && role !== 'production' && role !== 'logistics' && role !== 'owner' && role !== 'operations' && <button disabled=\{loading\} onClick=\{refresh\}/);
+  assert.match(center,/role !== 'sales' && role !== 'accounting' && role !== 'warehouse' && role !== 'production' && role !== 'logistics' && role !== 'owner' && role !== 'operations' && <div role="status"/);
+  assert.doesNotMatch(center,/Payment and logistics updates are available here/);
+  assert.match(center,/role !== 'sales' && role !== 'accounting' && role !== 'warehouse' && role !== 'production' && role !== 'logistics' && role !== 'owner' && role !== 'operations' && <button[\s\S]*?<Trash2 size=\{12\} \/> Clear read/);
   assert.match(center,/error \? <p role="alert">\{error\}<\/p>/);
   assert.match(provider,/watchNotificationRefresh\(\(\) =>/);
 });
@@ -84,7 +87,7 @@ test("Sales retains its existing authenticated notification endpoint", () => {
 test("Approved employee roles use authenticated account-scoped notification state", () => {
   const provider = read("../store/notifications.tsx");
 
-  assert.match(provider,/new Set<Role>\(\[\s*"production", "warehouse", "operations", "owner", "accounting"\s*\]\)/);
+  assert.match(provider,/new Set<Role>\(\[\s*"sales", "production", "warehouse", "operations", "owner", "accounting", "logistics"\s*\]\)/);
   assert.match(provider,/ScopedNotificationsProvider key=\{scope\}/);
   assert.match(provider,/realMode && role !== session\.role/);
   assert.match(provider,/\/api\/phase2\/notifications\?/);

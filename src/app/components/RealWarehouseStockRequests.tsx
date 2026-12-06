@@ -4,7 +4,7 @@ import { StockRequestsModal, type StockRequestPresentation } from "./StockReques
 import { useMaterials } from "../store/materials";
 import { mapStockRequestRecord, type ApiRequest } from "./stockRequestPresentation";
 
-export function RealWarehouseStockRequests({ onClose }: { onClose: () => void }) {
+export function RealWarehouseStockRequests({ onClose, initialRequestId }: { onClose: () => void; initialRequestId?: string }) {
   const { rawMaterials } = useMaterials();
   const [rows, setRows] = useState<ApiRequest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -54,6 +54,7 @@ export function RealWarehouseStockRequests({ onClose }: { onClose: () => void })
     <StockRequestsModal
       mode="warehouse"
       onClose={onClose}
+      initialRequestId={initialRequestId}
       adapter={{ requests, loading, error, saving, retry: load, respond }}
     />
   );

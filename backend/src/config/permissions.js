@@ -50,7 +50,7 @@ const PERMISSIONS = Object.freeze({
     stockRequests: ['read', 'create'],
     orders: ['read', 'create', 'update', 'approve'],
     inventory: ['read'],
-    notifications: ['read']
+    notifications: ['read', 'update']
   },
 
   production: {
@@ -70,6 +70,7 @@ const PERMISSIONS = Object.freeze({
   },
 
   logistics: {
+    notifications: ['read', 'update'],
     deliveries: ['read', 'update'],
     waybills: ['read']
   },

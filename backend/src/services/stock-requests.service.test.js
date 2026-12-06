@@ -268,6 +268,20 @@ function processingHarness({
         return [[{ id: '91' }]];
       }
 
+      // The stock_request.processed audit hook notifies the active Sales
+      // requester after the Warehouse response is persisted. Model that
+      // recipient lookup separately from the workflow's request lookup.
+      if (sql.includes('FROM stock_request sr') && sql.includes("LOWER(r.role_name)='sales'")) {
+        const sufficient = quantityStatus === 'verified'
+          && quantityOnHand !== null
+          && Number(quantityOnHand) >= 5;
+        return [[{
+          userId: '8',
+          inquiryReference: 'INQ-091',
+          status: sufficient ? 'updated' : 'update_requested'
+        }]];
+      }
+
       if (sql.includes('FROM stock_request WHERE')) {
         return [[{
           stock_request_id: '501',

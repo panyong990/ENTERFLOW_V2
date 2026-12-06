@@ -159,8 +159,6 @@ export async function insertInquiry(c, clientId, userId, data) {
 
   requireThat(timestamp, 'SERVICE_UNAVAILABLE');
 
-  await notifyRole(c, 'sales', 'New inquiry', ref, 'inquiry');
-
   return {
     result: {
       id: inquiryId,
@@ -364,7 +362,7 @@ export function createClientPortalService({
       revisionNumber: q.revisionNumber,
       reason
     });
-    await notifyRole(c, 'sales', 'Quotation revision requested', inquiryId, 'quotation');
+    await notifyRole(c, 'sales', 'Quotation revision requested', inquiry.reference, 'quotation');
     return ok({
       id: requestId,
       orderId: inquiryId,
@@ -483,7 +481,6 @@ export function createSalesOrdersService({
         resolvedCancellationStatus: 'rejected'
       }, reason);
       const clientRecipientAvailable = await notifyClient(c, i.clientId, 'Inquiry rejected', reason, 'inquiry');
-      await notifyRole(c, 'sales', 'Inquiry rejected', i.reference, 'inquiry');
       if (!clientRecipientAvailable) try {
         console.warn(JSON.stringify({
           event: 'inquiry_rejection_client_recipient_unavailable',

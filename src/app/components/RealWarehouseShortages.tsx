@@ -44,9 +44,9 @@ function eligible(report: Report) {
 }
 
 export function RealWarehouseShortages({
-  onClose
+  onClose, initialReportId
 }: {
-  onClose: () => void
+  onClose: () => void; initialReportId?: string
 }) {
   const { refreshInventory } = useMaterials();
 
@@ -68,6 +68,7 @@ export function RealWarehouseShortages({
     try {
       const result = await listWarehouseShortages();
       setReports(result);
+      if (initialReportId && result.some(report => report.id === initialReportId)) setSelectedId(initialReportId);
       return result as Report[];
     } catch (cause) {
       setError(cause instanceof Error
@@ -81,7 +82,7 @@ export function RealWarehouseShortages({
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [initialReportId]);
 
   const selected = reports.find(r => r.id === selectedId);
 

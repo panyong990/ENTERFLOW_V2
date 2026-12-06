@@ -226,7 +226,7 @@ function getJOTemplateData(job: Job): JOTemplateData {
   };
 }
 
-export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readOnly?: boolean }) {
+export function ProductionFloor({ readOnly: requestedReadOnly = false, targetJobOrderId, targetShortageId }: { readOnly?: boolean; targetJobOrderId?: string; targetShortageId?: string }) {
   const { mode, role } = useSession();
   const realMode = mode === "real";
   const readOnly = requestedReadOnly || realMode;
@@ -252,6 +252,15 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
   const [detailClosing, setDetailClosing] = useState(false);
   const closeDetail = () => setDetailClosing(true);
   const hasActiveFilters = joStatusFilter !== "active" || stageFilter !== "all" || dateFilter !== "all";
+
+  useEffect(() => {
+    if (!realMode || !targetJobOrderId) return;
+    setSearchQuery("");
+    setDetailClosing(false);
+    setDetailTab("overview");
+    if (targetShortageId) setStageMonitorId(targetJobOrderId);
+    else setDetailId(targetJobOrderId);
+  }, [realMode, targetJobOrderId, targetShortageId]);
 
   /* Include JO workflow records through Logistics so completed JOs remain viewable. */
   const productionInquiries = useMemo(
@@ -977,6 +986,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
               <ProductionShortageControls
                 key={remote.detail.id}
                 record={remote.detail}
+                targetShortageId={targetShortageId}
                 busy={mutationBusy || remote.detailLoading || remote.loading || Boolean(remote.error)}
                 onMutation={runShortageAction}
                 leadingAction={activityButton}

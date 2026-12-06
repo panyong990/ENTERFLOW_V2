@@ -77,6 +77,7 @@ test('MySQL numeric-string stage positions authorize valid Production actions', 
     status: 'prepared',
     currentStageCursor: '0',
     paused: false,
+    manualHold: false,
     stageCoverage: 'valid',
     allStagesCompleted: false,
     stages: Array.from({length:9},(_,index)=>({
@@ -111,6 +112,68 @@ test('MySQL numeric-string stage positions authorize valid Production actions', 
 
   assert.equal(
     productionStageAction(mapped,9,'complete_jo','production',false),
+    null
+  );
+
+
+  // Unknown and active hold states must remain fail-closed.
+  for(const invalidHold of [undefined,null,true,0,1,'false','true']){
+    const candidate=structuredClone(raw);
+
+    if(invalidHold===undefined){
+      delete candidate.manualHold;
+    }else{
+      candidate.manualHold=invalidHold;
+    }
+
+    const record=mapProductionJobOrder(candidate);
+
+    assert.equal(
+      productionMutationReady(record,'production',false),
+      false,
+      'Invalid or active hold must block ordinary actions'
+    );
+
+    assert.equal(
+      productionStageAction(record,0,'advance','production',false),
+      null
+    );
+  }
+
+  // Explicitly held stages may resume only under the valid contract.
+  const held=structuredClone(raw);
+  held.status='in_production';
+  held.manualHold=true;
+  held.manualHoldStageId='19';
+  held.stages[0].status='in_progress';
+
+  const heldRecord=mapProductionJobOrder(held);
+
+  assert.equal(
+    productionMutationReady(heldRecord,'production',false),
+    false
+  );
+
+  assert.deepEqual(
+    productionStageAction(heldRecord,0,'resume','production',false),
+    {action:'resume',stageId:'19'}
+  );
+
+  assert.equal(
+    productionStageAction(
+      {...heldRecord,manualHoldStageId:'20'},
+      0,'resume','production',false
+    ),
+    null
+  );
+
+  assert.equal(
+    productionStageAction(heldRecord,0,'resume','operations',false),
+    null
+  );
+
+  assert.equal(
+    productionStageAction(heldRecord,0,'resume','production',true),
     null
   );
 

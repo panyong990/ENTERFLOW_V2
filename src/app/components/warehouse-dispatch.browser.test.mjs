@@ -49,7 +49,41 @@ test('one MAIN dispatch table contains real data, expandable Waybill, stored QR/
   const h=await fixture(t);
   assert.equal(await h.page.getByRole('heading',{name:'Warehouse Shipment Records'}).count(),0);
   assert.equal(await h.page.getByText('Real dispatch records are unavailable.',{exact:true}).count(),0);
-  assert.deepEqual(await h.section.getByRole('columnheader').allTextContents(),['JO No.','Client','Item','Qty','Method','Status']);
+  const table=h.section.locator('table[aria-label="Real dispatch shipments"]');
+  await table.waitFor({state:'visible'});
+  assert.equal(await table.count(),1);
+
+  const headers=table.locator('thead th');
+  const expectedHeaders=['JO No.','Client','Item','Qty','Method','Status'];
+
+  assert.deepEqual(await headers.allTextContents(),expectedHeaders);
+
+  const semanticHeaders=await table.getByRole('columnheader').count();
+
+  if(semanticHeaders!==6){
+    console.log("HEADER_ROLE_DIAGNOSTIC",JSON.stringify({
+      visibleRoles:semanticHeaders,
+      rolesIncludingHidden:await table.getByRole(
+        'columnheader',{includeHidden:true}
+      ).count(),
+      headers:await headers.evaluateAll(nodes=>nodes.map(node=>({
+        text:node.textContent,
+        display:getComputedStyle(node).display,
+        visibility:getComputedStyle(node).visibility,
+        parentDisplay:getComputedStyle(node.parentElement).display,
+        width:node.getBoundingClientRect().width,
+        height:node.getBoundingClientRect().height
+      })))
+    }));
+  }
+
+  assert.equal(semanticHeaders,6,
+    "Dispatch headers must expose columnheader roles");
+
+  for(let index=0;index<expectedHeaders.length;index++){
+    assert.equal(await headers.nth(index).isVisible(),true,
+      "Dispatch header must be visible: "+expectedHeaders[index]);
+  }
   const row=h.section.locator('tr[data-shipment-id="41"]');assert.equal(await row.locator('td').nth(3).innerText(),'8');assert.equal(await row.locator('td').nth(5).innerText(),'Pending');
   await h.section.getByRole('button',{name:/Shipment 41/}).click();
   await h.section.getByText('WB-STORED-41',{exact:true}).waitFor();

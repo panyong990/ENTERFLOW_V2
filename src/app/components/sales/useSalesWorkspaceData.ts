@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
+import { validateSalesDashboard } from './dashboardResponse.mjs';
 
 export interface SalesDashboardData {
-  activePurchaseOrders?: number;
-  currentMonthVerifiedRevenue?: string;
-  weeklyOrders?: { date: string; orders: number }[];
-  productionStages?: { status: string; total: number }[];
+  activePurchaseOrders: number;
+  currentMonthVerifiedRevenue: string;
+  weeklyOrders: { date: string; orders: number }[];
+  productionStages: { status: string; total: number }[];
+  generatedAt: string; timezone: 'Asia/Manila'; reportingMonth: string; weekStart: string; asOfDate: string;
   pendingInquiries: number; quotationsSent: number; purchaseOrdersReceived: number;
   verifiedRevenue: string; monthlyVerifiedRevenue: { month: string; amount: string }[];
 }
@@ -26,7 +28,8 @@ export function useSalesWorkspaceData<T>(path: string, enabled = true) {
     const controller = new AbortController(), token = ++sequence.current;
     setData(null); setError(""); setLoading(true);
     api<T>(path, { signal: controller.signal }).then(value => {
-      if (token === sequence.current) setData(value);
+      const validated = path === '/api/sales/dashboard' ? validateSalesDashboard(value) : value;
+      if (token === sequence.current) setData(validated);
     }).catch(cause => {
       if (token === sequence.current && !controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Sales records unavailable.");
     }).finally(() => {

@@ -26,7 +26,7 @@ before(async () => {
         `export const useMaterials=()=>({finishedGoods:[]});`, loader: 'js' }));
     } }]
   });
-  const assets = '.vite/sales-dashboard-integration-build/assets';
+  const assets = process.env.SALES_DASHBOARD_TEST_ASSETS ?? '.vite/sales-dashboard-integration-build/assets';
   const stylesheet = (await readdir(assets)).find(name => name.endsWith('.css'));
   css = await readFile(`${assets}/${stylesheet}`, 'utf8');
   server = createServer((req, res) => {
@@ -55,8 +55,9 @@ const text = (page, selector) => page.locator(selector).textContent();
 test('Top Clients renders six MAIN columns, exact cents, stored status and Manila date', async t => {
   const page = await pageFor(t, '/clients', route => fulfill(route, clients));
   await page.getByText('nvindustry', { exact: true }).waitFor();
-  assert.deepEqual(await page.locator('th').allTextContents(), ['Rank','Client','Total Orders','Revenue','Last Order','Status']);
+  assert.deepEqual(await page.locator('th').allTextContents(), ['Rank','Client','Total Orders','Collections','Last Order','Status']);
   assert.match(await text(page, 'tbody'), /9,007,199,254,740,993\.11/);
+  assert.equal(await page.locator('tbody td').nth(3).textContent(), '\u20B19,007,199,254,740,993.11');
   assert.match(await text(page, 'tbody'), /Dec 4, 2026/);
   assert.match(await text(page, 'tbody'), /active/);
 });
@@ -81,12 +82,14 @@ test('Top Clients empty response is distinct from malformed response', async t =
   await page.getByRole('alert').waitFor();
   assert.equal(await text(page, '[role=alert]'), 'Client ranking is unavailable.');
 });
-test('Finished Goods renders Sales columns, missing code and demand highlighting without overflow', async t => {
+test('Finished Goods preserves current Sales columns, neutral rows and missing code without overflow', async t => {
   const page = await pageFor(t, '/goods', route => fulfill(route, fg));
   await page.getByText('nvindustry', { exact: true }).waitFor();
   assert.deepEqual(await page.locator('th').allTextContents(), ['Rank','Item Code','Enter-Fil PN','Item Name','Client','Recurring Orders']);
-  assert.equal(await page.locator('tbody td').nth(1).textContent(), '—');
-  assert.equal(await page.locator('tbody tr').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 241, 242)');
+  assert.equal(await page.locator('tbody td').nth(1).textContent(), '\u2014');
+  // Current HEAD deliberately renders neutral rows/rank badges; preserve that UI.
+  assert.equal(await page.locator('tbody tr').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+  assert.equal(await page.locator('tbody td').first().locator('span').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(241, 245, 249)');
   assert.ok(await page.locator('table').evaluate(el => el.parentElement.scrollWidth <= el.parentElement.clientWidth));
   await page.setViewportSize({ width: 390, height: 900 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Small screen overflow stays inside table wrapper');

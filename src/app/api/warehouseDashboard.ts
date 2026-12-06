@@ -73,7 +73,20 @@ function isCount(value: unknown): value is number {
 
 function isQuantity(value: unknown): value is string {
   return typeof value === "string" &&
-    /^\d+(?:\.\d+)?$/.test(value);
+    /^[0-9]+(?:[.][0-9]{1,4})?$/.test(value);
+}
+
+function quantityUnits(value: string): bigint {
+  const negative = value.startsWith("-");
+  const [whole, fraction = ""] = value.replace(/^-/, "").split(".");
+  const units = BigInt(whole) * 10000n +
+    BigInt(fraction.padEnd(4, "0"));
+  return negative ? -units : units;
+}
+
+function uniqueIdentities(ids: string[]) {
+  return ids.every(id => id.trim().length > 0) &&
+    new Set(ids).size === ids.length;
 }
 
 function nullableQuantity(value: unknown) {
@@ -172,9 +185,45 @@ export async function getWarehouseDashboard(signal?: AbortSignal) {
         nullableQuantity(row.newQty) &&
         (row.oldQty === null || row.newQty === null
           ? row.quantityChange === null
-          : typeof row.quantityChange === "string" && /^-?\d+(?:\.\d+)?$/.test(row.quantityChange))
+          : typeof row.quantityChange === "string" && /^-?[0-9]+(?:[.][0-9]{1,4})?$/.test(row.quantityChange))
       ))
     )
+  ) {
+    throw new Error("Invalid Warehouse Dashboard response.");
+  }
+
+  const invalidStockAlert = result.lowStockAlerts.some(row => {
+    const current = quantityUnits(row.current);
+
+    if (row.status === "out-of-stock") {
+      return current !== 0n;
+    }
+
+    return current <= 0n ||
+      row.minimum === null ||
+      current > quantityUnits(row.minimum);
+  });
+
+  const invalidMovement = result.recentActivity.some(row => {
+    if (row.kind === "dispatch") return false;
+    if (row.oldQty == null || row.newQty == null) return false;
+
+    return quantityUnits(row.newQty) - quantityUnits(row.oldQty) !==
+      quantityUnits(row.quantityChange!);
+  });
+
+  const finishedQuantity = quantityUnits(f.totalQuantity);
+
+  if (
+    l.unverifiedItems > result.trackedRawMaterialItems ||
+    l.confirmedItems > result.trackedRawMaterialItems - l.unverifiedItems ||
+    (f.recordedItems === 0) !== (finishedQuantity === 0n) ||
+    invalidStockAlert ||
+    invalidMovement ||
+    !uniqueIdentities(result.lowStockAlerts.map(row => row.id)) ||
+    !uniqueIdentities(d.items.map(row => row.id)) ||
+    !uniqueIdentities(c.items.map(row => row.clientId)) ||
+    !uniqueIdentities(result.recentActivity.map(row => row.id))
   ) {
     throw new Error("Invalid Warehouse Dashboard response.");
   }

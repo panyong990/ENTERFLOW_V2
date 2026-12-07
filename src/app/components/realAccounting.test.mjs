@@ -36,15 +36,6 @@ test("Accounting preserves the full ledger and invoice UI while isolating Real M
   assert.match(read("KPICard.tsx"), /mode === "real" \? "—"/);
 });
 
-test('pending proof status takes precedence over previously verified downpayment totals', () => {
-  const source = read("Accounting.tsx");
-  const statusLogic = source.slice(source.indexOf('export function downpaymentDisplayStatus'), source.indexOf('function KPI'));
-  const pendingPrecedence = statusLogic.indexOf('if (status === "Awaiting Verification" || status === "Paid") return status;');
-  const verifiedThreshold = statusLogic.indexOf('moneyAtLeast(row.verifiedDownpaymentAmount, row.requiredDownpayment)');
-  assert.ok(pendingPrecedence >= 0, 'pending verification must be returned before a satisfied downpayment can display Verified');
-  assert.ok(verifiedThreshold > pendingPrecedence, 'the approved downpayment threshold must be checked after pending proof status');
-});
-
 test("Accounting preserves restricted Real Mode mutations and exposes reminder and receipt APIs", () => {
   const source = read("Accounting.tsx");
   for (const operation of [
@@ -67,24 +58,15 @@ test("Accounting preserves restricted Real Mode mutations and exposes reminder a
   assert.match(source, /view === "active" && !realMode/);
 });
 
-test('Payments Ledger section filters do not expand fulfillment invoices and each section has independent pagination', () => {
+test('Payments Ledger uses two paginated sections and a separate reminder preview', () => {
   const source = read("Accounting.tsx");
   assert.match(source, /useState<LedgerSectionFilter>\("all"\)/);
-  assert.match(source, /useState<Set<string>>\(\(\) => new Set\(\)\)/);
-  for (const label of ['"All"', '"Downpayment"', '"Active Payment Cycle"', '"Fulfillment Completed"']) assert.ok(source.includes(label), label);
-  assert.doesNotMatch(source, /fulfillmentExpanded|setFulfillmentExpanded/);
   assert.match(source, /aria-expanded=\{isOpen\}/);
-  assert.match(source, /const LEDGER_PAGE_SIZE = 5/);
-  assert.match(source, /paginateLedgerRecords\(filteredDownpaymentRows, sectionPages\.downpayment\)/);
-  assert.match(source, /paginateLedgerRecords\(filteredActiveCycleRows, sectionPages\["active-cycle"\]\)/);
-  assert.match(source, /paginateLedgerRecords\(filteredFulfillmentRows, sectionPages\.fulfillment\)/);
-  assert.match(source, /key: "fulfillment",\s+label: "FULFILLMENT COMPLETED/);
-  assert.match(source, /<RecordPagination disabled=\{remote.loading\|\|remote.busy\}/);
-  assert.match(source, /<table className=\{realMode \?/);
-  assert.match(source, /aria-controls=\{`invoice-details-\$\{r\.id\}`\}/);
-  assert.match(source, /matchesSearch\(r\) && inDateRange\(r\)/);
-  assert.match(read('accounting/useAccountingLedgerNavigation.ts'), /section:'fulfillment',status:'ALL'/);
-  assert.match(source, /setSectionPages\(p=>\(\{\.\.\.p,\[section.key\]:page\}\)\)/);
+  assert.match(source, /aria-controls=\{detailId\}/);
+  assert.match(source, /section: "reminder-preview"/);
+  assert.doesNotMatch(source, /key: "fulfillment"/);
+  assert.doesNotMatch(read('accounting/useAccountingLedgerNavigation.ts'), /fulfillment/);
+  assert.match(source, /<RecordPagination/);
 });
 
 test("Real Accounting reads invoices and payments from the backend APIs", () => {
@@ -380,21 +362,21 @@ test('backend proof reviews lock duplicate submissions, reload authoritative rec
 });
 
 test('original Accounting rows and expanded details render Real records without duplicate API panels', async () => {
-  const row = adapter.accountingInvoiceRow(invoice, [payment, { ...payment, id: 'verified-payment', verificationStatus: 'verified', verifiedAmount: '12.30' }]);
+  const row = adapter.accountingInvoiceRow({...invoice,ledgerSection:'downpayment',ledgerStatus:'AWAITING VERIFICATION'}, [payment, { ...payment, id: 'verified-payment', verificationStatus: 'verified', verifiedAmount: '12.30' }]);
   const unpaid = adapter.accountingInvoiceRow({ ...invoice, id:'unpaid', reference:'INV-existing', purchaseOrderId:'2',
-    businessPurchaseOrderReference:'PO-001', itemNames:'Air Filter', status:'issued', hasPendingProof:false, latestProofStatus:null,
+    businessPurchaseOrderReference:'PO-001', itemNames:'Air Filter', ledgerSection:'downpayment', ledgerStatus:'AWAITING DOWNPAYMENT', status:'issued', hasPendingProof:false, latestProofStatus:null,
     requiredDownpayment:'77415.52', amount:'154831.04', outstandingAmount:'154831.04', verifiedAmount:'0.00', verifiedDownpaymentAmount:'0.00' }, []);
   const invoice5Proof = { ...payment, id:'pending-invoice-5', invoiceId:'invoice-5', orderId:'order-5', paymentType:'BALANCE_PAYMENT' };
   const invoice5 = adapter.accountingInvoiceRow({ ...invoice, id:'invoice-5', orderId:'order-5', orderReference:'ORDER-005',
-    reference:'INV-005', status:'partially_paid', paymentTermCode:'NET15', amount:'3000000.00', requiredDownpayment:'539890.43',
+    reference:'INV-005', ledgerSection:'active-cycle', ledgerStatus:'AWAITING VERIFICATION', status:'partially_paid', paymentTermCode:'NET15', amount:'3000000.00', requiredDownpayment:'539890.43',
     verifiedAmount:'539890.43', verifiedDownpaymentAmount:'539890.43', outstandingAmount:'2460109.57', dueOn:'2026-12-19',
     paymentCycleStartedAt:'2026-12-04', signedDeliveryReceiptStatus:'received',
-    signedDeliveryReceiptReceivedAt:'2026-12-04T10:00:00.000Z', fulfillmentStatus:'completed', hasPendingProof:true }, [invoice5Proof]);
+    signedDeliveryReceiptReceivedAt:'2026-12-05T10:00:00.000Z', fulfillmentStatus:'completed', hasPendingProof:true }, [invoice5Proof]);
   globalThis.__accountingRegression = { rows: [row, unpaid, invoice5], summary, summaryError: '', uncertain: false, loading: false, error: '', proofError: '', reviewError: '', busy: false, refresh() {}, canReview() { return true; }, reviewPayment() {} };
-  const ui = await fixture("export {Accounting, downpaymentDisplayStatus, hasBackendPaymentCycle, reminderEmptyState, paginateLedgerRecords, isEligibleReminder} from './src/app/components/Accounting.tsx';", [{ name: 'accounting-only-dependencies', setup(build) {
+  const ui = await fixture("export {Accounting, downpaymentDisplayStatus, reminderEmptyState, isEligibleReminder} from './src/app/components/Accounting.tsx';", [{ name: 'accounting-only-dependencies', setup(build) {
     build.onResolve({ filter: /RealAccounting$|store\/session$|store\/orders$|store\/notifications$|NotificationBell$|OfficialReceiptPreviewModal$/ }, args => ({ path: args.path, namespace: 'accounting-fixture' }));
     build.onLoad({ filter: /.*/, namespace: 'accounting-fixture' }, args => {
-      if (args.path.endsWith('RealAccounting')) return { contents: "export const useRealAccounting = () => globalThis.__accountingRegression; export const accountingInvoicePreview = () => {throw Error('Fixture requires an explicit preview click')}; export const accountingMoney = value => value == null || value === '' || (typeof value === 'number' && !Number.isFinite(value)) ? '—' : '₱' + value;" };
+      if (args.path.endsWith('RealAccounting')) return { contents: "export const useRealAccounting = () => globalThis.__accountingRegression; export const accountingInvoiceRow = () => {throw Error(\"Fixture requires opening reminders\")}; export const accountingInvoicePreview = () => {throw Error('Fixture requires an explicit preview click')}; export const accountingMoney = value => value == null || value === '' || (typeof value === 'number' && !Number.isFinite(value)) ? '—' : '₱' + value;" };
       if (args.path.endsWith('store/session')) return { contents: "export const useSession = () => ({mode:'real', name:'Accounting'});" };
       if (args.path.endsWith('store/notifications')) return { contents: "export const useNotifications = () => ({push(){throw new Error('Real mode must not emit demo notifications')}});" };
       if (args.path.endsWith('store/orders')) return { contents: "export const useOrders = () => ({inquiriesByStage:()=>[], byClient:()=>{throw new Error('Real mode must not read demo client receipts')}}); export const paymentDaysRemaining=()=>undefined; export const formatMoney=v=>Number.isFinite(v)?String(v):'INVALID'; export const toMoneyCents=()=>{throw new Error('Real mode must not calculate finances')}; export const fromMoneyCents=toMoneyCents; export const paymentState=toMoneyCents; export const paymentRecords=toMoneyCents; export const hasValidSignedDeliveryReceipt=toMoneyCents; export const paymentSubmissionAllowance=toMoneyCents; export const poNumberForDisplay=toMoneyCents;" };
@@ -465,7 +447,7 @@ test('original Accounting rows and expanded details render Real records without 
       'PO-001',
       'Backend Client',
       '154831.04',
-      'No payment proof submitted',
+      'DOWNPAYMENT',
       'Awaiting Downpayment',
       'View Invoice'
     ]) {
@@ -482,22 +464,25 @@ test('original Accounting rows and expanded details render Real records without 
     assert.deepEqual(renderingFailures, [],
       'Accounting rendering mismatches:\n' + renderingFailures.join('\n'));
     const balanceProof = { ...payment, id: 'balance-pending', invoiceId: 'invoice-real', paymentType: 'BALANCE_PAYMENT', verificationStatus: 'pending' };
-    const verifiedDownpayment = adapter.accountingInvoiceRow({ ...invoice, status: 'issued', requiredDownpayment: '20.00', verifiedDownpaymentAmount: '20.00', verifiedAmount: '20.00', outstandingAmount: '80.00', hasPendingProof: true }, [balanceProof]);
+    const verifiedDownpayment = adapter.accountingInvoiceRow({ ...invoice, status: 'issued', ledgerStatus: 'AWAITING VERIFICATION', requiredDownpayment: '20.00', verifiedDownpaymentAmount: '20.00', verifiedAmount: '20.00', outstandingAmount: '80.00', hasPendingProof: true }, [balanceProof]);
     assert.equal(ui.downpaymentDisplayStatus(verifiedDownpayment), 'Awaiting Verification');
-    assert.equal(ui.hasBackendPaymentCycle(invoice5), true);
+    const legacySetup = { ...invoice, status:'partially_paid', requiredDownpayment:'20.00',
+      verifiedDownpaymentAmount:'20.00', verifiedAmount:'20.00', outstandingAmount:'80.00',
+      hasPendingProof:'0', fulfillmentStatus:'incomplete', signedDeliveryReceiptReceivedAt:null };
+    assert.equal(ui.downpaymentDisplayStatus(adapter.accountingInvoiceRow(legacySetup, [])), 'Verified');
+    assert.equal(ui.downpaymentDisplayStatus(adapter.accountingInvoiceRow({
+      ...legacySetup, ledgerSection:'downpayment', ledgerStatus:'UNAVAILABLE'
+    }, [])), 'Unavailable');
+    assert.equal(invoice5.paymentType, 'BALANCE PAYMENT');
+    assert.equal(adapter.accountingInvoiceRow(invoice5.backend.invoice, []).paymentType, 'BALANCE PAYMENT');
     assert.equal(invoice5.fulfillmentCompleted, true);
     assert.ok(!markup.includes('accounting-fulfillment-payment-cycle'));
-    assert.ok(markup.includes('aria-controls="invoice-details-invoice-5"'));
+    assert.ok(markup.includes('aria-controls="invoice-details-active-active-cycle-invoice-5"'));
     assert.ok(markup.includes('aria-expanded="false"'));
-    assert.ok(read('Accounting.tsx').includes('label: "FULFILLMENT COMPLETED'), 'the fulfillment section remains in the ledger');
+    assert.ok(!markup.includes('FULFILLMENT COMPLETED ? PAYMENT CYCLE'));
     assert.ok(markup.includes('INV-005'), 'the invoice reference remains visible while collapsed');
-    assert.ok(!markup.includes('Payment Cycle Started</div>'), 'fulfillment details are collapsed by default');
-    for (const label of ['All', 'Downpayment', 'Active Payment Cycle', 'Fulfillment Completed']) assert.ok(markup.includes(`>${label}</button>`), label);
-    const records = Array.from({ length: 12 }, (_, index) => `record-${index + 1}`);
-    assert.deepEqual(ui.paginateLedgerRecords(records, 1), { records: records.slice(0, 5), page: 1, pageCount: 3, start: 1, end: 5, total: 12 });
-    assert.deepEqual(ui.paginateLedgerRecords(records, 3), { records: records.slice(10), page: 3, pageCount: 3, start: 11, end: 12, total: 12 });
-    assert.equal(ui.paginateLedgerRecords(records, 99).page, 3);
-    assert.deepEqual(ui.paginateLedgerRecords([], 4), { records: [], page: 1, pageCount: 1, start: 0, end: 0, total: 0 });
+    assert.ok(!markup.includes('id="invoice-details-active-active-cycle-invoice-5"'), 'cycle details are collapsed by default');
+    for (const label of ['All', 'Downpayment', 'Active Payment Cycle']) assert.ok(markup.includes(`>${label}</button>`), label);
     for (const value of [0, '0', false, 1, '1', true, undefined, null, 2, 'pending']) {
       const mapped = adapter.accountingInvoiceRow({ ...invoice, id: `proof-${String(value)}`, status: 'partially_paid',
         paymentTermCode: 'NET15', dueOn: '2026-12-19', paymentCycleStartedAt: '2026-12-04',
@@ -507,7 +492,6 @@ test('original Accounting rows and expanded details render Real records without 
       ]);
       const expectedPending = ![0, '0', false].includes(value);
       assert.equal(mapped.backend.invoice.hasPendingProof, expectedPending, `${String(value)} is normalized at the mapping boundary`);
-      assert.equal(ui.downpaymentDisplayStatus(mapped) === 'Awaiting Verification', expectedPending, `${String(value)} controls ledger classification`);
       assert.equal(ui.isEligibleReminder(mapped), !expectedPending, `${String(value)} controls reminder eligibility`);
     }
     const paidWithStaleFlag = adapter.accountingInvoiceRow({ ...invoice, id: 'paid-proof', status: 'paid', hasPendingProof: true }, []);

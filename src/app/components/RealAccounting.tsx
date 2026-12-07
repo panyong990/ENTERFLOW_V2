@@ -6,6 +6,7 @@ import { documentWorkflowApi, type PaymentProofQueueRow } from '../api/documentW
 import type { Invoice } from './Accounting';
 import type { SalesInvoicePreviewDetail } from './sales/SalesIssuedInvoice';
 import { formatWorkflowDate } from '../workflowTimestamps.mjs';
+import { moneyAtLeast } from './sales/pipelineModel.mjs';
 
 export function accountingInvoicePreview(invoice: AccountingInvoice): SalesInvoicePreviewDetail {
   return {
@@ -39,11 +40,17 @@ export function accountingInvoiceRow(invoice: AccountingInvoice, payments: Accou
   const normalizedInvoice = { ...invoice, hasPendingProof: normalizeHasPendingProof(invoice.hasPendingProof) };
   const records = payments.filter(payment => payment.invoiceId === invoice.id && payment.orderId === invoice.orderId);
   const types = [...new Set(records.map(payment => payment.paymentType).filter((value): value is string => Boolean(value)))];
+  const downpaymentDue = typeof invoice.requiredDownpayment === 'string' &&
+    /[1-9]/.test(invoice.requiredDownpayment) &&
+    !moneyAtLeast(invoice.verifiedDownpaymentAmount, invoice.requiredDownpayment);
   return {
     id: invoice.id, date: formatWorkflowDate(invoice.issuedOn, ''), inv: invoice.reference,
     po: invoice.businessPurchaseOrderReference ?? invoice.purchaseOrderReference ?? '—', client: invoice.companyName || 'Unavailable', item: invoice.itemNames || 'Unavailable', amount: Number(invoice.amount),
     payment: invoice.paymentTermLabel ?? 'Unavailable',
-    paymentType: types.length === 1 ? types[0].replaceAll('_', ' ') : types.length > 1 ? 'Payment history'
+    paymentType: invoice.ledgerSection === 'active-cycle' ? 'BALANCE PAYMENT'
+      : invoice.ledgerSection === 'downpayment' && downpaymentDue && ['issued', 'partially_paid'].includes(invoice.status ?? '') ? 'DOWNPAYMENT'
+      : invoice.ledgerSection ? '—'
+      : types.length === 1 ? types[0].replaceAll('_', ' ') : types.length > 1 ? 'Payment history'
       : normalizedInvoice.hasPendingProof ? 'Payment proof submitted' : invoice.latestProofStatus === null ? 'No payment proof submitted'
         : invoice.latestProofStatus ? 'Payment history' : 'Proof status unavailable',
     status: 'unavailable', fulfillmentCompleted: invoice.fulfillmentStatus === 'completed' ? true : invoice.fulfillmentStatus === 'incomplete' ? false : null,
@@ -125,6 +132,7 @@ export function useRealAccounting(enabled: boolean, navigation?:LedgerNavigation
   const latestSnapshot=useRef(snapshot);
   latestSnapshot.current=snapshot;
   const actionLock = useRef(false);
+  const reviewRead = useRef<{section:keyof typeof pages.sections;version:number;invoiceId:string;proofId:string;acknowledged:boolean}|null>(null);
   const readInFlight = useRef(false);
   const refreshQueued = useRef(false);
   const automaticRead=useRef({last:0,hidden:false,deferred:false,protected:false});
@@ -168,8 +176,34 @@ export function useRealAccounting(enabled: boolean, navigation?:LedgerNavigation
   useEffect(()=>{
     if(!navigation)return;
     readInFlight.current=pages.loading||pages.refreshing;
-    if(!pages.loading&&!pages.refreshing&&!pages.error&&!busy){setUncertain(false);actionLock.current=false;}
-  },[!!navigation,pages.loading,pages.refreshing,pages.error,pages.snapshot]);
+    const source=reviewRead.current;
+    if(uncertain&&!busy&&source&&version>=source.version&&pages.sections[source.section].ready){
+      reviewRead.current=null;
+      setUncertain(false);
+      actionLock.current=false;
+    }
+  },[!!navigation,pages.loading,pages.refreshing,pages.sections,version,uncertain,busy]);
+
+  useEffect(() => {
+    const source=reviewRead.current;
+    if(!enabled||!navigation||!uncertain||busy||!source||version<source.version||
+      navigation.section===source.section||navigation.section==='overview')return;
+    const controller=new AbortController();
+    // Navigation can leave the section that supplied the proof during a write.
+    // Recover through the same Accounting-only proof read in that case.
+    void getAccountingPayment(source.proofId,controller.signal).then(proof=>{
+      if(controller.signal.aborted||reviewRead.current!==source)return;
+      if(proof.id!==source.proofId||proof.invoiceId!==source.invoiceId||
+        source.acknowledged&&proof.verificationStatus==='pending'||
+        !['pending','verified','rejected'].includes(proof.verificationStatus))throw new Error('Invalid payment review record.');
+      reviewRead.current=null;
+      setUncertain(false);
+      actionLock.current=false;
+    }).catch(cause=>{
+      if(!controller.signal.aborted)setReviewError(`${failureMessage(cause)} Refresh records before another review.`);
+    });
+    return ()=>controller.abort();
+  },[enabled,navigation?.section,version,uncertain,busy]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -204,16 +238,28 @@ export function useRealAccounting(enabled: boolean, navigation?:LedgerNavigation
     };
   }, [enabled, busy, uncertain, error, loading, refresh,readProtected]);
 
+  const pendingProof = (id:string) => snapshot?.proofs.find(row => row.id === id && row.verificationStatus === 'pending');
+  const canReview = (id: string) => {
+    const proof=pendingProof(id);
+    if(latestSnapshot.current!==snapshot||!enabled||actionLock.current||refreshQueued.current||busy||uncertain||!proof)return false;
+    if(!navigation)return !loading&&!error;
+    const section=pages.owners.get(proof.invoiceId);
+    return !!section&&pages.sections[section].ready;
+  };
+
   const reviewPayment = async (id: string, decision: 'verify' | 'reject', reason = '') => {
-    const proof = snapshot?.proofs.find(row => row.id === id && row.verificationStatus === 'pending');
+    const proof = pendingProof(id);
     const controller = lifecycle.current;
-    if (latestSnapshot.current!==snapshot || !enabled || !controller || controller.signal.aborted || refreshQueued.current || loading || error || uncertain || actionLock.current || !proof || (decision === 'reject' && !reason.trim())) return false;
+    if (!controller || controller.signal.aborted || !proof || !canReview(id) || (decision === 'reject' && !reason.trim())) return false;
+    const section=pages.owners.get(proof.invoiceId);
+    reviewRead.current=section?{section,version:version+1,invoiceId:proof.invoiceId,proofId:id,acknowledged:false}:null;
     actionLock.current = true; setBusy(true); setReviewError('');
     try {
       if (decision === 'verify') await documentWorkflowApi.verifyPayment(id, controller.signal);
       else await documentWorkflowApi.rejectPayment(id, reason.trim(), controller.signal);
       if (controller.signal.aborted) return false;
       // Only a fresh read can confirm amounts and status after the server decision.
+      if(reviewRead.current)reviewRead.current.acknowledged=true;
       setUncertain(true); refresh();
       return true;
     } catch (cause) {
@@ -226,11 +272,16 @@ export function useRealAccounting(enabled: boolean, navigation?:LedgerNavigation
     }
   };
 
-  const rows = useMemo(() => enabled && snapshot ? snapshot.invoices.map(invoice => accountingInvoiceRow(invoice, snapshot.payments)) : [], [enabled, snapshot]);
-  const canReview = (id: string) => latestSnapshot.current===snapshot && enabled && !actionLock.current && !refreshQueued.current && !loading && !error && !busy && !uncertain && Boolean(snapshot?.proofs.some(proof => proof.id === id && proof.verificationStatus === 'pending'));
+  const source=reviewRead.current;
+  const obsoleteInvoiceId=source?.acknowledged&&(version<source.version||!pages.sections[source.section].ready)
+    ? source.invoiceId : null;
+  const rows = useMemo(() => enabled && snapshot
+    ? snapshot.invoices.filter(invoice=>invoice.id!==obsoleteInvoiceId).map(invoice => accountingInvoiceRow(invoice, snapshot.payments))
+    : [], [enabled, snapshot, obsoleteInvoiceId]);
   return {
     rows,
     sections:navigation?pages.sections:undefined,
+    invoiceSection:(id:string)=>pages.owners.get(id),
     loading,
     error,
     reviewError,

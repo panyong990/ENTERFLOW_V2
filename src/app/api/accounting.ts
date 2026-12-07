@@ -31,6 +31,8 @@ export interface AccountingInvoice {
   verifiedAmount: string;
   verifiedDownpaymentAmount?: string;
   outstandingAmount?: string;
+  ledgerSection?: 'downpayment' | 'active-cycle' | 'history';
+  ledgerStatus?: 'AWAITING DOWNPAYMENT' | 'AWAITING VERIFICATION' | 'VERIFIED' | 'REJECTED' | 'PAYMENT REQUIRED' | 'PARTIAL' | 'OVERDUE' | 'PAID' | 'UNAVAILABLE';
   hasPendingProof?: number | boolean | string | null;
   officialReceiptDocumentId?: string | null;
   officialReceiptReference?: string | null;
@@ -63,8 +65,8 @@ export interface AccountingPayment {
   proofFileId: string | null;
 }
 
-export type AccountingLedgerSection='downpayment'|'active-cycle'|'fulfillment'|'history';
-export interface AccountingLedgerQuery {section:AccountingLedgerSection;q:string;status:string;from:string;to:string;page:number;pageSize:number}
+export type AccountingLedgerSection='downpayment'|'active-cycle'|'history'|'reminder-preview';
+export interface AccountingLedgerQuery {section:AccountingLedgerSection;q:string;status:string;from:string;to:string;page:number;pageSize:number;downpaymentStatus?:string;cycleStatus?:string}
 export interface AccountingLedgerPage {items:AccountingInvoice[];payments:AccountingPayment[];proofs:PaymentProofQueueRow[];total:number;page:number;pageSize:number}
 export async function getAccountingLedgerPage(query:AccountingLedgerQuery,signal?:AbortSignal){
   const result=await api<AccountingLedgerPage>('/api/accounting/ledger-page?'+queryString({...query}),{signal});

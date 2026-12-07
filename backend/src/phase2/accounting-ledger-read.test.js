@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAccountingService} from './accounting.js';
 import {validateLedgerQuery,ledgerFilter} from './accounting-ledger-read.js';
+import {DatabaseSync} from 'node:sqlite';
+import {ledgerActivationColumns,ledgerBadgeSql,ledgerLifecycleSql} from './accounting-ledger-policy.js';
+import {manilaDate} from '../../../shared/quotationValidity.mjs';
 
 const actor={userId:'9',roleCode:'accounting',accountType:'employee'};
 function fixture(query={},options={}){
@@ -13,7 +16,7 @@ function fixture(query={},options={}){
   if(query.q)visible=visible.filter(r=>[r.reference,r.companyName,r.businessPurchaseOrderReference].some(v=>v.toLowerCase().includes(query.q.toLowerCase())));
   if(query.from)visible=visible.filter(r=>r.issuedOn>=query.from);
   if(query.to)visible=visible.filter(r=>r.issuedOn<=query.to);
-  if(query.status&&query.status!=='ALL')visible=query.status==='PAID/COMPLETED'?[]:visible.filter(r=>r.proofStatus===({'AWAITING VERIFICATION':'pending',VERIFIED:'verified',REJECTED:'rejected'}[query.status]));
+  if(query.status&&query.status!=='ALL')visible=visible.filter(r=>r.proofStatus===({'AWAITING VERIFICATION':'pending',VERIFIED:'verified',REJECTED:'rejected'}[query.status]));
   visible.sort((a,b)=>b.issuedOn.localeCompare(a.issuedOn)||(BigInt(a.id)<BigInt(b.id)?1:-1));
   const calls=[],controls=[];
   const db={async getConnection(){return {async query(sql){controls.push(sql);},async rollback(){controls.push('ROLLBACK');},release(){controls.push('RELEASE');},destroy(){controls.push('DESTROY');},async execute(sql,p=[]){
@@ -36,16 +39,17 @@ for(const section of ['downpayment','active-cycle'])test(`${section}: five previ
   assert.equal(new Set(ids).size,130);assert.deepEqual(ids,h.visible.map(r=>r.id));assert.ok(h.controls.includes('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY'));assert.ok(h.controls.includes('ROLLBACK'));
 });
 test('search, business PO, dates and supported historical-proof statuses apply before count and pagination',async()=>{
-  for(const query of [{section:'downpayment',q:'Needle beyond hundred'},{section:'downpayment',q:'PO-125'},{section:'active-cycle',from:'2026-12-01',to:'2026-12-31'},{section:'downpayment',status:'VERIFIED'},{section:'downpayment',status:'REJECTED'},{section:'active-cycle',status:'AWAITING VERIFICATION'},{section:'active-cycle',status:'PAID/COMPLETED'}]){
+  for(const query of [{section:'downpayment',q:'Needle beyond hundred'},{section:'downpayment',q:'PO-125'},{section:'active-cycle',from:'2026-12-01',to:'2026-12-31'},{section:'downpayment',status:'VERIFIED'},{section:'downpayment',status:'REJECTED'},{section:'active-cycle',status:'AWAITING VERIFICATION'},{section:'active-cycle',status:'OVERDUE'}]){
     const h=fixture(query),r=await h.service.ledgerPage(actor,{...query,page:'1',pageSize:'10'});assert.equal(r.success,true,JSON.stringify(r));assert.equal(r.data.total,h.visible.length);assert.deepEqual(r.data.items.map(r=>r.id),h.visible.slice(0,10).map(r=>r.id));
     const [count,page]=h.calls;assert.deepEqual(page.p.slice(0,-2),count.p);assert.equal(count.sql.slice(count.sql.lastIndexOf(' WHERE ')),page.sql.slice(page.sql.lastIndexOf(' WHERE '),page.sql.lastIndexOf(' ORDER BY ')));
   }
 });
-test('authoritative classification reuses the exact payment projection and keeps settlement/pending proof boundaries',()=>{
-  const setup=ledgerFilter(validateLedgerQuery({section:'downpayment'})).sql;
-  assert.match(setup,/NOT EXISTS.*paymentType IN \('BALANCE_PAYMENT','FULL_PAYMENT'\)/);assert.match(setup,/outstandingAmount=0 AND e.hasPendingProof=0/);
-  const verified=ledgerFilter(validateLedgerQuery({section:'downpayment',status:'VERIFIED'}));assert.match(verified.sql,/fp.paymentType='DOWNPAYMENT'/);assert.deepEqual(verified.params,['verified']);
-  const cycle=ledgerFilter(validateLedgerQuery({section:'active-cycle',status:'REJECTED'}));assert.doesNotMatch(cycle.sql,/fp.paymentType='DOWNPAYMENT'/);assert.deepEqual(cycle.params,['rejected']);
+test('lifecycle and badge filters use exactly the values selected before paging', async()=>{
+  const q=validateLedgerQuery({section:'active-cycle',status:'OVERDUE'});
+  assert.deepEqual(ledgerFilter(q), {sql:"e.status IN ('issued','partially_paid','paid') AND e.ledgerSection=? AND e.ledgerStatus=?",params:['active-cycle','OVERDUE']});
+  const h=fixture(q),result=await h.service.ledgerPage(actor,{section:'active-cycle',status:'OVERDUE'});
+  assert.equal(result.success,true);
+  for(const {sql,p} of h.calls){assert.match(sql,/invoice_lifecycle.*ledgerSection/s);assert.match(sql,/ledgerStatus=\?/);assert.doesNotMatch(sql,/legacy_payments|paymentType IN/);assert.equal(p[1],h.calls[0].p[1]);}
 });
 test('page clamping and genuinely empty results return valid metadata',async()=>{
   const h=fixture(),r=await h.service.ledgerPage(actor,{section:'downpayment',page:'999',pageSize:'10'});assert.equal(r.data.page,13);assert.equal(r.data.items.length,10);
@@ -53,7 +57,7 @@ test('page clamping and genuinely empty results return valid metadata',async()=>
 });
 test('unauthorized identities, unsupported financial filters, extra fields and invalid pagination fail before connection',async()=>{
   const h=fixture();for(const roleCode of ['operations','owner','admin','sales','client'])assert.equal((await h.service.ledgerPage({...actor,roleCode},{section:'downpayment'})).code,'FORBIDDEN');
-  for(const bad of [{section:'other'},{section:'downpayment',status:'PAID/COMPLETED'},{section:'active-cycle',status:'OVERDUE'},{section:'downpayment',page:'0'},{section:'downpayment',pageSize:'101'},{section:'downpayment',page:'1e2'},{section:'downpayment',q:'x'.repeat(255)},{section:'downpayment',from:'2026-02-30'},{section:'downpayment',from:'2026-12-05',to:'2026-01-01'},{section:'downpayment',userId:'2'}])assert.equal((await h.service.ledgerPage(actor,bad)).code,'VALIDATION_ERROR',JSON.stringify(bad));
+  for(const bad of [{section:'other'},{section:'downpayment',status:'PAID/COMPLETED'},{section:'active-cycle',status:'PAID/COMPLETED'},{section:'downpayment',page:'0'},{section:'downpayment',pageSize:'101'},{section:'downpayment',page:'1e2'},{section:'downpayment',q:'x'.repeat(255)},{section:'downpayment',from:'2026-02-30'},{section:'downpayment',from:'2026-12-05',to:'2026-01-01'},{section:'downpayment',userId:'2'}])assert.equal((await h.service.ledgerPage(actor,bad)).code,'VALIDATION_ERROR',JSON.stringify(bad));
   assert.equal(h.calls.length,0);assert.equal(h.controls.length,0);
 });
 test('page reads have a fixed bulk-query count and receipt metadata is not fabricated',async()=>{
@@ -62,14 +66,17 @@ test('page reads have a fixed bulk-query count and receipt metadata is not fabri
   const conflict=fixture({}, {receipts:[receipt]}),c=await conflict.service.ledgerPage(actor,{section:'downpayment'});assert.equal(c.data.items[0].officialReceiptStatus,'conflict');
 });
 
-test('incoming fulfillment scope remains physical and includes financially closed records',()=>{
+test('retained physical API scope and the on-demand reminder preview stay independent of lifecycle membership',async()=>{
   const q=validateLedgerQuery({section:'fulfillment',page:'14',pageSize:'10'});
-  assert.equal(q.page,14);const filter=ledgerFilter(q);
-  assert.match(filter.sql,/fulfillmentStatus='completed'/);
-  assert.match(filter.sql,/signedDeliveryReceiptReceivedAt IS NOT NULL/);
-  assert.doesNotMatch(filter.sql,/NOT .*status='paid'|paymentType IN/);
+  assert.equal(q.page,14);
+  assert.match(ledgerFilter(q).sql,/fulfillmentStatus='completed'.*signedDeliveryReceiptReceivedAt IS NOT NULL/);
   assert.throws(()=>validateLedgerQuery({section:'fulfillment',status:'VERIFIED'}));
-  assert.match(ledgerFilter(validateLedgerQuery({section:'downpayment'})).sql,/NOT .*outstandingAmount=0 AND e.hasPendingProof=0/);
+  const h=fixture({section:'reminder-preview'});
+  const result=await h.service.ledgerPage(actor,{section:'reminder-preview',q:'INV-005',downpaymentStatus:'VERIFIED',cycleStatus:'OVERDUE',pageSize:'15'});
+  assert.equal(result.success,true);
+  assert.equal((h.calls[0].sql.match(/LIMIT 5/g)??[]).length,3);
+  assert.equal(h.calls[0].p.filter(value=>value==='INV-005').length,18);
+  assert.ok(h.calls[0].p.includes('verified'));
 });
 
 test('settled history traverses >100 exact financially closed invoices and excludes pending proofs independently of fulfillment',async()=>{
@@ -81,8 +88,81 @@ test('settled history traverses >100 exact financially closed invoices and exclu
     assert.ok(r.data.items.every(i=>i.status==='paid'&&i.outstandingAmount==='0.00'&&!i.hasPendingProof));ids.push(...r.data.items.map(i=>i.id));
   }
   assert.equal(new Set(ids).size,136);assert.deepEqual(ids,h.visible.map(i=>i.id));
-  const filter=ledgerFilter(validateLedgerQuery(query));assert.equal(filter.sql,"(e.status='paid' AND e.outstandingAmount=0 AND e.hasPendingProof=0)");
+  const filter=ledgerFilter(validateLedgerQuery(query));assert.deepEqual(filter.params,['history']);
   for(const extra of [{q:'Old settled needle'},{from:'2025-01-01',to:'2025-01-01'},{page:'999'}]){
     const h=fixture({...query,...extra}),r=await h.service.ledgerPage(actor,{...query,...extra,pageSize:'10'});assert.equal(r.success,true);assert.equal(r.data.total,h.visible.length);assert.deepEqual(r.data.items.map(i=>i.id),h.visible.slice((r.data.page-1)*10,r.data.page*10).map(i=>i.id));
+  }
+});
+
+test('lifecycle SQL evaluates original activation, Manila aging, proof precedence and exact settlement', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE job_order(jo_id,po_id);
+      CREATE TABLE delivery(delivery_id,jo_id,status);
+      CREATE TABLE delivery_receipt(delivery_receipt_id,delivery_id);
+      CREATE TABLE signed_delivery_receipt(signed_dr_id,delivery_receipt_id,document_id,received_at);
+      CREATE TABLE document(document_id,storage_status);
+      CREATE TABLE audit_event(subject_type,subject_id,action);
+      CREATE TABLE proof_of_payment(receipt_id,invoice_id,sent_at,review_status);
+      INSERT INTO job_order VALUES (1,1);
+      INSERT INTO delivery VALUES (1,1,'delivered'),(2,1,'picked_up');
+      INSERT INTO delivery_receipt VALUES (1,1),(2,2);
+      INSERT INTO signed_delivery_receipt VALUES (1,1,1,'2026-12-04 10:00:00'),(2,2,2,'2026-12-11 10:00:00');
+      INSERT INTO document VALUES (1,'available'),(2,'available');
+      INSERT INTO audit_event VALUES ('signed_delivery_receipt',1,'delivery_receipt.signed'),('signed_delivery_receipt',2,'delivery_receipt.signed');
+    `);
+
+    // SQLite executes the same CASE and receipt evidence expressions. Adapt
+    // only MySQL's date-add syntax for this in-memory test.
+    const lifecycle = ledgerLifecycleSql
+      .replace("DATE_ADD(e.paymentCycleStartedAt,INTERVAL IF(e.paymentTermCode='NET15',15,30) DAY)",
+        "DATE(e.paymentCycleStartedAt,CASE WHEN e.paymentTermCode='NET15' THEN '+15 days' ELSE '+30 days' END)");
+    const classify = db.prepare(`WITH
+      incoming AS (SELECT 1 invoice_id,1 po_id,:start delivered_date,:start paymentCycleStartedAt,
+        :status status,:balance outstandingAmount,:pending hasPendingProof,:terms paymentTermCode,
+        :due dueOn,:today ledgerToday,
+        :paid verifiedAmount,:downpayment verifiedDownpaymentAmount,20 requiredDownpayment),
+      evidence AS (SELECT v.*,'2026-12-01' issuedOn ${ledgerActivationColumns}
+        FROM incoming v CROSS JOIN (SELECT :cutoff ledgerAsOf) clock),
+      stage AS (SELECT e.*, ${lifecycle} ledgerSection FROM evidence e)
+      SELECT ledgerSection,${ledgerBadgeSql} ledgerStatus FROM stage e`);
+    const beforeMidnight = new Date('2026-12-19T15:59:59.999Z');
+    const afterMidnight = new Date('2026-12-19T16:00:00.000Z');
+    const base = {start:'2026-12-04',status:'partially_paid',balance:80,pending:0,terms:'NET15',
+      due:'2026-12-19',today:manilaDate(beforeMidnight),cutoff:'2026-12-19 15:59:59.999',paid:20,downpayment:20};
+    const expect = (change,section,status) => {
+      const result=classify.get({...base,...change});
+      assert.deepEqual([result.ledgerSection,result.ledgerStatus],[section,status]);
+      return result;
+    };
+    expect({start:null,due:null},'downpayment','VERIFIED');
+    expect({start:null,due:null,paid:0,downpayment:0},'downpayment','AWAITING DOWNPAYMENT');
+    expect({},'active-cycle','PARTIAL');
+    expect({terms:'NET30',due:'2027-01-03'},'active-cycle','PARTIAL');
+    expect({status:'issued',paid:0,downpayment:0},'active-cycle','PAYMENT REQUIRED');
+    expect({today:manilaDate(afterMidnight)},'active-cycle','OVERDUE');
+    expect({due:'2026-12-18'},'downpayment','VERIFIED');
+    expect({pending:1,today:manilaDate(afterMidnight)},'active-cycle','AWAITING VERIFICATION');
+    expect({status:'paid',balance:0},'history','PAID');
+    expect({status:'paid',balance:0.01},'downpayment','UNAVAILABLE');
+    expect({status:'paid',balance:-0.01},'downpayment','UNAVAILABLE');
+    expect({status:'paid',balance:0,pending:1},'downpayment','AWAITING VERIFICATION');
+
+    db.exec("INSERT INTO proof_of_payment VALUES (1,1,'2026-12-03 08:00:00','rejected')");
+    expect({},'active-cycle','PARTIAL');
+    expect({start:null,due:null,paid:0,downpayment:0},'downpayment','REJECTED');
+    db.exec("INSERT INTO proof_of_payment VALUES (2,1,'2026-12-05 08:00:00','rejected')");
+    expect({today:manilaDate(afterMidnight)},'active-cycle','REJECTED');
+    db.exec("INSERT INTO proof_of_payment VALUES (3,1,'2026-12-06 08:00:00','verified')");
+    expect({today:manilaDate(afterMidnight)},'active-cycle','OVERDUE');
+    db.exec("UPDATE signed_delivery_receipt SET received_at='2026-12-04 11:00:00' WHERE signed_dr_id=2");
+    expect({},'active-cycle','PARTIAL');
+    db.exec('DELETE FROM audit_event');
+    expect({},'active-cycle','PARTIAL');
+    db.exec("UPDATE document SET storage_status='unavailable'");
+    expect({},'downpayment','VERIFIED');
+  } finally {
+    db.close();
   }
 });

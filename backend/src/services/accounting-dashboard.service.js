@@ -3,6 +3,7 @@ import { invoiceFrom } from '../phase2/reads.js';
 import { readWarehouseSnapshot } from './warehouse-read-snapshot.js';
 import { readOwnerFinancialSource } from '../phase2/financial-report-source.js';
 import { buildOwnerPaymentReport } from '../phase2/owner-payments-calculation.js';
+import { ledgerInvoiceStatuses, ledgerInvoiceStatusSql } from '../phase2/accounting-ledger-policy.js';
 
 const issuedStatuses = new Set(['issued', 'partially_paid']);
 function aggregateCents(value) {
@@ -237,7 +238,7 @@ export function buildLedgerSummary(invoices) {
   const seen = new Set();
 
   for (const invoice of invoices) {
-    if (!['issued', 'partially_paid', 'paid'].includes(invoice.status)) continue;
+    if (!ledgerInvoiceStatuses.includes(invoice.status)) continue;
 
     if (!id(invoice.id) || seen.has(invoice.id)) {
       throw Error('Invalid or duplicate invoice identity');
@@ -247,7 +248,7 @@ export function buildLedgerSummary(invoices) {
 
     const amount = decimal(invoice.amount, 2);
     const verified = aggregateCents(invoice.verifiedAmount);
-    const outstanding = amount > verified ? amount - verified : 0n;
+    const outstanding = amount - verified;
 
     if (![0, 1, false, true, '0', '1'].includes(invoice.hasPendingProof)) {
       throw Error('Invalid payment proof state');
@@ -261,7 +262,7 @@ export function buildLedgerSummary(invoices) {
     totalInvoices++;
     totalBilled += amount;
 
-    if (issuedStatuses.has(invoice.status)) {
+    if (issuedStatuses.has(invoice.status) && outstanding > 0n) {
       pendingCollection += outstanding;
     }
 
@@ -327,7 +328,7 @@ export function createAccountingDashboardService({ db, now = () => new Date() })
               WHERE approval_status = 'approved'
               GROUP BY invoice_id
             ) approved ON approved.invoice_id = v.invoice_id
-            WHERE v.status IN ('issued', 'partially_paid', 'paid')
+            WHERE v.status IN (${ledgerInvoiceStatusSql})
             ORDER BY v.invoice_id
           `);
 

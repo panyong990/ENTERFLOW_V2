@@ -2,9 +2,16 @@ import {accountingInvoiceColumns,accountingPaymentColumns,accountingPaymentFrom}
 import {createAccountingLedgerRead} from './accounting-ledger-read.js';
 import { ok, read, rows, one, id, text, paging, object, requireThat, transaction, lockInquiry, inquiryFor, decimal, format, insert, changed, audit, notifyClient } from './core.js';
 import { presentInvoiceQuotationReferences } from './quotation-display-reference.js';
-import { invoiceFrom, invoiceColumns, invoiceDisplay, quotationLineSpecifications } from './reads.js';
+import { invoiceFrom, invoiceColumns, invoiceDisplay, termDisplay, quotationLineSpecifications } from './reads.js';
 import { inquiryReferenceSql } from './inquiry-reference.js';
 import { businessPurchaseOrderReferenceSql } from './purchase-order-reference.js';
+
+function accountingInvoiceDisplay(invoice) {
+  // Preserve signed balances for Accounting reconciliation and invoice preview.
+  return /^-\d+(?:\.\d+)?$/.test(invoice.outstandingAmount)
+    ? { ...termDisplay(invoice), isOverdue: false }
+    : invoiceDisplay(invoice);
+}
 export function createAccountingService({
   db
 }) {
@@ -94,12 +101,12 @@ export function createAccountingService({
       const lines = await rows(c, `SELECT CAST(qi.quotation_item_id AS CHAR) id,qi.line_no lineNumber,qi.description,${quotationLineSpecifications},
         qi.quantity,qi.unit_price unitPrice,qi.line_total lineTotal FROM quotation_item qi
         LEFT JOIN inquiry_item ii ON ii.inquiry_item_id=qi.inquiry_item_id WHERE qi.quotation_id=? ORDER BY qi.line_no`, [record.quotationId]);
-      return ok({ ...invoiceDisplay(record), lines });
+      return ok({ ...accountingInvoiceDisplay(record), lines });
     }
     return target ? {
       success: false,
       code: 'NOT_FOUND'
-    } : ok(data.map(invoiceDisplay));
+    } : ok(data.map(accountingInvoiceDisplay));
   });
   const payments = (actor, query = {}, target = null) => read(db, async c => {
     allowed(actor);

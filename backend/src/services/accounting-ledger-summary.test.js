@@ -101,10 +101,14 @@ test('decimal arithmetic preserves exact cents', () => {
 
 test('overpayment cannot create negative receivables', () => {
   const result = buildLedgerSummary([
-    invoice(1, 'partially_paid', '100.00', '120.00')
+    invoice(1, 'partially_paid', '100.00', '120.00'),
+    invoice(2, 'paid', '100.00', '100.01'),
+    invoice(3, 'paid', '100.00', '100.00')
   ]);
 
   assert.equal(result.pendingCollection, '0.00');
+  assert.equal(result.pendingInvoices, 2);
+  assert.equal(result.paidAndClosed, '100.00');
 });
 
 test('duplicate invoice identities are rejected', () => {

@@ -7,12 +7,11 @@ import { useNotifications } from "../store/notifications";
 import { useSession } from "../store/session";
 import { NotificationBell } from "./NotificationBell";
 import { OfficialReceiptPreviewModal } from "./OfficialReceiptPreviewModal";
-import { accountingInvoicePreview, accountingMoney, useRealAccounting } from "./RealAccounting";
-import { getAccountingInvoice, issueAccountingOfficialReceipt, sendAccountingPaymentReminders } from "../api/accounting";
+import { accountingInvoicePreview, accountingInvoiceRow, accountingMoney, useRealAccounting } from "./RealAccounting";
+import { getAccountingInvoice, getAccountingLedgerPage, issueAccountingOfficialReceipt, sendAccountingPaymentReminders } from "../api/accounting";
 import ClientReceiptViewer, { type ClientReceiptPreview } from "./ClientReceiptViewer";
 import { SalesIssuedInvoice } from "./sales/SalesIssuedInvoice";
 import { ModalShell } from "./sales/QuotationModalShell";
-import { moneyAtLeast } from "./sales/pipelineModel.mjs";
 import type { AccountingInvoice, AccountingPayment } from "../api/accounting";
 import { Toaster, toast } from "sonner";
 
@@ -62,40 +61,8 @@ export interface Invoice {
 
 type ReminderCategory = "dueSoon" | "overdue" | "remainingBalance";
 type ReminderFilter = "all" | "remainingBalance" | "dueSoon" | "overdue";
-type LedgerSectionFilter = "all" | "downpayment" | "active-cycle" | "fulfillment";
-type LedgerPageKey = "downpayment" | "active-cycle" | "fulfillment";
-const LEDGER_PAGE_SIZE = 5;
-
-export function paginateLedgerRecords<T>(records: T[], requestedPage: number) {
-  const pageCount = Math.max(1, Math.ceil(records.length / LEDGER_PAGE_SIZE));
-  const page = Math.min(Math.max(1, requestedPage), pageCount);
-  const startIndex = records.length === 0 ? 0 : (page - 1) * LEDGER_PAGE_SIZE;
-  const endIndex = Math.min(startIndex + LEDGER_PAGE_SIZE, records.length);
-  return { records: records.slice(startIndex, endIndex), page, pageCount,
-    start: records.length === 0 ? 0 : startIndex + 1, end: endIndex, total: records.length };
-}
-
-function LedgerPagination({ label, page, pageCount, start, end, total, onPageChange }: {
-  label: string; page: number; pageCount: number; start: number; end: number; total: number; onPageChange: (page: number) => void;
-}) {
-  if (total <= LEDGER_PAGE_SIZE) return null;
-  return (
-    <nav aria-label={`${label} pagination`} className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3">
-      <span className="font-dm text-xs text-slate-600">Showing {start}–{end} of {total}</span>
-      <div className="flex items-center gap-1">
-        <button type="button" onClick={() => onPageChange(page - 1)} disabled={page <= 1}
-          className="rounded-md border border-slate-200 px-2.5 py-1.5 font-dm text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-40">Previous</button>
-        {Array.from({ length: pageCount }, (_, index) => index + 1).map(number => (
-          <button key={number} type="button" onClick={() => onPageChange(number)} aria-current={page === number ? "page" : undefined}
-            aria-label={`${label} page ${number}`} className="min-w-8 rounded-md border px-2.5 py-1.5 font-dm text-xs font-semibold"
-            style={{ borderColor: page === number ? "#1A2B4A" : "#E2E8F0", backgroundColor: page === number ? "#1A2B4A" : "#FFFFFF", color: page === number ? "#FFFFFF" : "#475569" }}>{number}</button>
-        ))}
-        <button type="button" onClick={() => onPageChange(page + 1)} disabled={page >= pageCount}
-          className="rounded-md border border-slate-200 px-2.5 py-1.5 font-dm text-xs font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-40">Next</button>
-      </div>
-    </nav>
-  );
-}
+type LedgerSectionFilter = "all" | "downpayment" | "active-cycle";
+type LedgerPageKey = "downpayment" | "active-cycle";
 const DUE_SOON_WINDOW_DAYS = 7;
 const REMINDER_COOLDOWN_MS = 3 * 24 * 60 * 60 * 1000;
 const REMINDER_HISTORY_STORAGE_KEY = "enterflow.paymentReminderHistory.v1";
@@ -177,14 +144,17 @@ function moneyStringCents(value: unknown): bigint {
 
 function reminderAmount(invoice: Invoice): string {
   const row = invoice.backend?.invoice;
-  if (row && !row.paymentCycleStartedAt) {
-    const due = moneyStringCents(row.requiredDownpayment) - moneyStringCents(row.verifiedDownpaymentAmount);
-    const value = due > 0n ? due : 0n;
-    return `${value / 100n}.${String(value % 100n).padStart(2, '0')}`;
-  }
+  if (row && !row.paymentCycleStartedAt) return downpaymentShortfall(row) ?? "";
   return row?.outstandingAmount ?? String(invoice.paymentState.remainingInvoiceBalance);
 }
 
+function downpaymentShortfall(row: AccountingInvoice): string | null {
+  const money = /^\d+(?:\.\d{1,2})?$/;
+  if (!money.test(row.requiredDownpayment) || !money.test(row.verifiedDownpaymentAmount ?? "")) return null;
+  const due = moneyStringCents(row.requiredDownpayment) - moneyStringCents(row.verifiedDownpaymentAmount);
+  const value = due > 0n ? due : 0n;
+  return `${value / 100n}.${String(value % 100n).padStart(2, '0')}`;
+}
 function reminderCategory(invoice: Invoice, now: Date): ReminderCategory {
   const daysRemaining = invoice.dueDate ? paymentDaysRemaining(invoice.dueDate, now) : undefined;
   if (daysRemaining !== undefined && daysRemaining < 0) return "overdue";
@@ -264,25 +234,9 @@ function hasActivePaymentCycle(inquiry: Inquiry): boolean {
     && inquiry.paymentCycleStartedAt === inquiry.signedDeliveryReceiptReceivedAt;
 }
 
-export function hasBackendPaymentCycle(invoice: Invoice): boolean {
-  const record = invoice.backend?.invoice;
-  if (!record || !['issued', 'partially_paid'].includes(record.status ?? '') ||
-      !record.paymentCycleStartedAt || !record.dueOn || !['NET15', 'NET30'].includes(record.paymentTermCode ?? '')) return false;
-  const signedAt = record.signedDeliveryReceiptReceivedAt;
-  if (typeof signedAt !== 'string' || signedAt.slice(0, 10) !== record.paymentCycleStartedAt) return false;
-  return typeof record.outstandingAmount === 'string' && moneyStringCents(record.outstandingAmount) > 0n;
-}
-
 type GranularStatus = "Paid" | "Partial" | "Overdue" | "Pending" | "Awaiting Verification" | "Awaiting Downpayment" | "Payment Required" | "Rejected" | "Verified" | "Paid/Completed" | "Unavailable";
 function granularStatus(inv: Invoice, totalPaid: number, now = new Date()): GranularStatus {
-  if (inv.backend) {
-    const row = inv.backend.invoice;
-    if (!hasNoPendingPaymentProof(row.hasPendingProof) || inv.paymentRecords.some(payment => payment.verificationStatus === "pending")) return "Awaiting Verification";
-    if (row.status === "paid") return "Paid";
-    if (row.latestProofStatus === "rejected") return "Rejected";
-    if (row.status === "partially_paid") return "Partial";
-    return row.status === "issued" ? "Payment Required" : "Unavailable";
-  }
+  if (inv.backend) return realLedgerStatus(inv);
   if (inv.status === "paid") return "Paid";
   if (inv.paymentRecords.some((payment) => payment.verificationStatus === "pending")) return "Awaiting Verification";
   if (inv.paymentRecords.some((payment) => payment.verificationStatus === "rejected")) return "Rejected";
@@ -316,6 +270,11 @@ const granularStyle: Record<GranularStatus, { bg: string; fg: string; border: st
   "Paid/Completed": { bg: "#ECFDF3", fg: "#15803D", border: "#BBF7D0" },
 };
 
+function realLedgerStatus(invoice: Invoice): GranularStatus {
+  const status = invoice.backend?.invoice.ledgerStatus;
+  return (Object.keys(granularStyle) as GranularStatus[]).find(label => label.toUpperCase() === status) ?? "Unavailable";
+}
+
 function StatusPill({ status }: { status: GranularStatus }) {
   const s = granularStyle[status];
   return (
@@ -331,13 +290,21 @@ function StatusPill({ status }: { status: GranularStatus }) {
 export function downpaymentDisplayStatus(inv: Invoice): GranularStatus {
   if (inv.backend) {
     const row = inv.backend.invoice;
-    const status = granularStatus(inv, inv.paymentState.totalVerifiedPayments);
-    if (status === "Awaiting Verification" || status === "Paid") return status;
-    const required = inv.paymentState.requiredDownpaymentAmount;
-    if (required > 0 && moneyAtLeast(row.verifiedDownpaymentAmount, row.requiredDownpayment)) return "Verified";
-    if (inv.paymentRecords.some(payment => payment.paymentType === 'DOWNPAYMENT' && payment.verificationStatus === 'pending')) return "Awaiting Verification";
-    if (inv.paymentRecords.some(payment => payment.paymentType === 'DOWNPAYMENT' && payment.verificationStatus === 'rejected')) return "Rejected";
-    return (row.status === "issued" || row.status === "partially_paid") && required > 0 ? "Awaiting Downpayment" : status;
+    if (row.ledgerStatus !== undefined || row.ledgerSection !== undefined) return realLedgerStatus(inv);
+
+    // The previous server contract returned approved totals without a badge.
+    // Recover Setup presentation from those totals without moving any rows.
+    if (!hasNoPendingPaymentProof(row.hasPendingProof) ||
+        inv.paymentRecords.some(payment => payment.verificationStatus === "pending")) return "Awaiting Verification";
+    const exactMoney = (value: unknown) => typeof value === "string" && /^\d+(?:\.\d{1,2})?$/.test(value);
+    if (!['issued', 'partially_paid'].includes(row.status ?? '') ||
+        !exactMoney(row.outstandingAmount) || moneyStringCents(row.outstandingAmount) <= 0n ||
+        !exactMoney(row.requiredDownpayment) || !exactMoney(row.verifiedDownpaymentAmount)) return "Unavailable";
+    const required = moneyStringCents(row.requiredDownpayment);
+    const verified = moneyStringCents(row.verifiedDownpaymentAmount);
+    if (required <= 0n) return "Unavailable";
+    if (verified >= required) return "Verified";
+    return row.latestProofStatus === "rejected" ? "Rejected" : "Awaiting Downpayment";
   }
   const downpaymentRecords = inv.paymentRecords.filter((payment) => payment.paymentType === "DOWNPAYMENT");
   if (downpaymentRecords.some((payment) => payment.verificationStatus === "pending")) return "Awaiting Verification";
@@ -367,11 +334,10 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
   const [viewReceiptsId, setViewReceiptsId] = useState<string | null>(null);
   const [view, setView] = useState<"active" | "history">("active");
   const [expandedClientPayments, setExpandedClientPayments] = useState<Set<string>>(() => new Set());
-  const [downpaymentFilter, setDownpaymentFilter] = useState<"ALL" | "AWAITING VERIFICATION" | "VERIFIED" | "REJECTED" | "PAID/COMPLETED">("ALL");
-  const [activeCycleFilter, setActiveCycleFilter] = useState<"ALL" | "PENDING" | "PARTIAL" | "PAID/COMPLETED" | "OVERDUE" | "AWAITING VERIFICATION" | "REJECTED">("ALL");
+  const [downpaymentFilter, setDownpaymentFilter] = useState<"ALL" | "AWAITING DOWNPAYMENT" | "AWAITING VERIFICATION" | "VERIFIED" | "REJECTED" | "PAID/COMPLETED">("ALL");
+  const [activeCycleFilter, setActiveCycleFilter] = useState<"ALL" | "PENDING" | "PAYMENT REQUIRED" | "PARTIAL" | "PAID/COMPLETED" | "OVERDUE" | "AWAITING VERIFICATION" | "REJECTED">("ALL");
   const [ledgerSectionFilter, setLedgerSectionFilter] = useState<LedgerSectionFilter>("all");
-  const [sectionPages, setSectionPages] = useState<Record<LedgerPageKey, number>>({ downpayment: 1, "active-cycle": 1, fulfillment: 1 });
-  const [expandedFulfillmentInvoices, setExpandedFulfillmentInvoices] = useState<Set<string>>(() => new Set());
+  const [sectionPages, setSectionPages] = useState<Record<LedgerPageKey, number>>({ downpayment: 1, "active-cycle": 1 });
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [editingReceipt, setEditingReceipt] = useState<{ invoiceId: string; receipt: PaymentEntry } | null>(null);
@@ -385,16 +351,16 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
   const { name: issuingStaff, mode = "demo" } = useSession();
   const realMode = mode === "real";
   const [historyPage,setHistoryPage]=useState(1);
-  const [paymentPage,setPaymentPage]=useState<'overview'|'downpayment'|'active-cycle'|'fulfillment'>('overview');
+  const [paymentPage,setPaymentPage]=useState<'overview'|'downpayment'|'active-cycle'>('overview');
   const [scope,setScope]=useState({q:'',from:'',to:''});
   const overviewScope=useRef({query:'',dateFrom:'',dateTo:'',downpaymentFilter,activeCycleFilter});
   useEffect(()=>{
     if(scope.q===query.trim()&&scope.from===dateFrom&&scope.to===dateTo)return;
-    const timer=setTimeout(()=>{setScope({q:query.trim(),from:dateFrom,to:dateTo});setHistoryPage(1);setSectionPages(p=>paymentPage==='overview'?{'downpayment':1,'active-cycle':1,fulfillment:1}:{...p,[paymentPage]:1});},300);
+    const timer=setTimeout(()=>{setScope({q:query.trim(),from:dateFrom,to:dateTo});setHistoryPage(1);setSectionPages(p=>paymentPage==='overview'?{'downpayment':1,'active-cycle':1}:{...p,[paymentPage]:1});},300);
     return()=>clearTimeout(timer);
   },[query,dateFrom,dateTo,scope,paymentPage]);
-  const remote = useRealAccounting(realMode,realMode?{section:view==='history'?'history':paymentPage,...scope,historyPage,downpaymentStatus:downpaymentFilter,cycleStatus:activeCycleFilter,downpaymentPage:sectionPages.downpayment,cyclePage:sectionPages['active-cycle'],fulfillmentPage:sectionPages.fulfillment}:undefined,Boolean(paymentToReject||receiptToIssue||editingReceipt));
-  const sectionState=(key:string)=>remote.sections?.[key as LedgerPageKey];
+  const remote = useRealAccounting(realMode,realMode?{section:view==='history'?'history':paymentPage,...scope,historyPage,downpaymentStatus:downpaymentFilter,cycleStatus:activeCycleFilter,downpaymentPage:sectionPages.downpayment,cyclePage:sectionPages['active-cycle']}:undefined,Boolean(paymentToReject||receiptToIssue||editingReceipt));
+  const sectionState=(key:string)=>view === "history" ? remote.sections?.history : remote.sections?.[key as LedgerPageKey];
   const historyState=remote.sections?.history;
   useEffect(()=>{if(view==='history'&&historyState?.data&&!historyState.loading&&!historyState.error&&historyPage!==historyState.data.page)setHistoryPage(historyState.data.page);},[view,historyState?.data,historyState?.loading,historyState?.error,historyPage]);
   const currentPageState=paymentPage==='overview'?undefined:sectionState(paymentPage);
@@ -426,6 +392,27 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
     toast.info(`${operation} is unavailable`, { description: "This operation has no authenticated financial API; nothing was saved." });
   };
   const [showOverdueModal, setShowOverdueModal] = useState(false);
+  const [reminderPreview, setReminderPreview] = useState<{key:string;rows:Invoice[];error:string} | null>(null);
+  const [reminderAttempt, setReminderAttempt] = useState(0);
+  const reminderPreviewKey = JSON.stringify([scope, downpaymentFilter, activeCycleFilter, reminderAttempt]);
+  useEffect(() => {
+    if (!realMode || !showOverdueModal) {
+      setReminderPreview(null);
+      return;
+    }
+    const controller = new AbortController();
+    void getAccountingLedgerPage({
+      ...scope, section: "reminder-preview", status: "ALL", page: 1, pageSize: 15,
+      downpaymentStatus: downpaymentFilter, cycleStatus: activeCycleFilter,
+    }, controller.signal).then(page => {
+      if (!controller.signal.aborted) setReminderPreview({
+        key: reminderPreviewKey, rows: page.items.map(invoice => accountingInvoiceRow(invoice, page.payments)), error: "",
+      });
+    }).catch(() => {
+      if (!controller.signal.aborted) setReminderPreview({ key: reminderPreviewKey, rows: [], error: "The reminder preview could not be loaded." });
+    });
+    return () => controller.abort();
+  }, [realMode, showOverdueModal, scope, downpaymentFilter, activeCycleFilter, reminderPreviewKey]);
   const [reminderFilter, setReminderFilter] = useState<ReminderFilter>("all");
   const [sendingReminderIds, setSendingReminderIds] = useState<Set<string>>(() => new Set());
   const [sendingAllReminders, setSendingAllReminders] = useState(false);
@@ -462,14 +449,8 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
     [trackedInquiries]
   );
   const rows = useMemo(() => realMode ? remote.rows : invoiceInquiries.map(inquiryToInvoice), [realMode, remote.rows, invoiceInquiries]);
-  const fulfillmentRows = useMemo(
-    () => realMode
-      ? rows.filter((invoice) => invoice.fulfillmentCompleted === true && Boolean(invoice.signedDeliveryReceiptReceivedAt))
-      : trackedInquiries
-        .filter((inquiry) => hasValidSignedDeliveryReceipt(inquiry) && !inquiry.invoiceSentAt && !hasActivePaymentCycle(inquiry))
-        .map(inquiryToInvoice),
-    [realMode, rows, trackedInquiries]
-  );
+  const legacyLedger = rows.some(({backend}) => backend &&
+    backend.invoice.ledgerSection === undefined && backend.invoice.ledgerStatus === undefined);
   const [openId, setOpenId] = useState<string | null>(() =>
     rows.find((row) => row.paymentRecords.some((payment) => payment.verificationStatus === "pending"))?.id ?? null
   );
@@ -522,7 +503,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
   ), [rows, query, dateFrom, dateTo]);
   const visible = useMemo(() => view === "active" ? activeInvoices : historyInvoices, [view, activeInvoices, historyInvoices]);
   const isActivePaymentCycle = (r: Invoice) => r.backend
-    ? hasBackendPaymentCycle(r)
+    ? r.backend.invoice.ledgerSection === "active-cycle"
     : Boolean(r.signedDeliveryReceiptReceivedAt && r.paymentCycleStartedAt);
   const isActiveBalancePaymentCycle = (r: Invoice) =>
     isActivePaymentCycle(r)
@@ -542,6 +523,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
   ), [realMode, historyInvoices, activePaymentCycleRows]);
   const downpaymentRowsForFilter = (filter: typeof downpaymentFilter) => downpaymentRows.filter((r) => {
     if (filter === "ALL") return true;
+    if (r.backend) return realLedgerStatus(r).toUpperCase() === filter;
     const records = r.paymentRecords.filter((payment) => payment.paymentType === "DOWNPAYMENT");
     if (filter === "AWAITING VERIFICATION") return records.some((payment) => payment.verificationStatus === "pending");
     if (filter === "VERIFIED") return records.some((payment) => payment.verificationStatus === "verified");
@@ -550,16 +532,12 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
   });
   const activePaymentCycleRowsForFilter = (filter: typeof activeCycleFilter, sourceRows = activePaymentCycleRows) => sourceRows.filter((r) => {
     if (filter === "ALL") return true;
-    if (r.backend) {
-      if (filter === "PAID/COMPLETED") return isSettledInvoice(r);
-      if (filter === "AWAITING VERIFICATION") return r.paymentRecords.some(payment => payment.verificationStatus === "pending");
-      if (filter === "REJECTED") return r.paymentRecords.some(payment => payment.verificationStatus === "rejected");
-      return false;
-    }
+    if (r.backend) return realLedgerStatus(r).toUpperCase() === filter;
     const status = granularStatus(r, r.paymentState.totalVerifiedPayments, now);
     if (filter === "PAID/COMPLETED") return status === "Paid";
     const statusMap: Record<Exclude<typeof activeCycleFilter, "ALL" | "PAID/COMPLETED">, GranularStatus> = {
       PENDING: "Pending",
+      "PAYMENT REQUIRED": "Payment Required",
       PARTIAL: "Partial",
       OVERDUE: "Overdue",
       "AWAITING VERIFICATION": "Awaiting Verification",
@@ -571,13 +549,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
   const filteredActiveCycleRows = useMemo(() => activePaymentCycleRowsForFilter(activeCycleFilter,
     view === "history" ? fullyPaidHistoryRows : activePaymentCycleRows),
   [activeCycleFilter, view, fullyPaidHistoryRows, activePaymentCycleRows, now]);
-  const filteredFulfillmentRows = useMemo(() => fulfillmentRows.filter((r) => matchesSearch(r) && inDateRange(r)),
-    [fulfillmentRows, query, dateFrom, dateTo]);
-  const downpaymentPage = paginateLedgerRecords(filteredDownpaymentRows, sectionPages.downpayment);
-  const activeCyclePage = paginateLedgerRecords(filteredActiveCycleRows, sectionPages["active-cycle"]);
-  const fulfillmentPage = paginateLedgerRecords(filteredFulfillmentRows, sectionPages.fulfillment);
-  const changeSectionPage = (section: LedgerPageKey, page: number) => setSectionPages((current) => ({ ...current, [section]: page }));
-
+  const rowsById = new Map(rows.map(row => [row.id, row]));
   const paymentSections = [
     {
       key: "downpayment",
@@ -594,17 +566,14 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
         : "Orders with a received signed Delivery Receipt and an active balance-payment cycle.",
       rows: filteredActiveCycleRows,
     },
-    {
-      key: "fulfillment",
-      label: "FULFILLMENT COMPLETED · PAYMENT CYCLE",
-      description: "Completed fulfillment, signed Delivery Receipts, and payment-cycle details.",
-      rows: filteredFulfillmentRows,
-    },
   ].filter((section) => (view !== "history" || section.key === "active-cycle") && (paymentPage==='overview'||section.key===paymentPage) && (view==='history'||ledgerSectionFilter==='all'||section.key===ledgerSectionFilter))
     .map(section=>{
       const state=view==='history'?remote.sections?.history:sectionState(section.key),data=state?.data;
       const records=realMode&&remote.sections
-        ? rows.filter(row=>data?.items.some(invoice=>invoice.id===row.id))
+        ? (data?.items.flatMap(invoice => {
+            const row = rowsById.get(invoice.id);
+            return row && remote.invoiceSection?.(invoice.id) === (view === "history" ? "history" : section.key) ? [row] : [];
+          }) ?? [])
         : section.rows;
       const total=realMode&&remote.sections?data?.total??0:records.length;
       const page=realMode&&data?data.page:sectionPages[section.key as LedgerPageKey];
@@ -850,7 +819,12 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
     setRejectionReason("");
   };
 
-  const reminderCandidates = rows.filter(isEligibleReminder);
+  const currentReminderPreview = reminderPreview?.key === reminderPreviewKey ? reminderPreview : null;
+  const reminderPreviewLoading = realMode && !currentReminderPreview;
+  const reminderRows = realMode && currentReminderPreview
+    ? [...new Map([...currentReminderPreview.rows, ...rows].map(row => [row.id, row])).values()]
+    : rows;
+  const reminderCandidates = reminderRows.filter(isEligibleReminder);
   const isReminderCoolingDown = (invoice: Invoice) => {
     const lastReminderAt = reminderHistory[invoice.id];
     if (!lastReminderAt) return false;
@@ -920,6 +894,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
   };
 
   const sendFilteredReminders = () => {
+    if (realMode && (reminderPreviewLoading || currentReminderPreview?.error)) return;
     const eligibleInvoices = filteredReminderRows.filter((invoice) => !isReminderCoolingDown(invoice));
     if (sendingAllRemindersRef.current || eligibleInvoices.length === 0) return;
     if (realMode && !window.confirm(`Send payment reminders for ${eligibleInvoices.length} eligible invoice${eligibleInvoices.length === 1 ? '' : 's'}? Eligibility and recipients will be checked again before delivery.`)) return;
@@ -1153,7 +1128,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
             )}
           </div>
           <h1 className="font-syne" style={{ fontSize: 28, fontWeight: 800, color: "#0F172A", lineHeight: 1.1 }}>
-            {paymentPage!=='overview'?(paymentPage==='downpayment'?'Downpayment / Payment Setup':paymentPage==='fulfillment'?'Fulfillment Completed':'Active Payment Cycle'):view === "active" ? "Payments Ledger" : "Paid & Closed History"}
+            {paymentPage!=='overview'?(paymentPage==='downpayment'?'Downpayment / Payment Setup':'Active Payment Cycle'):view === "active" ? "Payments Ledger" : "Paid & Closed History"}
           </h1>
           <p className="font-dm mt-1" style={{ fontSize: 13, color: "#64748B" }}>
             {view === "active"
@@ -1264,7 +1239,6 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
               ["all", "All"],
               ["downpayment", "Downpayment"],
               ["active-cycle", "Active Payment Cycle"],
-              ["fulfillment", "Fulfillment Completed"],
             ] as const).map(([filter, label]) => {
               const selected = ledgerSectionFilter === filter;
               return (
@@ -1289,6 +1263,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
           {remote.loading && <span role="status">Loading Accounting records…</span>}
           {remote.error && <span role="alert">{remote.error}</span>}
           {remote.summaryError && <span role="alert">Ledger totals unavailable. {remote.summaryError}</span>}
+          {legacyLedger && <span role="alert">This backend uses the previous ledger rules. Restart the backend to update payment sections and status filters.</span>}
           {remote.uncertain && !remote.loading && <span role="alert">Payment status requires a fresh record check.</span>}
           {remote.proofError && <span role="alert">Payment-proof review unavailable: {remote.proofError}</span>}
           {remote.reviewError && <span role="alert">{remote.reviewError}</span>}
@@ -1301,8 +1276,9 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                         <div className="font-syne" style={{ fontSize: 13, fontWeight: 800, color: "#0F172A", letterSpacing: 0.4 }}>{section.label}</div>
                         <div className="flex items-center gap-3">
                         {view==='active'&&paymentPage==='overview'&&<button type="button" onClick={()=>enterPaymentSection(section.key as LedgerPageKey)} className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-dm text-xs font-semibold">View All</button>}
-                        {section.key === "fulfillment" ? <span className="font-dm text-xs text-slate-600">{section.total} records</span> : <select
+                        {(!realMode || view !== "history") && <select
                           value={section.key === "downpayment" ? downpaymentFilter : activeCycleFilter}
+                          disabled={legacyLedger}
                           onChange={(event) => {
                             if(section.key==='downpayment')setDownpaymentFilter(event.target.value as typeof downpaymentFilter);
                             else setActiveCycleFilter(event.target.value as typeof activeCycleFilter);
@@ -1313,9 +1289,11 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                           aria-label={`${section.label} status filter`}
                         >
                           {(section.key === "downpayment"
-                            ? ["ALL", "AWAITING VERIFICATION", "VERIFIED", "REJECTED", "PAID/COMPLETED"]
-                            : ["ALL", "PENDING", "PARTIAL", "PAID/COMPLETED", "OVERDUE", "AWAITING VERIFICATION", "REJECTED"]
-                          ).map((filter) => <option key={filter} value={filter} disabled={realMode && (section.key === "downpayment" ? filter === "PAID/COMPLETED" : ["PENDING", "PARTIAL", "OVERDUE"].includes(filter))}>{filter === "ALL" ? "All" : filter}</option>)}
+                            ? realMode ? ["ALL", "AWAITING DOWNPAYMENT", "AWAITING VERIFICATION", "VERIFIED", "REJECTED"]
+                              : ["ALL", "AWAITING VERIFICATION", "VERIFIED", "REJECTED", "PAID/COMPLETED"]
+                            : realMode ? ["ALL", "PAYMENT REQUIRED", "PARTIAL", "OVERDUE", "AWAITING VERIFICATION", "REJECTED"]
+                              : ["ALL", "PENDING", "PARTIAL", "PAID/COMPLETED", "OVERDUE", "AWAITING VERIFICATION", "REJECTED"]
+                          ).map((filter) => <option key={filter} value={filter}>{filter === "ALL" ? "All" : filter}</option>)}
                         </select>}
                         </div>
                       </div>
@@ -1365,30 +1343,23 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                     </tr>
                   )}
                   {section.rows.map((r) => {
-                const isFulfillment = section.key === "fulfillment";
-                const isOpen = isFulfillment ? expandedFulfillmentInvoices.has(r.id) : openId === r.id;
-                const daysRemaining = r.dueDate ? paymentDaysRemaining(r.dueDate, now) : undefined;
-                const isOverdue = r.status !== "paid" && daysRemaining !== undefined && daysRemaining < 0 && r.paymentState.remainingInvoiceBalance > 0;
-                const cycleStarted = r.backend ? Boolean(r.backend.invoice.paymentCycleStartedAt) : true;
-                const fulfillmentStatus = r.backend?.invoice.status === "paid" || r.status === "paid"
-                  ? "FULLY PAID"
-                  : isOverdue ? "PAYMENT OVERDUE"
-                    : cycleStarted ? "PAYMENT CYCLE ACTIVE" : "AWAITING PAYMENT CYCLE";
+                const isOpen = openId === r.id;
+                const detailId = ["invoice-details", view, section.key, r.id].join("-");
                 return (
                   <Fragment key={r.id}>
                     <tr
                       aria-expanded={isOpen}
-                      aria-controls={`invoice-details-${r.id}`}
+                      aria-controls={detailId}
+                      tabIndex={0}
+                      onKeyDown={event => {
+                        if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+                          event.preventDefault();
+                          setOpenId(isOpen ? null : r.id);
+                        }
+                      }}
                       className="border-t border-slate-200/70 hover:bg-slate-50 transition-colors"
                       style={{ cursor: "pointer" }}
-                      onClick={() => {
-                        if (isFulfillment) setExpandedFulfillmentInvoices((previous) => {
-                          const next = new Set(previous);
-                          if (next.has(r.id)) next.delete(r.id); else next.add(r.id);
-                          return next;
-                        });
-                        else setOpenId(isOpen ? null : r.id);
-                      }}
+                      onClick={() => setOpenId(isOpen ? null : r.id)}
                     >
                       <td className="px-4 py-3 font-mono-jb" style={{ fontSize: 12, color: "#475569" }}>{r.date || "—"}</td>
                       <td className="px-4 py-3 font-mono-jb" style={{ fontSize: 12, fontWeight: 600, color: "#1A2B4A" }}>{r.inv}</td>
@@ -1402,11 +1373,8 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                       </td>
                       <td className="px-3 py-3 align-middle">
                         <div className="flex min-w-0 items-center justify-between gap-2">
-                          {isFulfillment ? <div className="flex flex-col items-start gap-1">
-                            <span className="rounded-full bg-green-100 px-2.5 py-1 font-dm text-[10px] font-extrabold text-green-800">FULFILLMENT COMPLETED</span>
-                            <span className={`rounded-full px-2.5 py-1 font-dm text-[10px] font-extrabold ${isOverdue ? "bg-red-100 text-red-800" : fulfillmentStatus === "FULLY PAID" ? "bg-green-100 text-green-800" : "bg-blue-100 text-blue-800"}`}>{fulfillmentStatus}</span>
-                          </div> : view !== "history" && (<StatusPill status={section.key === "downpayment" ? downpaymentDisplayStatus(r) : granularStatus(r, r.paymentState.totalVerifiedPayments, now)} />)}
-                          {isFulfillment && (isOpen ? <ChevronUp size={16} color="#64748B" /> : <ChevronDown size={16} color="#64748B" />)}
+                          {view !== "history" && <StatusPill status={section.key === "downpayment"
+                            ? downpaymentDisplayStatus(r) : granularStatus(r, r.paymentState.totalVerifiedPayments, now)} />}
 
                         </div>
 
@@ -1501,7 +1469,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                       const clientReceipts = clientInquiries.flatMap(i => i.clientPaymentReceipts ?? []);
                       const signedDRReceived = Boolean(r.signedDeliveryReceiptReceivedAt);
                       const cycleDaysRemaining = r.dueDate ? paymentDaysRemaining(r.dueDate, now) : undefined;
-                      const paymentCycleOverdue = signedDRReceived
+                      const paymentCycleOverdue = r.backend ? r.backend.invoice.ledgerStatus === "OVERDUE" : signedDRReceived
                         && cycleDaysRemaining !== undefined
                         && cycleDaysRemaining < 0
                         && r.paymentState.remainingInvoiceBalance > 0;
@@ -1513,7 +1481,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                             ? granularStatus(r, r.paymentState.totalVerifiedPayments, now).toUpperCase()
                             : "NOT ACTIVE — SIGNED DR NOT RECEIVED";
                       return (
-                         <tr id={`invoice-details-${r.id}`} style={{ backgroundColor: "#FAFBFC" }}>
+                         <tr id={detailId} style={{ backgroundColor: "#FAFBFC" }}>
                           <td colSpan={8} className={view === "history" ? "px-6 py-7" : "px-6 py-5"}>
                             {/* Header: client ledger info */}
                             <div className="flex flex-wrap items-start justify-between gap-4 mb-4 pb-4 border-b border-slate-200">
@@ -1554,8 +1522,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
     </div>
   </div>
 )}
-{(!realMode || section.key !== "downpayment") && (
-(view !== "history" && (<div className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
+{(realMode || view !== "history") && (<div className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
                               <div className="font-syne mb-3" style={{ fontSize: 13, fontWeight: 800, color: "#0F172A" }}>DELIVERY &amp; PAYMENT CYCLE</div>
                               <div className="mb-3 flex flex-wrap items-center gap-2">
                                 {realMode && <>
@@ -1579,12 +1546,16 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                                   {paymentStatus}
                                 </span>
                               </div>
-                              {signedDRReceived ? (
+                              {r.backend && view !== "history" && section.key === "downpayment" &&
+                                r.backend.invoice.paymentCycleStartedAt && (
+                                  <p className="mb-3 text-xs text-slate-600">Activation evidence for the recorded payment dates is unavailable.</p>
+                                )}
+                              {realMode || signedDRReceived ? (
                                 <>
                                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                                     <div>
                                       <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Signed DR Received</div>
-                                      <div className="font-dm mt-1" style={{ fontSize: 12, color: "#0F172A" }}>{new Date(r.signedDeliveryReceiptReceivedAt!).toLocaleString()}</div>
+                                      <div className="font-dm mt-1" style={{ fontSize: 12, color: "#0F172A" }}>{r.signedDeliveryReceiptReceivedAt ? new Date(r.signedDeliveryReceiptReceivedAt).toLocaleString() : "?"}</div>
                                     </div>
                                     <div>
                                       <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Submitted By</div>
@@ -1596,7 +1567,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                                     </div>
                                     <div>
                                       <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Payment Cycle Started</div>
-                                      <div className="font-dm mt-1" style={{ fontSize: 12, color: "#0F172A" }}>{r.paymentCycleStartedAt ? new Date(r.paymentCycleStartedAt).toLocaleString() : "Pending state update"}</div>
+                                      <div className="font-dm mt-1" style={{ fontSize: 12, color: "#0F172A" }}>{r.paymentCycleStartedAt ?? "?"}</div>
                                     </div>
                                     <div>
                                       <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Payment Due</div>
@@ -1605,10 +1576,16 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                                     <div>
                                       <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Remaining Balance</div>
                                       <div className="font-dm mt-1" style={{ fontSize: 12, fontWeight: 700, color: r.paymentState.remainingInvoiceBalance > 0 ? "#C8102E" : "#15803D" }}>
-                                        {realMode ? accountingMoney(reminderAmount(r)) : `₱${r.paymentState.remainingInvoiceBalance.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                                        {r.backend ? accountingMoney(r.backend.invoice.outstandingAmount) : `₱${r.paymentState.remainingInvoiceBalance.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                                       </div>
                                     </div>
                                   </div>
+                                  {r.backend && view !== "history" && section.key === "downpayment" && (
+                                    <div className="mt-3">
+                                      <div className="font-dm text-[10px] font-bold uppercase text-slate-500">Downpayment Shortfall</div>
+                                      <div className="mt-1 text-xs">{accountingMoney(downpaymentShortfall(r.backend.invoice))}</div>
+                                    </div>
+                                  )}
                                   {r.signedDeliveryReceiptDataUrl && (
                                     <button
                                       onClick={() => setProofToView({
@@ -1627,15 +1604,14 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                                   {realMode ? "Signed Delivery Receipt and payment-cycle data are unavailable." : "Payment cycle starts only when this order’s signed Delivery Receipt is received."}
                                 </div>
                               )}
-                            </div>))
-)}
+                            </div>)}
 
                             {clientPayments.length > 0 && (
                               <div className={view === "history" ? "rounded-lg p-5 mt-6 mb-6" : "rounded-lg p-4 mb-4"} style={{ backgroundColor: "#EFF6FF", border: "1.5px solid #BFDBFE" }}>
                                 <div className="font-dm mb-3" style={{ fontSize: 11, fontWeight: 800, color: "#1E40AF", letterSpacing: 0.5, textTransform: "uppercase" }}>Client Payment Submissions</div>
                                 {clientPayments.map((p) => {
                                   const backendPayment = r.backend?.payments.find(payment => payment.id === p.id);
-                                  const paymentType = p.paymentType === "DOWNPAYMENT" ? "DOWNPAYMENT"
+                                  const paymentType = p.paymentType === "PAYMENT_PROOF" ? "Unavailable" : p.paymentType === "DOWNPAYMENT" ? "DOWNPAYMENT"
                                     : p.paymentType === "BALANCE_PAYMENT" ? "BALANCE PAYMENT" : p.paymentType.replaceAll("_", " ");
                                   const statusLabel = p.verificationStatus === "pending" ? "AWAITING VERIFICATION"
                                     : p.verificationStatus === "verified" ? "VERIFIED" : "REJECTED";
@@ -1650,13 +1626,14 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                                     : paymentBalanceCents;
                                   const remainingAfter = realMode ? Number.NaN : fromMoneyCents(remainingAfterCents);
                                   const paymentKey = `${r.id}:${p.id}`;
+                                  const paymentDetailId = [detailId, "proof", p.id].join("-");
                                   const isPaymentExpanded = expandedClientPayments.has(paymentKey);
                                   return (
                                   <div key={paymentKey} className="mb-2 last:mb-0 overflow-hidden rounded-lg border border-blue-200 bg-white shadow-sm">
                                     <button
                                       type="button"
                                       aria-expanded={isPaymentExpanded}
-                                      aria-controls={`client-payment-details-${paymentKey}`}
+                                      aria-controls={paymentDetailId}
                                       onClick={() => setExpandedClientPayments((previous) => {
                                         const next = new Set(previous);
                                         if (next.has(paymentKey)) next.delete(paymentKey);
@@ -1674,7 +1651,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                                         {isPaymentExpanded ? <ChevronUp size={16} color="#64748B" /> : <ChevronDown size={16} color="#64748B" />}
                                       </span>
                                     </button>
-                                    {isPaymentExpanded && <div id={`client-payment-details-${paymentKey}`} className="border-t border-blue-100 p-3">
+                                    {isPaymentExpanded && <div id={paymentDetailId} className="border-t border-blue-100 p-3">
                                     <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-4 xl:grid-cols-6 font-dm" style={{ fontSize: 11, color: "#475569" }}>
                                       <span>Client</span><strong>{r.client}</strong>
                                       <span>Invoice</span><strong>{p.invoiceNo ?? r.inv}</strong>
@@ -2126,10 +2103,14 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                 </span>
               </div>
               <div className="mt-3 min-h-0 flex-1 overflow-y-auto pr-1">
-              {filteredReminderRows.length === 0 ? (
+              {reminderPreviewLoading ? <p role="status" className="text-sm text-slate-600">Loading reminder candidates…</p>
+              : currentReminderPreview?.error ? <div role="alert" className="text-sm text-slate-600">
+                {currentReminderPreview.error} <button type="button" className="underline" onClick={() => setReminderAttempt(attempt => attempt + 1)}>Retry reminder preview</button>
+              </div>
+              : filteredReminderRows.length === 0 ? (
                 <div className="rounded-lg p-5 text-center font-dm" style={{ fontSize: 13, color: "#16A34A", backgroundColor: "#F0FDF4", border: "1px solid #BBF7D0" }}>
                   {eligibleReminderRows.length === 0
-                    ? reminderEmptyState(rows, reminderCandidates, eligibleReminderRows)
+                    ? reminderEmptyState(reminderRows, reminderCandidates, eligibleReminderRows)
                     : "No eligible invoices match this reminder filter."}
                 </div>
               ) : filteredReminderRows.map(r => {
@@ -2206,7 +2187,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                 <button onClick={() => setShowOverdueModal(false)} className="font-dm rounded-md px-3 py-1.5 hover:bg-slate-100" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>Close</button>
                 <button
                   onClick={sendFilteredReminders}
-                  disabled={filteredReminderRows.filter((invoice) => !isReminderCoolingDown(invoice)).length === 0 || sendingAllReminders}
+                  disabled={reminderPreviewLoading || !!currentReminderPreview?.error || filteredReminderRows.filter((invoice) => !isReminderCoolingDown(invoice)).length === 0 || sendingAllReminders}
                   className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-white font-dm hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
                   style={{ backgroundColor: "#C8102E", fontSize: 11, fontWeight: 700 }}
                 >

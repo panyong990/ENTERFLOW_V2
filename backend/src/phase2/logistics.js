@@ -163,7 +163,7 @@ export function createShipmentReadService({
       authorized(actor);
       requireThat(id(target));
       const printColumns = ['warehouse', 'accounting'].includes(roleCode) ? `,${roleCode === 'accounting' ? drPurchaseOrderReferenceSql() : 'p.po_no'} purchaseOrderReference,
-    ${roleCode === 'accounting' ? "NULLIF(TRIM(q.place_of_delivery),'') placeOfDelivery,j.payment_terms paymentTermCode," : ''}i.contact_person contactPerson,
+    ${roleCode === 'accounting' ? "NULLIF(TRIM(q.place_of_delivery),'') placeOfDelivery,j.payment_terms paymentTermCode," : "NULLIF(TRIM(q.place_of_delivery),'') deliveryAddress,"}i.contact_person contactPerson,
         (SELECT CASE WHEN COUNT(*)=1 THEN MAX(si.invoice_no) ELSE NULL END FROM sales_invoice si WHERE si.po_id=p.po_id) salesInvoiceReference,
         (SELECT CAST(COUNT(*) AS CHAR) FROM sales_invoice si WHERE si.po_id=p.po_id) salesInvoiceCount,
         CONCAT_WS(', ',NULLIF(c.address_line1,''),NULLIF(c.address_line2,''),NULLIF(c.city_province,''),NULLIF(c.zip_code,'')) clientAddress` : '';

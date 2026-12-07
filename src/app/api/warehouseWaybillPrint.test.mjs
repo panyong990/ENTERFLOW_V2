@@ -28,6 +28,12 @@ test('actual QR image decodes to the exact stored identifier, independently of W
   assert.equal(first.document.shipment.waybillIdentifier, 'WB-stored-number');
   assert.equal(first.document.dispatchDate, 'Not scheduled'); assert.equal(first.document.clientAddress, 'Not available');
 });
+test('Waybill Ship To uses the recorded delivery destination even when the company address changes', async () => {
+  const options = { encode: async () => 'data:image/png;base64,AAAA' };
+  const current = { ...shipment, clientAddress: 'Current company profile', deliveryAddress: 'Recorded quotation destination' };
+  assert.equal((await prepareRealWaybill(current, options)).document.clientAddress, 'Recorded quotation destination');
+  assert.equal((await prepareRealWaybill({ ...current, deliveryAddress: null }, options)).document.clientAddress, 'Not available');
+});
 test('missing or mismatched backend QR and nonstring BIGINT IDs fail without generating a fallback', async () => {
   for (const row of [{ ...shipment.waybills[0], qrIdentifier: '' }, { ...shipment.waybills[0], shipmentId: '99' }, { ...shipment.waybills[0], id: 51 }]) {
     const bad = { ...shipment, waybills: [row] }; assert.throws(() => storedWaybillForPrint(bad));

@@ -94,6 +94,7 @@ export function createOperationsWaybillsService({ db, permissionChecker = hasPer
     return one(c, `SELECT ${columns},w.qr_identifier qrIdentifier,
       DATE_FORMAT(w.printed_at,'%Y-%m-%dT%H:%i:%s.%fZ') printedAt,
       DATE_FORMAT(d.dispatch_date,'%Y-%m-%d') dispatchedAt,DATE_FORMAT(d.estimated_delivery_date,'%Y-%m-%d') estimatedDeliveryDate,
+      NULLIF(TRIM(q.place_of_delivery),'') deliveryAddress,
       CONCAT_WS(', ',NULLIF(c.address_line1,''),NULLIF(c.address_line2,''),NULLIF(c.city_province,''),NULLIF(c.zip_code,'')) clientAddress,
       (SELECT CASE WHEN COUNT(*)=1 THEN MAX(v.invoice_no) ELSE NULL END FROM sales_invoice v WHERE v.po_id=p.po_id) salesInvoiceReference,
       (SELECT DATE_FORMAT(MIN(verified.occurred_at),'%Y-%m-%dT%H:%i:%s.%fZ') FROM audit_event verified
@@ -139,7 +140,7 @@ export function createOperationsWaybillsService({ db, permissionChecker = hasPer
     detail:(actor,target)=>read(actor,()=>validateId(target),async c=>{
       const record=await header(c,target);if(!record)return {success:false,code:'NOT_FOUND'};
       const [result]=await attachItems(c,[record]);
-      const {qrIdentifier,clientAddress,salesInvoiceReference,dispatchedAt,estimatedDeliveryDate,printedAt,...safe}=result;
+      const {qrIdentifier,clientAddress,deliveryAddress,salesInvoiceReference,dispatchedAt,estimatedDeliveryDate,printedAt,...safe}=result;
       return ok(safe);
     }),
     waybill:(actor,target)=>read(actor,()=>validateId(target),async c=>{
@@ -147,7 +148,7 @@ export function createOperationsWaybillsService({ db, permissionChecker = hasPer
       const [record]=await attachItems(c,[r]);
       return ok({id:record.id,jobOrderId:record.jobOrderId,jobOrderReference:record.jo,companyName:record.client,
         purchaseOrderReference:record.po,salesInvoiceReference:record.salesInvoiceReference,deliveryMethodLabel:record.method,
-        clientAddress:record.clientAddress,dispatchedAt:record.dispatchedAt,estimatedDeliveryDate:record.estimatedDeliveryDate,
+        clientAddress:record.clientAddress,deliveryAddress:record.deliveryAddress,dispatchedAt:record.dispatchedAt,estimatedDeliveryDate:record.estimatedDeliveryDate,
         waybillItems:record.items.map(item=>({name:item.name,quantity:item.quantity})),
         waybills:[{id:record.waybillId,shipmentId:record.id,reference:record.waybill,qrIdentifier:record.qrIdentifier,printedAt:record.printedAt}]});
     })

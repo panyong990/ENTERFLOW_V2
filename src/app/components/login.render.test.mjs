@@ -18,7 +18,7 @@ function resolveFixtureImport(base, request) {
 }
 const result = await build({
   stdin: {
-    contents: `export { Login, staffAccounts, clientAccounts, validateClientRegistration } from './src/app/components/Login.tsx';`,
+    contents: `export { Login, staffAccounts, clientAccounts, validateClientRegistration, formatRegistrationAddress } from './src/app/components/Login.tsx';`,
     sourcefile: join(root, 'login-fixture.tsx'),
     resolveDir: root,
     loader: 'tsx',
@@ -51,14 +51,40 @@ test('development Login renders real Client access without a Demo client shortcu
   assert.doesNotMatch(markup, /Forgot password\?/);
 });
 
-test('client registration validation requires matching confirmation without changing the registration contract', () => {
-  const { validateClientRegistration } = fixture.exports;
-  const registration = { companyName: 'Example Manufacturing', companyAddress: '12 Rue de l’Église, Québec', representativeFirstName: 'Anne-Marie', representativeMiddleName: 'O’Neil', representativeLastName: 'de la Cruz', phone: '', username: 'alex.example' };
-  assert.deepEqual(validateClientRegistration(registration, 'alex@example.invalid', 'ValidPass123', 'ValidPass123'), {});
+const { validateClientRegistration, formatRegistrationAddress } = fixture.exports;
+const registration = {
+  companyName: 'Example Manufacturing', addressStreet: ' Unit 2, 12 Peñafrancia Street ',
+  addressBarangay: ' San Isidro ', addressCity: ' Quezon City ', addressProvince: ' Metro Manila ', addressZip: ' 0123 ',
+  representativeFirstName: 'Anne-Marie', representativeMiddleName: 'O’Neil', representativeLastName: 'de la Cruz',
+  phone: '', username: 'alex.example',
+};
+const validate = (fields = {}) => validateClientRegistration({ ...registration, ...fields }, 'alex@example.invalid', 'ValidPass123', 'ValidPass123');
+
+test('registration keeps name, email and password confirmation validation', () => {
+  assert.deepEqual(validate(), {});
   assert.equal(validateClientRegistration(registration, 'alex@example.invalid', 'ValidPass123', 'DifferentPass123').confirmPassword, 'Passwords do not match.');
   assert.equal(validateClientRegistration(registration, 'not-an-email', 'short', 'short').email, 'Enter a valid email address.');
-  assert.equal(validateClientRegistration({ ...registration, companyAddress: '' }, 'alex@example.invalid', 'ValidPass123', 'ValidPass123').companyAddress, 'Company address is required.');
-  assert.equal(validateClientRegistration({ ...registration, representativeFirstName: '' }, 'alex@example.invalid', 'ValidPass123', 'ValidPass123').representativeFirstName, 'First name is required.');
-  assert.equal(validateClientRegistration({ ...registration, representativeLastName: '' }, 'alex@example.invalid', 'ValidPass123', 'ValidPass123').representativeLastName, 'Last name is required.');
-  assert.deepEqual(validateClientRegistration({ ...registration, representativeMiddleName: '' }, 'alex@example.invalid', 'ValidPass123', 'ValidPass123'), {});
+  assert.equal(validate({ representativeFirstName: '' }).representativeFirstName, 'First name is required.');
+  assert.equal(validate({ representativeLastName: '' }).representativeLastName, 'Last name is required.');
+  assert.deepEqual(validate({ representativeMiddleName: '' }), {});
+});
+
+test('all five address fields are required and ZIP preserves leading zeros', () => {
+  for (const field of ['addressStreet', 'addressBarangay', 'addressCity', 'addressProvince', 'addressZip']) {
+    assert.match(validate({ [field]: '  ' })[field], /is required/);
+  }
+  for (const addressZip of ['123', '12345', '1e03', '12 3', '12a4']) {
+    assert.match(validate({ addressZip }).addressZip, /must be four digits/);
+  }
+  assert.equal(formatRegistrationAddress(registration), 'Unit 2, 12 Peñafrancia Street, San Isidro, Quezon City, Metro Manila 0123');
+});
+
+test('combined address accepts 255 Unicode characters including separators and rejects 256 without truncating', () => {
+  const fixedLength = [...formatRegistrationAddress({ ...registration, addressStreet: '' })].length;
+  const addressStreet = '\u{20000}'.repeat(255 - fixedLength);
+  const exact = { ...registration, addressStreet };
+  assert.equal([...formatRegistrationAddress(exact)].length, 255);
+  assert.deepEqual(validate({ addressStreet }), {});
+  assert.match(validate({ addressStreet: `${addressStreet}X` }).companyAddress, /255 characters or fewer/);
+  assert.equal([...formatRegistrationAddress({ ...exact, addressStreet: `${addressStreet}X` })].length, 256);
 });

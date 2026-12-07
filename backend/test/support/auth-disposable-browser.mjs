@@ -9,12 +9,12 @@ export async function runBrowserAuth({origin,runId,password,runtime,storageDir,r
   const restrict=async p=>{p.on('response',r=>{const path=new URL(r.url()).pathname;if(path==='/api/auth/login'||path==='/api/client/profile'||(path.startsWith('/api/')&&r.status()>=400))console.log(`AUTH_BROWSER_HTTP ${path} ${r.status()}`);});await p.route('**/*',route=>{const u=new URL(route.request().url());return u.origin===origin ? route.continue() : route.abort();});};
   await restrict(page);
   const pass=s=>console.log(`AUTH_BROWSER_PASS ${s}`);
-  const fixture=s=>({company:`Browser ${runId} ${s}`,username:`browser_${runId}_${s}`,email:`browser-${runId}-${s}@example.invalid`,address:`Browser address ${s}`});
+  const fixture=s=>({company:`Browser ${runId} ${s}`,username:`browser_${runId}_${s}`,email:`browser-${runId}-${s}@example.invalid`,address:`Browser address ${s}, San Isidro, Quezon City, Metro Manila 1100`,street:`Browser address ${s}`});
   const a=fixture('a'),b=fixture('b'),c=fixture('c');
   async function registration(f,validate=false){
     await page.goto(origin);await page.getByRole('button',{name:/New client\? Apply/}).click();
-    if(validate){await page.getByRole('button',{name:'Submit registration'}).click();await page.getByText('Company address is required.').first().waitFor();pass('required field validation');}
-    for(const [selector,value] of Object.entries({'#registration-company':f.company,'#registration-address':f.address,'#registration-first-name':'Browser','#registration-middle-name':'Test','#registration-last-name':'Person','#registration-phone':'123456','#registration-username':f.username,'#login-identifier':f.email,'#login-password':password,'#confirm-password':password})) await page.locator(selector).fill(value);
+    if(validate){await page.getByRole('button',{name:'Submit registration'}).click();await page.getByText('Province is required.',{exact:true}).waitFor();pass('required field validation');}
+    for(const [selector,value] of Object.entries({'#registration-company':f.company,'#registration-province':'Metro Manila','#registration-city':'Quezon City','#registration-barangay':'San Isidro','#registration-zip':'1100','#registration-street':f.street,'#registration-first-name':'Browser','#registration-middle-name':'Test','#registration-last-name':'Person','#registration-phone':'123456','#registration-username':f.username,'#login-identifier':f.email,'#login-password':password,'#confirm-password':password})) await page.locator(selector).fill(value);
     await page.getByRole('button',{name:'Submit registration'}).click();
     await page.getByRole('status').filter({hasText:'staff must approve'}).waitFor();
     const [[row]]=await runtime.execute('SELECT application_status,company_address,representative_first_name,representative_middle_name,representative_last_name FROM client_applications WHERE username=?',[f.username]);
@@ -50,6 +50,7 @@ export async function runBrowserAuth({origin,runId,password,runtime,storageDir,r
     assert.equal(legacyApp.affectedRows,1);legacy.id=String(legacyApp.insertId);
     await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('heading',{name:'Company Settings'}).waitFor();
     const address=page.locator('div').filter({has:page.locator('label').getByText('Address Line 1',{exact:true})}).filter({has:page.locator('input')}).last().locator('input');
+    await expect(address).toHaveValue(a.address);
     await address.fill('Browser updated address');console.log(`AUTH_BROWSER_ADDRESS_VALUE ${await address.inputValue()}`);await page.getByRole('button',{name:/Save Settings/}).click();
     await page.waitForFunction(()=>Array.from(document.querySelectorAll('[role=status]')).some(x=>x.textContent.includes('saved')));
     await page.reload();await page.getByRole('button',{name:'Settings',exact:true}).click();await address.waitFor();assert.equal(await address.inputValue(),'Browser updated address');

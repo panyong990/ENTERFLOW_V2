@@ -15,7 +15,7 @@ async function fixture(t,{failDetail=false,longReference=false}={}) {
   await page.addInitScript(()=>{window.__cameraCalls=0;Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>{window.__cameraCalls++;throw new DOMException('Fixture camera unavailable','NotFoundError');}}});});
   const data=Object.fromEntries(['41','42','43'].map(id=>[id,{id,jobOrderId:id==='43'?'31':'30',orderId:'90',orderReference:'INQ-90',jobOrderReference:id==='43'?'JO-OTHER':'JO-SHARED',companyName:'Synthetic Client',
     deliveryMethodLabel:'Delivery',status:'pending',estimatedDeliveryDate:id==='43'?null:'2026-11-26',dispatchedAt:null,
-    purchaseOrderReference:'PO-STORED',salesInvoiceReference:'SI-STORED',clientAddress:'Synthetic Address',
+    purchaseOrderReference:'PO-STORED',salesInvoiceReference:'SI-STORED',clientAddress:'Current company address',deliveryAddress:'Recorded destination',
     waybillItems:id==='41'?[{name:'Alpha filter',quantity:'3'},{name:'Beta filter',quantity:'5'}]:id==='42'?[{name:'Gamma filter',quantity:'2'}]:undefined,
     waybills:id==='42'?[]:[{id:id==='41'?'51':'53',shipmentId:id,reference:'WB-STORED-'+id,qrIdentifier:'QR-STORED-'+id,printedAt:'2026-11-26T08:15:05.329Z'}],deliveryReceipts:[]} ]));
   if(longReference)data['41'].waybills[0].reference='WB-'+('LONG-REFERENCE-'.repeat(6));

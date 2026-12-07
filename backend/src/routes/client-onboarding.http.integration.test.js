@@ -17,7 +17,7 @@ const ORIGIN = 'http://localhost:5173';
 const ADMIN = { identifier: 'onboarding-admin@example.invalid', password: 'Synthetic-admin-password-2026' };
 const APPLICANT = {
   companyName: 'Synthetic Portal Company',
-  companyAddress: '100 Synthetic Road, Manila',
+  companyAddress: '100 Synthetic Road, San Isidro, Quezon City, Metro Manila 1100',
   representativeFirstName: 'Synthetic',
   representativeMiddleName: null,
   representativeLastName: 'Contact',
@@ -372,6 +372,7 @@ test('Client registration, Admin decision, authentication, and Portal ownership 
   assert.equal('passwordHash' in list.data.applications[0], false);
   const detail = await responseJson(await h.request(`/api/client-applications/${applicationId}`, { cookie: adminCookie }), 200);
   assert.equal(detail.data.email, APPLICANT.email);
+  assert.equal(detail.data.companyAddress, APPLICANT.companyAddress);
   assert.equal('passwordHash' in detail.data, false);
 
   const approval = await responseJson(await h.request(`/api/client-applications/${applicationId}/approve`, {
@@ -381,6 +382,7 @@ test('Client registration, Admin decision, authentication, and Portal ownership 
   const clientId = approval.data.clientId;
   const clientUser = h.db.state.users.find(user => user.id === approval.data.userId);
   const client = h.db.state.clients.find(row => row.id === clientId);
+  assert.equal(client.addressLine1, APPLICANT.companyAddress);
   assert.equal(clientUser.roleCode, 'client');
   assert.equal(clientUser.accountType, 'client');
   assert.equal(clientUser.clientId, client.id);

@@ -35,7 +35,7 @@ function fixture({records=[base],allocations=[allocation],fail=false}={}) {
     if(sql.includes('FROM delivery_method ORDER'))return [[{id:'1',name:'Vehicle'},{id:'2',name:'Courier'}]];
     if(sql.includes('w.qr_identifier qrIdentifier')) {
       const r=records.find(r=>r.id===params[0]&&(eligible(r)||r.processedAt));
-      return [r?[{...publicRow(r),qrIdentifier:'QR-STORED',printedAt:'2026-12-04T00:00:00.000Z',clientAddress:'Recorded address',salesInvoiceReference:'INV-100',dispatchedAt:null,estimatedDeliveryDate:null}]:[]];
+      return [r?[{...publicRow(r),qrIdentifier:'QR-STORED',printedAt:'2026-12-04T00:00:00.000Z',clientAddress:'Current company address',deliveryAddress:'Recorded destination',salesInvoiceReference:'INV-100',dispatchedAt:null,estimatedDeliveryDate:null}]:[]];
     }
     if(sql.includes('COUNT(DISTINCT d.delivery_id) total'))return [[{total:filtered(sql,params).length}]];
     if(sql.includes('FROM delivery_item di JOIN delivery d'))return [allocations.filter(a=>params.includes(a.deliveryId)&&a.owned).map(({owned,...a})=>a)];
@@ -111,6 +111,8 @@ test('Detail projection excludes QR and storage internals; preview uses only the
   const h=fixture();const d=await h.service.detail(actor,'1');assert.equal(d.success,true);assert.equal(d.data.items[0].quantity,'3');
   assert.equal('qrIdentifier'in d.data,false);assert.equal('clientAddress'in d.data,false);
   const w=await h.service.waybill(actor,'1');assert.equal(w.data.waybills[0].qrIdentifier,'QR-STORED');assert.equal(w.data.waybills[0].id,'5');
+  assert.equal(w.data.deliveryAddress,'Recorded destination');
+  assert.equal(w.data.clientAddress,'Current company address');
   assert.equal((await h.service.waybill(actor,'999')).code,'NOT_FOUND');
   assert.equal((await fixture({records:[{...base,waybillId:null,waybill:null}]}).service.waybill(actor,'1')).code,'NOT_FOUND');
 });

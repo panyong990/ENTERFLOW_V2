@@ -23,7 +23,7 @@ async function fixture(t, { unknownGeneration = false, blockedPrint = false, clo
   if(blockedPrint)state.waybill={id:'51',shipmentId:'20',reference:'WB-SERVER',qrIdentifier:'QR-SERVER-STORED',printedAt:null};
   const shipment = { id: '20', jobOrderId: '30', orderId: '90', orderReference: 'INQ-actual', jobOrderReference: 'JO-actual',
     companyName: 'Synthetic Client', status: 'pending', deliveryMethodLabel: 'Delivery',
-    purchaseOrderReference: 'PO-actual', salesInvoiceReference: null, clientAddress: 'Synthetic Address',
+    purchaseOrderReference: 'PO-actual', salesInvoiceReference: null, clientAddress: 'Current company address', deliveryAddress: 'Recorded destination',
     dispatchedAt: null, estimatedDeliveryDate: '2026-12-01', waybillItems: [{ name: 'Filter', quantity: '3' }] };
   await page.route('**/*', async route => {
     const url = new URL(route.request().url()), method = route.request().method();
@@ -54,6 +54,9 @@ test('Real Mode uses stored QR, print cancellation does not mark printed, confir
   await page.getByRole('button', { name: 'Generate & Print Waybill' }).click();
   await page.getByRole('dialog', { name: 'Waybill Preview' }).waitFor();
   const qr = await page.locator('#waybill-preview-document img').getAttribute('src'); assert.ok(qr.startsWith('data:image/png;base64,'));
+  const preview = await page.locator('#waybill-preview-document').textContent();
+  assert.match(preview, /Recorded destination/);
+  assert.doesNotMatch(preview, /Current company address/);
   assert.deepEqual(state.writes, [{ printed: false }]);
   await page.getByRole('button', { name: 'Print Waybill', exact: true }).click();
   assert.equal(await page.evaluate(() => window.__prints), 1); assert.equal(state.waybill.printedAt, null);

@@ -49,8 +49,27 @@ export const clientAccounts: { email: string; password: string; role: Role; name
   { email: "client@be-aerospace.com", password: "demo", role: "client", name: "B.E. Aerospace" },
 ] : [];
 
+const companyAddressFields = [
+  { key: "addressProvince", id: "registration-province", label: "Province" },
+  { key: "addressCity", id: "registration-city", label: "City / Municipality" },
+  { key: "addressBarangay", id: "registration-barangay", label: "Barangay" },
+  { key: "addressZip", id: "registration-zip", label: "ZIP / Postal code" },
+  { key: "addressStreet", id: "registration-street", label: "Building / Unit / Lot / Block / Street" },
+] as const;
+
+type CompanyAddressFields = Record<(typeof companyAddressFields)[number]["key"], string>;
+
+const emptyRegistration = {
+  companyName: "", addressProvince: "", addressCity: "", addressBarangay: "", addressZip: "", addressStreet: "",
+  representativeFirstName: "", representativeMiddleName: "", representativeLastName: "", phone: "", username: "",
+};
+
+export function formatRegistrationAddress({ addressStreet, addressBarangay, addressCity, addressProvince, addressZip }: CompanyAddressFields) {
+  return `${addressStreet.trim()}, ${addressBarangay.trim()}, ${addressCity.trim()}, ${addressProvince.trim()} ${addressZip.trim()}`;
+}
+
 export function validateClientRegistration(
-  registration: { companyName: string; companyAddress: string; representativeFirstName: string; representativeMiddleName: string; representativeLastName: string; phone: string; username: string },
+  registration: typeof emptyRegistration,
   email: string,
   password: string,
   confirmPassword?: string
@@ -58,8 +77,15 @@ export function validateClientRegistration(
   const errors: Record<string, string> = {};
   if (!registration.companyName.trim()) errors.companyName = "Company name is required.";
   else if ([...registration.companyName.trim()].length > 200) errors.companyName = "Company name must contain 1 to 200 characters.";
-  if (!registration.companyAddress.trim()) errors.companyAddress = "Company address is required.";
-  else if ([...registration.companyAddress.trim()].length > 255) errors.companyAddress = "Company address must contain 1 to 255 characters.";
+  for (const { key, label } of companyAddressFields) {
+    const value = registration[key].trim();
+    if (!value) errors[key] = `${label} is required.`;
+    else if (key === "addressZip" && !/^[0-9]{4}$/.test(value)) errors[key] = "ZIP / Postal code must be four digits.";
+    else if (!value.isWellFormed()) errors[key] = `Enter valid text for ${label}.`;
+  }
+  if (companyAddressFields.every(({ key }) => !errors[key]) && [...formatRegistrationAddress(registration)].length > 255) {
+    errors.companyAddress = "The complete company address must contain 255 characters or fewer.";
+  }
   for (const [field, label] of [["representativeFirstName", "First name"], ["representativeLastName", "Last name"]] as const) {
     const value = registration[field].trim();
     if (!value) errors[field] = `${label} is required.`;
@@ -129,7 +155,7 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState("");
   const [isRegistering, setIsRegistering] = useState(false);
-  const [registration, setRegistration] = useState({ companyName: "", companyAddress: "", representativeFirstName: "", representativeMiddleName: "", representativeLastName: "", phone: "", username: "" });
+  const [registration, setRegistration] = useState(emptyRegistration);
   const [successNotice, setSuccessNotice] = useState("");
 
   useEffect(() => {
@@ -141,20 +167,22 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
     e.preventDefault();
     if(busy||submitLocked.current)return;
     setError('');setFieldErrors({});
+    const submittingRegistration = page === "client" && isRegistering;
+    if (submittingRegistration) {
+      const registrationErrors = validateClientRegistration(registration, email, password, confirmPassword);
+      if (Object.keys(registrationErrors).length) {
+        setFieldErrors(registrationErrors);
+        setError("Please correct the highlighted registration details.");
+        return;
+      }
+    }
+    const companyAddress = submittingRegistration ? formatRegistrationAddress(registration) : "";
     if(mode==='real') {
       submitLocked.current=true;setBusy(true);
       try {
-        if(page==='client' && isRegistering) {
-          const registrationErrors = validateClientRegistration(registration, email, password, confirmPassword);
-          if (Object.keys(registrationErrors).length) {
-            setFieldErrors(registrationErrors);
-            setError("Please correct the highlighted registration details.");
-            submitLocked.current=false;
-            setBusy(false);
-            return;
-          }
-          await api('/api/auth/register',{public:true,method:'POST',body:{companyName:registration.companyName.trim(),companyAddress:registration.companyAddress.trim(),representativeFirstName:registration.representativeFirstName.trim(),representativeMiddleName:registration.representativeMiddleName.trim(),representativeLastName:registration.representativeLastName.trim(),phone:registration.phone.trim(),username:registration.username.trim(),email:email.trim(),password}});
-          setPassword('');setConfirmPassword('');setIsRegistering(false);setRegistration({companyName:'',companyAddress:'',representativeFirstName:'',representativeMiddleName:'',representativeLastName:'',phone:'',username:''});
+        if(submittingRegistration) {
+          await api('/api/auth/register',{public:true,method:'POST',body:{companyName:registration.companyName.trim(),companyAddress,representativeFirstName:registration.representativeFirstName.trim(),representativeMiddleName:registration.representativeMiddleName.trim(),representativeLastName:registration.representativeLastName.trim(),phone:registration.phone.trim(),username:registration.username.trim(),email:email.trim(),password}});
+          setPassword('');setConfirmPassword('');setIsRegistering(false);setRegistration(emptyRegistration);
           setSuccessNotice("Application submitted successfully. Enter-Fil staff must approve it before portal login is available.");
           setError('');
         } else {
@@ -167,15 +195,8 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
     }
     if(!import.meta.env.DEV)return;
     const normalizedEmail = email.trim().toLocaleLowerCase();
-    if (page === "client" && isRegistering) {
-      const registrationErrors = validateClientRegistration(registration, email, password, confirmPassword);
-      if (Object.keys(registrationErrors).length) {
-        setFieldErrors(registrationErrors);
-        setError("Please correct the highlighted registration details.");
-        return;
-      }
+    if (submittingRegistration) {
       const companyName = registration.companyName.trim();
-      const companyAddress = registration.companyAddress.trim();
       const representativeFirstName = registration.representativeFirstName.trim();
       const representativeMiddleName = registration.representativeMiddleName.trim();
       const representativeLastName = registration.representativeLastName.trim();
@@ -229,7 +250,7 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
         setEmail("");
         setPassword("");
         setConfirmPassword("");
-        setRegistration({ companyName: "", companyAddress: "", representativeFirstName: "", representativeMiddleName: "", representativeLastName: "", phone: "", username: "" });
+        setRegistration(emptyRegistration);
         setError("");
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : "Unable to submit your application.");
@@ -343,7 +364,7 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
         <div className={isRegistering ? "px-4 py-5 sm:px-6 sm:py-6 lg:px-8" : "px-8 py-6"}>
           <form onSubmit={submit} className="flex flex-col gap-4" noValidate={isRegistering}>
               {sessionError&&<p role="alert" className="text-sm text-red-700">{sessionError}</p>}
-              {Object.keys(fieldErrors).length>0&&<div role="alert" className="rounded border border-red-200 p-3 text-xs text-red-700">{Object.entries(fieldErrors).map(([key,value])=><p key={key}>{key === "confirmPassword" ? "Confirm password" : key}: {value}</p>)}</div>}
+              {Object.keys(fieldErrors).length>0&&<div role="alert" className="rounded border border-red-200 p-3 text-xs text-red-700">{Object.entries(fieldErrors).map(([key,value])=><p key={key}>{key === "confirmPassword" ? "Confirm password" : key === "companyAddress" ? "Company address" : companyAddressFields.find(field => field.key === key)?.label ?? key}: {value}</p>)}</div>}
               {successNotice&&<div role="status" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{successNotice}</div>}
             {isRegistering && (
               <>
@@ -355,11 +376,24 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
                       <input id="registration-company" required maxLength={200} aria-invalid={!!fieldErrors.companyName} value={registration.companyName} onChange={(e) => setRegistration({ ...registration, companyName: e.target.value })} className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
                       {fieldErrors.companyName && <p className="text-xs text-red-700">{fieldErrors.companyName}</p>}
                     </div>
-                    <div className="flex flex-col gap-1.5">
-                      <label htmlFor="registration-address" className="font-dm text-xs font-semibold text-slate-600">Company address <span aria-hidden="true">*</span></label>
-                      <textarea id="registration-address" required maxLength={255} rows={3} aria-invalid={!!fieldErrors.companyAddress} value={registration.companyAddress} onChange={(e) => setRegistration({ ...registration, companyAddress: e.target.value })} placeholder="Building, street, city/province, postal code" className="w-full resize-y rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
-                      {fieldErrors.companyAddress && <p className="text-xs text-red-700">{fieldErrors.companyAddress}</p>}
-                    </div>
+                    <fieldset className="min-w-0" aria-invalid={!!fieldErrors.companyAddress} aria-describedby={fieldErrors.companyAddress ? "registration-address-error" : undefined}>
+                      <legend className="mb-2 font-dm text-xs font-bold text-slate-700">Company address</legend>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        {companyAddressFields.map(({ key, id, label }) => (
+                          <div key={key} className={`flex min-w-0 flex-col gap-1.5${key === "addressStreet" ? " sm:col-span-2" : ""}`}>
+                            <label htmlFor={id} className="font-dm text-xs font-semibold text-slate-600">{label} <span aria-hidden="true">*</span></label>
+                            <input id={id} type="text" required inputMode={key === "addressZip" ? "numeric" : undefined}
+                              pattern={key === "addressZip" ? "[0-9]{4}" : undefined}
+                              placeholder={key === "addressProvince" ? "e.g. Bulacan or Metro Manila" : undefined}
+                              aria-invalid={!!fieldErrors[key]} aria-describedby={fieldErrors[key] ? `${id}-error` : undefined}
+                              value={registration[key]} onChange={(e) => setRegistration({ ...registration, [key]: e.target.value })}
+                              className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
+                            {fieldErrors[key] && <p id={`${id}-error`} className="text-xs text-red-700">{fieldErrors[key]}</p>}
+                          </div>
+                        ))}
+                      </div>
+                      {fieldErrors.companyAddress && <p id="registration-address-error" className="mt-2 text-xs text-red-700">{fieldErrors.companyAddress}</p>}
+                    </fieldset>
                   </div>
                 </section>
                 <section aria-labelledby="representative-heading" className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:p-5">
@@ -453,14 +487,14 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
               <div role="alert" className="font-dm rounded-md px-3 py-2" style={{ fontSize: 12, color: "#991B1B", backgroundColor: "#FEF2F2", border: "1px solid #FECACA" }}>{error}</div>
             )}
 
-            <button disabled={busy} aria-busy={busy} type="submit" className={`${isRegistering ? "w-full md:ml-auto md:max-w-xs" : ""} flex items-center justify-center gap-2 py-3 rounded-md text-white font-dm hover:opacity-90 mt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#C8102E]`}
+            <button disabled={busy} aria-busy={busy} type="submit" className={`${isRegistering ? "w-full" : ""} flex items-center justify-center gap-2 py-3 rounded-md text-white font-dm hover:opacity-90 mt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#C8102E]`}
               style={{ backgroundColor: "#C8102E", fontSize: isRegistering ? 14 : 13, fontWeight: 700, letterSpacing: 0.5 }}>
               {busy?"Submitting...":isRegistering ? "Submit registration" : "Sign In"} <ArrowRight size={15} strokeWidth={2.5} />
             </button>
           </form>
 
             <div className="mt-4 text-center">
-              <button type="button" onClick={() => { setIsRegistering((value) => !value); setEmail(""); setPassword(""); setConfirmPassword(""); setRegistration({ companyName: "", companyAddress: "", representativeFirstName: "", representativeMiddleName: "", representativeLastName: "", phone: "", username: "" }); setError(""); setFieldErrors({}); setSuccessNotice(""); }}
+              <button type="button" onClick={() => { setIsRegistering((value) => !value); setEmail(""); setPassword(""); setConfirmPassword(""); setRegistration(emptyRegistration); setError(""); setFieldErrors({}); setSuccessNotice(""); }}
                 className="font-dm hover:underline" style={{ fontSize: 12, color: "#C8102E" }}>
                 {isRegistering ? "Already have an account? Sign in" : "New client? Apply for portal access"}
               </button>

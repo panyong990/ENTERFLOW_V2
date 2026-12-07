@@ -65,10 +65,11 @@ test('Loading, failed reads, Retry and genuine empty records remain distinct',as
   await page.getByText('No dispatch-ready records match your filters.',{exact:true}).waitFor();assert.equal(await counter(page,'ready'),'0');assert.equal(await page.getByRole('button',{name:'Retry',exact:true}).count(),0);assert.equal(calls,2);
 });
 test('Waybill preview reuses the canonical stored document without operational HTTP actions',async t=>{
-  const requests=[];const stored={id:'1',jobOrderId:'100',jobOrderReference:'JO-100',companyName:'Persisted Client',purchaseOrderReference:'PO-100',salesInvoiceReference:'INV-100',deliveryMethodLabel:'Vehicle',clientAddress:'Stored address',dispatchedAt:null,estimatedDeliveryDate:null,waybillItems:[{name:item.name,quantity:'3'}],waybills:[{id:'5',shipmentId:'1',reference:'WB-ABC',qrIdentifier:'QR-STORED',printedAt:'2026-12-04T00:00:00Z'}]};
+  const requests=[];const stored={id:'1',jobOrderId:'100',jobOrderReference:'JO-100',companyName:'Persisted Client',purchaseOrderReference:'PO-100',salesInvoiceReference:'INV-100',deliveryMethodLabel:'Vehicle',clientAddress:'Current company address',deliveryAddress:'Recorded destination',dispatchedAt:null,estimatedDeliveryDate:null,waybillItems:[{name:item.name,quantity:'3'}],waybills:[{id:'5',shipmentId:'1',reference:'WB-ABC',qrIdentifier:'QR-STORED',printedAt:'2026-12-04T00:00:00Z'}]};
   const page=await open(t,route=>{requests.push(route.request());const path=new URL(route.request().url()).pathname;return send(route,path.endsWith('/waybill')?stored:path.endsWith('/1')?record:pageData);});await page.getByText('WB-ABC',{exact:true}).waitFor();await page.getByLabel('View JO-100 details').click();
   const dialog=page.getByRole('dialog');await dialog.getByRole('button',{name:'View waybill',exact:true}).click();await page.locator('#waybill-preview-document').waitFor();
-  assert.ok((await page.locator('#waybill-preview-document').textContent()).includes('Stored address'));
+  const preview=await page.locator('#waybill-preview-document').textContent();
+  assert.match(preview,/Recorded destination/);assert.doesNotMatch(preview,/Current company address/);
   assert.ok(requests.every(r=>r.method()==='GET'));assert.equal(await dialog.getByRole('button',{name:/confirm|print|pack|cancel|hand.?off/i}).count(),0);
 });
 test('Operations Waybill drawer does not expose removed JO document actions or request JO files',async t=>{

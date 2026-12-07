@@ -117,7 +117,7 @@ test('Detail drawer projection contains references, shipment history and documen
   assert.doesNotMatch(JSON.stringify(r.data),/objectKey|bucketName|invoiceAmount|total_amount|approval_status|QR-STORED/);
 });
 test('Canonical waybill viewing uses the stored identifiers and actual shipment items without writes',async()=>{
-  const r=await fixture().service.waybill(actor,'1');assert.equal(r.success,true);assert.equal(r.data.waybills[0].qrIdentifier,'QR-STORED');assert.equal(r.data.waybillItems[0].quantity,'3');assert.equal(r.data.id,'1');
+  const r=await fixture().service.waybill(actor,'1');assert.equal(r.success,true);assert.equal(r.data.waybills[0].qrIdentifier,'QR-STORED');assert.equal(r.data.waybillItems[0].quantity,'3');assert.equal(r.data.id,'1');assert.equal(r.data.deliveryAddress,'Recorded address');
 });
 test('Operations document retrieval is opt-in, handoff- and relationship-scoped, and rejects cross-shipment files before storage',async()=>{
   const h=fixture({records:[base,{...base,id:'2'}]});const disabled=createDocumentWorkflowsService({db:h.db,storage:h.storage});

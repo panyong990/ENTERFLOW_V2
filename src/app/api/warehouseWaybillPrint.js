@@ -44,6 +44,6 @@ export async function prepareRealWaybill(shipment, { encode } = {}) {
       item: summary.item,
       qty: summary.quantity,
       po: text(shipment.purchaseOrderReference), si: text(shipment.salesInvoiceReference), method: text(shipment.deliveryMethodLabel) },
-    qrDataUrl, dispatchDate, clientAddress: text(shipment.clientAddress),
+    qrDataUrl, dispatchDate, clientAddress: text(shipment.deliveryAddress),
   } };
 }

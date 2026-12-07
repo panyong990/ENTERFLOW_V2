@@ -136,7 +136,7 @@ export function createOperationsLogisticsService({db,storage,permissionChecker=h
       const r=await header(c,target,true);if(!r?.waybillId)return{success:false,code:'NOT_FOUND'};
       const[result]=await shipmentItems(c,[r]);const invoices=json(r.invoiceReferences)??[];
       return ok({id:r.id,jobOrderId:r.jobOrderId,jobOrderReference:r.jo,companyName:r.client,purchaseOrderReference:r.po,
-        salesInvoiceReference:invoices.length===1?invoices[0].reference:null,deliveryMethodLabel:r.method,clientAddress:r.clientAddress,
+        salesInvoiceReference:invoices.length===1?invoices[0].reference:null,deliveryMethodLabel:r.method,clientAddress:r.clientAddress,deliveryAddress:r.deliveryAddress,
         dispatchedAt:r.dispatchDate,estimatedDeliveryDate:r.estimatedDeliveryDate,waybillItems:result.quantity===null?[]:result.items.map(i=>({name:i.name,quantity:i.quantity})),
         waybills:[{id:r.waybillId,shipmentId:r.id,reference:r.waybill,qrIdentifier:r.qrIdentifier,printedAt:r.printedAt}]});
     }),

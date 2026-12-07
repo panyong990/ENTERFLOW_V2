@@ -185,7 +185,11 @@ test('detail drawer preserves PO correction, specifications, attribution, dates 
 
 test('Operations detail connects authorized product sketches with exact selected job identity',async t=>{
   const {page,calls}=await open(t,{custom:async route=>{
-    if(new URL(route.request().url()).pathname==='/api/production/job-orders/1/sketches'){
+    const path=new URL(route.request().url()).pathname;
+    if(path==='/api/production/job-orders/1/items/2001/sketches/81'){
+      await route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR6kAAAAASUVORK5CYII=','base64')});return true;
+    }
+    if(path==='/api/production/job-orders/1/sketches'){
       await send(route,[{itemId:'2001',productName:'Recorded product',status:'available',fileId:'81',originalFilename:'approved-sketch.png',mimeType:'image/png'}]);return true;
     }
     return false;
@@ -193,7 +197,11 @@ test('Operations detail connects authorized product sketches with exact selected
   await page.getByRole('button',{name:'View Details',exact:true}).first().click();
   const drawer=page.getByRole('dialog',{name:/Job order details/});
   await drawer.getByText('approved-sketch.png',{exact:true}).waitFor();
-  assert.equal(await drawer.getByRole('link',{name:'View Drawing'}).getAttribute('href'),'/api/production/job-orders/1/items/2001/sketches/81');
+  await drawer.getByRole('button',{name:'View Drawing',exact:true}).click();
+  const viewer=page.getByRole('dialog',{name:'Product Drawing',exact:true});
+  await viewer.getByAltText('approved-sketch.png').waitFor();
+  assert.equal(calls.filter(c=>c.path==='/api/production/job-orders/1/items/2001/sketches/81'&&c.method==='GET').length,1);
+  await viewer.getByRole('button',{name:'Close preview'}).click();
   assert.equal(calls.filter(c=>c.path==='/api/production/job-orders/1/sketches').length,1);
   await drawer.getByRole('button',{name:'Close job order details'}).click();
   await page.getByRole('button',{name:'View Details',exact:true}).nth(1).click();
@@ -207,7 +215,11 @@ test('Operations detail connects authorized product sketches with exact selected
 test('Operations sketch read failure remains unavailable and Retry uses the same authorized job',async t=>{
   let denied=true;
   const {page,calls}=await open(t,{custom:async route=>{
-    if(new URL(route.request().url()).pathname==='/api/production/job-orders/1/sketches'){
+    const path=new URL(route.request().url()).pathname;
+    if(path==='/api/production/job-orders/1/items/2001/sketches/81'){
+      await route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR6kAAAAASUVORK5CYII=','base64')});return true;
+    }
+    if(path==='/api/production/job-orders/1/sketches'){
       await send(route,denied?null:[],denied?403:200);return true;
     }
     return false;
@@ -215,7 +227,7 @@ test('Operations sketch read failure remains unavailable and Retry uses the same
   await page.getByRole('button',{name:'View Details',exact:true}).first().click();
   const drawer=page.getByRole('dialog',{name:/Job order details/});
   const warning=drawer.getByRole('alert').filter({hasText:'Product sketches could not be loaded.'});
-  await warning.waitFor();assert.equal(await drawer.getByRole('link',{name:'View Drawing'}).count(),0);
+  await warning.waitFor();assert.equal(await drawer.getByRole('button',{name:'View Drawing'}).count(),0);
   denied=false;await warning.getByRole('button',{name:'Retry',exact:true}).click();
   await drawer.getByText('No Job Order product lines recorded.',{exact:true}).waitFor();
   assert.equal(calls.filter(c=>c.path==='/api/production/job-orders/1/sketches').length,2);

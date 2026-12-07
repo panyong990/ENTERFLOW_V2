@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createRegistrationService, registrationIdentityLockName } from './registration.service.js';
 import { verifyPassword } from './password.service.js';
 
-const valid = () => ({ companyName: ' Company ', contactPerson: ' Contact ',
+const valid = () => ({ companyName: ' Company ', companyAddress: ' 10 Main Road, Manila ',
+  representativeFirstName: ' Ada ', representativeMiddleName: ' M. ', representativeLastName: ' Lovelace ',
   email: ' NEW@EXAMPLE.INVALID ', username: ' Member ', password: '  password exact  ', phone: ' +63 123 ' });
 const HASH = '$argon2id$mock-test-hash';
 const PRIVATE_ERROR = 'private SQL detail, database credential, private@example.invalid';
@@ -193,9 +194,14 @@ function harness(options = {}, shared = state()) {
           if (compact.startsWith('INSERT INTO client_applications ')) {
             stage('insert', this, sql, params);
             assert.equal(shared.locks.get(this.lockName), this.id); assert.equal(this.inTransaction, true);
-            this.pending = { companyName: params[0], contactPerson: params[1], email: params[2], username: params[3],
-              phone: params[4], passwordHash: params[5], status: 'pending' };
+            this.pending = { companyName: params[0], companyAddress: params[1], contactPerson: params[2],
+              representativeFirstName: params[3], representativeMiddleName: params[4], representativeLastName: params[5],
+              email: params[6], username: params[7], phone: params[8], passwordHash: params[9], status: 'pending' };
             return [{ affectedRows: options.affectedRows ?? 1, warningStatus: options.warningStatus ?? 0 }];
+          }
+          if (compact.startsWith('SELECT address_line1, representative_first_name') && compact.endsWith('FROM client LIMIT 0')) {
+            stage('clientSchema', this, sql, params);
+            return [[]];
           }
           throw new Error('Unexpected SQL: test must never allow unrelated writes.');
         },
@@ -228,13 +234,15 @@ test('success hashes the unchanged password and inserts exactly one pending appl
   const result = await h.service.register(input);
   assert.deepEqual(result, { success: true, data: { status: 'pending' }, message: 'Application submitted for review.' });
   assert.equal(hashed, input.password); assert.deepEqual(input, original);
-  assert.deepEqual(h.shared.applications, [{ companyName: 'Company', contactPerson: 'Contact', email: 'new@example.invalid',
+  assert.deepEqual(h.shared.applications, [{ companyName: 'Company', companyAddress: '10 Main Road, Manila', contactPerson: 'Ada M. Lovelace',
+    representativeFirstName: 'Ada', representativeMiddleName: 'M.', representativeLastName: 'Lovelace', email: 'new@example.invalid',
     username: 'Member', phone: '+63 123', passwordHash: HASH, status: 'pending' }]);
   assert.equal(h.calls.filter(c => /INSERT/i.test(c.sql)).length, 1);
   const insert = h.calls.find(c => /INSERT/i.test(c.sql));
-  assert.match(insert.sql, /VALUES \(\?, \?, \?, \?, \?, \?, 'pending'\)/);
+  assert.match(insert.sql, /company_name,\s*company_address,\s*contact_person,\s*representative_first_name,\s*representative_middle_name,\s*representative_last_name,\s*email,\s*username,\s*phone,\s*password_hash/);
+  assert.equal(insert.params.includes('  M. '), false);
   assert.ok(!/decided_|approved_client_id|pending_email|pending_username/.test(insert.sql));
-  assert.deepEqual(h.events.map(e => e.stage), ['hash', 'getConnection', 'database', 'getLock', 'begin', 'users', 'applications', 'insert', 'commit', 'releaseLock', 'releasePool']);
+  assert.deepEqual(h.events.map(e => e.stage), ['hash', 'getConnection', 'database', 'getLock', 'begin', 'users', 'applications', 'clientSchema', 'insert', 'commit', 'releaseLock', 'releasePool']);
   assert.equal(new Set(h.calls.map(c => c.connection)).size, 1);
   assert.ok(!JSON.stringify(result).includes(input.password)); assert.ok(!JSON.stringify(result).includes(HASH));
   assert.equal(h.shared.users.length, 0); assert.ok(!/clients|user_sessions|cookie|token/.test(JSON.stringify(result)));
@@ -311,10 +319,18 @@ test('employee accounts with NULL usernames still reserve email without blocking
 
 test('SQL-injection payloads remain bound data; only applications can be inserted', async () => {
   const payload = "'; DROP TABLE users; --";
-  const h = harness(); assert.equal((await h.service.register({ ...valid(), companyName: payload, username: payload, contactPerson: payload, phone: payload })).success, true);
+  const h = harness(); assert.equal((await h.service.register({ ...valid(), companyName: payload, username: payload, phone: payload })).success, true);
   for (const call of h.calls) assert.ok(!call.sql.includes(payload));
   const insert = h.calls.find(c => /INSERT/i.test(c.sql)); assert.ok(insert.params.includes(payload));
   assert.ok(!h.calls.some(c => /(?:INSERT INTO|UPDATE|DELETE FROM) (?:users|clients|user_sessions)/i.test(c.sql)));
+});
+
+test('registration fails closed if the client side of Migration 009 is unavailable', async () => {
+  const h = harness({ failAt: 'clientSchema', errorCode: 'ER_BAD_FIELD_ERROR' });
+  assert.deepEqual(await h.service.register(valid()), unavailable);
+  assert.equal(h.calls.some(call => call.sql.startsWith('INSERT')), false);
+  assert.equal(h.shared.applications.length, 0);
+  assert.equal(h.shared.locks.size, 0);
 });
 
 test('duplicate-key insert errors become the same generic conflict and roll back without retry', async () => {

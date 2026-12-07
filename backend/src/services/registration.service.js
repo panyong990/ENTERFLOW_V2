@@ -69,7 +69,11 @@ export function createRegistrationService({
 
     const {
       companyName,
+      companyAddress,
       contactPerson,
+      representativeFirstName,
+      representativeMiddleName,
+      representativeLastName,
       email,
       username,
       password,
@@ -163,23 +167,35 @@ export function createRegistrationService({
         if (users.length || applications.length) {
           result = conflict();
         } else {
+          stage = 'client_profile_schema';
+          await connection.execute(
+            'SELECT address_line1, representative_first_name, representative_middle_name, representative_last_name FROM client LIMIT 0'
+          );
           stage = 'application_insert';
 
           const [insert] = await connection.execute(
             `INSERT INTO client_applications
               (
                 company_name,
+                company_address,
                 contact_person,
+                representative_first_name,
+                representative_middle_name,
+                representative_last_name,
                 email,
                 username,
                 phone,
                 password_hash,
                 application_status
               )
-             VALUES (?, ?, ?, ?, ?, ?, 'pending')`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
             [
               companyName,
+              companyAddress,
               contactPerson,
+              representativeFirstName,
+              representativeMiddleName,
+              representativeLastName,
               email,
               username,
               phone,

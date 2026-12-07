@@ -48,8 +48,17 @@ test('search beyond 100 is debounced, resets page and retains global KPIs; filte
 });
 test('details load only on expansion; PO/items and signed document use existing authorized preview',async t=>{
   const {page,calls}=await open(t);await ready(page);await cards(page).first().getByRole('button').first().click();await page.getByText('PO-1',{exact:true}).waitFor();assert.equal(calls.filter(c=>c.path.endsWith('/delivery-receipts/1')).length,1);assert.match(await cards(page).first().textContent(),/2 pcs/);assert.match(await cards(page).first().textContent(),/FULFILLMENT COMPLETED/);
-  await page.getByRole('button',{name:'VIEW SIGNED DR'}).click();await page.getByRole('dialog',{name:'Signed Delivery Receipt',exact:true}).waitFor();await page.waitForFunction(()=>!!document.querySelector('iframe'));assert.ok(calls.some(c=>c.path==='/api/phase2/documents/deliveries/1/files/2001'));await page.getByRole('button',{name:'Close receipt',exact:true}).click();
-  await page.getByRole('button',{name:'VIEW / PRINT',exact:true}).click();await page.getByRole('dialog',{name:'Delivery Receipt preview'}).waitFor();assert.match(await page.getByRole('dialog').textContent(),/DR-1/);
+  const signedTrigger=page.getByRole('button',{name:'VIEW SIGNED DR'});
+  await signedTrigger.click();
+  const signedViewer=page.getByRole('dialog',{name:'Signed Delivery Receipt',exact:true});
+  await signedViewer.getByRole('link',{name:'Download',exact:true}).waitFor();
+  assert.equal(calls.filter(c=>c.path==='/api/phase2/documents/deliveries/1/files/2001'&&c.method==='GET').length,1);
+  await signedViewer.getByRole('button',{name:'Close preview'}).click();
+  assert.equal(await signedTrigger.evaluate(button=>document.activeElement===button),true);
+  await page.getByRole('button',{name:'VIEW / PRINT',exact:true}).click();
+  const officialPreview=page.getByRole('dialog',{name:'Delivery Receipt preview',exact:true});
+  await officialPreview.waitFor();
+  assert.match(await officialPreview.textContent(),/DR-1/);
 });
 test('generation and handoff refresh page, details and global counts with existing confirmation actions',async t=>{
   const {page,calls}=await open(t);await ready(page);await cards(page).nth(2).getByRole('button').first().click();await page.getByRole('button',{name:'GENERATE DELIVERY RECEIPT',exact:true}).click();const dialog=page.getByRole('alertdialog');await dialog.getByRole('button',{name:'GENERATE DELIVERY RECEIPT',exact:true}).click();await page.getByText('DR-3',{exact:true}).waitFor();assert.equal(calls.filter(c=>c.method==='POST'&&c.path.endsWith('/generate-receipt')).length,1);assert.ok(calls.filter(c=>c.path.endsWith('/delivery-receipts/3')).length>=2);

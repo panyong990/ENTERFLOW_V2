@@ -2,7 +2,7 @@ import { resolveOrderWorkflow } from '../../../shared/orderWorkflowStatus.mjs';
 import ClientReceiptViewer, { type ClientReceiptPreview } from "./ClientReceiptViewer";
 import { quotationExpiry } from '../../../shared/quotationValidity.mjs';
 import { quotationDecimal, quotationMoney } from '../../../shared/quotationPricing.mjs';
-import { SecureDocumentPreview } from "./SecureDocumentPreview";
+import { DocumentPreviewButton } from "./DocumentViewer";
 import { formatWorkflowDate, formatWorkflowTimestamp } from "../workflowTimestamps.mjs";
 import { isConciseQuotationReference, matchesQuotationReference } from "../quotationReferences.mjs";
 import { PurchaseOrderHistory, purchaseOrderStatusLabel } from "./PurchaseOrderHistory";
@@ -2159,41 +2159,10 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                     {realMode && <span>Submitted {formatWorkflowTimestamp(inquiry.poSubmittedAt)}</span>}
                     {(realMode ? inquiry.poFileId : inquiry.poFileDataUrl) && (
                       <>
-  <button
-    type="button"
+  <DocumentPreviewButton
     className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-dm text-xs font-semibold text-slate-700 hover:bg-slate-50"
-    onClick={(e) => {
-      (e.currentTarget.nextElementSibling as HTMLDialogElement).showModal();
-    }}
-  >
-    View / Download latest PO
-  </button>
-  <dialog
-    aria-label="Purchase Order"
-    className="fixed m-auto w-[90vw] max-w-4xl max-h-[90vh] rounded-xl p-0 shadow-xl backdrop:bg-black/50"
-    onClick={(e) => {
-      if (e.target === e.currentTarget) e.currentTarget.close();
-    }}
-  >
-    <div className="bg-white rounded-xl overflow-hidden">
-      <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-        <span className="font-dm font-bold text-slate-900">
-          Purchase Order
-        </span>
-        <button
-          type="button"
-          className="px-3 py-1 rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200"
-          onClick={(e) => e.currentTarget.closest("dialog")?.close()}
-        >
-          Close
-        </button>
-      </div>
-      <SecureDocumentPreview
-        path={realMode && inquiry.poFileId && inquiry.source?.purchaseOrder?.id ? `/api/documents/client/purchase-order-files/${encodeURIComponent(inquiry.poFileId)}?purchaseOrderId=${encodeURIComponent(inquiry.source.purchaseOrder.id)}` : !realMode ? inquiry.poFileDataUrl ?? "" : ""}
-        label={inquiry.poFileName || "Purchase Order"}
-      />
-    </div>
-  </dialog>
+    file={{ source: realMode ? (inquiry.poFileId && inquiry.source?.purchaseOrder?.id ? `/api/documents/client/purchase-order-files/${encodeURIComponent(inquiry.poFileId)}?purchaseOrderId=${encodeURIComponent(inquiry.source.purchaseOrder.id)}` : "") : inquiry.poFileDataUrl ?? "", filename: inquiry.poFileName, title: "Purchase Order" }}
+  >View / Download latest PO</DocumentPreviewButton>
 </>
                     )}
                   </div>
@@ -2215,7 +2184,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                         {poSubmissions.map((submission, index) => (
                           <div key={submission.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
                             <span>#{index + 1}{index === poSubmissions.length - 1 ? " · Latest" : ""} · {submission.poNumber} · {submission.fileName} · {formatWorkflowTimestamp(submission.submittedAt)} · <strong>{submission.status}</strong></span>
-                            {submission.fileDataUrl && <a href={submission.fileDataUrl} target="_blank" rel="noreferrer" download={submission.fileName} className="underline" style={{ fontWeight: 700 }}>View / Download</a>}
+                            {submission.fileDataUrl && <DocumentPreviewButton file={{ source: submission.fileDataUrl, filename: submission.fileName, title: "Purchase Order" }} className="underline" style={{ fontWeight: 700 }}>View / Download</DocumentPreviewButton>}
                             {submission.rejectionReason && <span className="w-full" style={{ color: "#991B1B" }}>Rejection reason: {submission.rejectionReason}</span>}
                           </div>
                         ))}
@@ -2241,41 +2210,10 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                 ? `${liveView.source.purchaseOrder.businessReference} · Submission ${liveView.source.purchaseOrder.submissionNumber} · ` : ""}{purchaseOrderStatusLabel(liveView.source.purchaseOrder.status)}</strong>
               {inquiry.poFileName && <span className="break-all"> · {inquiry.poFileName}</span>}
               {inquiry.poFileId && <>
-  <button
-    type="button"
+  <DocumentPreviewButton
     className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-dm text-xs font-semibold text-slate-700 hover:bg-slate-50"
-    onClick={(e) => {
-      (e.currentTarget.nextElementSibling as HTMLDialogElement).showModal();
-    }}
-  >
-    View / Download latest PO
-  </button>
-  <dialog
-    aria-label="Purchase Order"
-    className="fixed m-auto w-[90vw] max-w-4xl max-h-[90vh] rounded-xl p-0 shadow-xl backdrop:bg-black/50"
-    onClick={(e) => {
-      if (e.target === e.currentTarget) e.currentTarget.close();
-    }}
-  >
-    <div className="bg-white rounded-xl overflow-hidden">
-      <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-        <span className="font-dm font-bold text-slate-900">
-          Purchase Order
-        </span>
-        <button
-          type="button"
-          className="px-3 py-1 rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200"
-          onClick={(e) => e.currentTarget.closest("dialog")?.close()}
-        >
-          Close
-        </button>
-      </div>
-      <SecureDocumentPreview
-        path={`/api/documents/client/purchase-order-files/${encodeURIComponent(inquiry.poFileId)}?purchaseOrderId=${encodeURIComponent(liveView.source.purchaseOrder.id)}`}
-        label={inquiry.poFileName || "Purchase Order"}
-      />
-    </div>
-  </dialog>
+    file={{ source: `/api/documents/client/purchase-order-files/${encodeURIComponent(inquiry.poFileId)}?purchaseOrderId=${encodeURIComponent(liveView.source.purchaseOrder.id)}`, filename: inquiry.poFileName, title: "Purchase Order" }}
+  >View / Download latest PO</DocumentPreviewButton>
 </>}
             </div>
           )}
@@ -3503,16 +3441,22 @@ function LogisticsTab({ clientName, focusOrderId, onTargetHandled }: { clientNam
       return;
     }
 
-    // View and download remain separate actions.
-
+    const path = `/api/phase2/documents/deliveries/${encodeURIComponent(row.shipmentId)}/files/${encodeURIComponent(documentId)}`;
+    if (!download) {
+      setDocumentPreview({
+        url: path,
+        filename: signed ? row.signedDRFileName || undefined : row.deliveryReceiptNumber + ".pdf",
+        title: signed ? "Signed Delivery Receipt" : "Delivery Receipt",
+        onError: status => {
+          if (status === 404) setMissingStoredDocuments(previous => ({ ...previous, [storedDocumentKey(row, signed)]: true }));
+        },
+      });
+      return;
+    }
     let objectUrl: string | undefined;
 
     try {
-      const response = await fetch(
-        "/api/phase2/documents/deliveries/" +
-          encodeURIComponent(row.shipmentId) +
-          "/files/" +
-          encodeURIComponent(documentId),
+      const response = await fetch(path,
         {
           credentials: "same-origin",
           cache: "no-store",
@@ -3561,56 +3505,18 @@ function LogisticsTab({ clientName, focusOrderId, onTargetHandled }: { clientNam
 
       objectUrl = URL.createObjectURL(blob);
 
-      if (download) {
-        const extension =
-          blob.type === "application/pdf"
-            ? ".pdf"
-            : blob.type === "image/jpeg"
-              ? ".jpg"
-              : ".png";
-
-        const filename = (
-          signed
-            ? row.signedDRFileName ||
-              "Signed-" + row.deliveryReceiptNumber + extension
-            : row.deliveryReceiptNumber + extension
-        ).replace(/[^a-zA-Z0-9._-]/g, "_");
-
-        const link = document.createElement("a");
-        link.href = objectUrl;
-        link.download = filename;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-
-        const url = objectUrl;
-        window.setTimeout(
-          () => URL.revokeObjectURL(url),
-          60000
-        );
-
-      } else {
-          const previewUrl = objectUrl;
-          setDocumentPreview(previous => {
-            if (previous?.url.startsWith("blob:")) {
-              URL.revokeObjectURL(previous.url);
-            }
-
-            return {
-              url: previewUrl,
-              filename: signed
-                ? row.signedDRFileName || "Signed Delivery Receipt"
-                : row.deliveryReceiptNumber + ".pdf",
-              title: signed
-                ? "Signed Delivery Receipt"
-                : "Delivery Receipt"
-            };
-          });
-        }
-
+      const extension = blob.type === "application/pdf" ? ".pdf" : blob.type === "image/jpeg" ? ".jpg" : ".png";
+      const filename = (signed ? row.signedDRFileName || "Signed-" + row.deliveryReceiptNumber + extension
+        : row.deliveryReceiptNumber + extension).replace(/[^a-zA-Z0-9._-]/g, "_");
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      const url = objectUrl;
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (error) {
-      // No external preview window to close.
-
       if (objectUrl) {
         URL.revokeObjectURL(objectUrl);
       }
@@ -4113,13 +4019,11 @@ function LogisticsTab({ clientName, focusOrderId, onTargetHandled }: { clientNam
                             <div className="min-w-0"><div className="font-dm text-[10px] font-bold uppercase tracking-wide text-slate-500">Attachment</div><div className="mt-0.5 break-all font-dm text-xs font-semibold text-slate-800">{r.signedDRFileName}</div></div>
                           </div>
                           {(realMode ? r.signedReceiptDocumentId && !signedFileMissing : r.signedDRDataUrl) && <div className="flex flex-wrap gap-2 sm:shrink-0">
-                            <a
-                              href={realMode ? undefined : r.signedDRDataUrl}
-                              role={realMode ? "button" : undefined}
-                              tabIndex={realMode ? 0 : undefined}
-                              onClick={realMode ? event => { event.preventDefault(); void openStoredReceipt(r, true); } : undefined}
-                              onKeyDown={realMode ? event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); void openStoredReceipt(r, true); } } : undefined}
-                              target="_blank" rel="noreferrer" className="rounded-md border border-emerald-200 bg-white px-3 py-2 font-dm text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-50">VIEW</a>
+                            {realMode ? <button type="button" onClick={() => void openStoredReceipt(r, true)}
+                              className="rounded-md border border-emerald-200 bg-white px-3 py-2 font-dm text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-50">VIEW</button>
+                              : <DocumentPreviewButton
+                                file={{ source: r.signedDRDataUrl!, filename: r.signedDRFileName, title: "Signed Delivery Receipt", printable: true }}
+                                className="rounded-md border border-emerald-200 bg-white px-3 py-2 font-dm text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-50">VIEW</DocumentPreviewButton>}
                             <a
                               href={realMode ? undefined : r.signedDRDataUrl}
                               role={realMode ? "button" : undefined}
@@ -4146,27 +4050,10 @@ function LogisticsTab({ clientName, focusOrderId, onTargetHandled }: { clientNam
                             <div className="font-dm text-xs font-extrabold uppercase tracking-wide text-amber-900">Signed DR uploaded — pending submission</div>
                             <div className="mt-2 font-dm break-all text-xs text-slate-700">{r.pendingSignedDRFileName}</div>
                             {r.pendingSignedDRDataUrl && (
-                              <button
-            type="button"
-            onClick={() => {
-              if (!r.pendingSignedDRDataUrl) return;
-
-              setDocumentPreview(previous => {
-                if (previous?.url.startsWith("blob:")) {
-                  URL.revokeObjectURL(previous.url);
-                }
-
-                return {
-                  url: r.pendingSignedDRDataUrl!,
-                  filename: r.pendingSignedDRFileName || "Signed Delivery Receipt",
-                  title: "Pending Signed Delivery Receipt"
-                };
-              });
-            }}
-            className="mt-3 inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2.5 font-dm text-xs font-bold text-amber-900 hover:bg-amber-100"
-          >
-            VIEW PENDING SIGNED DR
-          </button>
+                              <DocumentPreviewButton
+                                file={{ source: r.pendingSignedDRDataUrl, filename: r.pendingSignedDRFileName, title: "Pending Signed Delivery Receipt", printable: true }}
+                                className="mt-3 inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2.5 font-dm text-xs font-bold text-amber-900 hover:bg-amber-100"
+                              >VIEW PENDING SIGNED DR</DocumentPreviewButton>
                             )}
                             <button
                               type="button"
@@ -4273,12 +4160,7 @@ function LogisticsTab({ clientName, focusOrderId, onTargetHandled }: { clientNam
       {documentPreview && (
         <ClientReceiptViewer
           document={documentPreview}
-          onClose={() => {
-            if (documentPreview.url.startsWith("blob:")) {
-              URL.revokeObjectURL(documentPreview.url);
-            }
-            setDocumentPreview(null);
-          }}
+          onClose={() => setDocumentPreview(null)}
         />
       )}
 
@@ -4301,13 +4183,9 @@ function LogisticsTab({ clientName, focusOrderId, onTargetHandled }: { clientNam
               <div className="font-dm text-sm text-slate-700"><span className="font-bold">JO:</span> {submitInquiry.joNumber ?? submitInquiry.code}</div>
               <div className="font-dm text-sm text-slate-700"><span className="font-bold">DR:</span> {submitInquiry.deliveryReceiptNumber}</div>
               <div className="font-dm break-all text-xs text-slate-600">{submitInquiry.pendingSignedDeliveryReceiptFileName}</div>
-              {submitInquiry.pendingSignedDeliveryReceiptDataUrl?.startsWith("data:image/") ? (
-                <img src={submitInquiry.pendingSignedDeliveryReceiptDataUrl} alt="Pending signed Delivery Receipt preview" className="max-h-64 w-full rounded border border-slate-200 bg-white object-contain" />
-              ) : submitInquiry.pendingSignedDeliveryReceiptDataUrl?.startsWith("data:application/pdf") ? (
-                <iframe src={submitInquiry.pendingSignedDeliveryReceiptDataUrl} title="Pending signed Delivery Receipt preview" className="h-64 w-full rounded border border-slate-200 bg-white" />
-              ) : (
-                <div className="rounded border border-slate-200 bg-white p-4 font-dm text-xs text-slate-600">Preview is unavailable for this file type.</div>
-              )}
+              {submitInquiry.pendingSignedDeliveryReceiptDataUrl && <DocumentPreviewButton
+                file={{ source: submitInquiry.pendingSignedDeliveryReceiptDataUrl, filename: submitInquiry.pendingSignedDeliveryReceiptFileName, title: "Pending Signed Delivery Receipt" }}
+                className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-bold">Preview signed receipt</DocumentPreviewButton>}
             </div>
           )}
           <AlertDialogFooter>
@@ -4805,41 +4683,10 @@ function ClientAccountingTab({ clientName, focusInvoiceId, onFocusHandled }: { c
                                           <span className="rounded-full px-2 py-1 font-dm text-[9px] font-extrabold" style={{ color: paymentStatus.color, backgroundColor: paymentStatus.bg }}>{paymentStatus.label}</span>
                                           {(realMode ? payment.proofFileId : payment.receiptDataUrl) && (
                                             <>
-  <button
-    type="button"
+  <DocumentPreviewButton
     className="font-dm text-xs font-bold text-blue-700 underline"
-    onClick={(e) => {
-      const dialog = e.currentTarget.nextElementSibling as HTMLDialogElement;
-      dialog.showModal();
-    }}
-  >
-    VIEW PROOF
-  </button>
-  <dialog
-    className="fixed m-auto w-[90vw] max-w-4xl rounded-xl p-0 shadow-xl backdrop:bg-black/50"
-    onClick={(e) => {
-      if (e.target === e.currentTarget) e.currentTarget.close();
-    }}
-  >
-    <div className="bg-white rounded-xl overflow-hidden">
-      <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
-        <span className="font-dm font-bold text-slate-900">
-          Proof of Payment
-        </span>
-        <button
-          type="button"
-          className="px-3 py-1 rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200"
-          onClick={(e) => e.currentTarget.closest("dialog")?.close()}
-        >
-          Close
-        </button>
-      </div>
-      <SecureDocumentPreview
-  path={realMode && payment.proofFileId ? `/api/documents/client/payment-files/${encodeURIComponent(payment.proofFileId)}?paymentId=${encodeURIComponent(payment.id)}` : !realMode ? payment.receiptDataUrl ?? "" : ""}
-  label={payment.receiptFile || "Proof of Payment"}
-/>
-    </div>
-  </dialog>
+    file={{ source: realMode ? (payment.proofFileId ? `/api/documents/client/payment-files/${encodeURIComponent(payment.proofFileId)}?paymentId=${encodeURIComponent(payment.id)}` : "") : payment.receiptDataUrl ?? "", filename: payment.receiptFile, title: "Proof of Payment" }}
+  >VIEW PROOF</DocumentPreviewButton>
 </>
                                           )}
                                         </div>
@@ -5191,7 +5038,7 @@ function SettingsTab({ clientName }: { clientName: string }) {
   return (
     <div className="mx-auto w-full min-w-0 max-w-[1000px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <h1 className="font-syne mb-4" style={{ fontSize: 28, fontWeight: 800, color: "#0F172A", lineHeight: 1.1 }}>Company Settings</h1>
-      {realMode && <div role="status" className="mb-4 font-dm text-xs text-slate-500">Industry, address, and contact number are editable. Registered company name, Contact Person, username, and login email are read-only. Contact Person remains read-only while AUTH-02 representative name fields are pending deployment; delivery preference can be saved for future transactions; pick-up contacts and notification preferences remain unavailable.</div>}
+      {realMode && <div role="status" className="mb-4 font-dm text-xs text-slate-500">Industry, address, and contact number are editable. Contact Person remains read-only. Ask your administrator to update your registered company name, representative, username, or login email. You can save a delivery preference for future transactions.</div>}
 
       <div className="flex flex-col gap-3">
         {/* Company Info */}
@@ -5227,7 +5074,13 @@ function SettingsTab({ clientName }: { clientName: string }) {
           <div className="flex flex-col gap-4">
             <SField label="Full Name">
               <input value={realMode ? profile?.contactPerson ?? "" : contactName} disabled={realMode} onChange={(e) => setContactName(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
-              {realMode && <p className="font-dm mt-1 text-xs text-slate-500">This combined name is read-only to keep it consistent with the registered representative record.</p>}
+              {realMode && profile?.representativeFirstName && profile.representativeLastName && (
+                <dl className="mt-2 grid grid-cols-1 gap-2 font-dm text-xs text-slate-600 sm:grid-cols-3">
+                  <div><dt>First name</dt><dd>{profile.representativeFirstName}</dd></div>
+                  {profile.representativeMiddleName && <div><dt>Middle name</dt><dd>{profile.representativeMiddleName}</dd></div>}
+                  <div><dt>Last name</dt><dd>{profile.representativeLastName}</dd></div>
+                </dl>
+              )}
             </SField>
             <SField label="Phone">
               <input value={phone} maxLength={40} onChange={(e) => realMode ? editProfileField(setPhone, e.target.value) : setPhone(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />

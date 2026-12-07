@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire,Module} from 'node:module';
 import {join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {build} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
@@ -9,8 +10,20 @@ import {readFile} from 'node:fs/promises';
 import {existsSync,statSync} from 'node:fs';
 import { allowedFor } from '../../role-access.js';
 const require=createRequire(import.meta.url);
+
+const pdfWorkerUrlFixture = {
+  name: 'fixture-pdf-worker-url',
+  setup(builder) {
+    const worker = 'pdfjs-dist/build/pdf.worker.min.mjs';
+    builder.onResolve({filter: /^pdfjs-dist\/build\/pdf\.worker\.min\.mjs\?url$/}, () => ({path: worker, namespace: 'fixture-asset-url'}));
+    builder.onLoad({filter: /.*/, namespace: 'fixture-asset-url'}, () => ({
+      contents: 'export default ' + JSON.stringify(pathToFileURL(require.resolve(worker)).href),
+      loader: 'js',
+    }));
+  },
+};
 function resolveFixtureImport(base,request){const candidate=resolve(base,request);const candidates=[candidate,...(candidate.endsWith('.js')?[candidate.slice(0,-3)]:[])];for(const value of candidates)for(const suffix of ['','.tsx','.ts','.jsx','.js'])if(existsSync(value+suffix)&&statSync(value+suffix).isFile())return value+suffix;return candidate;}
-async function components(dev){const repositoryRoot=process.cwd();const result=await build({stdin:{contents:`export {Login,roleMetas,staffAccounts,clientAccounts,createDemoQuickLoginHandler,validateClientRegistration} from './src/app/components/Login.tsx';export {Sidebar} from './src/app/components/Sidebar.tsx';export {EmployeeManagement} from './src/app/components/EmployeeManagement.tsx';export {ClientManagement} from './src/app/components/ClientManagement.tsx';export {Clients} from './src/app/components/Clients.tsx';export {ClientPortal,ClientPortalPages} from './src/app/components/ClientPortal.tsx';export {RealClientPortal} from './src/app/components/RealClientPortal.tsx';export {default as DemoClientDataProvider} from './src/app/components/client/demoData.tsx';export {Dashboard} from './src/app/components/Dashboard.tsx';export {RolesPermissions} from './src/app/components/RolesPermissions.tsx';export {RealRoleWorkspace} from './src/app/components/RealRoleWorkspace.tsx';export {Accounting,loadReminderHistory,persistReminderHistory,reminderNextEligibleAt} from './src/app/components/Accounting.tsx';export {OrdersProvider,useOrders,loadPersistedOrders,persistOrders} from './src/app/store/orders.tsx';export {createDemoInquiries} from './src/app/store/demoOrders.ts';export {SessionProvider} from './src/app/store/session.tsx';export {MaterialsProvider,useMaterials,loadPersistedRawMaterials,persistRawMaterials,computeUnitPrice,autofillBOMForType} from './src/app/store/materials.tsx';export {NotificationsProvider,useNotifications,loadPersistedNotifications,persistNotifications,notificationDestination,notificationStyle} from './src/app/store/notifications.tsx';export {StockRequestsProvider} from './src/app/store/stockRequests.tsx';export {SettingsProvider} from './src/app/store/settings.tsx';`,sourcefile:join(repositoryRoot,'fixture.tsx'),resolveDir:repositoryRoot,loader:'tsx'},plugins:[{name:'fixture-relative-imports',setup(build){build.onResolve({filter:/\?url$/},args=>({path:args.path,namespace:'fixture-url'}));build.onLoad({filter:/.*/,namespace:'fixture-url'},()=>({contents:"export default '/offline-worker.mjs';",loader:'js'}));build.onResolve({filter:/^\.\.?\//},args=>({path:resolveFixtureImport(args.resolveDir||repositoryRoot,args.path)}));}}],resolveExtensions:['.tsx','.ts','.jsx','.js'],bundle:true,write:false,loader:{'.css':'empty'},platform:'node',format:'cjs',packages:'external',external:['*'],jsx:'automatic',define:{'import.meta.env.DEV':String(dev)}});const module=new Module(join(repositoryRoot,'fixture.cjs'));module.paths=require.resolve.paths('react');module._compile(result.outputFiles[0].text,join(repositoryRoot,'fixture.cjs'));return module.exports;}
+async function components(dev){const repositoryRoot=process.cwd();const result=await build({stdin:{contents:`export {Login,roleMetas,staffAccounts,clientAccounts,createDemoQuickLoginHandler,validateClientRegistration} from './src/app/components/Login.tsx';export {Sidebar} from './src/app/components/Sidebar.tsx';export {EmployeeManagement} from './src/app/components/EmployeeManagement.tsx';export {ClientManagement} from './src/app/components/ClientManagement.tsx';export {Clients} from './src/app/components/Clients.tsx';export {ClientPortal,ClientPortalPages} from './src/app/components/ClientPortal.tsx';export {RealClientPortal} from './src/app/components/RealClientPortal.tsx';export {default as DemoClientDataProvider} from './src/app/components/client/demoData.tsx';export {Dashboard} from './src/app/components/Dashboard.tsx';export {RolesPermissions} from './src/app/components/RolesPermissions.tsx';export {RealRoleWorkspace} from './src/app/components/RealRoleWorkspace.tsx';export {Accounting,loadReminderHistory,persistReminderHistory,reminderNextEligibleAt} from './src/app/components/Accounting.tsx';export {OrdersProvider,useOrders,loadPersistedOrders,persistOrders} from './src/app/store/orders.tsx';export {createDemoInquiries} from './src/app/store/demoOrders.ts';export {SessionProvider} from './src/app/store/session.tsx';export {MaterialsProvider,useMaterials,loadPersistedRawMaterials,persistRawMaterials,computeUnitPrice,autofillBOMForType} from './src/app/store/materials.tsx';export {NotificationsProvider,useNotifications,loadPersistedNotifications,persistNotifications,notificationDestination,notificationStyle} from './src/app/store/notifications.tsx';export {StockRequestsProvider} from './src/app/store/stockRequests.tsx';export {SettingsProvider} from './src/app/store/settings.tsx';`,sourcefile:join(repositoryRoot,'fixture.tsx'),resolveDir:repositoryRoot,loader:'tsx'},plugins:[pdfWorkerUrlFixture,{name:'fixture-relative-imports',setup(build){build.onResolve({filter:/^\.\.?\//},args=>({path:resolveFixtureImport(args.resolveDir||repositoryRoot,args.path)}));}}],resolveExtensions:['.tsx','.ts','.jsx','.js'],bundle:true,write:false,loader:{'.css':'empty'},platform:'node',format:'cjs',packages:'external',external:['*'],jsx:'automatic',define:{'import.meta.env.DEV':String(dev)}});const module=new Module(join(repositoryRoot,'fixture.cjs'));module.paths=require.resolve.paths('react');module._compile(result.outputFiles[0].text,join(repositoryRoot,'fixture.cjs'));return module.exports;}
 const dev=await components(true),production=await components(false);
 const render=(component,props={})=>renderToStaticMarkup(React.createElement(component,props));
 const readSource=(file)=>readFile(new URL(file,import.meta.url),'utf8');
@@ -34,14 +47,16 @@ test('every configured employee page retains the shared original workspace witho
 });
 test('unified Login removes public Demo shortcuts while preserving real employee, Client, and registration paths',async()=>{const markup=render(dev.Login,{onLogin(){}});assert.equal(dev.staffAccounts.length,8);for(const role of ['owner','admin','operations','sales','accounting','production','warehouse','logistics'])assert.ok(!markup.includes(`Sign in as ${dev.roleMetas[role].label}`));assert.ok(!markup.includes('Demo accounts'));assert.ok(!markup.includes('admin@enter-fil.com'));assert.ok(!markup.includes('Demo Client Access'));assert.ok(!markup.includes('Enter Demo Client Portal'));assert.ok(markup.includes('Sign In'));assert.ok(markup.includes('New client? Apply for portal access'));assert.ok(markup.includes('Employee? Access staff sign in'));assert.ok(!markup.includes('Access mode'));assert.ok(!markup.includes('Real authenticated access'));const source=await (await import('node:fs/promises')).readFile(new URL('../Login.tsx',import.meta.url),'utf8');assert.match(source,/api\('\/api\/auth\/login'/);assert.match(source,/onRealLogin/);assert.match(source,/api\('\/api\/auth\/register'/);assert.match(source,/switchPage\("staff"\)/);});
 test('Client registration validates the approved backend field boundaries and preserves pending feedback',async()=>{
- const valid={companyName:'Synthetic Company',contactPerson:'Test Contact',phone:'555-0100',username:'synthetic-user'};
+ const valid={companyName:'Synthetic Company',companyAddress:'100 Synthetic Road',representativeFirstName:'Test',representativeMiddleName:'',representativeLastName:'Contact',phone:'555-0100',username:'synthetic-user'};
  assert.deepEqual(dev.validateClientRegistration(valid,'client@example.invalid','12345678'),{});
  assert.ok(dev.validateClientRegistration({...valid,companyName:''},'client@example.invalid','12345678').companyName);
  assert.ok(dev.validateClientRegistration(valid,'invalid-email','12345678').email);
  assert.ok(dev.validateClientRegistration(valid,'client@example.invalid','short').password);
  const source=await readSource('../Login.tsx');
  assert.match(source,/\/api\/auth\/register/);
- assert.match(source,/companyName:registration\.companyName\.trim/);
+ assert.match(source,/companyAddress:registration\.companyAddress\.trim/);
+ assert.match(source,/representativeFirstName:registration\.representativeFirstName\.trim/);
+ assert.match(source,/representativeLastName:registration\.representativeLastName\.trim/);
  assert.match(source,/Application submitted successfully/);
  assert.match(source,/Enter-Fil staff must approve it/);
 });

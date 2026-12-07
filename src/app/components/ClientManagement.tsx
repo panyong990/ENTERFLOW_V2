@@ -20,6 +20,11 @@ import { Unauthorized } from "./Unauthorized";
 const pageSize = 10;
 type ClientAccount = Account & { type: "client"; role: "client" };
 type ClientSort = "name-asc" | "name-desc" | "id-asc" | "id-desc";
+const representativeFields = [
+  ["Representative first name", "representativeFirstName"],
+  ["Representative middle name", "representativeMiddleName"],
+  ["Representative last name", "representativeLastName"],
+] as const;
 
 function isClientAccount(account: Account): account is ClientAccount {
   return account.type === "client" && account.role === "client";
@@ -53,7 +58,11 @@ function ClientManagementPage({initialTab}:{initialTab:"directory"|"requests"}) 
   const [resetting, setResetting] = useState<ClientAccount | null>(null);
   const [newPassword, setNewPassword] = useState("");
   const [saving, setSaving] = useState(false);
-  const [draft, setDraft] = useState({ name: "", contactPerson: "", email: "", username: "", phone: "" });
+  const [draft, setDraft] = useState({
+    name: "", contactPerson: "", email: "", username: "", phone: "",
+    representativeFirstName: "", representativeMiddleName: "", representativeLastName: "",
+  });
+  const structuredEdit = real && editing && representativeFields.some(([, field]) => Boolean(editing[field]));
 
   const remote=useDirectory(real&&tab!=="requests",'clients',{q:query,status,sort,page,pageSize},{
     isProtected:()=>mutation.current||saving||Boolean(selected||editing||resetting),
@@ -109,6 +118,9 @@ function ClientManagementPage({initialTab}:{initialTab:"directory"|"requests"}) 
     setDraft({
       name: client.name,
       contactPerson: client.contactPerson ?? "",
+      representativeFirstName: client.representativeFirstName ?? "",
+      representativeMiddleName: client.representativeMiddleName ?? "",
+      representativeLastName: client.representativeLastName ?? "",
       email: client.email,
       username: client.username,
       phone: client.phone === "—" ? "" : client.phone,
@@ -135,7 +147,12 @@ function ClientManagementPage({initialTab}:{initialTab:"directory"|"requests"}) 
     mutation.current=true;setSaving(true);setFormError('');
     try {
       if(real){
-        await api(`/api/admin/clients/${editing.id}`,{method:'PATCH',body:{companyName:name,contactPerson:draft.contactPerson.trim(),email,username,phone:draft.phone.trim(),revision:editing.revision}});
+        const contact = structuredEdit ? {
+          representativeFirstName: draft.representativeFirstName.trim(),
+          representativeMiddleName: draft.representativeMiddleName.trim() || null,
+          representativeLastName: draft.representativeLastName.trim(),
+        } : { contactPerson: draft.contactPerson.trim() };
+        await api(`/api/admin/clients/${editing.id}`,{method:'PATCH',body:{companyName:name,...contact,email,username,phone:draft.phone.trim(),revision:editing.revision}});
         setSelected(null);setEditing(null);adminChanged();toast.success('Client details updated.');return;
       }
       updateAccounts(accounts.map((account) => account.id === editing.id
@@ -145,7 +162,7 @@ function ClientManagementPage({initialTab}:{initialTab:"directory"|"requests"}) 
       setEditing(null);
       toast.success("Client details updated.");
     } catch (cause) {
-      const message=(cause as {errors?:Record<string,string>}).errors?Object.values((cause as {errors:Record<string,string>}).errors).join(" "):cause instanceof Error?cause.message:"Unable to save client details.";setFormError(message);setFieldErrors((cause as {errors?:Record<string,string>}).errors??{});toast.error(message);if(real){setBlocked(true);remote.refresh();}
+      const message=(cause as {errors?:Record<string,string>}).errors?Object.values((cause as {errors:Record<string,string>}).errors).join(" "):cause instanceof Error?cause.message:"Unable to save client details.";setFormError(message);setFieldErrors((cause as {errors?:Record<string,string>}).errors??{});toast.error(message);if(real && (cause as {status?: number}).status !== 400){setBlocked(true);remote.refresh();}
     } finally {mutation.current=false;setSaving(false);}
   };
   const toggleClient = async (client: ClientAccount) => {
@@ -309,6 +326,8 @@ function ClientManagementPage({initialTab}:{initialTab:"directory"|"requests"}) 
       {selected && <AdminDialog title="Client details" busy={saving} onClose={()=>setSelected(null)} headerActions={<Tooltip><TooltipTrigger asChild><button type="button" disabled={saving||(real&&!selected.accountId)} onClick={() => beginEdit(selected)} aria-label="Edit client details" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200 hover:bg-blue-50 hover:text-blue-700"><Pencil size={15} aria-hidden="true" /></button></TooltipTrigger><TooltipContent side="top">Edit client details</TooltipContent></Tooltip>}>
           <p className="-mt-1 font-dm text-base font-medium leading-6 text-slate-700">{selected.name}</p>
           <dl className="mt-1 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+            {real && selected.companyAddress && <div><dt className="font-dm text-[11px] font-semibold uppercase tracking-wide text-slate-500">Company address</dt><dd className="mt-1 whitespace-pre-line font-dm text-sm text-slate-800">{selected.companyAddress}</dd></div>}
+            {real && representativeFields.map(([label, field]) => selected[field] && <div key={field}><dt className="font-dm text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</dt><dd className="mt-1 font-dm text-sm text-slate-800">{selected[field]}</dd></div>)}
             {[["Client ID", selected.id], ["Contact person", selected.contactPerson || "—"], ["Email address", selected.email], ["Username", selected.username], ["Contact number", selected.phone || "—"], ["Account status", real&&!selected.accountId?"No portal account":selected.active ? "Active" : "Deactivated"], ["Registration date", selected.joined]].map(([label, value]) => <div key={label}><dt className="font-dm text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</dt><dd className="mt-1 font-dm text-sm text-slate-800">{value}</dd></div>)}
           </dl>
           {!real&&<div className="mt-6 flex justify-end gap-2"><button type="button" disabled={saving} onClick={() => { setResetting(selected); setNewPassword(""); }} className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 font-dm text-sm font-semibold text-amber-800">Reset password</button></div>}
@@ -325,11 +344,11 @@ function ClientManagementPage({initialTab}:{initialTab:"directory"|"requests"}) 
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {([
               ["Company name", "name"],
-              ["Contact person", "contactPerson"],
+              ...(structuredEdit ? representativeFields : [["Contact person", "contactPerson"]] as const),
               ["Email address", "email"],
               ["Username", "username"],
               ["Contact number", "phone"],
-            ] as const).map(([label, field]) => <label key={field} className="font-dm text-xs font-semibold text-slate-600">{label}<input aria-invalid={Boolean(fieldErrors[field==='name'?'companyName':field])} aria-describedby={fieldErrors[field==='name'?'companyName':field]?`client-error-${field}`:undefined} type={field === "email" ? "email" : "text"} required={field !== "contactPerson" && field !== "phone"} value={draft[field]} onChange={(event) => setDraft({ ...draft, [field]: event.target.value })} className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-normal text-slate-800 outline-none focus:border-red-300" />{fieldErrors[field==='name'?'companyName':field]&&<span id={`client-error-${field}`} className="mt-1 block text-red-700">{fieldErrors[field==='name'?'companyName':field]}</span>}</label>)}
+            ] as const).map(([label, field]) => <label key={field} className="font-dm text-xs font-semibold text-slate-600">{label}<input aria-invalid={Boolean(fieldErrors[field==='name'?'companyName':field])} aria-describedby={fieldErrors[field==='name'?'companyName':field]?`client-error-${field}`:undefined} type={field === "email" ? "email" : "text"} required={field !== "contactPerson" && field !== "phone" && field !== "representativeMiddleName"} maxLength={field.startsWith("representative") ? 160 : undefined} value={draft[field]} onChange={(event) => setDraft({ ...draft, [field]: event.target.value })} className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-normal text-slate-800 outline-none focus:border-red-300" />{fieldErrors[field==='name'?'companyName':field]&&<span id={`client-error-${field}`} className="mt-1 block text-red-700">{fieldErrors[field==='name'?'companyName':field]}</span>}</label>)}
           </div>
           {formError&&<div id="client-form-error" role="alert" className="mt-3 text-sm text-red-700">{formError}{blocked&&<button type="button" className="mt-2 block rounded border px-3 py-2" onClick={async()=>{try{beginEdit(accountFromRow(await api<DirectoryRow>(`/api/admin/clients/${editing.id}`),'client') as ClientAccount);}catch(cause){setFormError((cause as Error).message);}}}>Reload current client</button>}</div>}
           <p className="mt-4 font-dm text-xs text-slate-500">Commercial terms and transaction history are not editable here.</p>

@@ -1,3 +1,4 @@
+import { DocumentPreviewButton } from "./DocumentViewer";
 import { X, Download, Paperclip, FileText } from "lucide-react";
 import { DIMENSION_LABELS, GROUP_TEMPLATES, groupForType, type DimensionKey } from "../store/filterTemplates";
 
@@ -249,27 +250,13 @@ export function JOTemplateModal({
                             {data.sketch}
                           </div>
                           <div style={{ ...D, fontSize: 11, color: "#64748B", marginTop: 6 }}>
-                            Client-approved final drawing<br />Click below to view
+                            Client-approved final drawing
                           </div>
                         </div>
-                        <button
-                          onClick={() => window.open("#", "_blank")}
-                          style={{
-                            fontFamily: '"Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
-                            fontSize: 12, fontWeight: 700,
-                            padding: "8px 16px",
-                            borderRadius: 6,
-                            backgroundColor: "#1A2B4A",
-                            color: "white",
-                            border: "none",
-                            cursor: "pointer",
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 6,
-                          }}
-                        >
-                          <Paperclip size={12} /> Open sketch
-                        </button>
+                        <DocumentPreviewButton
+                          file={{ source: data.sketch, title: "Final Approved Sketch", filename: data.sketch.startsWith("data:") ? undefined : data.sketch }}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-[#1A2B4A] px-4 py-2 text-xs font-bold text-white"
+                        ><Paperclip size={12} /> Open sketch</DocumentPreviewButton>
                       </div>
                     )}
                     <div style={{ padding: "8px 12px", borderTop: "1px solid #E2E8F0", backgroundColor: "#F8FAFC", display: "flex", alignItems: "center", gap: 8 }}>

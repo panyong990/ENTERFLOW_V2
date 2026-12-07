@@ -48,6 +48,8 @@ async function fixture(t, {stock=false, unavailable=false, currentStock=5}={}) {
       {itemId:'5',productName:'Product Delta',status:'none',fileId:null,originalFilename:null,mimeType:null},
       {itemId:'6',productName:'Product Epsilon',status:'unavailable',fileId:null,originalFilename:null,mimeType:null}
     ]);
+    if(/^\/api\/warehouse\/shipments\/9\/items\/\d+\/sketches\/\d+$/.test(pathname))
+      return route.fulfill({contentType:'application/octet-stream',body:'Synthetic original drawing'});
     if(pathname==='/api/stock-requests'&&route.request().method()==='GET')return json([{id:'1',reference:'SR-1',orderId:'2',orderReference:'INQ-'+uuid,clientReference:null,clientName:'Actual client field',requestedBy:'Sales employee',createdAt:'2026-11-28T01:00:00Z',status,lines:[{id:'3',materialId:'4',materialName:'Observed material',unit:'kg',requiredQuantity:'5.0000',stockAtRequest:null,shortageAtRequest:null,liveStockQuantity:stockQuantity}]}]);
     if(pathname==='/api/stock-requests/1'&&route.request().method()==='PATCH'){
       const body=route.request().postDataJSON();writes.push(body);
@@ -75,11 +77,23 @@ test('legacy display retains full accessible/printed reference and exact per-pro
   await h.page.emulateMedia({media:'print'});
   assert.equal(await ref.innerText(),'INQ-'+uuid);
   await h.page.emulateMedia({media:'screen'});
-  const links=h.page.getByRole('link',{name:'View Drawing',exact:true});
-  await links.nth(2).waitFor();
-  assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),[
-    '/api/warehouse/shipments/9/items/2/sketches/8','/api/warehouse/shipments/9/items/3/sketches/10','/api/warehouse/shipments/9/items/4/sketches/11'
-  ]);
+  const buttons=h.page.getByRole('button',{name:'View Drawing',exact:true});
+  await buttons.nth(2).waitFor();
+  assert.equal(h.requests.filter(r=>r.path.includes('/items/')).length,0);
+  const files=[
+    ['alpha.png','/api/warehouse/shipments/9/items/2/sketches/8'],
+    ['beta.pdf','/api/warehouse/shipments/9/items/3/sketches/10'],
+    ['gamma.jpeg','/api/warehouse/shipments/9/items/4/sketches/11'],
+  ];
+  for(const [index,[filename,path]] of files.entries()){
+    await buttons.nth(index).click();
+    const viewer=h.page.getByRole('dialog',{name:'Product Drawing',exact:true});
+    const original=viewer.getByRole('link',{name:'Download',exact:true});
+    await original.waitFor();
+    assert.equal(await original.getAttribute('download'),filename);
+    assert.equal(h.requests.filter(r=>r.path===path&&r.method==='GET').length,1);
+    await viewer.getByRole('button',{name:'Close preview'}).click();
+  }
   assert.equal(await h.page.getByText('No sketch on file for this product.').count(),1);
   assert.equal(await h.page.getByText('The linked drawing is currently unavailable.').count(),1);
   assert.deepEqual(h.writes,[]);assert.deepEqual(h.unexpected,[]);assert.deepEqual(h.errors,[]);
@@ -88,7 +102,7 @@ test('legacy display retains full accessible/printed reference and exact per-pro
 test('unavailable sketch storage/list response exposes a retry, never a drawing URL',async t=>{
   const h=await fixture(t,{unavailable:true});
   await h.page.getByRole('button',{name:'Retry',exact:true}).waitFor();
-  assert.equal(await h.page.getByRole('link',{name:'View Drawing'}).count(),0);
+  assert.equal(await h.page.getByRole('button',{name:'View Drawing'}).count(),0);
   assert.deepEqual(h.writes,[]);assert.deepEqual(h.unexpected,[]);
 });
 

@@ -26,6 +26,10 @@ export interface Account {
   department?: string;
   jobTitle?: string;
   contactPerson?: string;
+  companyAddress?: string | null;
+  representativeFirstName?: string | null;
+  representativeMiddleName?: string | null;
+  representativeLastName?: string | null;
   /** Present only on in-memory real API projections; never used for demo authentication. */
   revision?: string;
   accountId?: string | null;
@@ -96,7 +100,11 @@ export type RegistrationStatus = "pending" | "approved" | "rejected";
 export interface ClientRegistrationApplication {
   id: string;
   companyName: string;
+  companyAddress?: string | null;
   contactPerson: string;
+  representativeFirstName?: string | null;
+  representativeMiddleName?: string | null;
+  representativeLastName?: string | null;
   email: string;
   username: string;
   phone: string;
@@ -167,7 +175,11 @@ export function getClientApplications(): ClientRegistrationApplication[] {
     application && typeof application === "object"
     && typeof application.id === "string"
     && typeof application.companyName === "string"
+    && (application.companyAddress === undefined || application.companyAddress === null || typeof application.companyAddress === "string")
     && typeof application.contactPerson === "string"
+    && (application.representativeFirstName === undefined || application.representativeFirstName === null || typeof application.representativeFirstName === "string")
+    && (application.representativeMiddleName === undefined || application.representativeMiddleName === null || typeof application.representativeMiddleName === "string")
+    && (application.representativeLastName === undefined || application.representativeLastName === null || typeof application.representativeLastName === "string")
     && typeof application.email === "string"
     && typeof application.username === "string"
     && typeof application.phone === "string"

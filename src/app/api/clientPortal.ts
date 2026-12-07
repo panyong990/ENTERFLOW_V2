@@ -3,6 +3,7 @@ import { api, queryString } from "./client";
 export interface ClientProfile {
   preferredDeliveryMethodId?: string | null;
   id: string; companyName: string; industry: string | null; contactPerson: string | null;
+  representativeFirstName?: string | null; representativeMiddleName?: string | null; representativeLastName?: string | null;
   email: string | null; phone: string | null; addressLine1: string | null; addressLine2: string | null;
   cityProvince: string | null; postalCode: string | null; paymentTermCode: string | null;
   paymentTermLabel: string | null; active: boolean; joinedOn: string | null;
@@ -10,6 +11,7 @@ export interface ClientProfile {
 export type ClientProfileUpdate = Partial<Pick<ClientProfile, 'industry' | 'phone' | 'addressLine1' | 'addressLine2' | 'cityProvince' | 'postalCode' | 'preferredDeliveryMethodId'>>;
 
 export interface ClientOrder {
+  contactPerson?: string | null;
   legacyReference?: string;
   archiveReason?: "rejected" | "cancelled" | null; archiveNote?: string | null; archivedAt?: string | null;
   pendingCancellation?: { reason: string; requestedAt: string; requestedBy: "client" | "management" } | null;

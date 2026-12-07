@@ -63,7 +63,7 @@ test("Admin client directory returns real linked account information", async () 
         }]];
       }
 
-      if (sql.includes("ORDER BY cl.client_id")) {
+      if (sql.includes("ORDER BY cl.company_name ASC, cl.client_id ASC")) {
         assert.match(sql, /LEFT JOIN client_user cu/);
         assert.match(sql, /cu.client_id=cl.client_id/);
         assert.match(sql, /LEFT JOIN user_account u/);
@@ -77,6 +77,15 @@ test("Admin client directory returns real linked account information", async () 
 
       if (sql === "SELECT COUNT(*) n FROM client") {
         return [[{n: 3}]];
+      }
+
+      if (sql.includes("WHERE u.status = 'active'") && sql.includes('LOCATE(?, COALESCE(cl.contact_person')) {
+        assert.doesNotMatch(sql, /Synthetic Representative/);
+        assert.deepEqual(params.slice(0, 4), Array(4).fill("Synthetic Representative"));
+        if (sql.startsWith("SELECT COUNT(*)")) return [[{ n: 1 }]];
+        assert.match(sql, /ORDER BY cl.client_id DESC LIMIT \? OFFSET \?/);
+        assert.deepEqual(params.slice(4), ["10", "0"]);
+        return [[records[0]]];
       }
 
       throw new Error("Unexpected query: " + sql);
@@ -132,4 +141,13 @@ test("Admin client directory returns real linked account information", async () 
   assert.equal(queries.length, 3);
   assert.equal(committed, true);
   assert.equal(released, true);
+
+  const filtered = await service.execute("clients", {
+    actor: { userId: "99", roleCode: "admin", accountType: "employee" },
+    query: { q: "Synthetic Representative", status: "active", sort: "id-desc", page: "4" },
+  });
+  assert.equal(filtered.success, true);
+  assert.equal(filtered.data.total, 1);
+  assert.equal(filtered.data.page, 1);
+  assert.deepEqual(filtered.data.items.map(client => client.id), ["1"]);
 });

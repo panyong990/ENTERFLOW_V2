@@ -1,11 +1,10 @@
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState,useMemo} from "react";
 import {
   FileText,TrendingUp,ShoppingCart,Factory,
   Boxes,Truck,Calculator,Download,Eye,
-  ChevronLeft,ChevronRight,RefreshCw
+  RefreshCw
 } from "lucide-react";
-import type {PDFDocumentProxy} from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import {DocumentPreview, DocumentPreviewButton} from "./DocumentViewer";
 import {api} from "../api/client";
 
 const reports=[
@@ -135,173 +134,13 @@ function validateBundle(
   return bundle;
 }
 
-function PdfPreview({file}:{file:ExportFile}){
-
-  const [document,setDocument]=
-    useState<PDFDocumentProxy|null>(null);
-
-  const [page,setPage]=useState(1);
-  const [error,setError]=useState("");
-  const [rendering,setRendering]=useState(true);
-
-  const host=useRef<HTMLDivElement>(null);
-
-  useEffect(()=>{
-
-    let cancelled=false;
-    let destroy:(()=>Promise<void>)|undefined;
-
-    async function load(){
-
-      try{
-
-        const pdfjs=await import("pdfjs-dist");
-
-        if(cancelled)return;
-
-        pdfjs.GlobalWorkerOptions.workerSrc=workerUrl;
-
-        const task=pdfjs.getDocument({
-          data:decode(file.base64),
-          isEvalSupported:false
-        });
-
-        destroy=()=>task.destroy();
-
-        const result=await task.promise;
-
-        if(!cancelled)setDocument(result);
-
-      }catch{
-        if(!cancelled)
-          setError("Unable to open the PDF preview.");
-      }
-    }
-
-    void load();
-
-    return ()=>{
-      cancelled=true;
-      void destroy?.().catch(()=>{});
-    };
-
-  },[file]);
-
-  useEffect(()=>{
-
-    if(!document)return;
-
-    let cancelled=false;
-    let cancelRender:(()=>void)|undefined;
-
-    setRendering(true);
-    setError("");
-
-    async function render(){
-
-      try{
-
-        const selected=await document!.getPage(page);
-
-        if(cancelled)return;
-
-        const viewport=selected.getViewport({scale:1.5});
-
-        const canvas=window.document.createElement("canvas");
-
-        canvas.width=Math.ceil(viewport.width);
-        canvas.height=Math.ceil(viewport.height);
-        canvas.className=
-          "block h-auto w-full bg-white shadow-sm";
-
-        canvas.setAttribute(
-          "aria-label","Report PDF page "+page
-        );
-
-        const context=canvas.getContext("2d");
-
-        if(!context)throw Error("Canvas unavailable");
-
-        const task=selected.render({
-          canvasContext:context,
-          viewport
-        });
-
-        cancelRender=()=>task.cancel();
-
-        await task.promise;
-
-        if(!cancelled){
-          host.current?.replaceChildren(canvas);
-          setRendering(false);
-        }
-
-      }catch{
-
-        if(!cancelled){
-          setError("Unable to render this PDF page.");
-          setRendering(false);
-        }
-      }
-    }
-
-    void render();
-
-    return ()=>{
-      cancelled=true;
-      cancelRender?.();
-      host.current?.replaceChildren();
-    };
-
-  },[document,page]);
-
-  return (
-    <div className="overflow-hidden rounded-lg border border-slate-200">
-
-      <div className="flex items-center justify-center gap-4 border-b border-slate-200 bg-white p-3">
-
-        <button type="button"
-          className={secondary}
-          aria-label="Previous PDF page"
-          disabled={!document || page<=1 || rendering}
-          onClick={()=>setPage(value=>value-1)}>
-          <ChevronLeft size={15}/>
-        </button>
-
-        <span className="text-xs font-semibold text-slate-600">
-          Page {page} of {document?.numPages??"..."}
-        </span>
-
-        <button type="button"
-          className={secondary}
-          aria-label="Next PDF page"
-          disabled={!document ||
-            page>=document.numPages || rendering}
-          onClick={()=>setPage(value=>value+1)}>
-          <ChevronRight size={15}/>
-        </button>
-
-      </div>
-
-      <div className="bg-slate-100 p-3 sm:p-6">
-
-        {error ? (
-          <p role="alert" className="text-sm text-red-700">
-            {error}
-          </p>
-        ) : rendering && (
-          <p role="status" className="py-6 text-center text-sm text-slate-500">
-            Rendering report preview...
-          </p>
-        )}
-
-        <div ref={host}
-          className="mx-auto max-w-[1000px]"
-        />
-
-      </div>
-    </div>
-  );
+function ReportPreview({file}: {file: ExportFile}) {
+  const source = useMemo(() => new Blob([decode(file.base64)], {type: file.mimeType}), [file]);
+  const document = { source, filename: file.filename, title: "Report PDF" };
+  return <>
+    <DocumentPreviewButton file={document} className={secondary+" mb-3"}>View PDF</DocumentPreviewButton>
+    <DocumentPreview file={document}/>
+  </>;
 }
 
 export function RealOwnerReports({month}:{month:string}){
@@ -535,7 +374,7 @@ export function RealOwnerReports({month}:{month:string}){
             </div>
           </div>
 
-          <PdfPreview key={bundle.generatedAt+bundle.pdf.filename} file={bundle.pdf}/>
+          <ReportPreview key={bundle.generatedAt+bundle.pdf.filename} file={bundle.pdf}/>
 
           <p className="mt-3 text-xs text-slate-500">
             Preview and downloads use the same report snapshot.

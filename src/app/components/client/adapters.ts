@@ -84,7 +84,7 @@ export function project(bundle: OrderBundle, profile: ClientProfile, surface: Su
   const { order, quotations, purchaseOrder } = bundle;
   const latest = quotations.at(-1);
   const base = { archived:!!order.archivedAt,archiveReason:order.archiveReason??undefined,archiveNote:order.archiveNote??undefined,archiveDate:order.archivedAt??undefined, id: order.id, orderId: order.id, ownedClientId: profile.id, source: bundle, publicStage: order.stageLabel ?? 'Stage unavailable',
-    code: order.reference, legacyReference: order.legacyReference, clientName: profile.companyName, contactPerson: profile.contactPerson ?? '—',
+    code: order.reference, legacyReference: order.legacyReference, clientName: profile.companyName, contactPerson: order.contactPerson ?? '—',
     paymentTerms: order.paymentTermLabel ?? '—', submittedDate: formatWorkflowTimestamp(order.submittedAt, 'Unavailable'),
     stage: normalizeClientStage(order.stageLabel), products: order.items.map(product),
     dueDate: order.requestedDeliveryDate ?? undefined, quotationDoc: latest ? quote(latest) : undefined,

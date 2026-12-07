@@ -96,9 +96,15 @@ test('actual Bell opens only the owned issued receipt through the authenticated 
   await page.waitForFunction(()=>window.actions.bundles.length===1);
   assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.path.includes('/official-receipt/')).length),0);
   await page.getByRole('button',{name:'Notifications (1 unread)',exact:true}).click();await page.getByText('Official Receipt issued',{exact:true}).click();
-  await page.getByRole('button',{name:'Close Official Receipt'}).waitFor();
-  await page.waitForFunction(()=>window.calls.some(c=>c.path==='/api/phase2/documents/invoices/69/official-receipt/77'));
-  assert.equal(await page.getByRole('link',{name:'Download',exact:true}).first().getAttribute('href'),'/api/phase2/documents/invoices/69/official-receipt/77');
+  const viewer=page.getByRole('dialog',{name:'Official Receipt',exact:true});
+  const download=viewer.getByRole('link',{name:'Download',exact:true});
+  await download.waitFor();
+  assert.match(await download.getAttribute('href'), /^blob:/);
+  assert.equal(await download.getAttribute('download'),'OR-077.pdf');
+  assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.path.includes('/official-receipt/')).map(c=>[c.path,c.method])),
+    [['/api/phase2/documents/invoices/69/official-receipt/77','GET']]);
+  await viewer.getByRole('button',{name:'Close preview'}).click();
+  await viewer.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
 });
 
@@ -171,8 +177,16 @@ test('additional B2: Notifications Center receipt action opens the exact secure 
   const {page,errors}=await fixture(t,{center:true});await page.evaluate(()=>{
     window.orders=[{id:'19'}];window.orderDetails['19']={id:'19',reference:'INQ-19',items:[],quotations:[],purchaseOrder:null,jobOrders:[],deliveries:[],payments:[],invoices:[{id:'69',orderId:'19',reference:'INV-069',officialReceiptStatus:'issued',officialReceiptDocumentId:'77',officialReceiptReference:'OR-077'}]};window.actions.refresh();
   });await page.waitForFunction(()=>window.actions.bundles.length===1);
-  await page.getByText('Official Receipt issued',{exact:true}).click();await page.getByRole('button',{name:'Close Official Receipt'}).waitFor();
-  assert.equal(await page.getByRole('link',{name:'Download',exact:true}).first().getAttribute('href'),'/api/phase2/documents/invoices/69/official-receipt/77');assert.deepEqual(errors,[]);
+  await page.getByText('Official Receipt issued',{exact:true}).click();
+  const viewer=page.getByRole('dialog',{name:'Official Receipt',exact:true});
+  const download=viewer.getByRole('link',{name:'Download',exact:true});
+  await download.waitFor();
+  assert.equal(await download.getAttribute('download'),'OR-077.pdf');
+  assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.path.includes('/official-receipt/')).map(c=>[c.path,c.method])),
+    [['/api/phase2/documents/invoices/69/official-receipt/77','GET']]);
+  await viewer.getByRole('button',{name:'Close preview'}).click();
+  await page.getByText('Official Receipt issued',{exact:true}).waitFor();
+  assert.deepEqual(errors,[]);
 });
 
 test('additional B2: unavailable invoice references render honest empty history without guessing an invoice',async t=>{

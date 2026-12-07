@@ -62,6 +62,7 @@ test('Sales client detail returns not found for a valid missing ID', async () =>
 
 test('Client profile updates are visible through the existing Sales client directory projection', async () => {
   const company = { id: '21', companyName: 'Alpha Company', industry: 'Old industry', contactPerson: 'Registered Representative', email: 'contact@example.test', phone: '555-0100', addressLine1: 'Old address', addressLine2: null, cityProvince: 'Laguna', postalCode: '4000', paymentTermCode: 'NET30', paymentTermLabel: '30-Day Terms', active: 1, status: 'active' };
+  Object.assign(company, { representativeFirstName: 'Registered', representativeMiddleName: null, representativeLastName: 'Representative' });
   const calls = [];
   const connection = {
     async beginTransaction() {}, async commit() {}, async rollback() {}, release() {},
@@ -82,8 +83,16 @@ test('Client profile updates are visible through the existing Sales client direc
     }
   };
   const db = { async getConnection() { return connection; } };
-  const updated = await createClientPortalService({ db }).updateProfile('21', '9', { industry: 'Food processing', addressLine1: 'New address', phone: '555-0199' });
+  const portal = createClientPortalService({ db });
+  const updated = await portal.updateProfile('21', '9', { industry: 'Food processing', addressLine1: 'New address', phone: '555-0199' });
   assert.equal(updated.success, true);
+  const reloaded = await portal.profile('21');
+  assert.equal(reloaded.data.addressLine1, 'New address');
+  assert.equal(reloaded.data.representativeFirstName, 'Registered');
+  assert.equal(reloaded.data.representativeMiddleName, null);
+  assert.equal(reloaded.data.representativeLastName, 'Representative');
+  assert.equal((await portal.updateProfile('22', '9', { addressLine1: 'Different Client' })).code, 'FORBIDDEN');
+  assert.equal((await portal.updateProfile('21', '9', { representativeFirstName: 'Unauthorized' })).code, 'VALIDATION_ERROR');
   const sales = await createSalesClientsService({ db }).list({ page: '1', pageSize: '10', sort: 'name-asc' });
   const row = sales.data.items[0];
   assert.equal(row.industry, 'Food processing');

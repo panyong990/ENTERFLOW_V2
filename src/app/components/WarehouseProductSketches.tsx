@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { DocumentPreviewButton } from "./DocumentViewer";
+import { useEffect, useState } from "react";
 import { Eye, Paperclip } from "lucide-react";
 import { api } from "../api/client";
 import { useWarehouseRevalidation } from "./useWarehouseRevalidation";
@@ -120,13 +121,11 @@ export function WarehouseProductSketches({
           <Paperclip size={14}/>
           {row.originalFilename}
         </p>
-        <a
-          href={`/api/warehouse/shipments/${deliveryId}/items/${row.itemId}/sketches/${row.fileId}`}
-          target="_blank"
-          rel="noopener noreferrer"
+        <DocumentPreviewButton
+          file={{ source: `/api/warehouse/shipments/${deliveryId}/items/${row.itemId}/sketches/${row.fileId}`, filename: row.originalFilename ?? undefined, title: "Product Drawing" }}
           className="mt-2 inline-flex items-center gap-2 rounded border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-800">
           <Eye size={12}/> View Drawing
-        </a>
+        </DocumentPreviewButton>
       </> : <p className="mt-2 text-xs text-slate-500">
         {row.status === "none"
           ? "No sketch on file for this product."

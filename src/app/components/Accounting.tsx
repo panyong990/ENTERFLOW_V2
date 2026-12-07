@@ -1,5 +1,5 @@
-import { SecureDocumentPreview } from "./SecureDocumentPreview";
 import {RecordPagination} from './RecordPagination';
+import { DocumentPreviewButton, DocumentViewer } from "./DocumentViewer";
 import { Fragment, useState, useEffect, useMemo, useRef } from "react";
 import { FileText, ClipboardList, Search, Plus, CheckCircle2, X, Send, AlertTriangle, ChevronDown, ChevronUp, PlusCircle, Receipt, Eye, History, Pencil, Download } from "lucide-react";
 import { formatMoney, fromMoneyCents, hasValidSignedDeliveryReceipt, paymentSubmissionAllowance, paymentDaysRemaining, paymentRecords, paymentState, poNumberForDisplay, toMoneyCents, useOrders, type Inquiry, type PaymentRecord, type PaymentType } from "../store/orders";
@@ -1679,65 +1679,12 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                                     {p.rejectionReason && <p className="mt-2 font-dm text-xs text-red-700">Reason for Rejection: {p.rejectionReason}</p>}
                                     <div className="flex flex-wrap items-center gap-2 mt-2 pt-2 border-t border-blue-100">
                                       <>
-  <button
-    type="button"
-    onClick={(event) => {
-      if (!p.receiptDataUrl) return;
-
-      if (realMode) {
-        const dialog = event.currentTarget.nextElementSibling as HTMLDialogElement;
-        dialog.showModal();
-      } else {
-        setProofToView({
-          filename: p.receiptFile ?? "Uploaded receipt",
-          dataUrl: p.receiptDataUrl
-        });
-      }
-    }}
+  <DocumentPreviewButton
+    file={{ source: p.receiptDataUrl ?? "", filename: p.receiptFile, title: "Proof of Payment" }}
     disabled={!p.receiptDataUrl}
     className="font-dm flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-blue-200 hover:bg-blue-50 disabled:opacity-40 disabled:cursor-not-allowed"
     style={{ fontSize: 11, fontWeight: 700, color: "#2563EB" }}
-  >
-    <Eye size={11} /> VIEW PROOF OF PAYMENT
-  </button>
-
-  {realMode && p.receiptDataUrl && (
-    <dialog
-      aria-label="Proof of Payment"
-      className="fixed m-auto w-[90vw] max-w-4xl max-h-[90vh] rounded-xl p-0 shadow-xl backdrop:bg-black/50"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          event.currentTarget.close();
-        }
-      }}
-    >
-      <div className="bg-white rounded-xl overflow-hidden">
-        <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-slate-200">
-          <div>
-            <div className="font-syne font-bold text-slate-900">
-              Proof of Payment
-            </div>
-            <div className="font-dm text-xs text-slate-500 mt-1">
-              {r.client} · {r.inv}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={(event) => event.currentTarget.closest("dialog")?.close()}
-            className="rounded-md p-2 text-slate-500 hover:bg-slate-100"
-            aria-label="Close preview"
-          >
-            <X size={20} />
-          </button>
-        </div>
-
-        <SecureDocumentPreview
-          path={p.receiptDataUrl}
-          label={p.receiptFile || "Proof of Payment"}
-        />
-      </div>
-    </dialog>
-  )}
+  ><Eye size={11} /> VIEW PROOF OF PAYMENT</DocumentPreviewButton>
 </>
                                       {p.verificationStatus === "pending" && <>
                                         <button onClick={() => handleRejectClientPayment(r, p)} disabled={realMode && !remote.canReview(p.id)} title={realMode && !remote.canReview(p.id) ? "Refresh records; only pending backend proof submissions can be reviewed." : undefined} className="font-dm flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-red-200 hover:bg-red-50 disabled:opacity-40" style={{ fontSize: 11, fontWeight: 700, color: "#C8102E" }}><X size={11} /> Reject Payment</button>
@@ -2032,30 +1979,10 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
         />
       )}
 
-      {proofToView && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,.7)" }} onClick={() => setProofToView(null)}>
-          <div className="bg-white rounded-xl w-full max-w-5xl flex flex-col overflow-hidden" style={{ height: "90vh" }} onClick={(e) => e.stopPropagation()}>
-            <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
-              <div>
-                <div className="font-syne" style={{ fontSize: 15, fontWeight: 700, color: "#0F172A" }}>Proof of Payment</div>
-                <div className="font-dm mt-0.5" style={{ fontSize: 12, color: "#64748B" }}>{proofToView.filename}</div>
-              </div>
-              <button onClick={() => setProofToView(null)} aria-label="Close proof of payment" className="w-8 h-8 rounded-md hover:bg-slate-100 flex items-center justify-center"><X size={16} /></button>
-            </div>
-            <div className="flex-1 min-h-0 bg-slate-100 flex items-center justify-center p-3">
-              {proofToView.dataUrl.startsWith("data:image/") ? (
-                <img src={proofToView.dataUrl} alt={proofToView.filename} className="max-w-full max-h-full object-contain" />
-              ) : proofToView.dataUrl.startsWith("data:application/pdf") ? (
-                <iframe src={proofToView.dataUrl} title={proofToView.filename} className="w-full h-full bg-white" />
-              ) : (
-                <a href={proofToView.dataUrl} download={proofToView.filename} className="font-dm px-4 py-2 rounded-md bg-white border border-slate-300" style={{ fontSize: 13, fontWeight: 700, color: "#1A2B4A" }}>
-                  Open or download {proofToView.filename}
-                </a>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {proofToView && <DocumentViewer
+        file={{ source: proofToView.dataUrl, filename: proofToView.filename, title: "Signed Delivery Receipt" }}
+        onClose={() => setProofToView(null)}
+      />}
 
       {receiptToView && <OfficialReceiptPreviewModal receipt={receiptToView} onClose={() => setReceiptToView(null)} />}
 

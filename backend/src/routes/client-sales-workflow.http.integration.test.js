@@ -79,7 +79,9 @@ test('database-free unified Client registration to Sales quotation workflow', as
       (application.email === validation.data.email || application.username === validation.data.username))) {
       return { success: false, code: 'IDENTITY_CONFLICT', message: 'An account or application already uses these details.' };
     }
-    applications.set(id, { id, companyName: validation.data.companyName, contactPerson: validation.data.contactPerson,
+    applications.set(id, { id, companyName: validation.data.companyName, companyAddress: validation.data.companyAddress,
+      contactPerson: validation.data.contactPerson, representativeFirstName: validation.data.representativeFirstName,
+      representativeMiddleName: validation.data.representativeMiddleName, representativeLastName: validation.data.representativeLastName,
       email: validation.data.email, username: validation.data.username, phone: validation.data.phone,
       status: 'pending', submittedAt: '2026-11-18 08:00:00.000', passwordHash: '$argon2id$fixture',
       password: validation.data.password,
@@ -272,7 +274,8 @@ test('database-free unified Client registration to Sales quotation workflow', as
 
   const pendingRegistration = {
     companyName: 'Unified Workflow Company',
-    contactPerson: 'Workflow Contact',
+    companyAddress: '200 Workflow Avenue, Manila',
+    representativeFirstName: 'Workflow', representativeMiddleName: null, representativeLastName: 'Contact',
     phone: '+63 900 000 0001',
     username: 'workflow_client',
     email: 'workflow@example.invalid',
@@ -360,7 +363,8 @@ test('database-free unified Client registration to Sales quotation workflow', as
   const deniedQuotation = await request('/api/client/orders/91/quotations', { cookie: secondClientCookie });
   assert.equal(deniedQuotation.status, 404);
 
-  const rejectedRegistration = { companyName: 'Rejected Workflow Company', contactPerson: 'Rejected Contact',
+  const rejectedRegistration = { companyName: 'Rejected Workflow Company', companyAddress: 'Rejected Road, Manila',
+    representativeFirstName: 'Rejected', representativeMiddleName: null, representativeLastName: 'Contact',
     phone: '+63 900 000 0002', username: 'rejected_workflow', email: 'rejected-workflow@example.invalid',
     password: 'RejectedPassword123!' };
   assert.equal((await request('/api/auth/register', { method: 'POST', body: rejectedRegistration })).status, 201);

@@ -30,27 +30,26 @@ const api = compile(readFileSync(new URL('../../api/salesOrderDocuments.js', imp
   './client': { api() { throw new Error('No network requests are permitted in this fixture'); } }
 }, 'js');
 const { mapSalesPurchaseOrder } = api;
-let requestedPath, effect, loaded, failure, historicalSelection;
-const { POViewerModal, SecurePOPreview } = functions('./OriginalSalesForms.tsx', ['POViewerModal', 'SecurePOPreview', 'POUploadUnavailable'],
-  "import {ModalShell,poNumberForDisplay} from 'fixtures'; import {useEffect,useState} from 'react'; import {formatWorkflowTimestamp} from '../../workflowTimestamps.mjs';", {
-    fixtures: { ModalShell: ({ title, children }) => React.createElement('div', { role: 'dialog', 'aria-label': title }, children), poNumberForDisplay: inquiry => inquiry.poNumber },
-    react: {
-      useEffect: callback => { effect = callback; },
-      useState: initial => initial === null
-        ? [loaded ?? null, value => { loaded = value; }]
-        : [failure ?? '', value => { failure = value; }]
-    }
+let requestedPath, historicalSelection;
+const previewButton = ({ file, children }) => React.createElement('button', { 'data-source': file.source }, children);
+const { POViewerModal } = functions('./OriginalSalesForms.tsx', ['POViewerModal'],
+  "import {DocumentViewer,poNumberForDisplay} from 'fixtures'; import {formatWorkflowTimestamp} from '../../workflowTimestamps.mjs';", {
+    fixtures: {
+      DocumentViewer: ({ file }) => React.createElement('div', { role: 'dialog', 'aria-label': 'Purchase Order',
+        'data-source': file.source }, file.source ? 'Loading document' : 'Original upload unavailable', file.details),
+      poNumberForDisplay: inquiry => inquiry.poNumber,
+    }, '../DocumentViewer': { DocumentPreviewButton: previewButton },
+    '../../workflowTimestamps.mjs': timestamps
   });
-const poHistory=compile(readFileSync(new URL('../PurchaseOrderHistory.tsx',import.meta.url),'utf8'), { '../workflowTimestamps.mjs': timestamps });
+const poHistory=compile(readFileSync(new URL('../PurchaseOrderHistory.tsx',import.meta.url),'utf8'), { '../workflowTimestamps.mjs': timestamps, './DocumentViewer': { DocumentPreviewButton: previewButton } });
 const { PurchaseOrderSection, MetadataFiles } = functions('./SalesDocumentSections.tsx', ['PurchaseOrderSection', 'MetadataFiles'],
-  "import {useState} from 'react'; import {POViewerModal} from 'preview'; import {PurchaseOrderHistory,purchaseOrderStatusLabel} from 'po-history'; import {canDecidePurchaseOrder} from 'pipeline'; import {validDocumentId} from 'api'; import {formatWorkflowDate as formatDate,formatWorkflowTimestamp as timestamp,purchaseOrderFileUploadedAt} from '../../workflowTimestamps.mjs'; const DetailField=()=>null;", {
+  "import {useState} from 'react'; import {DocumentPreviewButton} from 'document'; import {POViewerModal} from 'preview'; import {PurchaseOrderHistory,purchaseOrderStatusLabel} from 'po-history'; import {canDecidePurchaseOrder} from 'pipeline'; import {validDocumentId} from 'api'; import {formatWorkflowDate as formatDate,formatWorkflowTimestamp as timestamp,purchaseOrderFileUploadedAt} from '../../workflowTimestamps.mjs'; const DetailField=()=>null;", {
     react: { ...React, useState: initial => [initial === null ? historicalSelection ?? null : initial === false ? !historicalSelection : initial, () => {}] },
     preview: { POViewerModal: props => {
       const tree = POViewerModal(props);
-      const children = React.Children.toArray(tree.props.children);
-      requestedPath = children.find(child => child.type === SecurePOPreview)?.props.path;
+      requestedPath = tree.props.file.source || undefined;
       return tree;
-    } }, 'po-history': poHistory, api, pipeline
+    } }, document: { DocumentPreviewButton: previewButton }, 'po-history': poHistory, api, pipeline, '../../workflowTimestamps.mjs': timestamps
   });
 const client = { clientName: 'Offline client', contactPerson: 'Offline contact' };
 function renderSection(purchaseOrder, compact = false) {
@@ -70,11 +69,11 @@ test('PO response flows through the actual adapter and Sales PDF preview with ma
     const html = renderSection(po);
     const url = `/api/documents/sales/purchase-order-files/${fileId}?purchaseOrderId=${poId}`;
     assert.equal(requestedPath, url);
-    assert(html.includes("Loading purchase-order document"));
+    assert(html.includes("Loading document"));
     assert(html.includes("Nov 28, 2026, 6:30 PM"));
     assert(html.includes("Nov 28, 2026, 6:32 PM"));
-    assert(html.includes(`href="${url}"`));
-    assert(html.includes('Open securely'));
+    assert(html.includes(`data-source="${url}"`));
+    assert(html.includes('View upload'));
     assert(!html.includes('Original upload unavailable'));
     assert(!html.includes('purchaseOrderId=19'));
     assert(!html.includes('storage_key'));
@@ -84,7 +83,7 @@ test('PO response flows through the actual adapter and Sales PDF preview with ma
 test('Sales image preview uses the authenticated document route', () => {
   const html = renderSection({ id: '17', reference: 'PO-017', files: [{ id: '702', purchaseOrderId: '17', mimeType: 'image/png', originalFilename: 'corrected.png' }] });
   assert.equal(requestedPath, '/api/documents/sales/purchase-order-files/702?purchaseOrderId=17');
-  assert(html.includes('Loading purchase-order document'));
+  assert(html.includes('Loading document'));
 });
 
 test('historical preview and submission history keep each exact upload and event timestamp', () => {
@@ -105,7 +104,7 @@ test('historical preview and submission history keep each exact upload and event
     for (const value of ['5:30 PM', '5:34 PM', '5:44 PM', '6:30 PM', '6:35 PM', 'QT-approval-reference', 'Missing signature']) {
       assert(html.includes(value), value);
     }
-    const preview = html.slice(html.indexOf('role="dialog" aria-label="PURCHASE ORDER"'));
+    const preview = html.slice(html.indexOf('role="dialog" aria-label="Purchase Order"'));
     assert.match(preview, /PO-016[\s\S]*Uploaded[\s\S]*5:30 PM/);
     assert.doesNotMatch(preview, /6:30 PM/);
   } finally {
@@ -126,8 +125,8 @@ test('secure metadata links retain each file parent instead of substituting the 
   const html = renderToStaticMarkup(React.createElement(MetadataFiles, { label: 'PO files', files: [
     { id: '701', purchaseOrderId: '16' }, { id: '702', purchaseOrderId: '17' }
   ] }));
-  assert(html.includes('href="/api/documents/sales/purchase-order-files/701?purchaseOrderId=16"'));
-  assert(html.includes('href="/api/documents/sales/purchase-order-files/702?purchaseOrderId=17"'));
+  assert(html.includes('data-source="/api/documents/sales/purchase-order-files/701?purchaseOrderId=16"'));
+  assert(html.includes('data-source="/api/documents/sales/purchase-order-files/702?purchaseOrderId=17"'));
   assert(!html.includes('purchase-order-files/701?purchaseOrderId=17'));
 });
 
@@ -138,41 +137,10 @@ test('missing parent metadata keeps preview unavailable without fabricating a li
   assert(!html.includes('/api/documents/sales/purchase-order-files/'));
 });
 
-test('existing Demo PDF preview still renders its data URL', () => {
+test('existing Demo PDF preview receives its data URL without a protected request', () => {
   const html = renderToStaticMarkup(React.createElement(POViewerModal, {
     inquiry: { ...client, code: 'INQ-demo', poNumber: 'PO-demo', poFileDataUrl: 'data:application/pdf;base64,JVBERg==' }, onClose() {}
   }));
-  assert(html.includes('<iframe src="data:application/pdf;base64,JVBERg=="'));
+  assert(html.includes('data-source="data:application/pdf;base64,JVBERg=="'));
   assert(!html.includes('Original upload unavailable'));
-});
-
-test('secure preview reads the authenticated response as JPEG, PNG or PDF and reports missing uploads', async t => {
-  const path = '/api/documents/sales/purchase-order-files/13?purchaseOrderId=1';
-  const renderPreview = () => renderToStaticMarkup(React.createElement(SecurePOPreview, { path, label: 'PO-001' }));
-  for (const [status, mimeType] of [[200, 'image/jpeg'], [200, 'image/png'], [200, 'application/pdf'], [404, 'application/json']]) {
-    await t.test(`${status} ${mimeType}`, async subtest => {
-      loaded = failure = undefined;
-      const fetch = subtest.mock.method(globalThis, 'fetch', async () => new Response('fixture', {
-        status, headers: { 'Content-Type': mimeType },
-      }));
-      assert.match(renderPreview(), /Loading purchase-order document/);
-      const cleanup = effect();
-      try {
-        await new Promise(resolve => setImmediate(resolve));
-        const [actualPath, options] = fetch.mock.calls[0].arguments;
-        assert.equal(actualPath, path);
-        assert.equal(options.credentials, 'same-origin');
-        const html = renderPreview();
-        if (status === 404) assert.match(html, /Original upload unavailable.*could not find this upload/);
-        else {
-          assert.match(html, mimeType === 'application/pdf' ? /<iframe src="blob:/ : /<img src="blob:/);
-          assert(html.includes(`href="${path}"`));
-        }
-      } finally {
-        cleanup();
-        assert.equal(fetch.mock.calls[0].arguments[1].signal.aborted, true);
-        loaded = failure = undefined;
-      }
-    });
-  }
 });

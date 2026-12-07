@@ -47,7 +47,7 @@ export interface LogisticsShipment {
   pickupVehiclePlate?: string | null;
   fulfillmentCompletedAt?: string | null;
   waybills?: { id: string; reference: string | null; shipmentId: string; printedAt: string | null }[];
-  deliveryReceipts?: { id: string; reference: string | null; generatedAt: string | null; sentToLogisticsAt: string | null; sentToClientAt: string | null }[];
+  deliveryReceipts?: { id: string; reference: string | null; documentId?: string | null; generatedAt: string | null; sentToLogisticsAt: string | null; sentToClientAt: string | null }[];
 }
 
 export interface ShipmentFilters { view: 'active' | 'history'; page: number; pageSize: number; q: string; status: string; dateFilter: string }

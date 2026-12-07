@@ -36,7 +36,7 @@ import {
 } from "../store/orders";
 import { NotificationBell } from "./NotificationBell";
 import { useSession } from "../store/session";
-import { SecureDocumentPreview } from "./SecureDocumentPreview";
+import { DocumentViewer } from "./DocumentViewer";
 import {
   generateAccountingDeliveryReceipt,
   sendAccountingDeliveryReceipt,
@@ -461,49 +461,12 @@ function liveReceiptOf(inquiry: Inquiry | undefined) {
   return (inquiry as LiveReceiptInquiry | undefined)?.liveReceipt;
 }
 
-function LiveReceiptDocument({
-  inquiry, signed, onClose,
-}: {
-  inquiry: Inquiry;
-  signed?: boolean;
-  onClose: () => void;
-}) {
-  const row = liveReceiptOf(inquiry);
-  const documentId = signed
-    ? row?.signedReceiptDocumentId
-    : row?.receiptDocumentId;
-
-  const label = signed
-    ? "Signed Delivery Receipt"
-    : "Delivery Receipt";
-
-  return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/70 p-4"
-      role="dialog" aria-modal="true" aria-label={label}>
-      <div className="max-h-[90vh] w-full max-w-5xl overflow-auto rounded-xl bg-white">
-        <header className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
-          <div>
-            <div className="font-syne text-sm font-bold text-slate-900">{label}</div>
-            <div className="font-dm text-xs text-slate-500">
-              {inquiry.deliveryReceiptNumber} / {orderReference(inquiry)}
-            </div>
-          </div>
-          <button onClick={onClose} aria-label="Close receipt"
-            className="rounded-md p-2 hover:bg-slate-100">
-            <X size={16} />
-          </button>
-        </header>
-        {documentId ? (
-          <SecureDocumentPreview
-            path={accountingReceiptDocumentPath(inquiry.id,documentId)}
-            label={(inquiry.deliveryReceiptNumber ?? "Receipt") + (signed ? "-signed" : ".pdf")}
-          />
-        ) : (
-          <p className="p-5 text-sm text-slate-600">Document unavailable.</p>
-        )}
-      </div>
-    </div>
-  );
+function LiveSignedReceiptDocument({ inquiry, onClose }: { inquiry: Inquiry; onClose: () => void }) {
+  const documentId = liveReceiptOf(inquiry)?.signedReceiptDocumentId;
+  return <DocumentViewer
+    file={{ source: documentId ? accountingReceiptDocumentPath(inquiry.id, documentId) : "", title: "Signed Delivery Receipt" }}
+    onClose={onClose}
+  />;
 }
 
 export function DeliveryReceipts({ targetDeliveryId }: { targetDeliveryId?: string } = {}) {
@@ -519,8 +482,8 @@ function DeliveryReceiptsWorkspace({targetDeliveryId}:{targetDeliveryId?:string}
   const [filter, setFilter] = useState<DeliveryFilter>("all");
   const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
   const [expandedDeliveryId, setExpandedDeliveryId] = useState<string | null>(null);
-  const [previewId, setPreviewId] = useState<string | null>(null);
-  const [signedReceiptId, setSignedReceiptId] = useState<string | null>(null);
+  const [previewInquiry, setPreviewInquiry] = useState<Inquiry | null>(null);
+  const [signedInquiry, setSignedInquiry] = useState<Inquiry | null>(null);
   const [pendingGenerationId, setPendingGenerationId] = useState<string | null>(null);
   const [pendingLogisticsSendId, setPendingLogisticsSendId] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -531,7 +494,7 @@ function DeliveryReceiptsWorkspace({targetDeliveryId}:{targetDeliveryId?:string}
   const [targetScope,setTargetScope]=useState(targetDeliveryId);
   const openedTarget=useRef<string|undefined>(undefined);
   useEffect(()=>{setTargetScope(targetDeliveryId);},[targetDeliveryId]);
-  const navigation = useDeliveryReceiptNavigation(realMode,query,filter,sortOrder,expandedDeliveryId,Boolean(pendingGenerationId||pendingLogisticsSendId||isGenerating||isSendingToLogistics),targetScope);
+  const navigation = useDeliveryReceiptNavigation(realMode,query,filter,sortOrder,expandedDeliveryId,Boolean(pendingGenerationId||pendingLogisticsSendId||isGenerating||isSendingToLogistics||previewInquiry||signedInquiry),targetScope);
   const liveDeliveries = useMemo(()=>navigation.items.map(adaptLiveReceipt),[navigation.items]);
   const liveLoading = navigation.loading;
   const liveError = navigation.error;
@@ -591,8 +554,6 @@ function DeliveryReceiptsWorkspace({targetDeliveryId}:{targetDeliveryId?:string}
       return direction * (timestampValue(deliveryTimestamp(a)) - timestampValue(deliveryTimestamp(b)));
     });
 
-  const previewInquiry = deliveries.find((inquiry) => inquiry.id === previewId);
-  const signedInquiry = deliveries.find((inquiry) => inquiry.id === signedReceiptId);
   const pendingGeneration = deliveries.find((inquiry) => inquiry.id === pendingGenerationId);
   const pendingLogisticsSend = deliveries.find((inquiry) => inquiry.id === pendingLogisticsSendId);
 
@@ -854,7 +815,7 @@ function DeliveryReceiptsWorkspace({targetDeliveryId}:{targetDeliveryId?:string}
                               <div className="font-mono-jb mt-0.5 text-sm font-bold text-[#1A2B4A]">{inquiry.deliveryReceiptNumber}</div>
                             </div>
                             <button
-                              onClick={() => setPreviewId(inquiry.id)}
+                              onClick={() => setPreviewInquiry(inquiry)}
                               className="inline-flex items-center gap-2 rounded-md bg-[#1A2B4A] px-3 py-2.5 font-dm text-xs font-bold text-white shadow-sm transition hover:bg-[#263d62]"
                             >
                               <Printer size={14} /> VIEW / PRINT
@@ -898,7 +859,7 @@ function DeliveryReceiptsWorkspace({targetDeliveryId}:{targetDeliveryId?:string}
                             </div>
                             {(inquiry.signedDeliveryReceiptDataUrl || liveReceiptOf(inquiry)?.signedReceiptDocumentId) && (
                               <button
-                                onClick={() => setSignedReceiptId(inquiry.id)}
+                                onClick={() => setSignedInquiry(inquiry)}
                                 className="inline-flex items-center gap-1.5 rounded-md border border-green-200 bg-white px-2.5 py-1.5 font-dm text-[10px] font-bold text-green-900 hover:bg-green-50"
                               >
                                 <Eye size={12} /> VIEW SIGNED DR
@@ -938,40 +899,16 @@ function DeliveryReceiptsWorkspace({targetDeliveryId}:{targetDeliveryId?:string}
       {previewInquiry && (
           <DeliveryReceiptPreview
             inquiry={previewInquiry}
-            onClose={() => setPreviewId(null)}
+            onClose={() => setPreviewInquiry(null)}
           />
         )}
       {realMode && signedInquiry && (
-        <LiveReceiptDocument inquiry={signedInquiry} signed onClose={() => setSignedReceiptId(null)} />
+        <LiveSignedReceiptDocument inquiry={signedInquiry} onClose={() => setSignedInquiry(null)} />
       )}
-      {!realMode && signedInquiry?.signedDeliveryReceiptDataUrl && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/70 p-4" role="dialog" aria-modal="true" aria-label="Signed Delivery Receipt">
-          <div className="flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-white">
-            <header className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
-              <div>
-                <div className="font-syne text-[15px] font-bold text-slate-900">Signed Delivery Receipt</div>
-                <div className="font-dm mt-0.5 text-xs text-slate-500">
-                  {signedInquiry.signedDeliveryReceiptFileName} · {orderReference(signedInquiry)}
-                </div>
-              </div>
-              <button onClick={() => setSignedReceiptId(null)} aria-label="Close signed receipt" className="flex h-8 w-8 items-center justify-center rounded-md hover:bg-slate-100">
-                <X size={16} />
-              </button>
-            </header>
-            <div className="flex min-h-0 flex-1 items-center justify-center bg-slate-100 p-3">
-              {signedInquiry.signedDeliveryReceiptDataUrl.startsWith("data:image/") ? (
-                <img src={signedInquiry.signedDeliveryReceiptDataUrl} alt={signedInquiry.signedDeliveryReceiptFileName ?? "Signed Delivery Receipt"} className="max-h-full max-w-full object-contain" />
-              ) : signedInquiry.signedDeliveryReceiptDataUrl.startsWith("data:application/pdf") ? (
-                <iframe src={signedInquiry.signedDeliveryReceiptDataUrl} title={signedInquiry.signedDeliveryReceiptFileName ?? "Signed Delivery Receipt"} className="h-full w-full bg-white" />
-              ) : (
-                <a href={signedInquiry.signedDeliveryReceiptDataUrl} download={signedInquiry.signedDeliveryReceiptFileName} className="rounded-md border border-slate-300 bg-white px-4 py-2 font-dm text-sm font-bold text-[#1A2B4A]">
-                  Download {signedInquiry.signedDeliveryReceiptFileName}
-                </a>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {!realMode && signedInquiry?.signedDeliveryReceiptDataUrl && <DocumentViewer
+        file={{ source: signedInquiry.signedDeliveryReceiptDataUrl, filename: signedInquiry.signedDeliveryReceiptFileName, title: "Signed Delivery Receipt" }}
+        onClose={() => setSignedInquiry(null)}
+      />}
       <AlertDialog
         open={Boolean(pendingGeneration)}
         onOpenChange={(open) => {

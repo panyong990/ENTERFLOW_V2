@@ -1,6 +1,6 @@
 import { useOperationsOrderSection } from "./operations/useOperationsOrderSection";
 import { useWarehouseRevalidation } from "./useWarehouseRevalidation";
-import { SecureDocumentPreview } from "./SecureDocumentPreview";
+import { DocumentPreviewButton } from "./DocumentViewer";
 import { operationsPurchaseOrderDocumentPath } from "../api/operationsOrders";
 
 import {
@@ -968,23 +968,6 @@ function SalesWorkspaceRecords({
   );
 }
 
-function openProductSketch(sketch: ProductSketchAttachment) {
-  try {
-    const [metadata, encodedData] = sketch.dataUrl.split(",", 2);
-    const mimeType = /^data:([^;]+)/i.exec(metadata)?.[1] ?? "application/octet-stream";
-    const binary = atob(encodedData);
-    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-    const objectUrl = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
-    window.open(objectUrl, "_blank", "noopener,noreferrer");
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
-  } catch (cause) {
-    console.error("[EnterFlow] Could not open the client-uploaded product sketch.");
-    toast.error("Could not open the attachment", {
-      description: cause instanceof Error ? cause.message : "The saved file is invalid.",
-    });
-  }
-}
-
 function OperationsProductSketch(props: { inquiryId: string; productId: string; product: ProductLine }) {
   const session = useSession();
   if (session.mode === "real") return session.role === "sales" ? <EngineerSketches orderId={props.inquiryId} itemId={props.productId} scope="sales" /> : <p>Engineer sketches unavailable for this role.</p>;
@@ -1027,25 +1010,22 @@ function DemoProductSketch({ inquiryId, productId, product }: { inquiryId: strin
       ) : sketch ? (
         <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
           {isImage ? (
-            <img
-              src={sketch.dataUrl}
-              alt={`${product.type} client sketch`}
-              className="mx-auto max-h-56 w-full rounded-md object-contain"
-            />
+            <DocumentPreviewButton className="block w-full" aria-label="Preview product sketch" file={{ source: sketch.dataUrl, filename: sketch.fileName, title: "Product Sketch" }}>
+              <img src={sketch.dataUrl} alt={`${product.type} client sketch`} className="mx-auto max-h-56 w-full rounded-md object-contain" />
+            </DocumentPreviewButton>
           ) : (
             <div className="flex items-center gap-3 rounded-md border border-dashed border-slate-300 bg-white px-3 py-4">
               <div style={{ width: 42, height: 52, backgroundColor: "#F8FAFC", border: "1.5px solid #CBD5E1", borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18 }}>📄</div>
               <div className="font-mono-jb break-all" style={{ fontSize: 11, color: "#0F172A" }}>{sketch.fileName}</div>
             </div>
           )}
-          <button
-            type="button"
-            onClick={() => openProductSketch(sketch)}
+          <DocumentPreviewButton
+            file={{ source: sketch.dataUrl, filename: sketch.fileName, title: "Product Sketch" }}
             className="mt-3 rounded-md px-3 py-2 font-dm"
             style={{ backgroundColor: "#C8102E", color: "#FFFFFF", fontSize: 11, fontWeight: 700 }}
           >
             View Attachment
-          </button>
+          </DocumentPreviewButton>
         </div>
       ) : product.sketchFileName ? (
         <div role="alert" className="mt-2 font-dm" style={{ fontSize: 12, color: "#B91C1C" }}>
@@ -1305,19 +1285,14 @@ function OperationsDetailDrawer({ inquiry, onClose, completedJOs }: { inquiry: I
                   <FieldRow label="Current Status" value={stageLabel[joRecord.stage] || "Open"} />
                   <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
                     <div className="font-dm" style={{ fontSize: 11, color: "#64748B" }}>Generated Job Order document</div>
-                    {!joRecord.joSketch && !joRecord.signedQuotationFile ? (
+                    {!joRecord.joSketch ? (
                       <div className="mt-2 font-dm" style={{ fontSize: 12, color: "#64748B" }}>The Job Order record exists, but the generated document is unavailable.</div>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (joRecord.joSketch) window.open(joRecord.joSketch, "_blank", "noopener,noreferrer");
-                        }}
+                      <DocumentPreviewButton
+                        file={{ source: joRecord.joSketch, filename: joRecord.joSketch.startsWith("data:") ? undefined : joRecord.joSketch, title: "Job Order" }}
                         className="mt-2 rounded-md px-3 py-2 font-dm"
                         style={{ backgroundColor: "#C8102E", color: "#FFFFFF", fontSize: 12, fontWeight: 700 }}
-                      >
-                        View Full Job Order
-                      </button>
+                      >View Full Job Order</DocumentPreviewButton>
                     )}
                   </div>
                 </div>
@@ -1510,8 +1485,6 @@ function RestrictedOperationsDetail({
 
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [openPurchaseOrder, setOpenPurchaseOrder] =
-    useState<string | null>(null);
   const [expandedProducts, setExpandedProducts] =
     useState<Record<string, boolean>>({});
 
@@ -1739,31 +1712,10 @@ function RestrictedOperationsDetail({
                     {field("Validation", readableStatus(po.status))}
                   {po.documentId && /^[1-9]\d*$/.test(po.documentId) ? (
                     <div className="mt-3">
-                      <button
-                        type="button"
-                        aria-expanded={openPurchaseOrder === po.id}
-                        onClick={() => setOpenPurchaseOrder(
-                          previous => previous === po.id ? null : po.id
-                        )}
+                      <DocumentPreviewButton
+                        file={{ source: operationsPurchaseOrderDocumentPath(inquiryId, po.id, po.documentId), title: `Purchase Order ${po.reference}` }}
                         className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-100"
-                      >
-                        {openPurchaseOrder === po.id
-                          ? "Close PO Preview"
-                          : "View Purchase Order"}
-                      </button>
-                      {openPurchaseOrder === po.id && (
-                        <div className="mt-3 rounded-lg border border-slate-200 bg-white">
-                          <SecureDocumentPreview
-                            key={`${inquiryId}-${po.id}-${po.documentId}`}
-                            path={operationsPurchaseOrderDocumentPath(
-                              inquiryId,
-                              po.id,
-                              po.documentId
-                            )}
-                            label={`Purchase Order ${po.reference}`}
-                          />
-                        </div>
-                      )}
+                      >View Purchase Order</DocumentPreviewButton>
                     </div>
                   ) : (
                     <p className="mt-2 text-xs text-slate-500">
@@ -2806,7 +2758,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
                   fontWeight: 800,
                 }}>{submission.status}</span>
                 {submission.fileDataUrl && (
-                  <a href={submission.fileDataUrl} target="_blank" rel="noreferrer" download={submission.fileName} className="font-dm underline" style={{ color: "#1A2B4A", fontWeight: 700 }}>View / Download</a>
+                  <DocumentPreviewButton file={{ source: submission.fileDataUrl, filename: submission.fileName, title: "Purchase Order" }} className="font-dm underline" style={{ color: "#1A2B4A", fontWeight: 700 }}>View / Download</DocumentPreviewButton>
                 )}
                 {submission.rejectionReason && <span className="w-full" style={{ color: "#991B1B" }}>Reason: {submission.rejectionReason}</span>}
               </div>

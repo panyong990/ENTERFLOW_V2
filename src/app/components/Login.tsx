@@ -50,20 +50,30 @@ export const clientAccounts: { email: string; password: string; role: Role; name
 ] : [];
 
 export function validateClientRegistration(
-  registration: { companyName: string; contactPerson: string; phone: string; username: string },
+  registration: { companyName: string; companyAddress: string; representativeFirstName: string; representativeMiddleName: string; representativeLastName: string; phone: string; username: string },
   email: string,
-  password: string
+  password: string,
+  confirmPassword?: string
 ) {
   const errors: Record<string, string> = {};
   if (!registration.companyName.trim()) errors.companyName = "Company name is required.";
   else if ([...registration.companyName.trim()].length > 200) errors.companyName = "Company name must contain 1 to 200 characters.";
-  if (!registration.contactPerson.trim()) errors.contactPerson = "Contact person is required.";
-  else if ([...registration.contactPerson.trim()].length > 160) errors.contactPerson = "Contact person must contain 1 to 160 characters.";
+  if (!registration.companyAddress.trim()) errors.companyAddress = "Company address is required.";
+  else if ([...registration.companyAddress.trim()].length > 255) errors.companyAddress = "Company address must contain 1 to 255 characters.";
+  for (const [field, label] of [["representativeFirstName", "First name"], ["representativeLastName", "Last name"]] as const) {
+    const value = registration[field].trim();
+    if (!value) errors[field] = `${label} is required.`;
+    else if ([...value].length > 160) errors[field] = `${label} must contain 160 characters or fewer.`;
+  }
+  if ([...registration.representativeMiddleName.trim()].length > 160) errors.representativeMiddleName = "Middle name must contain 160 characters or fewer.";
+  const representativeName = [registration.representativeFirstName, registration.representativeMiddleName, registration.representativeLastName].map(value => value.trim()).filter(Boolean).join(" ");
+  if ([...representativeName].length > 160) errors.representativeLastName = "The complete representative name must contain 160 characters or fewer.";
   if (!email.trim()) errors.email = "Email is required.";
   else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || [...email.trim()].length > 254) errors.email = "Enter a valid email address.";
   if (!registration.username.trim()) errors.username = "Username is required.";
   else if ([...registration.username.trim()].length > 100) errors.username = "Username must contain 1 to 100 characters.";
   if (password.length < 8 || password.length > 1024) errors.password = "Password must contain 8 to 1024 characters.";
+  if (confirmPassword !== undefined && password !== confirmPassword) errors.confirmPassword = "Passwords do not match.";
   if (registration.phone.trim() && [...registration.phone.trim()].length > 40) errors.phone = "Phone must contain 40 characters or less.";
   return errors;
 }
@@ -114,14 +124,17 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
   const [page, setPage] = useState<"staff" | "client">("client");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState("");
   const [isRegistering, setIsRegistering] = useState(false);
-  const [registration, setRegistration] = useState({ companyName: "", contactPerson: "", phone: "", username: "" });
+  const [registration, setRegistration] = useState({ companyName: "", companyAddress: "", representativeFirstName: "", representativeMiddleName: "", representativeLastName: "", phone: "", username: "" });
   const [successNotice, setSuccessNotice] = useState("");
 
   useEffect(() => {
     setShowPassword(false);
+    setShowConfirmPassword(false);
   }, [isRegistering, page, mode]);
 
   const submit = async (e: React.FormEvent) => {
@@ -132,7 +145,7 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
       submitLocked.current=true;setBusy(true);
       try {
         if(page==='client' && isRegistering) {
-          const registrationErrors = validateClientRegistration(registration, email, password);
+          const registrationErrors = validateClientRegistration(registration, email, password, confirmPassword);
           if (Object.keys(registrationErrors).length) {
             setFieldErrors(registrationErrors);
             setError("Please correct the highlighted registration details.");
@@ -140,8 +153,8 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
             setBusy(false);
             return;
           }
-          await api('/api/auth/register',{public:true,method:'POST',body:{companyName:registration.companyName.trim(),contactPerson:registration.contactPerson.trim(),phone:registration.phone.trim(),username:registration.username.trim(),email:email.trim(),password}});
-          setPassword('');setIsRegistering(false);setRegistration({companyName:'',contactPerson:'',phone:'',username:''});
+          await api('/api/auth/register',{public:true,method:'POST',body:{companyName:registration.companyName.trim(),companyAddress:registration.companyAddress.trim(),representativeFirstName:registration.representativeFirstName.trim(),representativeMiddleName:registration.representativeMiddleName.trim(),representativeLastName:registration.representativeLastName.trim(),phone:registration.phone.trim(),username:registration.username.trim(),email:email.trim(),password}});
+          setPassword('');setConfirmPassword('');setIsRegistering(false);setRegistration({companyName:'',companyAddress:'',representativeFirstName:'',representativeMiddleName:'',representativeLastName:'',phone:'',username:''});
           setSuccessNotice("Application submitted successfully. Enter-Fil staff must approve it before portal login is available.");
           setError('');
         } else {
@@ -155,18 +168,22 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
     if(!import.meta.env.DEV)return;
     const normalizedEmail = email.trim().toLocaleLowerCase();
     if (page === "client" && isRegistering) {
-      const registrationErrors = validateClientRegistration(registration, email, password);
+      const registrationErrors = validateClientRegistration(registration, email, password, confirmPassword);
       if (Object.keys(registrationErrors).length) {
         setFieldErrors(registrationErrors);
         setError("Please correct the highlighted registration details.");
         return;
       }
       const companyName = registration.companyName.trim();
-      const contactPerson = registration.contactPerson.trim();
+      const companyAddress = registration.companyAddress.trim();
+      const representativeFirstName = registration.representativeFirstName.trim();
+      const representativeMiddleName = registration.representativeMiddleName.trim();
+      const representativeLastName = registration.representativeLastName.trim();
+      const contactPerson = [representativeFirstName, representativeMiddleName, representativeLastName].filter(Boolean).join(" ");
       const username = registration.username.trim();
       const phone = registration.phone.trim();
-      if (!companyName || !contactPerson || !username || !email.trim() || !password) {
-        setError("Company, contact person, email, username, and password are required.");
+      if (!companyName || !companyAddress || !representativeFirstName || !representativeLastName || !username || !email.trim() || !password) {
+        setError("Company name and address, representative first and last name, email, username, and password are required.");
         return;
       }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
@@ -195,7 +212,11 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
         saveClientApplications([...applications, {
           id: crypto.randomUUID(),
           companyName,
+          companyAddress,
           contactPerson,
+          representativeFirstName,
+          representativeMiddleName: representativeMiddleName || null,
+          representativeLastName,
           email: normalizedEmail,
           username,
           phone,
@@ -207,7 +228,8 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
         setSuccessNotice("Application submitted successfully. Enter-Fil staff must approve it before portal login is available.");
         setEmail("");
         setPassword("");
-        setRegistration({ companyName: "", contactPerson: "", phone: "", username: "" });
+        setConfirmPassword("");
+        setRegistration({ companyName: "", companyAddress: "", representativeFirstName: "", representativeMiddleName: "", representativeLastName: "", phone: "", username: "" });
         setError("");
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : "Unable to submit your application.");
@@ -241,7 +263,7 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
   };
 
   const switchPage = (p: "staff" | "client") => {
-    setPage(p); setEmail(""); setPassword(""); setError(""); setFieldErrors({}); setSuccessNotice(""); setIsRegistering(false);
+    setPage(p); setEmail(""); setPassword(""); setConfirmPassword(""); setError(""); setFieldErrors({}); setSuccessNotice(""); setIsRegistering(false);
   };
 
   /* ─── STAFF LOGIN ─── */
@@ -288,7 +310,7 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
                 {busy?"Signing in...":"Sign In"} <ArrowRight size={15} strokeWidth={2.5} />
               </button>
 
-              <button type="button" onClick={()=>setError("Password recovery is not yet available. Contact an authorized administrator.")} className="font-dm text-center hover:underline" style={{ fontSize: 12, color: "#94A3B8" }}>Forgot password?</button>
+              <p className="font-dm text-center" style={{ fontSize: 12, color: "#64748B" }}>For password assistance, contact an authorized administrator.</p>
             </form>
 
             <div className="mt-4 pt-4 border-t border-slate-200 text-center">
@@ -304,9 +326,9 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
 
   /* ─── CLIENT LOGIN ─── */
   return (
-    <div className="size-full overflow-y-auto flex items-center justify-center font-dm py-6 px-4" style={{ backgroundColor: "#F4F6F9", minHeight: "100vh" }}>
-      <div className="w-full max-w-[440px] bg-white rounded-2xl overflow-hidden my-auto" style={{ boxShadow: "0 10px 40px rgba(15,23,42,0.1)", border: "1px solid #E2E8F0" }}>
-        <div className="px-8 pt-8 pb-6 border-b border-slate-200">
+    <div className={`${isRegistering ? "min-h-screen w-full items-start py-5" : "size-full items-center py-6"} overflow-y-auto flex justify-center font-dm px-4`} style={{ backgroundColor: "#F4F6F9", minHeight: "100vh" }}>
+      <div className={`w-full ${isRegistering ? "max-w-[880px]" : "max-w-[440px]"} bg-white rounded-2xl overflow-hidden my-auto`} style={{ boxShadow: "0 10px 40px rgba(15,23,42,0.1)", border: "1px solid #E2E8F0" }}>
+        <div className={`${isRegistering ? "px-5 pt-6 pb-5 sm:px-8 sm:pt-8 sm:pb-6" : "px-8 pt-8 pb-6"} border-b border-slate-200`}>
           <div className="flex items-center gap-3 mb-5">
             <span style={{ fontSize: 30, color: "#C8102E", fontWeight: 800 }}>▲</span>
             <div>
@@ -314,50 +336,105 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
               <div className="font-dm" style={{ fontSize: 11, color: "#64748B", letterSpacing: 0.5 }}>Industrial Products · Client Portal</div>
             </div>
           </div>
-          <div className="font-syne" style={{ fontSize: 22, fontWeight: 700, color: "#0F172A", lineHeight: 1.1 }}>Sign In</div>
+          <div className="font-syne" style={{ fontSize: 22, fontWeight: 700, color: "#0F172A", lineHeight: 1.1 }}>{isRegistering ? "Client Registration" : "Sign In"}</div>
           <p className="font-dm mt-1" style={{ fontSize: 13, color: "#64748B" }}>{isRegistering ? "Submit your company details for account review." : "Access your ERP workspace or Client Portal."}</p>
         </div>
 
-        <div className="px-8 py-6">
-          <form onSubmit={submit} className="flex flex-col gap-4">
+        <div className={isRegistering ? "px-4 py-5 sm:px-6 sm:py-6 lg:px-8" : "px-8 py-6"}>
+          <form onSubmit={submit} className="flex flex-col gap-4" noValidate={isRegistering}>
               {sessionError&&<p role="alert" className="text-sm text-red-700">{sessionError}</p>}
-              {Object.keys(fieldErrors).length>0&&<div role="alert" className="rounded border border-red-200 p-3 text-xs text-red-700">{Object.entries(fieldErrors).map(([key,value])=><p key={key}>{key}: {value}</p>)}</div>}
+              {Object.keys(fieldErrors).length>0&&<div role="alert" className="rounded border border-red-200 p-3 text-xs text-red-700">{Object.entries(fieldErrors).map(([key,value])=><p key={key}>{key === "confirmPassword" ? "Confirm password" : key}: {value}</p>)}</div>}
               {successNotice&&<div role="status" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{successNotice}</div>}
             {isRegistering && (
               <>
-                <div className="flex flex-col gap-1.5">
-                  <label className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>Company name</label>
-                  <input required maxLength={200} value={registration.companyName} onChange={(e) => setRegistration({ ...registration, companyName: e.target.value })}
-                    className="font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <label className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>Contact person</label>
-                  <input required maxLength={160} value={registration.contactPerson} onChange={(e) => setRegistration({ ...registration, contactPerson: e.target.value })}
-                    className="font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <label className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>Contact number (optional)</label>
-                  <input type="tel" maxLength={40} value={registration.phone} onChange={(e) => setRegistration({ ...registration, phone: e.target.value })}
-                    className="font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <label className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>Username</label>
-                  <input required maxLength={100} value={registration.username} onChange={(e) => setRegistration({ ...registration, username: e.target.value })}
-                    className="font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
-                </div>
+                <section aria-labelledby="company-information-heading" className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:p-5">
+                  <h3 id="company-information-heading" className="text-xs font-bold uppercase tracking-wide text-slate-700">Company information</h3>
+                  <div className="grid gap-3">
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="registration-company" className="font-dm text-xs font-semibold text-slate-600">Registered company name <span aria-hidden="true">*</span></label>
+                      <input id="registration-company" required maxLength={200} aria-invalid={!!fieldErrors.companyName} value={registration.companyName} onChange={(e) => setRegistration({ ...registration, companyName: e.target.value })} className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
+                      {fieldErrors.companyName && <p className="text-xs text-red-700">{fieldErrors.companyName}</p>}
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="registration-address" className="font-dm text-xs font-semibold text-slate-600">Company address <span aria-hidden="true">*</span></label>
+                      <textarea id="registration-address" required maxLength={255} rows={3} aria-invalid={!!fieldErrors.companyAddress} value={registration.companyAddress} onChange={(e) => setRegistration({ ...registration, companyAddress: e.target.value })} placeholder="Building, street, city/province, postal code" className="w-full resize-y rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
+                      {fieldErrors.companyAddress && <p className="text-xs text-red-700">{fieldErrors.companyAddress}</p>}
+                    </div>
+                  </div>
+                </section>
+                <section aria-labelledby="representative-heading" className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:p-5">
+                  <h3 id="representative-heading" className="text-xs font-bold uppercase tracking-wide text-slate-700">Authorized representative</h3>
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="registration-first-name" className="font-dm text-xs font-semibold text-slate-600">First name <span aria-hidden="true">*</span></label>
+                      <input id="registration-first-name" required maxLength={160} aria-invalid={!!fieldErrors.representativeFirstName} value={registration.representativeFirstName} onChange={(e) => setRegistration({ ...registration, representativeFirstName: e.target.value })} placeholder="First or given name" className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
+                      {fieldErrors.representativeFirstName && <p className="text-xs text-red-700">{fieldErrors.representativeFirstName}</p>}
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="registration-middle-name" className="font-dm text-xs font-semibold text-slate-600">Middle name <span className="font-normal text-slate-500">(optional)</span></label>
+                      <input id="registration-middle-name" maxLength={160} aria-invalid={!!fieldErrors.representativeMiddleName} value={registration.representativeMiddleName} onChange={(e) => setRegistration({ ...registration, representativeMiddleName: e.target.value })} placeholder="Middle name" className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
+                      {fieldErrors.representativeMiddleName && <p className="text-xs text-red-700">{fieldErrors.representativeMiddleName}</p>}
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="registration-last-name" className="font-dm text-xs font-semibold text-slate-600">Last name <span aria-hidden="true">*</span></label>
+                      <input id="registration-last-name" required maxLength={160} aria-invalid={!!fieldErrors.representativeLastName} value={registration.representativeLastName} onChange={(e) => setRegistration({ ...registration, representativeLastName: e.target.value })} placeholder="Last or family name" className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
+                      {fieldErrors.representativeLastName && <p className="text-xs text-red-700">{fieldErrors.representativeLastName}</p>}
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="registration-phone" className="font-dm text-xs font-semibold text-slate-600">Contact number <span className="font-normal text-slate-500">(optional)</span></label>
+                    <input id="registration-phone" type="tel" maxLength={40} aria-invalid={!!fieldErrors.phone} value={registration.phone} onChange={(e) => setRegistration({ ...registration, phone: e.target.value })} className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
+                    {fieldErrors.phone && <p className="text-xs text-red-700">{fieldErrors.phone}</p>}
+                  </div>
+                </section>
+                <section aria-labelledby="credentials-heading" className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:p-5">
+                  <h3 id="credentials-heading" className="text-xs font-bold uppercase tracking-wide text-slate-700">Account credentials</h3>
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="registration-username" className="font-dm text-xs font-semibold text-slate-600">Username <span aria-hidden="true">*</span></label>
+                      <input id="registration-username" required maxLength={100} aria-invalid={!!fieldErrors.username} value={registration.username} onChange={(e) => setRegistration({ ...registration, username: e.target.value })} className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
+                      {fieldErrors.username && <p className="text-xs text-red-700">{fieldErrors.username}</p>}
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="login-identifier" className="font-dm text-xs font-semibold text-slate-600">Email address <span aria-hidden="true">*</span></label>
+                      <input id="login-identifier" aria-label="Email address" aria-invalid={!!fieldErrors.email} type="email" required maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@yourcompany.com" className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
+                      {fieldErrors.email && <p className="text-xs text-red-700">{fieldErrors.email}</p>}
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="login-password" className="font-dm text-xs font-semibold text-slate-600">Set password <span aria-hidden="true">*</span></label>
+                      <div className="relative w-full">
+                        <input id="login-password" type={showPassword ? "text" : "password"} autoComplete="new-password" required minLength={8} maxLength={1024} aria-invalid={!!fieldErrors.password} value={password} onChange={(e) => setPassword(e.target.value)} className="w-full rounded-md border border-slate-200 px-3 py-2.5 pr-10 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
+                        <button type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? "Hide password" : "Show password"} title={showPassword ? "Hide password" : "Show password"} className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-md text-slate-400 hover:text-[#1A2B4A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400">
+                          {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                        </button>
+                      </div>
+                      <p className="text-xs text-slate-500">Use 8–1024 characters.</p>
+                      {fieldErrors.password && <p className="text-xs text-red-700">{fieldErrors.password}</p>}
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="confirm-password" className="font-dm text-xs font-semibold text-slate-600">Confirm password <span aria-hidden="true">*</span></label>
+                      <div className="relative w-full">
+                        <input id="confirm-password" type={showConfirmPassword ? "text" : "password"} autoComplete="new-password" required maxLength={1024} aria-invalid={!!fieldErrors.confirmPassword} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className="w-full rounded-md border border-slate-200 px-3 py-2.5 pr-10 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
+                        <button type="button" onClick={() => setShowConfirmPassword(value => !value)} aria-label={showConfirmPassword ? "Hide confirmation password" : "Show confirmation password"} title={showConfirmPassword ? "Hide confirmation password" : "Show confirmation password"} className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-md text-slate-400 hover:text-[#1A2B4A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400">
+                          {showConfirmPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                        </button>
+                      </div>
+                      {fieldErrors.confirmPassword && <p className="text-xs text-red-700">{fieldErrors.confirmPassword}</p>}
+                    </div>
+                  </div>
+                </section>
               </>
             )}
-            <div className="flex flex-col gap-1.5">
-              <label className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>Email or username</label>
-              <input aria-label="Email or username" type={isRegistering?"email":"text"} required maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@yourcompany.com"
-                className="font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>{isRegistering ? "Set password" : "Password"}</label>
-              <div className="relative w-full">
-                <input type={!isRegistering && showPassword ? "text" : "password"} autoComplete={isRegistering?"new-password":"current-password"} required minLength={isRegistering ? 8 : undefined} maxLength={1024} value={password} onChange={(e) => setPassword(e.target.value)}
-                className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13, paddingRight: isRegistering ? undefined : 40 }} />
-                {!isRegistering && (
+            {!isRegistering && <>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="login-identifier" className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>Email or username</label>
+                <input id="login-identifier" aria-label="Email or username" type="text" required maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@yourcompany.com" className="font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="login-password" className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>Password</label>
+                <div className="relative w-full">
+                  <input id="login-password" type={showPassword ? "text" : "password"} autoComplete="current-password" required maxLength={1024} aria-invalid={!!fieldErrors.password} value={password} onChange={(e) => setPassword(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13, paddingRight: 40 }} />
+                {(
                   <button
                     type="button"
                     onClick={() => setShowPassword(value => !value)}
@@ -368,21 +445,22 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
                     {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
                   </button>
                 )}
+                </div>
               </div>
-            </div>
+            </>}
 
             {error && (
-              <div role="status" className="font-dm rounded-md px-3 py-2" style={{ fontSize: 12, color: error.startsWith("Application submitted") ? "#166534" : "#991B1B", backgroundColor: error.startsWith("Application submitted") ? "#F0FDF4" : "#FEF2F2", border: `1px solid ${error.startsWith("Application submitted") ? "#BBF7D0" : "#FECACA"}` }}>{error}</div>
+              <div role="alert" className="font-dm rounded-md px-3 py-2" style={{ fontSize: 12, color: "#991B1B", backgroundColor: "#FEF2F2", border: "1px solid #FECACA" }}>{error}</div>
             )}
 
-            <button disabled={busy} aria-busy={busy} type="submit" className="flex items-center justify-center gap-2 py-3 rounded-md text-white font-dm hover:opacity-90 mt-1"
-              style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700, letterSpacing: 0.5 }}>
+            <button disabled={busy} aria-busy={busy} type="submit" className={`${isRegistering ? "w-full md:ml-auto md:max-w-xs" : ""} flex items-center justify-center gap-2 py-3 rounded-md text-white font-dm hover:opacity-90 mt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#C8102E]`}
+              style={{ backgroundColor: "#C8102E", fontSize: isRegistering ? 14 : 13, fontWeight: 700, letterSpacing: 0.5 }}>
               {busy?"Submitting...":isRegistering ? "Submit registration" : "Sign In"} <ArrowRight size={15} strokeWidth={2.5} />
             </button>
           </form>
 
             <div className="mt-4 text-center">
-              <button type="button" onClick={() => { setIsRegistering((value) => !value); setEmail(""); setPassword(""); setError(""); setFieldErrors({}); setSuccessNotice(""); }}
+              <button type="button" onClick={() => { setIsRegistering((value) => !value); setEmail(""); setPassword(""); setConfirmPassword(""); setRegistration({ companyName: "", companyAddress: "", representativeFirstName: "", representativeMiddleName: "", representativeLastName: "", phone: "", username: "" }); setError(""); setFieldErrors({}); setSuccessNotice(""); }}
                 className="font-dm hover:underline" style={{ fontSize: 12, color: "#C8102E" }}>
                 {isRegistering ? "Already have an account? Sign in" : "New client? Apply for portal access"}
               </button>

@@ -1,65 +1,62 @@
-import { useEffect, useRef, useState } from "react";
-import { Download, Printer, X } from "lucide-react";
+import { Download, Printer } from "lucide-react";
 import type { OfficialReceipt } from "../store/orders";
+import { DocumentDialog, DocumentViewer } from "./DocumentViewer";
 
-export function OfficialReceiptPreviewModal({ receipt, onClose }: { receipt: OfficialReceipt; onClose: () => void }) {
-  const frameRef = useRef<HTMLIFrameElement>(null);
+type StoredOfficialReceipt = Pick<OfficialReceipt, "orNumber" | "invoiceId" | "invoiceNo" | "clientName" | "documentDataUrl"> & { secure: true };
+
+export function OfficialReceiptPreviewModal({ receipt, onClose }: { receipt: OfficialReceipt | StoredOfficialReceipt; onClose: () => void }) {
+  if ("secure" in receipt) {
+    return <DocumentViewer
+      file={{ source: receipt.documentDataUrl, filename: `${receipt.orNumber}.pdf`, title: "Official Receipt", printable: true }}
+      onClose={onClose}
+    />;
+  }
+  return <DemoOfficialReceipt receipt={receipt} onClose={onClose} />;
+}
+
+// Demo receipts are generated from a structured record. Render its fields
+// as React text and keep the original HTML solely as a download.
+function DemoOfficialReceipt({ receipt, onClose }: { receipt: OfficialReceipt; onClose: () => void }) {
   const filename = `${receipt.orNumber}.html`;
-  const [isLoading, setIsLoading] = useState(Boolean(receipt.documentDataUrl));
-  const [hasError, setHasError] = useState(!receipt.documentDataUrl);
-
-  useEffect(() => {
-    setIsLoading(Boolean(receipt.documentDataUrl));
-    setHasError(!receipt.documentDataUrl);
-  }, [receipt.documentDataUrl]);
-
-  const printReceipt = () => {
-    frameRef.current?.contentWindow?.focus();
-    frameRef.current?.contentWindow?.print();
-  };
-
-  return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,.7)" }} onClick={onClose}>
-      <div className="bg-white rounded-xl w-full max-w-5xl flex flex-col overflow-hidden" style={{ height: "90vh" }} onClick={(event) => event.stopPropagation()}>
-        <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between gap-4">
-          <div>
-            <div className="font-syne" style={{ fontSize: 15, fontWeight: 700, color: "#0F172A" }}>Official Receipt</div>
-            <div className="font-dm mt-0.5" style={{ fontSize: 12, color: "#64748B" }}>
-              {receipt.orNumber} · {receipt.invoiceNo} · {receipt.clientName}
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <a href={receipt.documentDataUrl} download={filename} className="font-dm inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-slate-200 hover:bg-slate-50" style={{ fontSize: 12, fontWeight: 700, color: "#1A2B4A" }}>
-              <Download size={13} /> Download
-            </a>
-            <button onClick={printReceipt} className="font-dm inline-flex items-center gap-1.5 px-3 py-2 rounded-md text-white hover:opacity-90" style={{ fontSize: 12, fontWeight: 700, backgroundColor: "#1A2B4A" }}>
-              <Printer size={13} /> Print
-            </button>
-            <button onClick={onClose} aria-label="Close Official Receipt" className="w-8 h-8 rounded-md hover:bg-slate-100 flex items-center justify-center"><X size={16} /></button>
-          </div>
+  const download = /^data:text\/html(?:;charset=utf-8)?,/i.test(receipt.documentDataUrl) ? receipt.documentDataUrl : undefined;
+  const fields = [
+    ["OR Number", receipt.orNumber],
+    ["Issue Date", new Date(receipt.issueDate).toLocaleDateString("en-US")],
+    ["Client", receipt.clientName],
+    ["Invoice", receipt.invoiceNo],
+    ["Amount Covered", `₱${receipt.amount.toLocaleString("en-PH", { minimumFractionDigits: 2 })}`],
+    ["Issued By", receipt.issuedBy],
+  ];
+  const action = "inline-flex min-h-9 items-center gap-1.5 rounded-md border border-slate-200 px-3 text-xs font-bold text-[#1A2B4A] hover:bg-slate-50";
+  return <DocumentDialog title="Official Receipt" onClose={onClose}>
+    {header => <>
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-5 py-3">
+        <div>
+          <h2 className="font-syne text-sm font-bold text-slate-900">Official Receipt</h2>
+          <p className="break-all font-dm text-xs text-slate-600">{filename}</p>
         </div>
-        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-slate-100 p-3 sm:p-5">
-          {isLoading && !hasError && (
-            <div className="absolute inset-0 z-10 flex items-center justify-center bg-slate-100 font-dm text-sm text-slate-500">
-              Loading Official Receipt…
-            </div>
-          )}
-          {hasError ? (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-center font-dm text-sm text-red-800">
-              This Official Receipt could not be displayed. Please try downloading it or contact Accounting.
-            </div>
-          ) : (
-            <iframe
-              ref={frameRef}
-              src={receipt.documentDataUrl}
-              title={`${receipt.orNumber} Official Receipt`}
-              onLoad={() => { setIsLoading(false); setHasError(false); }}
-              onError={() => { setIsLoading(false); setHasError(true); }}
-              className="h-full min-h-[420px] w-full max-w-4xl shrink-0 bg-white shadow-sm"
-            />
-          )}
+        <div className="flex flex-wrap gap-1.5">
+          {download && <a className={action} href={download} download={filename}><Download aria-hidden="true" size={14} /> Download</a>}
+          <button className={action} type="button" onClick={() => window.print()}><Printer aria-hidden="true" size={14} /> Print</button>
+          {header}
         </div>
+      </header>
+      <style>{`@media print {
+        body * { visibility: hidden !important; }
+        #demo-official-receipt, #demo-official-receipt * { visibility: visible !important; }
+        [role="dialog"]:has(#demo-official-receipt) { position: static !important; transform: none !important; translate: none !important; width: auto !important; height: auto !important; overflow: visible !important; box-shadow: none !important; }
+        [role="dialog"]:has(#demo-official-receipt) > header { display: none !important; }
+      }`}</style>
+      <div className="min-h-0 flex-1 overflow-auto bg-slate-100 p-4">
+        <article id="demo-official-receipt" className="mx-auto max-w-3xl bg-white p-5 font-dm text-slate-900 sm:p-9">
+          <h3 className="font-syne text-2xl font-bold text-[#1A2B4A]">Official Receipt</h3>
+          <p className="my-4 text-sm">Prototype-generated receipt. Not a BIR-compliant document.</p>
+          <dl>{fields.map(([label, value]) => <div key={label} className="grid grid-cols-[1fr_2fr] gap-3 border-b p-2.5">
+            <dt className="text-xs uppercase text-slate-500">{label}</dt>
+            <dd className="break-words text-sm">{value}</dd>
+          </div>)}</dl>
+        </article>
       </div>
-    </div>
-  );
+    </>}
+  </DocumentDialog>;
 }

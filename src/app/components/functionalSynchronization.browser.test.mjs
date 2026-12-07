@@ -96,11 +96,12 @@ test('Operations selected document and drawer scroll survive metadata refresh wi
   await page.evaluate(()=>window.withDocument=true);await tick(page);await page.getByRole('button',{name:'View Delivery Receipt',exact:true}).click();
   const modal=page.getByRole('dialog',{name:'Delivery Receipt document',exact:true});await modal.waitFor();
   await page.waitForFunction(()=>window.calls.some(c=>c.path.includes('/files/')));
-  await page.getByRole('dialog',{name:'Delivery details',exact:true}).evaluate(el=>el.scrollTop=100);
-  const scroll=await page.getByRole('dialog',{name:'Delivery details',exact:true}).evaluate(el=>el.scrollTop);
+  const parent=page.locator('[role="dialog"][aria-label="Delivery details"]');
+  await parent.evaluate(el=>el.scrollTop=100);
+  const scroll=await parent.evaluate(el=>el.scrollTop);
   await page.evaluate(()=>window.label='Refreshed metadata');await tick(page);await page.getByText('Refreshed metadata',{exact:true}).waitFor();
   assert.equal(await modal.count(),1);assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.path.includes('/files/')).length),1);
-  assert.equal(await page.getByRole('dialog',{name:'Delivery details',exact:true}).evaluate(el=>el.scrollTop),scroll);assert.deepEqual(errors,[]);
+  assert.equal(await parent.evaluate(el=>el.scrollTop),scroll);assert.deepEqual(errors,[]);
 });
 test('Owner inventory unknown is not zero/healthy; same-scope failure retains a labelled snapshot and Retry recovers',async t=>{
   const {page,errors}=await fixture(t,'inventory');await page.getByRole('button',{name:'1 materials with unverified stock conditions',exact:true}).click();await page.getByText('Initial unknown material',{exact:true}).waitFor();

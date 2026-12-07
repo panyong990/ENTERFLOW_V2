@@ -20,7 +20,8 @@ function compile(source, stubs = {}) {
 const noWrites = () => { throw Error('No network or writes permitted'); };
 const api = compile(read('../../api/salesOrderDocuments.js'), { './client': { api: noWrites } });
 const orderApi = compile(read('../../api/salesOrders.js'), { './client': { api: noWrites } });
-const history = compile(read('../PurchaseOrderHistory.tsx'), { '../workflowTimestamps.mjs': timestamps });
+const previewButton = ({ file, children }) => React.createElement('button', { 'data-source': file.source }, children);
+const history = compile(read('../PurchaseOrderHistory.tsx'), { '../workflowTimestamps.mjs': timestamps, './DocumentViewer': { DocumentPreviewButton: previewButton } });
 const panel = compile(read('./QuotationHistoryPanel.tsx'));
 const buttons = [];
 const runtime = require('react/jsx-runtime');
@@ -33,7 +34,7 @@ let stockAvailability = { data: null, loading: false, error: '', refresh() {} };
 const decisions = [];
 const sections = compile(read('./SalesDocumentSections.tsx')+'\nexport { JobOrderSection };', {
   '../PurchaseOrderHistory': history,
-  '../SecureDocumentPreview': { SecureDocumentPreview: () => null },
+  '../DocumentViewer': { DocumentPreviewButton: previewButton },
   './drafts': { templateFields: value => value ?? {} },
   '../../api/salesOrders.js': orderApi,
   '../../api/salesOrderDocuments.js': api,

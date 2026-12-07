@@ -17,8 +17,25 @@ import { ok, read, rows, one, id, text, object, requireThat, paymentTerm, paymen
 import { validateInquiryRejection, validateQuotationDecision, validateQuotationRevisionRequest, validatePurchaseOrderSubmission, validateCancellationRequest, validateSalesOrderListQuery } from '../validation/sales.validation.js';
 import { validateClientInquiry } from '../validation/client-inquiry.validation.js';
 import { validateClientProfileUpdate } from '../validation/client-profile.validation.js';
+import { readWithRegistrationProfile, representativeProfileFields, representativeProjection } from '../services/registration-profile-projection.js';
 import { createPhase2Reads, invoiceColumns, invoiceFrom, invoiceDisplay } from './reads.js';
 export { inquiryRevision } from './core.js';
+
+async function readClientProfile(connection, clientId, { lock = false } = {}) {
+  const [[profile]] = await readWithRegistrationProfile(connection, enhanced =>
+    `SELECT CAST(client_id AS CHAR) id,company_name companyName,industry,contact_person contactPerson,
+      email,phone,address_line1 addressLine1,address_line2 addressLine2,city_province cityProvince,zip_code postalCode,
+      default_payment_terms paymentTermCode,CAST(preferred_delivery_method_id AS CHAR) preferredDeliveryMethodId,
+      status${enhanced ? representativeProjection() : ''}
+      FROM client WHERE client_id=?${lock ? ' FOR UPDATE' : ''}`, [clientId]);
+  return profile;
+}
+
+function publicClientProfile(profile) {
+  const fields = ['id', 'companyName', 'industry', 'contactPerson', 'email', 'phone', 'addressLine1',
+    'addressLine2', 'cityProvince', 'postalCode', 'paymentTermCode', 'preferredDeliveryMethodId', 'status', ...representativeProfileFields];
+  return Object.fromEntries(fields.filter(field => Object.hasOwn(profile, field)).map(field => [field, profile[field]]));
+}
 export async function allowPurchaseOrderSubmission(c, inquiryId) {
   const prior = await one(c, 'SELECT CAST(p.po_id AS CHAR) id FROM purchase_order p JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=? ORDER BY p.po_id DESC LIMIT 1 FOR UPDATE', [inquiryId]);
   if (!prior) return;
@@ -211,11 +228,10 @@ export function createClientPortalService({
     orderVersions,
     profile: clientId => read(db, async c => {
       requireThat(id(clientId));
-      const client = await one(c, `SELECT CAST(client_id AS CHAR) id,company_name companyName,industry,contact_person contactPerson,email,phone,address_line1 addressLine1,address_line2 addressLine2,city_province cityProvince,zip_code postalCode,default_payment_terms paymentTermCode,CAST(preferred_delivery_method_id AS CHAR) preferredDeliveryMethodId,status FROM client WHERE client_id=?`, [clientId]);
+      const client = await readClientProfile(c, clientId);
       requireThat(client, 'NOT_FOUND');
-      const safe = Object.fromEntries(['id', 'companyName', 'industry', 'contactPerson', 'email', 'phone', 'addressLine1', 'addressLine2', 'cityProvince', 'postalCode', 'paymentTermCode', 'preferredDeliveryMethodId', 'status'].filter(k => Object.hasOwn(client, k)).map(k => [k, client[k]]));
       return ok({
-        ...safe,
+        ...publicClientProfile(client),
         active: client.status ? client.status === 'active' : Boolean(Number(client.active)),
         paymentTermLabel: {
           NET15: '15-Day Terms',
@@ -243,7 +259,7 @@ export function createClientPortalService({
         requestId: auditRequestId(context),
       }, ['client'], async (c, actor) => {
         requireThat(actor.clientId === clientId, 'FORBIDDEN');
-        const current = await one(c, `SELECT CAST(client_id AS CHAR) id,company_name companyName,industry,contact_person contactPerson,email,phone,address_line1 addressLine1,address_line2 addressLine2,city_province cityProvince,zip_code postalCode,default_payment_terms paymentTermCode,CAST(preferred_delivery_method_id AS CHAR) preferredDeliveryMethodId,status FROM client WHERE client_id=? FOR UPDATE`, [actor.clientId]);
+        const current = await readClientProfile(c, actor.clientId, { lock: true });
         requireThat(current, 'NOT_FOUND');
         const changes = Object.fromEntries(Object.entries(validation.data).filter(([field, value]) => current[field] !== value));
         const fields = Object.keys(changes);
@@ -253,10 +269,9 @@ export function createClientPortalService({
           await changed(c, `UPDATE client SET ${assignments} WHERE client_id=?`, [...fields.map(field => changes[field]), actor.clientId]);
           await audit(c, actor, 'client.profile.updated', 'client', actor.clientId, { fields }, { fields });
         }
-        const updated = fields.length ? await one(c, `SELECT CAST(client_id AS CHAR) id,company_name companyName,industry,contact_person contactPerson,email,phone,address_line1 addressLine1,address_line2 addressLine2,city_province cityProvince,zip_code postalCode,default_payment_terms paymentTermCode,CAST(preferred_delivery_method_id AS CHAR) preferredDeliveryMethodId,status FROM client WHERE client_id=?`, [actor.clientId]) : current;
+        const updated = fields.length ? await readClientProfile(c, actor.clientId) : current;
         requireThat(updated, 'SERVICE_UNAVAILABLE');
-        const safe = Object.fromEntries(['id', 'companyName', 'industry', 'contactPerson', 'email', 'phone', 'addressLine1', 'addressLine2', 'cityProvince', 'postalCode', 'paymentTermCode', 'preferredDeliveryMethodId', 'status'].filter(key => Object.hasOwn(updated, key)).map(key => [key, updated[key]]));
-        return ok({ ...safe, active: updated.status === 'active', paymentTermLabel: paymentTermLabel(updated.paymentTermCode) });
+        return ok({ ...publicClientProfile(updated), active: updated.status === 'active', paymentTermLabel: paymentTermLabel(updated.paymentTermCode) });
       });
     }
   };

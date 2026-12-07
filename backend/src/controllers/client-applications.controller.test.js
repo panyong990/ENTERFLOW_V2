@@ -5,7 +5,8 @@ import { createClientApplicationsController } from './client-applications.contro
 const ID = '9007199254740993';
 const ACTOR = { userId: '7', roleCode: 'admin', accountType: 'employee' };
 const PRIVATE = 'PRIVATE_SQL_HASH_TOKEN';
-const row = () => ({ id: ID, companyName: 'Synthetic', contactPerson: 'Contact', email: 'synthetic@example.invalid',
+const row = () => ({ id: ID, companyName: 'Synthetic', companyAddress: '10 Test Road', contactPerson: 'Ada M. Lovelace',
+  representativeFirstName: 'Ada', representativeMiddleName: 'M.', representativeLastName: 'Lovelace', email: 'synthetic@example.invalid',
   username: 'synthetic', phone: null, status: 'pending', submittedAt: '2026-11-15 01:02:03.004',
   decidedAt: null, decidedBy: null, rejectionReason: null, approvedClientId: null,
   passwordHash: PRIVATE, password_hash: PRIVATE, token: PRIVATE });

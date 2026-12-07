@@ -27,6 +27,12 @@ test('an older visible sent quotation cannot appear current while Sales prepares
   const [view]=project(bundle({...quotation,status:'sent',isLatestRevision:false} ),{companyName:'Client'},'orders');
   assert.equal(view.quotationStatus,'superseded');assert.equal(view.quotationDecision,null);
 });
+test('order previews retain the recorded inquiry contact after a company profile edit', () => {
+  const source = bundle();
+  source.order.contactPerson = 'Order Contact';
+  const [view] = project(source, { companyName: 'Client', contactPerson: 'Current Representative' }, 'orders');
+  assert.equal(view.contactPerson, 'Order Contact');
+});
 test('quotation prices reject invalid and unsafe decimals without inventing zero',()=>{
   assert.equal(quotationUnitPrice('27.5000'),27.5);
   for(const value of [null,'','unknown','-1','0.00001','9007199254740993.00'])assert.ok(Number.isNaN(quotationUnitPrice(value)));

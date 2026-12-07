@@ -17,7 +17,10 @@ const ORIGIN = 'http://localhost:5173';
 const ADMIN = { identifier: 'onboarding-admin@example.invalid', password: 'Synthetic-admin-password-2026' };
 const APPLICANT = {
   companyName: 'Synthetic Portal Company',
-  contactPerson: 'Synthetic Contact',
+  companyAddress: '100 Synthetic Road, Manila',
+  representativeFirstName: 'Synthetic',
+  representativeMiddleName: null,
+  representativeLastName: 'Contact',
   email: 'synthetic-client@example.invalid',
   username: 'synthetic-client',
   password: 'Synthetic-client-password-2026',
@@ -110,6 +113,7 @@ function createMemoryDatabase(adminHash) {
     if (query.startsWith('SELECT 1 FROM client WHERE company_name')) {
       return [state.clients.some(row => row.companyName.toLowerCase() === String(params[0]).toLowerCase()) ? [{ 1: 1 }] : []];
     }
+    if (query.startsWith('SELECT address_line1, representative_first_name') && query.endsWith('FROM client LIMIT 0')) return [[]];
     if (query.startsWith('SELECT CAST(application_id AS CHAR) AS id, company_name AS companyName')&&!query.includes('FOR UPDATE')) {
       const rows = query.includes("WHERE application_status = 'pending'")
         ? state.applications.filter(row => row.status === 'pending')
@@ -124,8 +128,9 @@ function createMemoryDatabase(adminHash) {
       const id = String(state.nextId++);
       connection.lastInsertId = id;
       state.applications.push({
-        id, companyName: params[0], contactPerson: params[1], email: params[2],
-        username: params[3], phone: params[4], passwordHash: params[5],
+        id, companyName: params[0], companyAddress: params[1], contactPerson: params[2],
+        representativeFirstName: params[3], representativeMiddleName: params[4], representativeLastName: params[5],
+        email: params[6], username: params[7], phone: params[8], passwordHash: params[9],
         status: 'pending', submittedAt: '2026-11-18 09:00:00.000',
         decidedAt: null, decidedBy: null, rejectionReason: null, approvedClientId: null
       });
@@ -135,8 +140,9 @@ function createMemoryDatabase(adminHash) {
       const id = String(state.nextId++);
       connection.lastInsertId = id;
       state.clients.push({
-        id, companyName: params[0], contactPerson: params[1], email: params[2],
-        phone: params[3], active: 1, industry: null, addressLine1: null,
+        id, companyName: params[0], addressLine1: params[1], contactPerson: params[2],
+        representativeFirstName: params[3], representativeMiddleName: params[4], representativeLastName: params[5],
+        email: params[6], phone: params[7], active: 1, industry: null,
         addressLine2: null, cityProvince: null, postalCode: null,
         paymentTermCode: null
       });
@@ -232,7 +238,9 @@ function createMemoryDatabase(adminHash) {
 
   function publicApplication(row) {
     return {
-      id: row.id, companyName: row.companyName, contactPerson: row.contactPerson,
+      id: row.id, companyName: row.companyName, companyAddress: row.companyAddress ?? null, contactPerson: row.contactPerson,
+      representativeFirstName: row.representativeFirstName ?? null, representativeMiddleName: row.representativeMiddleName ?? null,
+      representativeLastName: row.representativeLastName ?? null,
       email: row.email, username: row.username, phone: row.phone, status: row.status,
       submittedAt: row.submittedAt, decidedAt: row.decidedAt, decidedBy: row.decidedBy,
       rejectionReason: row.rejectionReason, approvedClientId: row.approvedClientId
@@ -396,12 +404,16 @@ test('Client registration, Admin decision, authentication, and Portal ownership 
     userId: clientUser.id,
     roleCode: 'client',
     accountType: 'client',
-    displayName: APPLICANT.contactPerson,
+    displayName: 'Synthetic Contact',
     mustChangePassword: false
   });
   const profile = await responseJson(await h.request('/api/client/profile', { cookie: clientCookie }), 200);
   assert.equal(profile.data.id, client.id);
   assert.equal(profile.data.companyName, APPLICANT.companyName);
+  assert.equal(profile.data.addressLine1, APPLICANT.companyAddress);
+  assert.equal(client.representativeFirstName, APPLICANT.representativeFirstName);
+  assert.equal(client.representativeMiddleName, null);
+  assert.equal(client.representativeLastName, APPLICANT.representativeLastName);
   assert.equal((await h.request('/api/client-applications', { cookie: clientCookie })).status, 403);
 
   addPrivateOrder(h.db, client.id);

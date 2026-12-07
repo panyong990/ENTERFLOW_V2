@@ -1,3 +1,4 @@
+import { DocumentPreviewButton } from './DocumentViewer';
 import { formatWorkflowDate, formatWorkflowTimestamp, purchaseOrderFileUploadedAt } from '../workflowTimestamps.mjs';
 import { ChevronDown } from 'lucide-react';
 
@@ -73,8 +74,8 @@ export function PurchaseOrderHistory({ purchaseOrder, scope, compact = false, co
             if (!compact && !canOpen) return null;
             return <div key={file.id || index} className="mt-2">
               {canOpen
-                ? <a className="block break-all font-semibold text-blue-700 underline" target="_blank" rel="noreferrer"
-                    href={`/api/documents/${scope}/purchase-order-files/${encodeURIComponent(file.id)}?purchaseOrderId=${encodeURIComponent(submission.id)}`}>View / Download {file.originalFilename || 'submitted PO'}</a>
+                ? <DocumentPreviewButton className="block break-all text-left font-semibold text-blue-700 underline"
+                    file={{ source: `/api/documents/${scope}/purchase-order-files/${encodeURIComponent(file.id)}?purchaseOrderId=${encodeURIComponent(submission.id)}`, filename: file.originalFilename ?? undefined, title: 'Purchase Order' }}>View / Download {file.originalFilename || 'submitted PO'}</DocumentPreviewButton>
                 : <p>{file.originalFilename || 'Submitted PO'} · Preview unavailable</p>}
               {canOpen && onPreview && <button type="button" className="font-semibold text-blue-700 underline"
                 onClick={() => onPreview(submission, file)}>Preview upload</button>}

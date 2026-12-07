@@ -5,6 +5,8 @@ import {
   validateApplicationId, validateApplicationReadParams,
   validateApplicationApproval, validateApplicationRejection
 } from '../validation/client-applications.validation.js';
+import { composeRepresentativeName } from '../validation/registration.validation.js';
+import { readWithRegistrationProfile, representativeProjection } from './registration-profile-projection.js';
 
 const failure = (code, message) => ({ success: false, code, message });
 const unavailable = () => failure('SERVICE_UNAVAILABLE', 'Application review service is temporarily unavailable.');
@@ -13,12 +15,16 @@ const invalid = validation => ({ success: false, code: 'VALIDATION_ERROR', messa
 const outcomeUnknown = () => failure('DECISION_OUTCOME_UNKNOWN', 'Decision outcome could not be confirmed. Refresh the application before retrying.');
 const timestamp = column => `LEFT(DATE_FORMAT(${column}, '%Y-%m-%d %H:%i:%s.%f'), 23)`;
 // Explicit safe columns in SQL AND output. No SELECT * or credential projections.
-const PUBLIC_COLUMNS = `CAST(application_id AS CHAR) AS id, company_name AS companyName,
-  contact_person AS contactPerson, email, username, phone, application_status AS status,
+const applicationProfile = enhanced => enhanced ? `, company_address AS companyAddress${representativeProjection()}` : '';
+const publicColumns = enhanced => `CAST(application_id AS CHAR) AS id, company_name AS companyName,
+  contact_person AS contactPerson${applicationProfile(enhanced)},
+  email, username, phone, application_status AS status,
   ${timestamp('submitted_at')} AS submittedAt, ${timestamp('reviewed_at')} AS decidedAt,
   CAST(reviewed_by_user_id AS CHAR) AS decidedBy, review_note AS rejectionReason,
   CAST(created_client_id AS CHAR) AS approvedClientId`;
-const PUBLIC_KEYS = ['id', 'companyName', 'contactPerson', 'email', 'username', 'phone', 'status',
+const PUBLIC_KEYS = ['id', 'companyName', 'companyAddress', 'contactPerson',
+  'representativeFirstName', 'representativeMiddleName', 'representativeLastName',
+  'email', 'username', 'phone', 'status',
   'submittedAt', 'decidedAt', 'decidedBy', 'rejectionReason', 'approvedClientId'];
 const publicApplication = row => Object.fromEntries(PUBLIC_KEYS.map(key => [key, row[key] ?? null]));
 
@@ -117,8 +123,8 @@ export function createClientApplicationsService({ db, lockTimeoutSeconds = 2 }) 
       const validation = validateApplicationReadParams(query); if (!validation.success) return invalid(validation);
       const { limit, cursor } = validation.data;
       return await transact(actor, false, async connection => {
-        const [rows] = await connection.execute(
-          `SELECT ${PUBLIC_COLUMNS} FROM client_applications WHERE application_status = 'pending'
+        const [rows] = await readWithRegistrationProfile(connection, enhanced =>
+          `SELECT ${publicColumns(enhanced)} FROM client_applications WHERE application_status = 'pending'
             ${cursor ? 'AND (submitted_at < ? OR (submitted_at = ? AND application_id < ?))' : ''}
             ORDER BY submitted_at DESC, application_id DESC LIMIT ?`,
           [...(cursor ? [cursor.submittedAt, cursor.submittedAt, cursor.id] : []), String(limit + 1)]
@@ -138,7 +144,8 @@ export function createClientApplicationsService({ db, lockTimeoutSeconds = 2 }) 
       const denied = actorFailure(actor); if (denied) return denied;
       const validation = validateApplicationId(applicationId); if (!validation.success) return invalid(validation);
       return await transact(actor, false, async connection => {
-        const [rows] = await connection.execute(`SELECT ${PUBLIC_COLUMNS} FROM client_applications WHERE application_id = ?`, [applicationId]);
+        const [rows] = await readWithRegistrationProfile(connection, enhanced =>
+          `SELECT ${publicColumns(enhanced)} FROM client_applications WHERE application_id = ?`, [applicationId]);
         return rows.length === 1 ? { success: true, data: publicApplication(rows[0]) }
           : failure('NOT_FOUND', 'Application was not found.');
       });
@@ -160,8 +167,9 @@ export function createClientApplicationsService({ db, lockTimeoutSeconds = 2 }) 
       const validation = action === 'approve' ? validateApplicationApproval(input) : validateApplicationRejection(input);
       if (!validation.success) return invalid(validation);
       return await transact(actor, true, async connection => {
-        const [rows] = await connection.execute(
-          `SELECT CAST(application_id AS CHAR) AS id, company_name AS companyName, contact_person AS contactPerson,
+        const [rows] = await readWithRegistrationProfile(connection, enhanced =>
+          `SELECT CAST(application_id AS CHAR) AS id, company_name AS companyName,
+            contact_person AS contactPerson${applicationProfile(enhanced)},
             email, username, phone, application_status AS status${action === 'approve' ? ', password_hash AS passwordHash' : ''}
             FROM client_applications WHERE application_id = ? FOR UPDATE`, [applicationId]
         );
@@ -170,6 +178,12 @@ export function createClientApplicationsService({ db, lockTimeoutSeconds = 2 }) 
         if (application.status !== 'pending') return failure('APPLICATION_ALREADY_DECIDED', 'Application is no longer pending.');
         let clientId = null, userId = null;
         if (action === 'approve') {
+          const hasStructuredName = Boolean(application.representativeFirstName || application.representativeMiddleName || application.representativeLastName);
+          const representativeName = hasStructuredName
+            ? composeRepresentativeName(application)
+            : application.contactPerson;
+          if (hasStructuredName && (!application.representativeFirstName?.trim() ||
+            !application.representativeLastName?.trim() || [...representativeName].length > 160)) return unavailable();
           const [companies] = await connection.execute('SELECT 1 FROM client WHERE company_name = ? LIMIT 1', [application.companyName]);
           if (companies.length) return failure('COMPANY_CONFLICT', 'An existing company requires Admin review.');
           const identities = [application.email, application.username, application.email, application.username];
@@ -186,16 +200,22 @@ export function createClientApplicationsService({ db, lockTimeoutSeconds = 2 }) 
           if (roles.length !== 1 || !validateApplicationId(roles[0].roleId).success) return failure('REFERENCE_DATA_MISSING','The approved Client role must be provisioned before approval.');
           let stage = 'company';
           try {
-            const [company] = await connection.execute(
-              `INSERT INTO client (company_name, contact_person, email, phone, status) VALUES (?, ?, ?, ?, 'active')`,
-              [application.companyName, application.contactPerson, application.email, application.phone]
-            );
+            const [company] = await connection.execute(...(hasStructuredName ? [
+              `INSERT INTO client (company_name, address_line1, contact_person, representative_first_name, representative_middle_name, representative_last_name, email, phone, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
+              [application.companyName, application.companyAddress, representativeName,
+                application.representativeFirstName, application.representativeMiddleName ?? null, application.representativeLastName,
+                application.email, application.phone]
+            ] : [
+              `INSERT INTO client (company_name, address_line1, contact_person, email, phone, status) VALUES (?, ?, ?, ?, ?, 'active')`,
+              [application.companyName, application.companyAddress ?? null, representativeName, application.email, application.phone]
+            ]));
             assertWrite(company); clientId = await insertedId(connection);
             stage = 'user';
             const [user] = await connection.execute(
               `INSERT INTO user_account (role_id, full_name, email, username, phone, password_hash, status, must_change_password)
                 VALUES (?, ?, ?, ?, ?, ?, 'active', FALSE)`,
-              [roles[0].roleId, application.contactPerson, application.email, application.username, application.phone, application.passwordHash]
+              [roles[0].roleId, representativeName, application.email, application.username, application.phone, application.passwordHash]
             );
             assertWrite(user); userId = await insertedId(connection);
             stage = 'membership';

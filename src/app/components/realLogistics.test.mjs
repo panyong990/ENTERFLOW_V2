@@ -20,7 +20,6 @@ const api = compile(read("../api/logisticsShipments.ts"), { "./client": client }
 const source = read("./Logistics.tsx");
 const layerSource = read("./RealLogisticsShipments.tsx");
 const projection = compile(layerSource, {
-  "./SecureDocumentPreview":{SecureDocumentPreview:()=>null},
   "../api/client": client,
   "../api/logisticsShipments": api,
   "../store/session": { useSession: () => ({ role: "logistics", userId: "11" }) },
@@ -248,9 +247,13 @@ const unavailable=()=>({data:null,loading:false,error:'Synthetic unavailable',re
 const jobRows=compile(read('./logistics/LogisticsDashboardSections.tsx'));
 const activeJobs=compile(read('./logistics/RealLogisticsActiveJobs.tsx'),{'./useLogisticsDashboard':{useLogisticsActiveJobs:unavailable},'./LogisticsDashboardSections':jobRows});
 const opsLogistics=compile(read('./operations/RealOperationsLogistics.tsx'),{'./useOperationsLogistics':{useOperationsLogistics:unavailable},'./OperationsLogisticsDrawer':{OperationsLogisticsDrawer:()=>null,logisticsTime:()=>''},'../RealLogisticsShipments':projection});
-const ui = compile(source + "\nexport { DeliveryDetailModal,toEnrichedLogisticsRecord,LiveLogisticsReceiptPreview };", {
+const ui = compile(source + "\nexport { DeliveryDetailModal,toEnrichedLogisticsRecord,logisticsReceiptFile };", {
   sonner:{Toaster:()=>null,toast:{}},
   "../api/client": client,
+  "./DocumentViewer": {
+    DocumentViewer: () => null,
+    DocumentPreviewButton: ({ children }) => React.createElement("button", null, children),
+  },
   react: { ...React, useState: initial => React.useState(initial === "active" ? initialView : initial) },
   "../store/orders": {
     ...receiptValidation,
@@ -263,7 +266,6 @@ const ui = compile(source + "\nexport { DeliveryDetailModal,toEnrichedLogisticsR
   "../store/attachments": { readFileAsDataUrl() { writes++; } },
   "../store/notifications": { useNotifications: () => ({ push() { writes++; } }) },
   "../store/session": { useSession: () => ({ mode, role: "logistics", userId: "11" }) },
-  "./SecureDocumentPreview": { SecureDocumentPreview: () => null },
   "./operations/RealOperationsLogistics": opsLogistics,
   "./logistics/RealLogisticsActiveJobs": activeJobs,
   "./ShipmentPagination": { ShipmentPagination: () => null },
@@ -444,11 +446,18 @@ test("Logistics API transport retains same-origin read-only requests and encoded
 
 
 test("live receipt preview uses the returned delivery address without borrowing another record", () => {
-  const inquiry=ui.toEnrichedLogisticsRecord(shipment({deliveryAddress:"Recorded delivery location",waybillItems:[{name:"Stored filter",quantity:"2"}]}));
-  const html=renderToStaticMarkup(React.createElement(ui.LiveLogisticsReceiptPreview,{inquiry,onClose(){}}));
-  assert.match(html,/Recorded delivery location/);
-  const unknown=ui.toEnrichedLogisticsRecord(shipment({deliveryAddress:null,waybillItems:[{name:"Stored filter",quantity:"2"}]}));
-  const unavailable=renderToStaticMarkup(React.createElement(ui.LiveLogisticsReceiptPreview,{inquiry:unknown,onClose(){}}));
-  assert.match(unavailable,/Not recorded/);
-  assert.doesNotMatch(unavailable,/Recorded delivery location/);
+  const deliveryReceipts = [
+    { reference: "DR-previous", documentId: "305" },
+    { reference: "DR-1", documentId: "306" },
+  ];
+  const inquiry = ui.toEnrichedLogisticsRecord(shipment({ deliveryAddress: "Recorded delivery location", deliveryReceipts }));
+  const file = ui.logisticsReceiptFile(inquiry);
+  assert.match(file.source, /\/files\/306$/);
+  assert.match(renderToStaticMarkup(file.details), /Recorded delivery location/);
+
+  const unknown = ui.toEnrichedLogisticsRecord(shipment({ deliveryAddress: null, deliveryReceipts }));
+  const unavailable = renderToStaticMarkup(ui.logisticsReceiptFile(unknown).details);
+  assert.match(unavailable, /Not recorded/);
+  assert.doesNotMatch(unavailable, /Recorded delivery location/);
+  assert.equal(ui.logisticsReceiptFile(ui.toEnrichedLogisticsRecord(shipment({ deliveryReceipts: deliveryReceipts.slice(0, 1) }))), undefined);
 });

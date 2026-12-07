@@ -1,4 +1,6 @@
 import * as timestamps from '../workflowTimestamps.mjs';
+import * as workflowStatus from '../../../shared/orderWorkflowStatus.mjs';
+import * as quotationValidity from '../../../shared/quotationValidity.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -35,10 +37,19 @@ function historyCall(source, functionName) {
   assert(call, `${functionName} must expose the shared PO decision history`);
   return source.slice(call.start, call.end);
 }
-const history = compile(read('./PurchaseOrderHistory.tsx'),{'./SecureDocumentPreview':{SecureDocumentPreview:()=>null}});
+const history = compile(read('./PurchaseOrderHistory.tsx'), {
+  './DocumentViewer': {
+    DocumentPreviewButton: ({ file, children }) => React.createElement('button', { 'data-source': file.source }, children),
+  },
+  '../workflowTimestamps.mjs': timestamps,
+});
 const model = compile(read('./client/model.ts'));
-const { project } = compile(read('./client/adapters.ts'), { '../../workflowTimestamps.mjs': timestamps });
-const tracker = compile(read('./client/statusTracker.ts'));
+const { project } = compile(read('./client/adapters.ts'), {
+  '../../workflowTimestamps.mjs': timestamps,
+  '../../../../shared/orderWorkflowStatus.mjs': workflowStatus,
+  '../../../../shared/quotationValidity.mjs': quotationValidity,
+});
+const tracker = compile(read('./client/statusTracker.ts'), { '../../../../shared/quotationValidity.mjs': quotationValidity });
 const { inquiryDraft } = compile(read('./sales/drafts.ts'), { sonner: { toast: {} } });
 const { originalSalesInquiry } = compile(read('./sales/useOriginalSalesAdapter.ts'), {
   '../../api/salesOrders.js':{}, './drafts':{inquiryDraft}, './usePipelineDetails':{}, './useSalesReadResource':{}, './cancellationModel.mjs':{}, './useSalesInvoiceGeneration':{}
@@ -91,7 +102,7 @@ test('issued Client Orders retain earlier links through compact access and hide 
   assert(model.orderDocumentReferences(inquiry).includes('Invoice: INV-original'));
   const html = renderToStaticMarkup(React.createElement(ClientDetails,{inquiry,isInvoiceSent:true}));
   assert.match(html,/View earlier PO submissions.*1 submission/);
-  assert.match(html,/PO-015/);
+  assert.match(html,/PO-015 · Submission 1/);
   assert.match(html,/purchase-order-files\/7015\?purchaseOrderId=15/);
   assert.doesNotMatch(html,/PO submission history|purchase-order-files\/7017/);
 });
@@ -153,9 +164,9 @@ test('each order owns a separate closed PO submission history with its exact fil
     assert.match(summaryAttrs,/focus-visible:outline/);
   }
   assert.match(panels[0][3], /1 submission/);
-  assert.match(panels[0][4], /PO-015/);
   assert.match(panels[1][3], /2 submissions/);
-  assert.match(panels[1][4], /PO-016/);
+  assert.match(panels[0][4], /PO-015 · Submission 1/);
+  assert.match(panels[1][4], /PO-016 · Submission 1/);
   assert.match(panels[0][4], /purchase-order-files\/7015\?purchaseOrderId=15/);
   assert.doesNotMatch(panels[1][4], /First reason|purchaseOrderId=15/);
   assert.match(panels[1][4], /Approved.*Latest/s);

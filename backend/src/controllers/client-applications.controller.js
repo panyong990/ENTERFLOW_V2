@@ -3,7 +3,9 @@ import {
   validateApplicationApproval, validateApplicationRejection
 } from '../validation/client-applications.validation.js';
 
-const PUBLIC_KEYS = ['id', 'companyName', 'contactPerson', 'email', 'username', 'phone', 'status',
+const PUBLIC_KEYS = ['id', 'companyName', 'companyAddress', 'contactPerson',
+  'representativeFirstName', 'representativeMiddleName', 'representativeLastName',
+  'email', 'username', 'phone', 'status',
   'submittedAt', 'decidedAt', 'decidedBy', 'rejectionReason', 'approvedClientId'];
 const ERRORS = new Map([
   ['AUTHENTICATION_REQUIRED', [401, 'Authentication is required.']],

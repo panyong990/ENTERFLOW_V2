@@ -1,8 +1,8 @@
-import { createPortal } from "react-dom";
+import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
-import { Eye, Paperclip, X } from "lucide-react";
+import { Eye, Paperclip } from "lucide-react";
 import { api } from "../api/client";
-import { SecureDocumentPreview } from "./SecureDocumentPreview";
+import { DocumentDialog, DocumentPreview, DocumentPreviewButton } from "./DocumentViewer";
 
 interface ProductSketch {
   itemId: string;
@@ -39,8 +39,6 @@ export function ProductionProductSketches({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
-  const [expandedDrawing, setExpandedDrawing] =
-    useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -48,7 +46,6 @@ export function ProductionProductSketches({
     setLoading(true);
     setError(false);
     setRows([]);
-    setExpandedDrawing(null);
 
     async function load() {
       try {
@@ -95,63 +92,21 @@ export function ProductionProductSketches({
   }, [jobOrderId,reload,base]);
 
   if (inventoryScope && onClose) {
-    return createPortal(
-      <div
-        className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-950/70 p-4"
-        onClick={onClose}
-      >
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Product Sketch"
-          className="flex w-full max-w-6xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl"
-          style={{ maxHeight: "95vh" }}
-          onClick={event => event.stopPropagation()}
-        >
-          <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-6 py-4">
-            <h2 className="font-syne text-base font-bold text-slate-900">
-              Product Sketch
-            </h2>
-            <button
-              type="button"
-              aria-label="Close sketch"
-              onClick={onClose}
-              className="rounded-md p-2 hover:bg-slate-100"
-            >
-              <X size={18}/>
-            </button>
-          </div>
-
-          <div className="min-h-0 overflow-auto p-6">
-            {loading ? (
-              <p role="status" className="py-10 text-center text-sm text-slate-500">
-                Loading drawing...
-              </p>
-            ) : error ? (
-              <div role="alert" className="py-8 text-center text-sm text-slate-600">
-                The drawing could not be loaded.
-                <button
-                  type="button"
-                  onClick={() => setReload(value => value + 1)}
-                  className="mx-auto mt-3 block rounded border px-4 py-2"
-                >
-                  Retry
-                </button>
-              </div>
-            ) : (
-              <DirectInventorySketch
-                rows={itemId === undefined
-                  ? rows
-                  : rows.filter(row => row.itemId === itemId)}
-                base={base}
-                jobOrderId={jobOrderId}
-              />
-            )}
-          </div>
+    return <DocumentDialog title="Product Sketch" onClose={onClose}>
+      {header => loading || error ? <>
+        <div className="flex items-center justify-between gap-2 border-b px-5 py-3">
+          <h2 className="font-syne text-base font-bold">Product Sketch</h2>
+          <div className="flex gap-1.5">{header}</div>
         </div>
-      </div>,
-      window.document.body
-    );
+        {loading ? <p role="status" className="p-5 text-sm text-slate-500">Loading drawing…</p> :
+          <p role="alert" className="p-5 text-sm text-slate-600">The drawing could not be loaded. <button type="button" onClick={() => setReload(value => value + 1)} className="rounded border px-3 py-1">Retry</button></p>}
+      </> : <DirectInventorySketch
+        rows={itemId === undefined ? rows : rows.filter(row => row.itemId === itemId)}
+        base={base}
+        jobOrderId={jobOrderId}
+        header={header}
+      />}
+    </DocumentDialog>;
   }
 
   if (loading) {
@@ -187,11 +142,7 @@ export function ProductionProductSketches({
         {visibleRows.map(row => (
           <div key={row.itemId}>
             {row.status === "available" ? (
-              <SecureDocumentPreview
-                key={row.fileId}
-                path={`${base}/${jobOrderId}/items/${row.itemId}/sketches/${row.fileId}`}
-                label={row.originalFilename ?? "Technical drawing"}
-              />
+              <DrawingButton base={base} jobOrderId={jobOrderId} row={row} />
             ) : (
               <p className="text-xs text-slate-500">
                 {row.status === "none"
@@ -217,74 +168,7 @@ export function ProductionProductSketches({
           <Paperclip size={14}/>
           {row.originalFilename}
         </p>
-        {inventoryScope ? (
-          <>
-            <button
-              type="button"
-              onClick={() => setExpandedDrawing(
-                `${base}/${jobOrderId}/items/${row.itemId}/sketches/${row.fileId}`
-              )}
-              className="mt-2 inline-flex items-center gap-2 rounded border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-800">
-              <Eye size={12}/> View Drawing
-            </button>
-
-            {expandedDrawing ===
-              `${base}/${jobOrderId}/items/${row.itemId}/sketches/${row.fileId}` && (
-              <div
-                className="fixed inset-0 z-[250] flex items-center justify-center p-4"
-                style={{ backgroundColor: "rgba(15,23,42,0.75)" }}
-                onClick={() => setExpandedDrawing(null)}
-              >
-                <div
-                  role="dialog"
-                  aria-modal="true"
-                  aria-label="Product Sketch"
-                  className="bg-white rounded-xl w-full flex flex-col"
-                  style={{
-                    maxWidth: 1000,
-                    maxHeight: "95vh",
-                    boxShadow: "0 24px 48px rgba(0,0,0,0.35)"
-                  }}
-                  onClick={event => event.stopPropagation()}
-                >
-                  <div className="px-6 py-3 border-b border-slate-200 flex items-center justify-between shrink-0">
-                    <div className="min-w-0">
-                      <h3 className="font-syne text-sm font-bold text-slate-900">
-                        Product Sketch - {row.productName}
-                      </h3>
-                      <p className="mt-1 break-all text-xs text-slate-500">
-                        {row.originalFilename}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      aria-label="Close drawing"
-                      onClick={() => setExpandedDrawing(null)}
-                      className="w-8 h-8 rounded-md hover:bg-slate-100 flex items-center justify-center shrink-0"
-                    >
-                      <X size={16}/>
-                    </button>
-                  </div>
-                  <div className="overflow-auto min-h-0">
-                    <SecureDocumentPreview
-                      key={expandedDrawing}
-                      path={expandedDrawing}
-                      label={row.originalFilename ?? "Product drawing"}
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-          </>
-        ) : (
-        <a
-          href={`${base}/${jobOrderId}/items/${row.itemId}/sketches/${row.fileId}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-2 inline-flex items-center gap-2 rounded border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-800">
-          <Eye size={12}/> View Drawing
-        </a>
-        )}
+        <DrawingButton base={base} jobOrderId={jobOrderId} row={row} />
       </> : <p className="mt-2 text-xs text-slate-500">
         {row.status === "none"
           ? "No sketch on file for this product."
@@ -298,11 +182,13 @@ export function ProductionProductSketches({
 function DirectInventorySketch({
   rows,
   base,
-  jobOrderId
+  jobOrderId,
+  header,
 }: {
   rows: ProductSketch[];
   base: string;
   jobOrderId: string;
+  header: ReactNode;
 }) {
   const [selectedId, setSelectedId] = useState("");
 
@@ -315,20 +201,21 @@ function DirectInventorySketch({
   ) ?? available[0];
 
   if (!selected) {
-    return (
+    return <>
+      <div className="flex items-center justify-between border-b px-5 py-3"><h2 className="font-syne font-bold">Product Sketch</h2><div className="flex gap-1.5">{header}</div></div>
       <p className="py-10 text-center text-sm text-slate-500">
         No available technical drawing for this Job Order.
       </p>
-    );
+    </>;
   }
 
   const path =
     `${base}/${jobOrderId}/items/${selected.itemId}/sketches/${selected.fileId}`;
 
   return (
-    <div>
+    <>
       {available.length > 1 && (
-        <label className="mb-4 block text-sm font-semibold text-slate-700">
+        <label className="shrink-0 px-4 pt-3 text-sm font-semibold text-slate-700">
           Product drawing
           <select
             value={selected.itemId}
@@ -344,20 +231,18 @@ function DirectInventorySketch({
         </label>
       )}
 
-      <div className="mb-3">
-        <h3 className="text-sm font-semibold text-slate-900">
-          {selected.productName}
-        </h3>
-        <p className="break-all text-xs text-slate-500">
-          {selected.originalFilename}
-        </p>
-      </div>
-
-      <SecureDocumentPreview
-        key={path}
-        path={path}
-        label={selected.originalFilename ?? "Technical drawing"}
+      <DocumentPreview
+        header={header}
+        file={{ source: path, filename: selected.originalFilename ?? undefined, title: `Product Sketch · ${selected.productName}` }}
       />
-    </div>
+    </>
   );
+}
+
+function DrawingButton({ base, jobOrderId, row }: { base: string; jobOrderId: string; row: ProductSketch }) {
+  return <DocumentPreviewButton
+    file={{ source: `${base}/${jobOrderId}/items/${row.itemId}/sketches/${row.fileId}`, filename: row.originalFilename ?? undefined, title: "Product Drawing" }}
+    className="mt-2 inline-flex items-center gap-2 rounded border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-800">
+    <Eye size={12} /> View Drawing
+  </DocumentPreviewButton>;
 }

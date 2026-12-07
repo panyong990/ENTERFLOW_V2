@@ -1,3 +1,4 @@
+import { DocumentPreviewButton } from './DocumentViewer';
 import { formatWorkflowTimestamp } from "../workflowTimestamps.mjs";
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
@@ -22,5 +23,5 @@ export function EngineerSketches({ orderId, itemId, scope }: { orderId: string; 
   }, [path, revision]);
   if (state.loading) return <p role="status" className="mt-2 font-dm text-xs text-slate-500">Loading engineer sketches…</p>;
   if (state.error) return <div role="alert" className="mt-2 font-dm text-xs text-red-700">{state.error} <button type="button" className="underline" onClick={() => setRevision(value => value + 1)}>Retry</button></div>;
-  return <div className="mt-2 font-dm text-xs text-slate-600">{state.files.length ? state.files.map(file => <div key={file.id}><a href={`${path}/${encodeURIComponent(file.id)}`} target="_blank" rel="noopener noreferrer" className="mr-3 inline-block text-blue-700 underline">View engineer sketch: {file.originalFilename}</a><span>Uploaded: {formatWorkflowTimestamp(file.uploadedAt)}</span></div>) : 'No engineer sketch attached.'}</div>;
+  return <div className="mt-2 font-dm text-xs text-slate-600">{state.files.length ? state.files.map(file => <div key={file.id}><DocumentPreviewButton file={{ source: `${path}/${encodeURIComponent(file.id)}`, filename: file.originalFilename, title: "Engineer sketch" }} className="mr-3 inline-block text-blue-700 underline">View engineer sketch: {file.originalFilename}</DocumentPreviewButton><span>Uploaded: {formatWorkflowTimestamp(file.uploadedAt)}</span></div>) : 'No engineer sketch attached.'}</div>;
 }

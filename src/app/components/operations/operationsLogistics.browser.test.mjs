@@ -98,8 +98,11 @@ test('Focus refreshes selected metadata while preserving the signed-receipt prev
   const d=await drawer(page);await d.getByRole('button',{name:'View signed Delivery Receipt',exact:true}).click();
   const preview=page.getByRole('dialog',{name:'Signed Delivery Receipt document',exact:true});await preview.getByAltText('signed-dr.png').waitFor();
   await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+16000;window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));Date.now=now;});
-  await page.getByTestId('active-count').filter({hasText:'33'}).waitFor();assert.equal(await d.isVisible(),true);assert.equal(await preview.isVisible(),true);
-  await d.getByText('Refreshed Driver',{exact:true}).waitFor();
+  await page.getByTestId('active-count').filter({hasText:'33'}).waitFor();assert.equal(await preview.isVisible(),true);
+  const parent=page.locator('[role="dialog"][aria-label="Delivery details"]');
+  await parent.getByText('Refreshed Driver',{exact:true}).waitFor();
+  await preview.getByRole('button',{name:'Close preview'}).click();
+  assert.equal(await d.isVisible(),true);
   assert.equal(listCalls,2);assert.equal(detailCalls,2);assert.equal(fileCalls,1);
 });
 test('Demo Mode keeps the original page and never requests Real Mode endpoints',async t=>{

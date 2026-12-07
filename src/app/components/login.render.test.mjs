@@ -18,7 +18,7 @@ function resolveFixtureImport(base, request) {
 }
 const result = await build({
   stdin: {
-    contents: `export { Login, staffAccounts, clientAccounts } from './src/app/components/Login.tsx';`,
+    contents: `export { Login, staffAccounts, clientAccounts, validateClientRegistration } from './src/app/components/Login.tsx';`,
     sourcefile: join(root, 'login-fixture.tsx'),
     resolveDir: root,
     loader: 'tsx',
@@ -48,4 +48,17 @@ test('development Login renders real Client access without a Demo client shortcu
   assert.match(markup, /Employee\? Access staff sign in/);
   assert.doesNotMatch(markup, /Demo Client Access|Enter Demo Client Portal|B\.E\. Aerospace/);
   assert.match(markup, /Password/);
+  assert.doesNotMatch(markup, /Forgot password\?/);
+});
+
+test('client registration validation requires matching confirmation without changing the registration contract', () => {
+  const { validateClientRegistration } = fixture.exports;
+  const registration = { companyName: 'Example Manufacturing', companyAddress: '12 Rue de l’Église, Québec', representativeFirstName: 'Anne-Marie', representativeMiddleName: 'O’Neil', representativeLastName: 'de la Cruz', phone: '', username: 'alex.example' };
+  assert.deepEqual(validateClientRegistration(registration, 'alex@example.invalid', 'ValidPass123', 'ValidPass123'), {});
+  assert.equal(validateClientRegistration(registration, 'alex@example.invalid', 'ValidPass123', 'DifferentPass123').confirmPassword, 'Passwords do not match.');
+  assert.equal(validateClientRegistration(registration, 'not-an-email', 'short', 'short').email, 'Enter a valid email address.');
+  assert.equal(validateClientRegistration({ ...registration, companyAddress: '' }, 'alex@example.invalid', 'ValidPass123', 'ValidPass123').companyAddress, 'Company address is required.');
+  assert.equal(validateClientRegistration({ ...registration, representativeFirstName: '' }, 'alex@example.invalid', 'ValidPass123', 'ValidPass123').representativeFirstName, 'First name is required.');
+  assert.equal(validateClientRegistration({ ...registration, representativeLastName: '' }, 'alex@example.invalid', 'ValidPass123', 'ValidPass123').representativeLastName, 'Last name is required.');
+  assert.deepEqual(validateClientRegistration({ ...registration, representativeMiddleName: '' }, 'alex@example.invalid', 'ValidPass123', 'ValidPass123'), {});
 });

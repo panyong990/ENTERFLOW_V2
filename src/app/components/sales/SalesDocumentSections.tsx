@@ -1,4 +1,4 @@
-import { SecureDocumentPreview } from "../SecureDocumentPreview";
+import { DocumentPreviewButton } from "../DocumentViewer";
 import { useState } from "react";
 import { templateFields } from './drafts';
 import { quotationExpiry } from '../../../../shared/quotationValidity.mjs';
@@ -524,23 +524,12 @@ export function PurchaseOrderSection({ purchaseOrder, loading, error, retry, cli
 }
 
 function MetadataFiles({ files, label, inlinePreview = false }: { inlinePreview?: boolean; files: { id: string; purchaseOrderId?: string | null; originalFilename?: string | null; mimeType?: string | null; sizeBytes?: string | number | null; state?: string | null; uploadedAt?: string | null }[]; label: string }) {
-  const [expandedFile, setExpandedFile] = useState<string | null>(null);
   files = Array.isArray(files) ? files.filter(Boolean) : [];
-  return <div className="mt-4"><div className="mb-2 font-dm text-[10px] font-semibold uppercase tracking-wide text-slate-500">{label}</div>{files.length === 0 ? <p className="text-xs text-slate-500">No file metadata available.</p> : <div className="space-y-2">{files.map((file, index) => <div key={file.id ?? index} className="rounded-md bg-slate-50 p-3 text-xs text-slate-700"><div className="font-semibold">{file.originalFilename || "Unnamed file"}</div><div className="mt-1 text-slate-500">{file.mimeType || "Type unavailable"} · {file.sizeBytes == null ? "Size unavailable" : `${file.sizeBytes} bytes`} · {file.state || "State unavailable"}</div><div className="mt-1 text-slate-500">Uploaded {timestamp(file.uploadedAt)}</div>{validDocumentId(file.id) && validDocumentId(file.purchaseOrderId) && (!file.state || file.state === "available") ? (inlinePreview ? <div className="mt-3">
-  <button type="button"
-    aria-expanded={expandedFile === file.id}
-    onClick={() => setExpandedFile(current => current === file.id ? null : file.id)}
-    className="rounded border border-green-200 bg-white px-3 py-1.5 text-xs font-semibold text-green-700 hover:bg-green-50">
-    {expandedFile === file.id ? "Hide PO" : "View PO"}
-  </button>
-  {expandedFile === file.id && <div className="mt-3 rounded-lg border border-slate-200 bg-white">
-    <SecureDocumentPreview
-      key={`${file.purchaseOrderId}:${file.id}`}
-      path={`/api/documents/sales/purchase-order-files/${encodeURIComponent(file.id)}?purchaseOrderId=${encodeURIComponent(file.purchaseOrderId!)}`}
-      label={file.originalFilename || "Purchase Order"}
-    />
-  </div>}
-</div> : <a className="mt-2 inline-block font-semibold text-blue-700 underline" href={`/api/documents/sales/purchase-order-files/${encodeURIComponent(file.id)}?purchaseOrderId=${encodeURIComponent(file.purchaseOrderId!)}`} target="_blank" rel="noreferrer">Open securely</a>) : <div className="mt-2 italic text-slate-500">Preview is unavailable for this document type.</div>}</div>)}</div>}</div>;
+  return <div className="mt-4"><div className="mb-2 font-dm text-[10px] font-semibold uppercase tracking-wide text-slate-500">{label}</div>{files.length === 0 ? <p className="text-xs text-slate-500">No file metadata available.</p> : <div className="space-y-2">{files.map((file, index) => <div key={file.id ?? index} className="rounded-md bg-slate-50 p-3 text-xs text-slate-700"><div className="font-semibold">{file.originalFilename || "Unnamed file"}</div><div className="mt-1 text-slate-500">{file.mimeType || "Type unavailable"} · {file.sizeBytes == null ? "Size unavailable" : `${file.sizeBytes} bytes`} · {file.state || "State unavailable"}</div><div className="mt-1 text-slate-500">Uploaded {timestamp(file.uploadedAt)}</div>{validDocumentId(file.id) && validDocumentId(file.purchaseOrderId) && (!file.state || file.state === "available") ? <DocumentPreviewButton
+    className={inlinePreview ? "mt-3 rounded border border-green-200 bg-white px-3 py-1.5 text-xs font-semibold text-green-700 hover:bg-green-50" : "mt-2 inline-block font-semibold text-blue-700 underline"}
+    file={{ source: `/api/documents/sales/purchase-order-files/${encodeURIComponent(file.id)}?purchaseOrderId=${encodeURIComponent(file.purchaseOrderId)}`, filename: file.originalFilename ?? undefined, title: "Purchase Order" }}>
+    {inlinePreview ? "View PO" : "View upload"}
+  </DocumentPreviewButton> : <div className="mt-2 italic text-slate-500">Preview is unavailable for this document type.</div>}</div>)}</div>}</div>;
 }
 
 const specificationFields = [
@@ -589,8 +578,8 @@ export function ItemCard({ item, orderId }: { item: SalesOrderItem; orderId: str
       })}
     </div>
     {sketchId && validDocumentId(orderId) && validDocumentId(item.id) && validDocumentId(sketchId) &&
-      <a className="mt-3 inline-block text-xs font-semibold text-blue-700 underline" target="_blank" rel="noreferrer"
-        href={`/api/documents/sales/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(item.id)}/sketches/${encodeURIComponent(sketchId)}`}>View engineer sketch</a>}
+      <DocumentPreviewButton className="mt-3 inline-block text-xs font-semibold text-blue-700 underline"
+        file={{ source: `/api/documents/sales/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(item.id)}/sketches/${encodeURIComponent(sketchId)}`, title: "Engineer Sketch" }}>View engineer sketch</DocumentPreviewButton>}
     </div>
   </details>;
 }

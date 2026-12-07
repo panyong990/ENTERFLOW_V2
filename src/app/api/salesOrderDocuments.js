@@ -81,6 +81,7 @@ export function mapSalesPurchaseOrder(purchaseOrder) {
   };
 }
 
+/** @param {unknown} value @returns {value is string} */
 export function validDocumentId(value) {
   return typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value) && BigInt(value) <= 18446744073709551615n;
 }

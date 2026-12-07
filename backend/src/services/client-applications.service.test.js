@@ -10,7 +10,8 @@ const ACTOR = { userId: '7', roleCode: 'admin', accountType: 'employee' };
 const ID = '9007199254740993';
 const HASH = '$argon2id$v=19$m=19456,t=2,p=1$' + 'A'.repeat(22) + '$' + 'B'.repeat(43);
 const PRIVATE = 'PRIVATE_DATABASE_SQL_CREDENTIAL';
-const app = (extra = {}) => ({ id: ID, companyName: 'Synthetic company', contactPerson: 'Synthetic Contact',
+const app = (extra = {}) => ({ id: ID, companyName: 'Synthetic company', companyAddress: '100 Test Road',
+  contactPerson: 'Ada M. Lovelace', representativeFirstName: 'Ada', representativeMiddleName: 'M.', representativeLastName: 'Lovelace',
   email: 'synthetic@example.invalid', username: 'synthetic', phone: null, passwordHash: HASH,
   status: 'pending', submittedAt: '2026-11-15 01:02:03.004', decidedAt: null,
   decidedBy: null, approvedClientId: null, rejectionReason: null, ...extra });
@@ -72,6 +73,9 @@ function harness(options = {}, shared = freshState()) {
           options.onActorCheck?.();
           return [admin && admin.id === params[0] && admin.role === 'admin' && admin.accountType === 'employee' && admin.active === 1 ? [{ id: admin.id }] : []];
         }
+        if (options.noProfileSchema && text.startsWith('SELECT CAST(application_id AS CHAR)') && text.includes('company_address')) {
+          throw Object.assign(new Error("Unknown column 'company_address' in 'field list'"), { code: 'ER_BAD_FIELD_ERROR' });
+        }
         if (text.startsWith('SELECT CAST(application_id AS CHAR)') && !text.endsWith('FOR UPDATE')) {
           stage(text.includes("WHERE application_status = 'pending'") ? 'list' : 'detail');
           let rows;
@@ -112,7 +116,11 @@ function harness(options = {}, shared = freshState()) {
         if (text.startsWith('INSERT INTO client (')) {
           stage('insertCompany');
           this.lastId = String(data.nextId++);
-          data.companies.push({ id: this.lastId, companyName: params[0], contactPerson: params[1], email: params[2], phone: params[3] });
+          const [companyName, addressLine1, contactPerson, ...rest] = params;
+          const [representativeFirstName, representativeMiddleName, representativeLastName, email, phone] = text.includes('representative_first_name')
+            ? rest : [null, null, null, ...rest];
+          data.companies.push({ id: this.lastId, companyName, addressLine1, contactPerson,
+            representativeFirstName, representativeMiddleName, representativeLastName, email, phone });
           return [header('insertCompany')];
         }
         if (text.startsWith('SELECT CAST(LAST_INSERT_ID()')) {
@@ -239,6 +247,10 @@ test('approval atomically creates one linked company/client user, decision, and 
   assert.equal(Number(user.active), 1);
   assert.match(h.calls.find(call => call.sql.startsWith('INSERT INTO user_account')).sql, /status, must_change_password\).*'active', FALSE\)/);
   assert.deepEqual(data.memberships, [{ userId: user.id, clientId: data.companies[0].id }]); assert.equal(user.passwordHash === HASH, true);
+  assert.deepEqual({ address: data.companies[0].addressLine1, first: data.companies[0].representativeFirstName,
+    middle: data.companies[0].representativeMiddleName, last: data.companies[0].representativeLastName,
+    contact: data.companies[0].contactPerson, accountDisplayName: user.displayName },
+  { address: '100 Test Road', first: 'Ada', middle: 'M.', last: 'Lovelace', contact: 'Ada M. Lovelace', accountDisplayName: 'Ada M. Lovelace' });
   assert.equal(result.data.userId, user.id); assert.equal(result.data.clientId, data.memberships[0].clientId);
   assert.equal(data.applications[0].approvedClientId, data.memberships[0].clientId); assert.equal(data.applications[0].decidedBy, ACTOR.userId);
   assert.equal(data.applications[0].status, 'approved'); assert.ok(data.applications[0].decidedAt);
@@ -251,6 +263,25 @@ test('approval atomically creates one linked company/client user, decision, and 
   assert.deepEqual(h.events, ['getConnection', 'database', 'getLock', 'begin', 'actor', 'application',
     'companyConflict', 'userConflict', 'applicationConflict', 'clientRole', 'insertCompany', 'insertedId', 'insertUser', 'insertedId', 'insertMembership',
     'updateApplication', 'insertAudit', 'commit', 'releaseLock', 'releasePool']);
+});
+
+test('legacy application stays reviewable and preserves contact display with or without Migration 009', async () => {
+  for (const noProfileSchema of [false, true]) {
+    const h = harness({ noProfileSchema });
+    Object.assign(h.shared.data.applications[0], {
+      companyAddress: null, representativeFirstName: null, representativeMiddleName: null,
+      representativeLastName: null, contactPerson: 'Legacy Name With Particles'
+    });
+    const detail = await h.service.getApplication(request());
+    assert.equal(detail.success, true);
+    assert.equal(detail.data.companyAddress, null);
+    const result = await h.service.approve(request());
+    assert.equal(result.success, true);
+    assert.equal(h.shared.data.companies[0].contactPerson, 'Legacy Name With Particles');
+    assert.equal(h.shared.data.companies[0].addressLine1, null);
+    assert.equal(h.shared.data.companies[0].representativeFirstName, null);
+    assert.equal(h.shared.data.users[0].displayName, 'Legacy Name With Particles');
+  }
 });
 test('actor identity is snapshotted before asynchronous work and cannot change decision attribution', async () => {
   const actor = { ...ACTOR };

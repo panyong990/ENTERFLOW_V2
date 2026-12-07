@@ -1,3 +1,4 @@
+import { DocumentPreviewButton, DocumentViewer } from "../DocumentViewer";
 import { formatWorkflowDate } from '../../workflowTimestamps.mjs';
 import { formatWorkflowTimestamp } from "../../workflowTimestamps.mjs";
 import { Fragment, useEffect, useState } from "react";
@@ -557,9 +558,8 @@ export function POViewerModal({ inquiry, onClose, secureFile }: { inquiry: Inqui
     ? `/api/documents/sales/purchase-order-files/${encodeURIComponent(secureFile.id)}?purchaseOrderId=${encodeURIComponent(secureFile.purchaseOrderId)}`
     : undefined;
 
-  return (
-    <ModalShell title="PURCHASE ORDER" subtitle={`${inquiry.clientName} · ${poFile ?? "Client-submitted document"}`} onClose={onClose} size="lg">
-      <div className="grid grid-cols-3 gap-4 mb-5">
+  const details = (
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <div>
           <div className="font-dm" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>PO Number</div>
           <div className="font-mono-jb mt-1" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{poReference}</div>
@@ -573,83 +573,8 @@ export function POViewerModal({ inquiry, onClose, secureFile }: { inquiry: Inqui
           <div className="font-dm mt-1" style={{ fontSize: 13, color: "#0F172A" }}>{formatWorkflowTimestamp(inquiry.poUploadedAt)}</div>
         </div>
       </div>
-      {secureUrl ? (
-        <SecurePOPreview key={secureUrl} path={secureUrl} label={`${inquiry.clientName} purchase order ${poReference}`} />
-      ) : poDataUrl?.startsWith("data:image/") ? (
-        <div className="rounded-lg border border-slate-200 bg-slate-100 p-3 flex items-center justify-center" style={{ minHeight: 360, maxHeight: "65vh" }}>
-          <img src={poDataUrl} alt={`${inquiry.clientName} purchase order ${poReference}`} className="max-w-full max-h-[62vh] object-contain" />
-        </div>
-      ) : poDataUrl?.startsWith("data:application/pdf") ? (
-        <iframe src={poDataUrl} title={`${inquiry.clientName} purchase order ${poReference}`} className="w-full rounded-lg border border-slate-200 bg-white" style={{ height: "65vh" }} />
-      ) : poDataUrl ? (
-        <div className="rounded-lg border border-slate-200 p-5 flex items-center justify-center" style={{ minHeight: 240 }}>
-          <a href={poDataUrl} download={poFile ?? "purchase-order"} className="font-dm px-4 py-2 rounded-md border border-slate-300" style={{ fontSize: 13, fontWeight: 700, color: "#1A2B4A" }}>Open or download {poFile ?? "purchase order"}</a>
-        </div>
-      ) : (
-        <POUploadUnavailable message="No retrievable upload is listed for this purchase order." />
-      )}
-    </ModalShell>
   );
-}
-
-function POUploadUnavailable({ message }: { message: string }) {
-  return <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
-    <div className="text-xs font-bold uppercase">Original upload unavailable</div>
-    <p className="mt-2">{message}</p>
-  </div>;
-}
-
-function SecurePOPreview({ path, label }: { path: string; label: string }) {
-  const [preview, setPreview] = useState<{ url: string; mimeType: string } | null>(null);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let objectUrl: string | undefined;
-    async function load() {
-      try {
-        const response = await fetch(path, {
-          credentials: "same-origin", cache: "no-store", redirect: "error",
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
-        });
-        if (!response.ok) {
-          if (!controller.signal.aborted) setError(response.status === 404
-            ? "The authenticated document service could not find this upload."
-            : "The authenticated document service could not open this upload.");
-          return;
-        }
-        const file = await response.blob();
-        if (controller.signal.aborted) return;
-        if (!file.size || !["image/jpeg", "image/png", "application/pdf"].includes(file.type)) {
-          setError("The service did not return a supported purchase-order document.");
-          return;
-        }
-        objectUrl = URL.createObjectURL(file);
-        setPreview({ url: objectUrl, mimeType: file.type });
-      } catch {
-        if (!controller.signal.aborted) setError("The document service could not be reached.");
-      }
-    }
-    void load();
-    return () => {
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [path]);
-
-  if (error) return <POUploadUnavailable message={error} />;
-  if (!preview) return <p role="status" className="text-sm text-slate-600">Loading purchase-order document…</p>;
-  return <div>
-    {preview.mimeType === "application/pdf" ? (
-      <iframe src={preview.url} title={label} className="w-full rounded-lg border border-slate-200 bg-white" style={{ height: "65vh" }} />
-    ) : (
-      <div className="flex items-center justify-center rounded-lg border border-slate-200 bg-slate-100 p-3">
-        <img src={preview.url} alt={label} className="max-h-[62vh] max-w-full object-contain"
-          onError={() => setError("The uploaded image could not be displayed.")} />
-      </div>
-    )}
-    <a href={path} target="_blank" rel="noreferrer" className="mt-3 inline-block font-dm font-semibold text-blue-700 underline">Open securely</a>
-  </div>;
+  return <DocumentViewer file={{ source: secureUrl ?? poDataUrl ?? "", filename: poFile, title: "Purchase Order", details }} onClose={onClose} />;
 }
 
 /* ---- Generate JO confirmation w/ final specs + physical document uploads ---- */
@@ -1467,23 +1392,6 @@ export function Field({ label, children }: { label: string; children: React.Reac
 }
 
 /* ─── Management: New Inquiry Modal ─── */
-function openProductSketch(sketch: ProductSketchAttachment) {
-  try {
-    const [metadata, encodedData] = sketch.dataUrl.split(",", 2);
-    const mimeType = /^data:([^;]+)/i.exec(metadata)?.[1] ?? "application/octet-stream";
-    const binary = atob(encodedData);
-    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-    const objectUrl = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
-    window.open(objectUrl, "_blank", "noopener,noreferrer");
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
-  } catch (cause) {
-    console.error("[EnterFlow] Could not open the client-uploaded product sketch.");
-    toast.error("Could not open the attachment", {
-      description: cause instanceof Error ? cause.message : "The saved file is invalid.",
-    });
-  }
-}
-
 function OperationsProductSketch(props: { inquiryId: string; productId: string; product: ProductLine }) {
   const session = useSession();
   if (session.mode === "real") return session.role === "sales" ? <EngineerSketches orderId={props.inquiryId} itemId={props.productId} scope="sales" /> : <p>Engineer sketches unavailable for this role.</p>;
@@ -1526,25 +1434,22 @@ function DemoProductSketch({ inquiryId, productId, product }: { inquiryId: strin
       ) : sketch ? (
         <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
           {isImage ? (
-            <img
-              src={sketch.dataUrl}
-              alt={`${product.type} client sketch`}
-              className="mx-auto max-h-56 w-full rounded-md object-contain"
-            />
+            <DocumentPreviewButton className="block w-full" aria-label="Preview product sketch" file={{ source: sketch.dataUrl, filename: sketch.fileName, title: "Product Sketch" }}>
+              <img src={sketch.dataUrl} alt={`${product.type} client sketch`} className="mx-auto max-h-56 w-full rounded-md object-contain" />
+            </DocumentPreviewButton>
           ) : (
             <div className="flex items-center gap-3 rounded-md border border-dashed border-slate-300 bg-white px-3 py-4">
               <div style={{ width: 42, height: 52, backgroundColor: "#F8FAFC", border: "1.5px solid #CBD5E1", borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18 }}>📄</div>
               <div className="font-mono-jb break-all" style={{ fontSize: 11, color: "#0F172A" }}>{sketch.fileName}</div>
             </div>
           )}
-          <button
-            type="button"
-            onClick={() => openProductSketch(sketch)}
+          <DocumentPreviewButton
+            file={{ source: sketch.dataUrl, filename: sketch.fileName, title: "Product Sketch" }}
             className="mt-3 rounded-md px-3 py-2 font-dm"
             style={{ backgroundColor: "#C8102E", color: "#FFFFFF", fontSize: 11, fontWeight: 700 }}
           >
             View Attachment
-          </button>
+          </DocumentPreviewButton>
         </div>
       ) : product.sketchFileName ? (
         <div role="alert" className="mt-2 font-dm" style={{ fontSize: 12, color: "#B91C1C" }}>

@@ -18,7 +18,10 @@ function compile(source, stubs = {}) {
 }
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 const model = compile(read('./model.ts'));
-const poHistory = compile(read('../PurchaseOrderHistory.tsx'), { '../workflowTimestamps.mjs': timestamps });
+const poHistory = compile(read('../PurchaseOrderHistory.tsx'), {
+  '../workflowTimestamps.mjs': timestamps,
+  './DocumentViewer': { DocumentPreviewButton: ({ children }) => React.createElement('button', null, children) },
+});
 const tracker = compile(read('./statusTracker.ts'));
 const { project } = compile(read('./adapters.ts'));
 const portal = read('../ClientPortal.tsx');

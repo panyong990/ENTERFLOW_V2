@@ -42,7 +42,7 @@ for(const [key,title] of Object.entries(names)){
     const state=await setup(page);
     const button=page.getByRole('button',{name:'Generate '+title,exact:true});
     await expect(button).toBeEnabled();await button.click();
-    await expect(page.locator('canvas[aria-label="Report PDF page 1"]')).toBeVisible();
+    await expect(page.locator('canvas[aria-label="PDF page 1"]')).toBeVisible();
     await expect(page.getByRole('button',{name:'Download PDF',exact:true})).toBeVisible();
     const bundle=state.bundles.at(-1);
     for(const type of ['pdf','csv']){
@@ -53,10 +53,10 @@ for(const [key,title] of Object.entries(names)){
     }
     const next=page.getByRole('button',{name:'Next PDF page',exact:true});
     if(await next.isEnabled()){
-      await next.click();await expect(page.locator('canvas[aria-label="Report PDF page 2"]')).toBeVisible();
+      await next.click();await expect(page.locator('canvas[aria-label="PDF page 2"]')).toBeVisible();
     }
     await page.getByRole('button',{name:'Regenerate',exact:true}).click();
-    await expect(page.locator('canvas[aria-label="Report PDF page 1"]')).toBeVisible();
+    await expect(page.locator('canvas[aria-label="PDF page 1"]')).toBeVisible();
     expect(state.calls.filter(row=>row.key===key)).toHaveLength(2);
     await page.screenshot({path:info.outputPath(key+'-preview.png'),fullPage:true});
     expect(state.errors).toEqual([]);
@@ -75,7 +75,7 @@ test('Month changes invalidate completed and delayed reports; downloads stay una
   await expect(page.getByRole('button',{name:'Generate Revenue Report',exact:true})).toBeEnabled();
   await expect(page.getByRole('button',{name:'Download PDF',exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'Generate Revenue Report',exact:true}).click();
-  await expect(page.locator('canvas[aria-label="Report PDF page 1"]')).toBeVisible();
+  await expect(page.locator('canvas[aria-label="PDF page 1"]')).toBeVisible();
   expect(state.bundles.at(-1).month).toBe('2026-10');expect(state.errors).toEqual([]);
 });
 test('Source failures and mismatched response months do not expose stale downloads',async({page})=>{
@@ -89,5 +89,5 @@ test('Source failures and mismatched response months do not expose stale downloa
   await expect(page.getByRole('button',{name:'Download CSV',exact:true})).toHaveCount(0);
   state.malformed=false;
   await page.getByRole('button',{name:'Generate Payments Report',exact:true}).click();
-  await expect(page.locator('canvas[aria-label="Report PDF page 1"]')).toBeVisible();expect(state.errors).toEqual([]);
+  await expect(page.locator('canvas[aria-label="PDF page 1"]')).toBeVisible();expect(state.errors).toEqual([]);
 });

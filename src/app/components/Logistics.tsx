@@ -1,4 +1,4 @@
-import { SecureDocumentPreview } from "./SecureDocumentPreview";
+import { DocumentPreviewButton, DocumentViewer, type DocumentViewerFile } from "./DocumentViewer";
 import { RealOperationsLogistics } from './operations/RealOperationsLogistics';
 import { RealLogisticsActiveJobs } from './logistics/RealLogisticsActiveJobs';
 import { isCompletedLogisticsShipment, isActiveLogisticsShipment } from './logistics/shipmentClassification.mjs';
@@ -90,6 +90,22 @@ function toEnrichedLogisticsRecord(
       shipment.deliveryReceiptGeneratedAt ?? undefined,
     deliveryReceiptSentToLogisticsAt:
       shipment.deliveryReceiptSentToLogisticsAt ?? undefined,
+  };
+}
+
+function logisticsReceiptFile(inquiry: LogisticsRecord): DocumentViewerFile | undefined {
+  const shipment = inquiry.shipment;
+  const reference = inquiry.deliveryReceiptNumber;
+  if (!shipment || !reference) return undefined;
+  const matches = shipment.deliveryReceipts?.filter(receipt => receipt.reference === reference);
+  const documentId = matches?.length === 1 ? matches[0].documentId : null;
+  if (!documentId) return undefined;
+  return {
+    source: deliveryReceiptFilePath(shipment.id, documentId),
+    filename: `${reference}.pdf`,
+    title: "Delivery Receipt",
+    printable: true,
+    details: <span>Delivery Address <strong>{shipment.deliveryAddress || "Not recorded"}</strong></span>,
   };
 }
 
@@ -470,58 +486,7 @@ function SignedReceiptViewer({
   fileName?: string;
   onClose: () => void;
 }) {
-  if (!dataUrl) return null;
-
-  return (
-    <div
-      className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/70 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Signed Delivery Receipt"
-    >
-      <div className="flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-white">
-        <header className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
-          <div>
-            <div className="font-syne text-[15px] font-bold text-slate-900">
-              Signed Delivery Receipt
-            </div>
-
-            <div className="font-dm mt-0.5 text-xs text-slate-500">
-              {fileName ?? "Signed Delivery Receipt"}
-            </div>
-          </div>
-
-          <button
-            onClick={onClose}
-            aria-label="Close signed receipt"
-            className="flex h-8 w-8 items-center justify-center rounded-md hover:bg-slate-100"
-          >
-            <X size={16} />
-          </button>
-        </header>
-
-        <div className="flex min-h-0 flex-1 items-center justify-center bg-slate-100 p-3">
-          {dataUrl.startsWith("data:image/") ? (
-            <img
-              src={dataUrl}
-              alt={fileName ?? "Signed Delivery Receipt"}
-              className="max-h-full max-w-full object-contain"
-            />
-          ) : dataUrl.startsWith("data:application/pdf") ? (
-            <iframe
-              src={dataUrl}
-              title={fileName ?? "Signed Delivery Receipt"}
-              className="h-full w-full bg-white"
-            />
-          ) : (
-            <div className="rounded-md border border-slate-300 bg-white px-4 py-2 font-dm text-sm text-slate-600">
-              Preview is unavailable for this file type.
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
+  return <DocumentViewer file={{ source: dataUrl ?? "", filename: fileName, title: "Signed Delivery Receipt" }} onClose={onClose} />;
 }
 
 function DeliveryDetailModal({
@@ -555,6 +520,7 @@ function DeliveryDetailModal({
   const [submitSignedDRConfirmationOpen, setSubmitSignedDRConfirmationOpen] =
     useState(false);
   const [receiptPreviewOpen, setReceiptPreviewOpen] = useState(false);
+  const [selectedReceiptFile, setSelectedReceiptFile] = useState<DocumentViewerFile>();
   const [printReceiptOnOpen, setPrintReceiptOnOpen] = useState(false);
   const [signedReceiptOpen, setSignedReceiptOpen] = useState(false);
   const [pendingSignedReceiptOpen, setPendingSignedReceiptOpen] =
@@ -563,7 +529,7 @@ function DeliveryDetailModal({
   const readOnly = Boolean(inquiry.shipment);
   useLogisticsRevalidationLock(
     revalidationProtection,
-    readOnly && (uploadingSignedDR || submitSignedDRConfirmationOpen || receiptPreviewOpen ||
+    readOnly && (uploadingSignedDR || submitSignedDRConfirmationOpen || Boolean(selectedReceiptFile) ||
       printReceiptOnOpen || signedReceiptOpen || pendingSignedReceiptOpen),
     "delivery-detail-dialog",
   );
@@ -571,6 +537,16 @@ function DeliveryDetailModal({
   const signedDRReceived = isDemoLogisticsRecord(inquiry) && hasValidSignedDeliveryReceipt(inquiry);
   const delivered = isDelivered(inquiry);
   const status = stageStatus(inquiry);
+
+  const receiptFile = logisticsReceiptFile(inquiry);
+  function openReceipt(print: boolean) {
+    if (inquiry.shipment) {
+      setSelectedReceiptFile(receiptFile);
+      return;
+    }
+    setPrintReceiptOnOpen(print);
+    setReceiptPreviewOpen(true);
+  }
 
   const itemNames = inquiry.shipment
       ? inquiry.shipment.itemNames ?? "\u2014"
@@ -825,14 +801,11 @@ function DeliveryDetailModal({
 
                 <div className="mt-4 flex flex-wrap gap-2">
                   <button
-                    disabled={readOnly && !inquiry.shipment?.receiptDocumentId}
-                    title={readOnly && !inquiry.shipment?.receiptDocumentId
+                    disabled={readOnly && !receiptFile}
+                    title={readOnly && !receiptFile
           ? "Official receipt unavailable."
           : undefined}
-                    onClick={() => {
-        setPrintReceiptOnOpen(false);
-        setReceiptPreviewOpen(true);
-      }}
+                    onClick={() => openReceipt(false)}
                     className="inline-flex items-center gap-2 rounded-md border border-blue-200 bg-white px-3 py-2 font-dm text-xs font-bold text-[#1A2B4A] hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <FileText size={13} />
@@ -840,21 +813,11 @@ function DeliveryDetailModal({
                   </button>
 
                   <button
-                    disabled={readOnly && !inquiry.shipment?.receiptDocumentId}
-                    title={readOnly && !inquiry.shipment?.receiptDocumentId
+                    disabled={readOnly && !receiptFile}
+                    title={readOnly && !receiptFile
           ? "Official receipt unavailable."
           : undefined}
-                    onClick={() => {
-        if (inquiry.shipment) {
-          void openOfficialLogisticsReceipt(inquiry.shipment);
-          return;
-        }
-
-        (() => {
-                      setPrintReceiptOnOpen(true);
-                      setReceiptPreviewOpen(true);
-                    })();
-      }}
+                    onClick={() => openReceipt(true)}
                     className="inline-flex items-center gap-2 rounded-md bg-[#1A2B4A] px-3 py-2 font-dm text-xs font-bold text-white hover:bg-[#263d62] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Printer size={13} />
@@ -1222,20 +1185,12 @@ function DeliveryDetailModal({
         </div>
       </div>
 
-      {receiptPreviewOpen && (
-        inquiry.shipment ? (
-          <LiveLogisticsReceiptPreview
-    inquiry={inquiry}
-    onClose={() => setReceiptPreviewOpen(false)}
-  />
-        ) : isDemoLogisticsRecord(inquiry) ? (
-          <DeliveryReceiptPreview
-            inquiry={inquiry}
-            onClose={() => setReceiptPreviewOpen(false)}
-            printOnOpen={printReceiptOnOpen}
-          />
-        ) : null
-      )}
+      {selectedReceiptFile && <DocumentViewer file={selectedReceiptFile} onClose={() => setSelectedReceiptFile(undefined)} />}
+      {receiptPreviewOpen && isDemoLogisticsRecord(inquiry) && <DeliveryReceiptPreview
+        inquiry={inquiry}
+        onClose={() => setReceiptPreviewOpen(false)}
+        printOnOpen={printReceiptOnOpen}
+      />}
 
       {signedReceiptOpen && (
         <SignedReceiptViewer
@@ -1295,27 +1250,9 @@ function DeliveryDetailModal({
                 {inquiry.pendingSignedDeliveryReceiptFileName}
               </div>
 
-              {inquiry.pendingSignedDeliveryReceiptDataUrl?.startsWith(
-                "data:image/",
-              ) ? (
-                <img
-                  src={inquiry.pendingSignedDeliveryReceiptDataUrl}
-                  alt="Pending signed Delivery Receipt preview"
-                  className="max-h-64 w-full rounded border border-slate-200 bg-white object-contain"
-                />
-              ) : inquiry.pendingSignedDeliveryReceiptDataUrl?.startsWith(
-                  "data:application/pdf",
-                ) ? (
-                <iframe
-                  src={inquiry.pendingSignedDeliveryReceiptDataUrl}
-                  title="Pending signed Delivery Receipt preview"
-                  className="h-64 w-full rounded border border-slate-200 bg-white"
-                />
-              ) : (
-                <div className="rounded border border-slate-200 bg-white p-4 font-dm text-xs text-slate-600">
-                  Preview is unavailable for this file type.
-                </div>
-              )}
+              {inquiry.pendingSignedDeliveryReceiptDataUrl && <DocumentPreviewButton
+                file={{ source: inquiry.pendingSignedDeliveryReceiptDataUrl, filename: inquiry.pendingSignedDeliveryReceiptFileName, title: "Pending Signed Delivery Receipt" }}
+                className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-bold">Preview signed receipt</DocumentPreviewButton>}
             </div>
           )}
 
@@ -2811,79 +2748,8 @@ function DemoOperationsLogistics() {
 }
 
 
-async function openOfficialLogisticsReceipt(shipment: {
-  id: string;
-  receiptDocumentId?: string | null;
-}) {
-  if (!shipment.receiptDocumentId) {
-    window.alert("Official Delivery Receipt is unavailable.");
-    return;
-  }
-
-  const tab = window.open("about:blank", "_blank");
-
-  if (!tab) {
-    window.alert("Allow pop-ups to open the Delivery Receipt.");
-    return;
-  }
-
-  tab.opener = null;
-  tab.document.title = "Delivery Receipt";
-  tab.document.body.textContent = "Loading official Delivery Receipt...";
-
-  try {
-    const deliveryId = encodeURIComponent(String(shipment.id));
-    const documentId = encodeURIComponent(
-      String(shipment.receiptDocumentId)
-    );
-
-    const response = await fetch(
-      "/api/phase2/documents/deliveries/" +
-        deliveryId + "/files/" + documentId,
-      {
-        credentials: "same-origin",
-        cache: "no-store",
-        redirect: "error",
-        signal: AbortSignal.timeout(15000)
-      }
-    );
-
-    if (!response.ok) {
-      throw new Error("Document retrieval HTTP " + response.status);
-    }
-
-    const blob = await response.blob();
-
-    if (
-      blob.type.split(";")[0] !== "application/pdf" ||
-      await blob.slice(0,5).text() !== "%PDF-"
-    ) {
-      throw new Error("Invalid PDF document.");
-    }
-
-    if (tab.closed) return;
-
-    const url = URL.createObjectURL(blob);
-
-    tab.location.replace(url);
-
-    const cleanup = window.setInterval(() => {
-      if (tab.closed) {
-        URL.revokeObjectURL(url);
-        window.clearInterval(cleanup);
-      }
-    }, 1000);
-
-  } catch (error) {
-    if (!tab.closed) tab.close();
-
-    console.error("Logistics receipt retrieval failed:", error);
-
-    window.alert(
-      "Unable to open Delivery Receipt. " +
-      (error instanceof Error ? error.message : "Unknown error")
-    );
-  }
+function deliveryReceiptFilePath(deliveryId: string, fileId: string) {
+  return `/api/phase2/documents/deliveries/${encodeURIComponent(deliveryId)}/files/${encodeURIComponent(fileId)}`;
 }
 
 
@@ -3312,7 +3178,6 @@ function LiveSignedReceiptPreparation({ shipment, revalidationProtection }: {
   revalidationProtection?: LogisticsRevalidationProtection;
 }) {
   const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState("");
   const [checking, setChecking] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -3320,7 +3185,6 @@ function LiveSignedReceiptPreparation({ shipment, revalidationProtection }: {
   const [uncertain, setUncertain] = useState(false);
   const [submittedAt, setSubmittedAt] = useState("");
   const [message, setMessage] = useState("");
-  const [showSigned,setShowSigned]=useState(false);
   const submissionLock=useRef(false);
   useLogisticsRevalidationLock(
     revalidationProtection,
@@ -3390,10 +3254,7 @@ function LiveSignedReceiptPreparation({ shipment, revalidationProtection }: {
         throw new Error("File content does not match its format.");
       }
 
-      const dataUrl = await readFileAsDataUrl(candidate);
-
       setFile(candidate);
-      setPreview(dataUrl);
       setMessage("File prepared. Not yet submitted.");
 
     } catch (error) {
@@ -3557,8 +3418,9 @@ function LiveSignedReceiptPreparation({ shipment, revalidationProtection }: {
               true
             )}
           </p>
-          {shipment.signedReceiptDocumentId&&<button type="button" className="mt-3 rounded border px-3 py-2 text-xs font-bold" onClick={()=>setShowSigned(v=>!v)}>{showSigned?'CLOSE SIGNED DR':'VIEW SIGNED DR'}</button>}
-          {showSigned&&shipment.signedReceiptDocumentId&&<SecureDocumentPreview path={`/api/phase2/documents/deliveries/${encodeURIComponent(shipment.id)}/files/${encodeURIComponent(shipment.signedReceiptDocumentId)}`} label="Signed Delivery Receipt"/>}
+          {shipment.signedReceiptDocumentId && <DocumentPreviewButton
+            file={{ source: deliveryReceiptFilePath(shipment.id, shipment.signedReceiptDocumentId), title: "Signed Delivery Receipt" }}
+            className="mt-3 rounded border px-3 py-2 text-xs font-bold">VIEW SIGNED DR</DocumentPreviewButton>}
         </div>
       ) : !eligible ? (
         <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 font-dm text-xs text-slate-600">
@@ -3589,22 +3451,9 @@ function LiveSignedReceiptPreparation({ shipment, revalidationProtection }: {
                 {(file.size / 1024).toFixed(1)} KB
               </p>
 
-              {preview && (
-                file.type.startsWith("image/") ? (
-                  <img
-                    src={preview}
-                    alt="Pending signed Delivery Receipt"
-                    className="mt-3 max-h-80 w-full rounded border bg-white object-contain"
-                  />
-                ) : (
-                  <iframe
-                    src={preview}
-                    title="Pending signed Delivery Receipt"
-                    sandbox=""
-                    className="mt-3 h-80 w-full rounded border bg-white"
-                  />
-                )
-              )}
+              <DocumentPreviewButton
+                file={{ source: file, filename: file.name, title: "Pending Signed Delivery Receipt" }}
+                className="mt-3 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-bold">Preview signed receipt</DocumentPreviewButton>
 
               <div className="mt-4 flex flex-wrap gap-2">
                 <button
@@ -3612,7 +3461,6 @@ function LiveSignedReceiptPreparation({ shipment, revalidationProtection }: {
                   disabled={checking || submitting || Boolean(uploadedId) || uncertain}
                   onClick={() => {
                     setFile(null);
-                    setPreview("");
                     setMessage("");
                   }}
                   className="rounded-md border border-slate-300 bg-white px-3 py-2 font-dm text-xs font-bold"
@@ -3731,209 +3579,5 @@ function LiveSignedReceiptPreparation({ shipment, revalidationProtection }: {
         </div>
       )}
     </section>
-  );
-}
-
-
-function LiveLogisticsReceiptPreview({ inquiry, onClose }: { inquiry: LogisticsRecord; onClose: () => void }) {
-  const shipment = inquiry.shipment;
-  if (!shipment || !inquiry.deliveryReceiptNumber) return null;
-
-  const items = shipment.waybillItems ?? [];
-
-  const amounts = items.map(item => {
-    const value = (item as { lineAmount?: string | null }).lineAmount;
-    return value == null || String(value).trim() === ""
-      ? NaN
-      : Number(value);
-  });
-
-  const receiptAmount =
-    amounts.length > 0 && amounts.every(Number.isFinite)
-      ? amounts.reduce((sum, value) => sum + value, 0)
-      : undefined;
-
-  return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4 sm:p-6" role="dialog" aria-modal="true" aria-label="Delivery Receipt preview" onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-      <style>{`
-        @page { size: portrait; margin: 14mm; }
-        @media print {
-          body * { visibility: hidden !important; }
-          #live-logistics-delivery-receipt, #live-logistics-delivery-receipt * { visibility: visible !important; }
-          #live-logistics-delivery-receipt { position: fixed; inset: 0; width: 100%; padding: 24px; background: white; color: #0f172a; }
-          .live-logistics-dr-actions { display: none !important; }
-          .live-logistics-dr-scroll { overflow: visible !important; background: white !important; padding: 0 !important; }
-          #live-logistics-delivery-receipt { box-shadow: none !important; border: none !important; }
-        }
-      `}</style>
-      <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
-          <div className="live-logistics-dr-actions flex shrink-0 items-center justify-between border-b border-slate-200 px-5 py-3">
-            <div>
-              <h2 className="font-syne text-base font-bold text-[#1A2B4A]">Delivery Receipt Preview</h2>
-              <p className="font-dm text-xs text-slate-500">{inquiry.deliveryReceiptNumber}</p>
-            </div>
-            <button type="button" onClick={onClose} aria-label="Close preview" className="rounded-md px-3 py-1 text-xl text-slate-500 hover:bg-slate-100">
-              {"\u00D7"}
-            </button>
-          </div>
-          <div className="live-logistics-dr-scroll min-h-0 flex-1 overflow-y-auto bg-slate-100 p-3 sm:p-5">
-        <article id="live-logistics-delivery-receipt" className="border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <header className="mb-5 flex items-start justify-between gap-4 border-b-2 border-[#1A2B4A] pb-4">
-            <div>
-              <div className="font-syne text-2xl font-extrabold tracking-tight text-[#1A2B4A]">ENTER-FLOW</div>
-              <div className="font-dm mt-5 flex items-center gap-2 text-base font-extrabold tracking-wide text-slate-900">
-                DELIVERY RECEIPT
-              </div>
-            </div>
-            <div className="text-right">
-              <div className="font-dm text-[10px] font-bold uppercase tracking-wider text-slate-500">DR Number</div>
-              <div className="font-mono-jb mt-1 text-xl font-bold text-[#1A2B4A]">{inquiry.deliveryReceiptNumber}</div>
-              <div className="font-dm mt-2 text-xs text-slate-600">Date: {formatDate(inquiry.deliveryReceiptGeneratedAt)}</div>
-            </div>
-          </header>
-
-          <div className="grid grid-cols-2 gap-x-6 gap-y-3">
-            <ReceiptField label="JO Number" value={orderReference(inquiry)} />
-            <ReceiptField label="PO Number" value={poReference(inquiry)} />
-            <ReceiptField label="Customer" value={inquiry.clientName} />
-            <ReceiptField label="Delivery Method" value={inquiry.deliveryMethod ?? "—"} />
-            <ReceiptField label="Delivery Date" value={formatDate(undefined)} />
-            <ReceiptField label="Waybill / Reference" value={inquiry.waybillNumber ?? inquiry.waybillIdentifier ?? inquiry.trackingRef ?? "—"} />
-            <div className="col-span-2">
-              <ReceiptField label="Delivery Address" value={shipment.deliveryAddress || "Not recorded"} />
-            </div>
-          </div>
-
-          <div className="mt-8 overflow-hidden border-y border-slate-300">
-            <div className="border-b border-slate-200 bg-slate-50 px-3 py-2 font-dm text-[10px] font-bold uppercase tracking-wider text-slate-600">
-              Items
-            </div>
-            <div className="grid grid-cols-[1fr_90px_120px] gap-3 border-b border-slate-200 px-3 py-2 font-dm text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              <span>Description</span><span className="text-right">Quantity</span><span className="text-right">Amount</span>
-            </div>
-            {items.map((product, index) => (
-              <div key={index} className="grid grid-cols-[1fr_90px_120px] gap-3 px-3 py-3 font-dm text-sm text-slate-800">
-                <span>{product.name}</span>
-                <span className="text-right">{product.quantity}</span>
-                <span className="text-right">{currency(amounts[index]) ?? "-"}</span>
-              </div>
-            ))}
-            <div className="flex justify-between border-t border-slate-200 bg-slate-50 px-3 py-3 font-dm text-sm font-bold text-slate-900">
-              <span>Total Quantity: {items.reduce((sum, item) => sum + Number(item.quantity), 0)}</span>
-              <span>Total: {currency(receiptAmount) ?? "-"}</span>
-            </div>
-          </div>
-
-          <div className="mt-14 grid grid-cols-2 gap-12 font-dm text-xs text-slate-700">
-            <div className="border-t border-slate-500 pt-2">Received By / Signature</div>
-            <div className="border-t border-slate-500 pt-2">Date Received</div>
-          </div>
-        </article>
-          </div>
-        <div className="live-logistics-dr-actions flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-white px-4 py-3">
-          <button onClick={onClose} className="rounded-md border border-slate-300 px-4 py-2 font-dm text-sm font-semibold text-slate-700 hover:bg-slate-50">
-            Close
-          </button>
-
-          {shipment.receiptDocumentId && (
-            <button
-              type="button"
-              onClick={async () => {
-        const row = shipment;
-
-        if (!row?.id) return;
-
-        try {
-          const deliveryId = encodeURIComponent(String(row.id));
-
-          const detailResponse = await fetch(
-            "/api/logistics/shipments/" + deliveryId,
-            {
-              credentials: "same-origin",
-              cache: "no-store",
-              redirect: "error",
-              signal: AbortSignal.timeout(15000)
-            }
-          );
-
-          if (!detailResponse.ok) {
-            throw new Error("Receipt details HTTP " + detailResponse.status);
-          }
-
-          const result = await detailResponse.json();
-          const detail = result.data ?? result;
-
-          if (String(detail?.id) !== String(row.id)) {
-            throw new Error("Unexpected delivery identity.");
-          }
-
-          const receipt = detail.deliveryReceipts?.find(
-            (item: { reference: string; documentId?: string }) =>
-              item.reference === inquiry.deliveryReceiptNumber
-          );
-
-          if (!receipt?.documentId) {
-            throw new Error("Active receipt document unavailable.");
-          }
-
-          const documentId = encodeURIComponent(
-            String(receipt.documentId)
-          );
-
-          const response = await fetch(
-            "/api/phase2/documents/deliveries/" +
-              deliveryId + "/files/" + documentId,
-            {
-              credentials: "same-origin",
-              cache: "no-store",
-              redirect: "error",
-              signal: AbortSignal.timeout(15000)
-            }
-          );
-
-          if (!response.ok) {
-            throw new Error("Document retrieval HTTP " + response.status);
-          }
-
-          const blob = await response.blob();
-
-          if (
-            blob.type.split(";")[0] !== "application/pdf" ||
-            await blob.slice(0,5).text() !== "%PDF-"
-          ) {
-            throw new Error("Invalid PDF document.");
-          }
-
-          const url = URL.createObjectURL(blob);
-          const link = document.createElement("a");
-
-          link.href = url;
-          link.download = inquiry.deliveryReceiptNumber + ".pdf";
-
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
-
-          setTimeout(() => URL.revokeObjectURL(url),10000);
-
-        } catch (error) {
-          console.error("DR download failed:",error);
-          window.alert(
-            "Unable to download Delivery Receipt. " +
-            (error instanceof Error ? error.message : "Unknown error")
-          );
-        }
-      }}
-              className="rounded-md border border-slate-300 bg-white px-4 py-2 font-dm text-xs font-bold text-[#1A2B4A] hover:bg-slate-50"
-            >
-              DOWNLOAD PDF
-            </button>
-          )}
-          <button onClick={() => window.print()} className="inline-flex items-center gap-2 rounded-md bg-[#1A2B4A] px-4 py-2 font-dm text-sm font-bold text-white hover:opacity-90">
-            <Printer size={15} /> PRINT RECEIPT
-          </button>
-        </div>
-      </div>
-    </div>
   );
 }

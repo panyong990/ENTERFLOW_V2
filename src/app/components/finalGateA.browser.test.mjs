@@ -12,7 +12,8 @@ before(async () => {
       import{enableRealRequests}from'./src/app/api/client';enableRealRequests(true);
       import{RealOwnerStagePerformance}from'./src/app/components/RealOwnerStagePerformance';
       import{RealPaymentProofQueue}from'./src/app/components/RealPaymentProofQueue';
-      import{SecureDocumentPreview}from'./src/app/components/SecureDocumentPreview';
+      import{DocumentViewer}from'./src/app/components/DocumentViewer';
+      function Preview({path,label}) { return <DocumentViewer file={{source:path,title:label}} onClose={()=>{}}/>; }
       import{OperationsDetailDrawer,InquiryCard,OriginalSalesOrders}from'./src/app/components/SalesOrders';
       import{SessionProvider}from'./src/app/store/session';
       import{SettingsProvider}from'./src/app/store/settings';
@@ -27,7 +28,7 @@ before(async () => {
       window.mount=(kind,props={})=>{
         if(kind==='settings'){root.render(<SettingsProvider mode="demo"><OrdersProvider mode="demo"><NotificationsProvider mode="demo"><DemoClientDataProvider><SettingsProbe/></DemoClientDataProvider></NotificationsProvider></OrdersProvider></SettingsProvider>);return;}
         if(kind==='history'){root.render(<SessionProvider mode="demo" role="sales" name="Synthetic"><SettingsProvider mode="demo"><OrdersProvider mode="demo"><NotificationsProvider mode="demo"><OriginalSalesOrders targetInquiryId="19" demo={{orders:{inquiries:[props.inquiry],archivedInquiries:[],completedJOs:[],isNewClient:()=>false},materials:{},stockRequests:[],pushNotif:()=>{}}}/></NotificationsProvider></OrdersProvider></SettingsProvider></SessionProvider>);return;}
-        const views={stages:RealOwnerStagePerformance,queue:RealPaymentProofQueue,preview:SecureDocumentPreview,operations:OperationsDetailDrawer,wizard:NewOrderWizardModal,clientCard:ClientOrderCard,cost:QuotationDetailModal,salesCard:InquiryCard};
+        const views={stages:RealOwnerStagePerformance,queue:RealPaymentProofQueue,preview:Preview,operations:OperationsDetailDrawer,wizard:NewOrderWizardModal,clientCard:ClientOrderCard,cost:QuotationDetailModal,salesCard:InquiryCard};
         const Component=views[kind];root.render(<Component {...props}/>);
       };
     ` }, bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic',
@@ -107,12 +108,12 @@ test('payment queue uses returned decimal-string identities and withholds a miss
   const h=await fixture(t);await h.page.evaluate(()=>window.mount('queue'));
   await h.page.getByText('9007199254740995',{exact:true}).waitFor();
   assert.equal(await h.page.getByText('9007199254740994',{exact:true}).count(),1);
-  assert.equal(await h.page.getByRole('link',{name:'Open receipt securely'}).count(),0);
+  assert.equal(await h.page.getByRole('button',{name:'View payment proof'}).count(),0);
   await h.page.getByText('Receipt file unavailable.',{exact:true}).waitFor();assert.deepEqual(h.errors,[]);
 });
 test('an unavailable document path shows an error without requesting the current page',async t=>{
   const h=await fixture(t);const before=h.calls.length;await h.page.evaluate(()=>window.mount('preview',{path:'',label:'Unavailable upload'}));
-  await h.page.getByText('This document is unavailable.',{exact:true}).waitFor();assert.equal(h.calls.length,before);assert.deepEqual(h.errors,[]);
+  await h.page.getByRole('alert').filter({hasText:'This document is unavailable.'}).waitFor();assert.equal(h.calls.length,before);assert.deepEqual(h.errors,[]);
 });
 test('collapsed Sales card uses native inert behavior to protect hidden actions',async t=>{
   const h=await fixture(t);await h.page.evaluate(inquiry=>window.mount('salesCard',{inquiry,collapsible:true,expanded:false,isNew:false,isReadyForJobOrder:false,onToggle:()=>{},onReview:()=>{},onViewQuote:()=>{},onViewHistoricalQuote:()=>{},onViewPO:()=>{},onApprovePO:()=>{},onRejectPO:()=>{},onGenerateJO:()=>{},onGenerateInvoice:()=>{},onViewInvoice:()=>{},onReject:()=>{},onAcceptCancel:()=>{},onDeclineCancel:()=>{}}),inquiry);

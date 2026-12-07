@@ -1,4 +1,6 @@
 import { validateApplicationId } from './client-applications.validation.js';
+import { composeRepresentativeName } from './registration.validation.js';
+import { representativeProfileFields } from '../services/registration-profile-projection.js';
 
 export const employeeRoles = Object.freeze(['owner', 'operations', 'sales', 'accounting', 'production', 'warehouse', 'logistics']);
 const fail = errors => ({ success: false, code: 'VALIDATION_ERROR', errors });
@@ -11,7 +13,8 @@ function ownData(value) {
   return Object.fromEntries(Object.entries(descriptors).map(([key,descriptor])=>[key,descriptor.value]));
 }
 const fields = { employeeId: 80, name: 160, department: 120, jobTitle: 120, email: 254, username: 100, phone: 40,
-  companyName: 200, contactPerson: 160 };
+  companyName: 200, contactPerson: 160,
+  representativeFirstName: 160, representativeMiddleName: 160, representativeLastName: 160 };
 
 export function validateAdminRequest(operation, { id, query = {}, body = {} } = {}) {
   try {
@@ -25,7 +28,11 @@ export function validateAdminRequest(operation, { id, query = {}, body = {} } = 
     let allowed = [];
     if (operation === 'createEmployee') allowed = ['employeeId', 'name', 'department', 'jobTitle', 'email', 'username', 'phone', 'roleCode', 'initialPassword'];
     if (operation === 'updateEmployee') allowed = ['employeeId', 'name', 'department', 'jobTitle', 'email', 'username', 'phone', 'revision'];
-    if (operation === 'updateClient') allowed = ['companyName', 'contactPerson', 'email', 'username', 'phone', 'revision'];
+    const updatesRepresentative = operation === 'updateClient' &&
+      representativeProfileFields.some(field => Object.hasOwn(body, field));
+    if (operation === 'updateClient') {
+      allowed = ['companyName', 'contactPerson', 'email', 'username', 'phone', 'revision', ...representativeProfileFields];
+    }
     if (operation === 'assignRole') allowed = ['roleCode', 'revision'];
     if (['activateEmployee', 'deactivateEmployee', 'activateClient', 'deactivateClient'].includes(operation)) allowed = ['revision'];
     if (Object.keys(body).some(key => !allowed.includes(key))) return fail({ body: 'Unsupported request fields.' });
@@ -53,11 +60,21 @@ export function validateAdminRequest(operation, { id, query = {}, body = {} } = 
         if (typeof body[key] !== 'string' || body[key].length < 8 || body[key].length > 1024) errors[key] = 'Password must contain 8 to 1024 characters.';
         else data[key] = body[key];
       } else {
-        const optional = ['phone', 'contactPerson'].includes(key);
-        const value = body[key] === undefined && optional ? '' : body[key];
+        if (representativeProfileFields.includes(key) && !updatesRepresentative) continue;
+        const optional = ['phone', 'contactPerson', 'representativeMiddleName'].includes(key);
+        const value = optional && (body[key] === undefined ||
+          (key === 'representativeMiddleName' && body[key] === null)) ? '' : body[key];
         if (typeof value !== 'string' || !value.isWellFormed() || [...value.trim()].length > fields[key] || (!optional && !value.trim())) errors[key] = `Enter ${key} (maximum ${fields[key]} characters).`;
         else data[key] = key === 'email' ? value.trim().toLowerCase() : value.trim();
       }
+    }
+    if (updatesRepresentative) {
+      const composed = composeRepresentativeName(data);
+      if ([...composed].length > 160) errors.representativeLastName = 'The complete representative name must contain 160 characters or fewer.';
+      if (Object.hasOwn(body, 'contactPerson') && data.contactPerson !== composed) {
+        errors.contactPerson = 'Contact person must match the representative name.';
+      }
+      data.contactPerson = composed;
     }
     if (data.email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email) || data.email.length > 254)) errors.email = 'Enter a valid email address.';
     return Object.keys(errors).length ? fail(errors) : { success: true, data };

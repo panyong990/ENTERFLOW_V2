@@ -8,7 +8,8 @@ import { validateRegistration } from '../validation/registration.validation.js';
 const ORIGIN = 'http://localhost:5173';
 const TOKEN = 'b'.repeat(64);
 const valid = {
-  companyName: 'Example', contactPerson: 'Applicant', email: 'applicant@example.invalid',
+  companyName: 'Example', companyAddress: '100 Example Road', representativeFirstName: 'Ada',
+  representativeMiddleName: null, representativeLastName: 'Applicant', email: 'applicant@example.invalid',
   username: 'applicant', password: 'private-test-password'
 };
 

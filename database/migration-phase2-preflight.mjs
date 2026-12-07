@@ -1,5 +1,5 @@
 import { root } from './migration-core.mjs';
-import { validatePhase2Target,discoverPhase2FilesAt,loadPhase2Baseline,readPhase2Metadata,phase2ExpectedMetadata,verifyPhase2Metadata,verifyPhase2HistoryObject,phase2History,originalDataSnapshot } from './migration-phase2.mjs';
+import { validatePhase2Target,discoverPhase2FilesAt,loadPhase2Baseline,readPhase2Metadata,phase2ExpectedMetadata,phase2ExpectedMetadataForActual,verifyPhase2Metadata,verifyPhase2HistoryObject,phase2History,originalDataSnapshot } from './migration-phase2.mjs';
 import { phase2CertificateName,verifyPhase2Peer } from './migration-phase2-tls.mjs';
 
 export async function diagnosePhase2Lock(db,env,log = console.log) {
@@ -39,7 +39,7 @@ export async function preflightPhase2(db, env, base = root, log = console.log,{p
   const username = metadata.columns.some(c => c.column === 'username' && ['user_account','client_applications'].includes(c.table));
   const stage = part1 && metadata.triggers.some(t=>t.name==='purchase_order_request_history') ? 6 : part1 && has('proof_of_payment') ? 5 : part1 && has('cancellation_request') ? 4 : username ? 3 : has('client_applications') ? 2 : has('user_sessions') ? 1 : 0;
   const history = has(phase2History);
-  try { verifyPhase2Metadata(metadata,phase2ExpectedMetadata(baseline,stage,history)); add('P2B002 and installed extension structure','PASS',{stage,tables:metadata.tables.length,triggers:metadata.triggers.length}); }
+  try { verifyPhase2Metadata(metadata,phase2ExpectedMetadataForActual(baseline,stage,history,metadata)); add('P2B002 and installed extension structure','PASS',{stage,tables:metadata.tables.length,triggers:metadata.triggers.length}); }
   catch(error) { add('P2B002 and installed extension structure','FAIL',error.message); }
   if (has('user_sessions')) {
     const only = m => Object.fromEntries(Object.entries(m).map(([key,rows]) => [key,rows.filter(r => r.table === 'user_sessions')]));

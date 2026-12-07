@@ -69,6 +69,9 @@ erDiagram
     varchar company_name UK
     varchar industry
     varchar contact_person
+    varchar representative_first_name
+    varchar representative_middle_name
+    varchar representative_last_name
     varchar phone
     varchar email
     varchar address_line1
@@ -725,6 +728,20 @@ CREATE TABLE `audit_event` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 ```
 
+## AUTH-02 additive registration extension (Migration 009)
+
+This extension is separate from the pinned P2B002 bootstrap. `client_applications` receives nullable `company_address VARCHAR(255)` and nullable `representative_first_name`, `representative_middle_name`, and `representative_last_name` (`VARCHAR(160)`). `client` receives the three nullable representative name columns. The existing `client.address_line1 VARCHAR(255)` stores the complete submitted address verbatim. Existing `client.contact_person` and `user_account.full_name` remain display compatibility fields and receive the composed `First [Middle] Last` value for new approvals. The new structured components are authoritative on `client`; there is no duplicate set on `user_account`.
+
+All columns are nullable for legacy compatibility. The application server requires address, first name, and last name for new submissions. Existing rows are neither split nor backfilled. Migration `009_client_registration_profile.sql` is forward-only. The approved development target was migrated and verified through the socket extension ledger. This record does not authorize another deployment.
+
+### Migration 009 operator configuration
+
+The socket operator requires `ENTERFLOW_009_SOCKET_TARGET_FILE` to point to a private JSON file outside the checkout. Its exact fields are `serverUuid`, `containerName`, `containerId`, and `localPort`. Use a JSON number for the port and lowercase for the UUID and container ID. The backup and disposable restore tools use the same profile for shared-target attestation.
+
+The historical TCP operator requires `ENTERFLOW_009_TCP_TARGET_FILE` with `host`, `port`, `serverUuid`, and `caSha256`. Use a JSON number for the port and lowercase for the UUID and CA digest. Supply the separate administrator connection config as before. The TCP operator does not replace the socket procedure for the completed deployment.
+
+Obtain the previously approved values from the database administrator. Each profile must match the corresponding committed identity pin before the operator connects. Docker context and container attestation, TLS verification where applicable, deployment confirmations, SQL checksum, schema checks, and ledger controls remain in force. Store private profiles, credentials, schema exports, backups, and operator logs outside Git.
+
 ### client
 
 ```sql
@@ -733,6 +750,9 @@ CREATE TABLE `client` (
   `company_name` varchar(200) COLLATE utf8mb4_unicode_ci NOT NULL,
   `industry` varchar(120) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `contact_person` varchar(160) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `representative_first_name` varchar(160) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `representative_middle_name` varchar(160) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `representative_last_name` varchar(160) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `phone` varchar(40) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `email` varchar(254) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `address_line1` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,

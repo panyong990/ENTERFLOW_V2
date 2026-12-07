@@ -6,6 +6,7 @@ import { runPhase2, validatePhase2Target } from './migration-phase2.mjs';
 import { connectPhase2, phase2CertificateName } from './migration-phase2-tls.mjs';
 import { phase2Password } from './migration-phase2-credentials.mjs';
 import { preflightPhase2,diagnosePhase2Lock } from './migration-phase2-preflight.mjs';
+import { inspectMigration009 } from './migration-009-phase2.mjs';
 
 // Dependencies can be replaced by offline test doubles. No connection on import.
 export async function main(argv = process.argv.slice(2), dependencies = {}) {
@@ -15,10 +16,11 @@ export async function main(argv = process.argv.slice(2), dependencies = {}) {
   const phase2 = options[0] === '--profile' && options[1] === 'phase2';
   if ((command === 'resume-003' || command.endsWith('-part1')) && !phase2) throw new Error('Phase 2 scoped command requires the explicit Phase 2 profile');
   const args = phase2 ? options.slice(2) : options;
-  if (phase2 && !['preflight','preflight-part1','diagnose-lock','status', 'migrate','resume-003','status-part1','migrate-part1'].includes(command)) throw new Error('Unknown Phase 2 command');
+  if (phase2 && !['preflight','preflight-part1','diagnose-lock','status', 'migrate','resume-003','status-part1','migrate-part1','preflight-009','status-009','migrate-009'].includes(command)) throw new Error('Unknown Phase 2 command');
   // Phase 2 never falls back to the shared environment file.
+  if (phase2 && command === 'migrate-009') throw new Error('Migration 009 deployment is on hold pending approval of the migration history lineage');
   if (phase2 && (args.length !== 2 || args[0] !== '--env-file')) throw new Error('Phase 2 requires --profile phase2 --env-file <separately approved file>');
-  if (args.length && (args.length !== 2 || args[0] !== '--env-file')) throw new Error('Usage: node database/migrate.mjs status|baseline|migrate|seed [--env-file path]');
+  if (!phase2 && args.length && (args.length !== 2 || args[0] !== '--env-file')) throw new Error('Usage: node database/migrate.mjs status|baseline|migrate|seed [--env-file path]');
   let env;
   if (phase2) {
     const parsed = await (dependencies.loadPhase2Env ?? (async file => parseEnv(await (dependencies.readFile ?? readFile)(file,'utf8'))))(args[1]);
@@ -51,6 +53,10 @@ export async function main(argv = process.argv.slice(2), dependencies = {}) {
     db = await mysql.createConnection(config);
   }
   if (phase2 && command === 'diagnose-lock') await (dependencies.diagnosePhase2Lock ?? diagnosePhase2Lock)(db,env);
+  else if (phase2 && ['preflight-009','status-009'].includes(command)) {
+    const result = await (dependencies.inspectMigration009 ?? inspectMigration009)(db,env,command);
+    if (!result.migration.ready) process.exitCode = 1;
+  }
   else if (phase2 && ['preflight','preflight-part1'].includes(command)) {
     const result = await (dependencies.preflightPhase2 ?? preflightPhase2)(db,env,undefined,undefined,{part1:command==='preflight-part1'});
     if (result.result === 'FAIL') process.exitCode = 1;

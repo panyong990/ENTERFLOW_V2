@@ -194,6 +194,9 @@ Revised ERD entity and attributes.
 | `company_name` | `varchar(200)` | NO | `No explicit default` | UNIQUE: uq_client_company |
 | `industry` | `varchar(120)` | YES | `NULL` | — |
 | `contact_person` | `varchar(160)` | YES | `NULL` | — |
+| `representative_first_name` | `varchar(160)` | YES | `NULL` | AUTH-02 additive structured contact name |
+| `representative_middle_name` | `varchar(160)` | YES | `NULL` | AUTH-02 additive structured contact name |
+| `representative_last_name` | `varchar(160)` | YES | `NULL` | AUTH-02 additive structured contact name |
 | `phone` | `varchar(40)` | YES | `NULL` | — |
 | `email` | `varchar(254)` | YES | `NULL` | — |
 | `address_line1` | `varchar(255)` | YES | `NULL` | — |
@@ -216,6 +219,22 @@ Actual indexes (including PK/UQ/FK support):
 - `PRIMARY` (client_id); unique=True.
 
 - `uq_client_company` (company_name); unique=True.
+
+## AUTH-02 additive registration profile extension
+
+Migration `009_client_registration_profile.sql` adds the following nullable columns. Nullability preserves applications and approved clients that predate the enhancement. New registration requests enforce company address, first name, and last name in server validation. The existing `contact_person` and `user_account.full_name` remain the compatibility display fields; application code composes new names in first, optional middle, last order. No historical names are split or rewritten.
+
+| Table | Column | MySQL type | Nullable | New use |
+| --- | --- | --- | --- | --- |
+| `client_applications` | `company_address` | `varchar(255)` | YES | Full submitted business address pending review |
+| `client_applications` | `representative_first_name` | `varchar(160)` | YES | Submitted structured representative name |
+| `client_applications` | `representative_middle_name` | `varchar(160)` | YES | Optional submitted middle name |
+| `client_applications` | `representative_last_name` | `varchar(160)` | YES | Submitted structured representative name |
+| `client` | `representative_first_name` | `varchar(160)` | YES | Approved structured representative name |
+| `client` | `representative_middle_name` | `varchar(160)` | YES | Optional approved middle name |
+| `client` | `representative_last_name` | `varchar(160)` | YES | Approved structured representative name |
+
+The approved address reuses `client.address_line1` to store the submitted complete address verbatim; `address_line2`, `city_province`, and `zip_code` remain NULL unless populated through another approved workflow. This avoids parsing or guessing address components.
 
 
 ## client_user

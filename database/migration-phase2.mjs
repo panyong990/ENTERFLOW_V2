@@ -2,8 +2,9 @@
 import { readFile, lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { root, checksum, splitSql } from './migration-core.mjs';
+import { root, checksum, splitSql, history as migrationHistory } from './migration-core.mjs';
 import {extendPart1Metadata,splitPart1Sql} from './phase2-part1-contract.mjs';
+import { addMigration009ExpectedColumns, migration009ColumnState } from './migration-009-contract.mjs';
 
 export const phase2History = '_enterflow_phase2_extension_history';
 export const phase2Files = Object.freeze([
@@ -20,7 +21,10 @@ const evidence = 'phase2-execution/P2B002-2026-11-22/after-metadata.json';
 const evidenceHash = 'd4aaff00d4fe6aabe1ec319c467a05689d3fc6dfe1ab5ac869f6636a0fb015fe';
 const bootstrapHash = '8af1b73263db7a65c2d307fbdb395d9701e7071b1c8b93bcd135f216580a306d';
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
+const phase2ServerUuidPin = '0f9e7c81dda59b2e95b8c1bc9c61de29c12e14381aee04d69ae77c50b2a542a0';
 const quote = name => '`' + name.replaceAll('`', '``') + '`';
+const activeUsernameExpression = "(case when (`application_status` in (_utf8mb4'pending',_utf8mb4'approved')) then `username` else NULL end)";
+const latin1ActiveUsernameExpression = activeUsernameExpression.replaceAll('_utf8mb4', '_latin1');
 
 // One reviewed failure only. No delete/adoption/reset API and no generic retry.
 export const usernameRecoveryHistory = Object.freeze([
@@ -125,7 +129,8 @@ export async function readPhase2Metadata(db) {
 }
 
 // Explicit postconditions for the reviewed SQL, not executable replacement DDL.
-export function phase2ExpectedMetadata(baseline, stage, withHistory) {
+export function phase2ExpectedMetadata(baseline, stage, withHistory, withMigration009 = false,
+  withMigrationHistory = false, migrationHistoryCollation = 'utf8mb4_unicode_ci', withShared009Compatibility = false) {
   const m = structuredClone(baseline);
   const table = name => m.tables.push({ table: name, type: 'BASE TABLE', engine: 'InnoDB', collation: 'utf8mb4_unicode_ci' });
   function column(t, name, type, nullable = 'NO', extra = '', def = null, generated = '', collation) {
@@ -180,7 +185,7 @@ export function phase2ExpectedMetadata(baseline, stage, withHistory) {
   if (stage >= 3) {
     username('user_account'); key('user_account', 'uq_user_account_username', ['username']);
     username('client_applications');
-    column('client_applications', 'active_username', 'varchar(100)', 'YES', 'STORED GENERATED', null, "(case when (`application_status` in (_utf8mb4'pending',_utf8mb4'approved')) then `username` else NULL end)");
+    column('client_applications', 'active_username', 'varchar(100)', 'YES', 'STORED GENERATED', null, activeUsernameExpression);
     key('client_applications', 'uq_client_application_active_username', ['active_username']);
   }
   if (withHistory) {
@@ -192,7 +197,61 @@ export function phase2ExpectedMetadata(baseline, stage, withHistory) {
     column(t, 'applied_at', 'datetime(3)', 'YES'); column(t, 'error_code', 'varchar(80)', 'YES');
     key(t, 'PRIMARY', ['file'], 'PRIMARY KEY');
   }
-  return extendPart1Metadata(m,stage,{table,column,key,index});
+  if (withMigrationHistory) {
+    const t = migrationHistory; table(t);
+    m.tables.at(-1).collation = migrationHistoryCollation;
+    column(t, 'file', 'varchar(255)', 'NO', '', null, '', 'ascii_bin');
+    column(t, 'checksum', 'char(64)', 'NO', '', null, '', 'ascii_general_ci');
+    column(t, 'state', "enum('applying','applied','failed')", 'NO', '', null, '', migrationHistoryCollation);
+    column(t, 'method', "enum('execute','baseline')", 'NO', '', null, '', migrationHistoryCollation);
+    column(t, 'started_at', 'datetime(3)', 'NO', 'DEFAULT_GENERATED', 'CURRENT_TIMESTAMP(3)');
+    column(t, 'applied_at', 'datetime(3)', 'YES');
+    column(t, 'error_code', 'varchar(80)', 'YES', '', null, '', migrationHistoryCollation);
+    key(t, 'PRIMARY', ['file'], 'PRIMARY KEY');
+  }
+  extendPart1Metadata(m,stage,{table,column,key,index});
+  if (withShared009Compatibility) {
+    // DBA-approved existing objects on the shared 009 target. These are
+    // metadata expectations only, never DDL or a general Phase 2 exemption.
+    const poDelivery = m.columns.find(row => row.table === 'purchase_order' && row.column === 'delivery_method_id');
+    assert(poDelivery?.position === 7 && poDelivery.type === 'bigint unsigned' && poDelivery.nullable === 'NO',
+      'Unexpected pinned purchase_order delivery definition');
+    poDelivery.nullable = 'YES';
+    assert(m.columns.filter(row => row.table === 'raw_material').length === 18, 'Unexpected pinned raw_material column set');
+    column('raw_material', 'item_code', 'varchar(80)', 'YES', '', null, '', 'utf8mb4_bin');
+    key('raw_material', 'uq_raw_material_item_code', ['item_code']);
+
+    const addon = 'quotation_addon';
+    table(addon);
+    column(addon, 'quotation_addon_id', 'bigint unsigned', 'NO', 'auto_increment');
+    column(addon, 'quotation_id', 'bigint unsigned');
+    column(addon, 'addon_type', "enum('packaging','shipping')");
+    column(addon, 'raw_material_id', 'bigint unsigned', 'YES');
+    column(addon, 'label', 'varchar(200)');
+    column(addon, 'quantity', 'decimal(15,4)');
+    column(addon, 'unit_price', 'decimal(15,4)');
+    column(addon, 'line_total', 'decimal(19,2)', 'YES', 'STORED GENERATED', null, 'round((`quantity` * `unit_price`),2)');
+    column(addon, 'include_in_unit_price', 'tinyint(1)', 'NO', '', '0');
+    column(addon, 'created_at', 'datetime(3)', 'NO', 'DEFAULT_GENERATED', 'CURRENT_TIMESTAMP(3)');
+    key(addon, 'PRIMARY', ['quotation_addon_id'], 'PRIMARY KEY');
+    index(addon, 'ix_quotation_addon_quotation', ['quotation_id', 'quotation_addon_id']);
+    index(addon, 'ix_quotation_addon_material', ['raw_material_id']);
+    key(addon, 'fk_quotation_addon_quotation', ['quotation_id'], 'FOREIGN KEY', 'quotation', 'quotation_id', 'RESTRICT');
+    key(addon, 'fk_quotation_addon_material', ['raw_material_id'], 'FOREIGN KEY', 'raw_material', 'material_id', 'RESTRICT');
+    for (const [name, clause] of [
+      ['ck_quotation_addon_values', '((`quantity` > 0) and (`unit_price` >= 0))'],
+      ['ck_quotation_addon_type_material', "(((`addon_type` = _utf8mb4'packaging') and (`raw_material_id` is not null)) or ((`addon_type` = _utf8mb4'shipping') and (`raw_material_id` is null)))"],
+    ]) {
+      m.constraints.push({ table: addon, name, type: 'CHECK', enforced: 'YES' });
+      m.checks.push({ name, clause });
+    }
+  }
+  if (withMigration009) addMigration009ExpectedColumns(m);
+  return m;
+}
+
+export function phase2ExpectedShared009Metadata(baseline, withMigration009) {
+  return phase2ExpectedMetadata(baseline, phase2Part1Files.length, true, withMigration009, false, undefined, true);
 }
 
 function canonical(rows) {
@@ -206,6 +265,35 @@ function canonical(rows) {
 export function verifyPhase2Metadata(actual, expected) {
   for (const key of Object.keys(expected)) assert(JSON.stringify(canonical(actual[key])) === JSON.stringify(canonical(expected[key])),
     `Phase 2 prerequisite/postcondition mismatch: ${key}. No adoption or automatic retry; Stephanie review required.`);
+}
+
+export function verifyPhase2Shared009Metadata(actual, expected) {
+  // The 003 definition has two ASCII status literals and no explicit charset.
+  // MySQL recorded the shared definition with latin1 literal introducers.
+  // Recognize exactly that representation on this column only.
+  const columns = actual.columns.map(row =>
+    row.table === 'client_applications' && row.column === 'active_username' &&
+    row.generated?.replaceAll("\\'", "'") === latin1ActiveUsernameExpression
+      ? {...row, generated:activeUsernameExpression}
+      : row);
+  verifyPhase2Metadata({...actual, columns}, expected);
+}
+
+export function phase2Migration009State(metadata) {
+  return migration009ColumnState(metadata.columns);
+}
+
+export function phase2ExpectedMetadataForActual(baseline, stage, withPhase2History, actual) {
+  const migrationHistoryTable = actual.tables.find(row => row.table === migrationHistory);
+  const withMigration009 = phase2Migration009State(actual) === 'applied';
+  return phase2ExpectedMetadata(baseline, stage, withPhase2History, withMigration009,
+    Boolean(migrationHistoryTable), migrationHistoryTable?.collation ?? 'utf8mb4_unicode_ci');
+}
+
+export function verifyPhase2ServerIdentity(identity, env) {
+  assert(identity.name === env.DB_NAME && identity.name === 'enterflow_phase2_db' && identity.version === '8.4.13' &&
+    typeof identity.serverUuid === 'string' && createHash('sha256').update(identity.serverUuid).digest('hex') === phase2ServerUuidPin,
+  'Phase 2 server/database identity mismatch');
 }
 
 export function verifyPhase2HistoryObject(metadata, baseline) {
@@ -285,7 +373,7 @@ export async function runPhase2(db, command, target, base = root, log = console.
   const files = await discoverPhase2FilesAt(base,part1);
   const baseline = await loadPhase2Baseline(base);
   const [[identity]] = await db.query('SELECT DATABASE() AS name, VERSION() AS version, @@server_uuid AS serverUuid');
-  assert(identity.name === 'enterflow_phase2_db' && identity.version === '8.4.13' && identity.serverUuid === '0d25d92c-e5cf-11f1-8149-0ae55c5c9ea8', 'Phase 2 server/database identity mismatch');
+  verifyPhase2ServerIdentity(identity, target);
   log(JSON.stringify({event:'TARGET_VERIFIED',...identity}));
   log(JSON.stringify({event:'EXTENSION_CHECKSUMS_VERIFIED',files:files.map(f => ({file:f.file,checksum:f.checksum,statements:f.statements.length}))}));
   const lockName = 'enterflow:phase2:enterflow_phase2_db';
@@ -298,7 +386,17 @@ export async function runPhase2(db, command, target, base = root, log = console.
     // Validate object type, engine, columns, keys and absence of triggers BEFORE contents.
     if (exists) verifyPhase2HistoryObject(metadata, baseline);
     // Never retrieve the shared/protected migration ledger or unknown-row checksums.
-    const [rows] = exists ? await db.query(`SELECT file,state,started_at,applied_at${recovering ? ',error_code' : ''} FROM ${quote(phase2History)} ORDER BY file`) : [[]];
+    let rows;
+    // A completed 009 belongs to the separate, explicitly allowlisted adapter.
+    // Never enumerate its ledger: only aggregate count and exact approved keys.
+    if (exists && part1 && phase2Migration009State(metadata) === 'applied') {
+      const { inspect009AllowlistedLedger } = await import('./migration-009-extension-ledger.mjs');
+      const result = await inspect009AllowlistedLedger(db, 'applied', {includeRows:true});
+      assert(result.state === 'applied', 'Migration 009 tracking is not complete');
+      rows = result.extensionRows;
+    } else {
+      [rows] = exists ? await db.query(`SELECT file,state,started_at,applied_at${recovering ? ',error_code' : ''} FROM ${quote(phase2History)} ORDER BY file`) : [[]];
+    }
     assert(rows.length <= files.length, 'Unexpected Phase 2 extension history');
     rows.forEach((r, i) => {
       assert(r.file === files[i]?.file, 'Out-of-order/unknown Phase 2 history; stop');
@@ -310,7 +408,7 @@ export async function runPhase2(db, command, target, base = root, log = console.
       assert(digest?.checksum === files[i].checksum, `Phase 2 history checksum mismatch: ${row.file}`);
     }
     const appliedCount = recovering ? 2 : rows.length;
-    verifyPhase2Metadata(metadata, phase2ExpectedMetadata(baseline, appliedCount, exists));
+    verifyPhase2Metadata(metadata, phase2ExpectedMetadataForActual(baseline, appliedCount, exists, metadata));
     if (part1) assert(exists && rows.length>=3,'Part 1 requires applied extensions 001-003; never initializes or recovers them');
     if (command === 'status' || command==='status-part1') {
       files.forEach((f, i) => log(`${i < rows.length ? 'APPLIED' : 'PENDING'} ${f.file}`));
@@ -336,7 +434,8 @@ export async function runPhase2(db, command, target, base = root, log = console.
     await db.query('SET SESSION lock_wait_timeout=5');
     if (!exists) {
       await db.query(`CREATE TABLE ${quote(phase2History)} (file VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,checksum CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,state ENUM('applying','applied','failed') NOT NULL,started_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),applied_at DATETIME(3) NULL,error_code VARCHAR(80) NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
-      verifyPhase2Metadata(await readPhase2Metadata(db), phase2ExpectedMetadata(baseline, 0, true));
+      const afterHistory = await readPhase2Metadata(db);
+      verifyPhase2Metadata(afterHistory, phase2ExpectedMetadataForActual(baseline, 0, true, afterHistory));
     }
     for (let i = appliedCount; i < files.length; i++) {
       const f = files[i];
@@ -368,7 +467,7 @@ export async function runPhase2(db, command, target, base = root, log = console.
         }
         await db.commit();
         metadata = await readPhase2Metadata(db);
-        verifyPhase2Metadata(metadata, phase2ExpectedMetadata(baseline, i + 1, true));
+        verifyPhase2Metadata(metadata, phase2ExpectedMetadataForActual(baseline, i + 1, true, metadata));
         if(part1) {
           const preserved=await originalDataSnapshot(db,preservationBaseline,metadata.tables.some(t=>t.table==='proof_of_payment'));
           assert(JSON.stringify(dataBefore)===JSON.stringify(preserved),'Part 1 existing data changed; stop before completion marker');

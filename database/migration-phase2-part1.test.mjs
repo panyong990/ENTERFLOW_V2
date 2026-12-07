@@ -6,20 +6,23 @@ import {root} from './migration-core.mjs';
 import {phase2Part1Files,discoverPhase2FilesAt,loadPhase2Baseline,phase2ExpectedMetadata,runPhase2} from './migration-phase2.mjs';
 import {prepareFixture} from './test-fixtures/phase2-double.mjs';
 import {workflowStatements,proofStatements,splitPart1Sql,renameSql,poRequestTrigger,triggerSql} from './phase2-part1-contract.mjs';
+import {migration009Filename,migration009Checksum} from './migration-009-contract.mjs';
 const base=await prepareFixture(root,phase2Part1Files.map(([f])=>f));
 const baseline=await loadPhase2Baseline(base),files=await discoverPhase2FilesAt(base,true);
 const target={DB_HOST:'127.0.0.1',DB_PORT:'62286',DB_NAME:'enterflow_phase2_db'};
-function fake({stage=3,failAt=0,identity={},drift=false}={}) {
+function fake({stage=3,failAt=0,identity={},drift=false,applied009=false,extraCount=0}={}) {
   const calls=[],ledger=files.slice(0,stage).map(f=>({file:f.file,checksum:f.checksum,state:'applied',applied_at:'synthetic'}));let ddl=0,current=stage;
+  if(applied009){ledger.forEach((row,i)=>Object.assign(row,{started_at:new Date(1000+i*2000),applied_at:new Date(2000+i*2000),error_code:null}));ledger.push({file:migration009Filename,checksum:migration009Checksum,state:'applied',started_at:new Date(20000),applied_at:new Date(21000),error_code:null});}
   const db={calls,ledger,query:async(sql,params)=>{
     calls.push(sql);
     if(sql.startsWith('SELECT DATABASE()')) return [[{name:'enterflow_phase2_db',version:'8.4.13',serverUuid:'0d25d92c-e5cf-11f1-8149-0ae55c5c9ea8',...identity}]];
     if(sql.includes(' AS metadata FROM information_schema.')) {
       const key={TABLES:'tables',COLUMNS:'columns',KEY_COLUMN_USAGE:'keys',TABLE_CONSTRAINTS:'constraints',STATISTICS:'indexes',CHECK_CONSTRAINTS:'checks',REFERENTIAL_CONSTRAINTS:'referentialActions',TRIGGERS:'triggers',ROUTINES:'routines',EVENTS:'events'}[/FROM information_schema\.(\w+)/.exec(sql)[1]];
-      const m=phase2ExpectedMetadata(baseline,current,true);if(drift)m.columns[0].nullable='YES';
+      const m=phase2ExpectedMetadata(baseline,current,true,applied009);if(drift)m.columns[0].nullable='YES';
       return [m[key].map(metadata=>({metadata}))];
     }
     if(sql.includes('REFERENCED_TABLE_SCHEMA<>DATABASE()'))return [[{n:0}]];
+    if(sql.startsWith('SELECT COUNT(*) AS total'))return [[{total:ledger.length+extraCount}]];
     if(sql.startsWith('SELECT file,state'))return [structuredClone(ledger)];
     if(sql.startsWith('SELECT SHA2'))return [[]];
     if(sql.startsWith('SET '))return [{}];
@@ -32,6 +35,7 @@ function fake({stage=3,failAt=0,identity={},drift=false}={}) {
     calls.push(sql);
     if(sql.startsWith('SELECT GET_LOCK'))return [[{acquired:1}]];
     if(sql.startsWith('SELECT RELEASE_LOCK'))return [[{released:1}]];
+    if(sql.startsWith('SELECT file,checksum,state'))return [ledger.filter(r=>r.file===params[0])];
     if(sql.startsWith('SELECT checksum'))return [[{checksum:ledger.find(r=>r.file===params[0])?.checksum}]];
     if(sql.startsWith('INSERT')){ledger.push({file:params[0],checksum:params[1],state:'applying'});return [{affectedRows:1}];}
     if(sql.includes("SET state='applied'")){Object.assign(ledger.find(r=>r.file===params[0]),{state:'applied',applied_at:'synthetic'});return [{affectedRows:1}];}
@@ -40,6 +44,12 @@ function fake({stage=3,failAt=0,identity={},drift=false}={}) {
   },commit:async()=>{},rollback:async()=>{}};
   return {db,invoke:(command='migrate-part1')=>runPhase2(db,command,target,base,()=>{})};
 }
+test('Part 1 status accepts exact tracked 009 without enumerating ledger rows',async()=>{
+  const f=fake({stage:6,applied009:true});await f.invoke('status-part1');
+  assert(!f.db.calls.some(s=>s.startsWith('SELECT file,state')));
+  assert(!f.db.calls.some(s=>/^(CREATE|ALTER|INSERT|UPDATE)/.test(s)));
+  const unexpected=fake({stage:6,applied009:true,extraCount:1});await assert.rejects(unexpected.invoke('status-part1'),/Unexpected extension ledger/);
+});
 test('Part 1 manifest is ordered, pinned and explicit; compound SQL matches reviewed contract',()=>{
   assert.deepEqual(files.map(f=>f.file),phase2Part1Files.map(([f])=>f));
   assert.deepEqual(files[3].statements,workflowStatements());assert.deepEqual(files[4].statements,proofStatements(baseline));

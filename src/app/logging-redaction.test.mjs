@@ -42,6 +42,10 @@ const bundle = await build({
     resolveDir: repositoryRoot, sourcefile: join(repositoryRoot, 'redaction-fixture.tsx'), loader: 'tsx'
   },
   plugins: [{ name: 'existing-ts-imports', setup(builder) {
+    // Storage/redaction fixtures do not execute the PDF viewer. Match Vite's
+    // URL import contract without requiring a ?url pseudo-module in Node.
+    builder.onResolve({ filter: /\?url$/ }, args => ({ path: args.path, namespace: 'fixture-url' }));
+    builder.onLoad({ filter: /.*/, namespace: 'fixture-url' }, () => ({ contents: "export default '/offline-pdf-worker.mjs';", loader: 'js' }));
     builder.onResolve({ filter: /^\.\.?\// }, args => {
       const candidate = resolve(args.resolveDir || repositoryRoot, args.path);
       for (const base of [candidate, ...(candidate.endsWith('.js') ? [candidate.slice(0, -3)] : [])]) {

@@ -196,3 +196,17 @@ test('Monthly totals survive pagination and client filters', () => {
   assert.equal(result.invoiceRecords,undefined);
   assert.equal(result.paymentTransactions,undefined);
 });
+
+test('Authorized reminder-only audit action is supported without becoming a payment or invoice value', async () => {
+  const {readOwnerFinancialSource}=await import('./financial-report-source.js');
+  const source=await readOwnerFinancialSource({async execute(sql) {
+    assert.match(sql,/e\.action NOT IN \([\s\S]*?'invoice\.issued',[\s\S]*?'payment\.official_receipt_issued',[\s\S]*?'payment\.reminder_sent'/);
+    assert.match(sql,/OR NOT EXISTS \([\s\S]*?FROM sales_invoice/);
+    assert.match(sql,/e\.action<>'payment\.confirmed'/);
+    return [fixtures()];
+  }});
+  assert.equal(source.invoices.length,1); assert.equal(source.payments.length,1);
+  const report=buildOwnerPaymentReport({...source,month:'2026-12',now});
+  assert.equal(report.monthlySummary.paymentsApplied,'50000.00');
+  assert.equal(report.overallPosition.totalBilled,'100000.00');
+});

@@ -34,7 +34,7 @@ test('71-row proposal preserves the previously reconciled manifest without copyi
 
 test('generated artifacts are deterministic and checked-in review copies match',()=>{
   const files=buildArtifacts();assert.deepEqual(files,buildArtifacts());
-  for(const [name,contents] of Object.entries(files)) assert.equal(fs.readFileSync(new URL('../'+outputDirectory+'/'+name,import.meta.url),'utf8'),contents);
+  for(const [name,contents] of Object.entries(files)) assert.equal(fs.readFileSync(new URL('../'+outputDirectory+'/'+name,import.meta.url),'utf8').replaceAll('\r\n','\n'),contents.replaceAll('\r\n','\n'));
 });
 
 test('default current-schema plan still blocks all unknown quantities',()=>{

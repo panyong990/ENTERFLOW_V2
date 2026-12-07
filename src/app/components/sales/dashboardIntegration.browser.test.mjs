@@ -1,7 +1,7 @@
+import {offlineBrowserCss} from '../../../../backend/test/support/offline-browser-css.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile, readdir } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 
@@ -26,9 +26,7 @@ before(async () => {
         `export const useMaterials=()=>({finishedGoods:[]});`, loader: 'js' }));
     } }]
   });
-  const assets = '.vite/sales-dashboard-integration-build/assets';
-  const stylesheet = (await readdir(assets)).find(name => name.endsWith('.css'));
-  css = await readFile(`${assets}/${stylesheet}`, 'utf8');
+  css = await offlineBrowserCss();
   server = createServer((req, res) => {
     if (req.url === '/bundle.js') { res.setHeader('Content-Type', 'text/javascript'); res.end(result.outputFiles[0].text); }
     else if (req.url === '/style.css') { res.setHeader('Content-Type', 'text/css'); res.end(css); }
@@ -80,8 +78,9 @@ test('Top Clients retains recorded decimal revenue during background failure and
 test('Top Clients renders six MAIN columns, exact cents, stored status and Manila date', async t => {
   const page = await pageFor(t, '/clients', route => fulfill(route, clients));
   await page.getByText('nvindustry', { exact: true }).waitFor();
-  assert.deepEqual(await page.locator('th').allTextContents(), ['Rank','Client','Total Orders','Revenue','Last Order','Status']);
+  assert.deepEqual(await page.locator('th').allTextContents(), ['Rank','Client','Total Orders','Collections','Last Order','Status']);
   assert.match(await text(page, 'tbody'), /9,007,199,254,740,993\.11/);
+  assert.equal(await page.locator('tbody td').nth(3).textContent(), '\u20B19,007,199,254,740,993.11');
   assert.match(await text(page, 'tbody'), /Dec 4, 2026/);
   assert.match(await text(page, 'tbody'), /active/);
 });
@@ -106,12 +105,14 @@ test('Top Clients empty response is distinct from malformed response', async t =
   await page.getByRole('alert').waitFor();
   assert.equal(await text(page, '[role=alert]'), 'Client ranking is unavailable.');
 });
-test('Finished Goods renders Sales columns, missing code and existing row styling without overflow', async t => {
+test('Finished Goods preserves current Sales columns, neutral rows and missing code without overflow', async t => {
   const page = await pageFor(t, '/goods', route => fulfill(route, fg));
   await page.getByText('nvindustry', { exact: true }).waitFor();
   assert.deepEqual(await page.locator('th').allTextContents(), ['Rank','Item Code','Enter-Fil PN','Item Name','Client','Recurring Orders']);
-  assert.equal(await page.locator('tbody td').nth(1).textContent(), '—');
+  assert.equal(await page.locator('tbody td').nth(1).textContent(), '\u2014');
+  // Current HEAD deliberately renders neutral rows/rank badges; preserve that UI.
   assert.equal(await page.locator('tbody tr').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+  assert.equal(await page.locator('tbody td').first().locator('span').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(241, 245, 249)');
   assert.ok(await page.locator('table').evaluate(el => el.parentElement.scrollWidth <= el.parentElement.clientWidth));
   await page.setViewportSize({ width: 390, height: 900 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Small screen overflow stays inside table wrapper');

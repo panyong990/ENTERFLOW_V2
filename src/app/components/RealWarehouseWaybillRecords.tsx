@@ -1,10 +1,11 @@
+import {RecordPagination} from "./RecordPagination";
 import { WarehouseProductSketches } from "./WarehouseProductSketches";
 import { WarehouseReference } from "./WarehouseReference";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {Printer} from 'lucide-react';
 import {
   getWarehouseShipment,
-  listWarehouseShipments,
+  pagePendingWarehouseShipments,
   saveWarehouseWaybill,
   type WarehouseShipment,
 } from "../api/warehouseShipments";
@@ -12,8 +13,15 @@ import { warehouseWaybillsFromShipment } from "../api/warehouseWaybillAdapter.js
 import { prepareRealWaybill, storedWaybillForPrint, validateWaybillResponse } from "../api/warehouseWaybillPrint.js";
 import { WaybillDocument, type WaybillDocumentData } from "./WaybillDocument";
 import { WarehouseWaybillVerification,type WarehouseScanTarget } from './WarehouseWaybillVerification';
-import {dispatchSummary,dispatchMatches,dispatchStatus,validDispatchIdentity} from '../api/warehouseDispatch.js';
+import {dispatchSummary,dispatchStatus,validDispatchIdentity} from '../api/warehouseDispatch.js';
 import { useWarehouseRevalidation } from "./useWarehouseRevalidation";
+
+function dispatchDateRange(filter:string){
+  if(filter==='all')return {};
+  const now=new Date(),start=new Date(now);start.setDate(start.getDate()-(filter==='7days'?6:filter==='30days'?29:0));
+  const key=(d:Date)=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  return {from:key(start),to:key(now)};
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error
@@ -24,6 +32,14 @@ function errorMessage(error: unknown): string {
 export function RealWarehouseWaybillRecords({onScanTargetChange,search='',dateFilter='all',onBusyChange,autoRevalidation=true}:{
   onScanTargetChange?:(target:WarehouseScanTarget|null)=>void;search?:string;dateFilter?:string;onBusyChange?:(value:boolean)=>void;autoRevalidation?:boolean
 }={}) {
+  const [page,setPage]=useState(1);
+  const [total,setTotal]=useState(0);
+  const scope=JSON.stringify([search,dateFilter]);
+  const [pageScope,setPageScope]=useState(scope);
+  const requestedPage=scope===pageScope?page:1;
+  const filters={page:requestedPage,q:search,...dispatchDateRange(dateFilter)};
+  const queryKey=JSON.stringify(filters);
+  const [snapshotKey,setSnapshotKey]=useState('');
   const [shipments, setShipments] = useState<WarehouseShipment[]>([]);
   const [hasSnapshot, setHasSnapshot] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -44,7 +60,7 @@ export function RealWarehouseWaybillRecords({onScanTargetChange,search='',dateFi
   const [printNotice, setPrintNotice] = useState("");
   const [itemDetails,setItemDetails]=useState<Record<string,WarehouseShipment>>({});
   const itemDetailsRef=useRef<Record<string,WarehouseShipment>>({});
-  const attemptedItemDetails=useRef(new Set<string>());
+  const attemptedItemDetails=useRef(new Map<string,{signature:string;at:number;success:boolean}>());
   const [itemsLoading,setItemsLoading]=useState(false);
   const [failedItemIds,setFailedItemIds]=useState<string[]>([]);
   const [detailRetry,setDetailRetry]=useState(0);
@@ -55,18 +71,24 @@ export function RealWarehouseWaybillRecords({onScanTargetChange,search='',dateFi
 
   const revalidation = useWarehouseRevalidation({
     enabled: autoRevalidation,
+    scopeKey:queryKey,
     refresh: async (signal, { commit }) => {
-      const result = await listWarehouseShipments(100, signal, true);
-      if (!Array.isArray(result) || result.length > 100 ||
+      const response = await pagePendingWarehouseShipments(filters, signal);
+      const result=response.items;
+      if(!Array.isArray(result)||!Number.isSafeInteger(response.total)||response.total<0||response.pageSize!==12||!Number.isInteger(response.page)||response.page<1||response.page>Math.max(1,Math.ceil(response.total/12))||result.length!==Math.min(12,Math.max(0,response.total-(response.page-1)*12)))throw new Error('Invalid shipment page.');
+      if (!Array.isArray(result) || result.length > 12 ||
           !result.every(validDispatchIdentity) ||
           new Set(result.map(row => row.id)).size !== result.length) {
         throw new Error('Shipment records could not be confirmed.');
       }
 
-      const missing = result.filter(row =>
-        !itemDetailsRef.current[row.id] &&
-        !attemptedItemDetails.current.has(row.id)
-      );
+      const missing = result.filter(row => {
+        // The paged endpoint returns authoritative persisted lines, including
+        // an empty array. Full detail remains an explicit selected-record read.
+        if(Array.isArray(row.waybillItems))return false;
+        const previous=attemptedItemDetails.current.get(row.id);
+        return !previous||previous.signature!==JSON.stringify(row)||Date.now()-previous.at>=(previous.success?60_000:15_000);
+      });
       if (missing.length && !signal.aborted) setItemsLoading(true);
 
       const nextDetails: Record<string, WarehouseShipment> = {};
@@ -88,11 +110,14 @@ export function RealWarehouseWaybillRecords({onScanTargetChange,search='',dateFi
       }));
 
       return commit(() => {
+        setTotal(response.total);setPage(response.page);setPageScope(scope);setSnapshotKey(queryKey);
         setShipments(result.filter(row => !verifiedIdsRef.current.has(row.id)));
-        const mergedDetails = { ...itemDetailsRef.current, ...nextDetails };
+        const visibleIds=new Set(result.map(row=>row.id));
+        const mergedDetails = { ...Object.fromEntries(Object.entries(itemDetailsRef.current).filter(([id])=>visibleIds.has(id))), ...nextDetails };
         itemDetailsRef.current = mergedDetails;
         setItemDetails(mergedDetails);
-        for (const row of missing) attemptedItemDetails.current.add(row.id);
+        for(const id of attemptedItemDetails.current.keys())if(!visibleIds.has(id))attemptedItemDetails.current.delete(id);
+        for (const row of missing) attemptedItemDetails.current.set(row.id,{signature:JSON.stringify(row),at:Date.now(),success:Boolean(nextDetails[row.id])});
         const missingIds=new Set(missing.map(row=>row.id));
         const resultIds=new Set(result.map(row=>row.id));
         setFailedItemIds(current=>[
@@ -174,8 +199,8 @@ export function RealWarehouseWaybillRecords({onScanTargetChange,search='',dateFi
     };
   }, [selectedId, detailRetry]);
 
-  const visibleShipments=shipments.map(row=>detail?.id===row.id?detail:itemDetails[row.id]??row)
-    .filter(row=>!verifiedIdsRef.current.has(row.id)&&dispatchMatches(row,{search,dateFilter}));
+  const visibleShipments=(snapshotKey===queryKey?shipments:[]).map(row=>Array.isArray(row.waybillItems)?row:detail?.id===row.id?detail:itemDetails[row.id]??row)
+    .filter(row=>!verifiedIdsRef.current.has(row.id));
   const selectionVisible=!selectedId||loading||itemsLoading||visibleShipments.some(row=>row.id===selectedId);
   useEffect(()=>{if(!selectionVisible)setSelectedId(null);},[selectionVisible]);
   useEffect(()=>{setSelectedId(null);},[search,dateFilter]);
@@ -271,7 +296,7 @@ export function RealWarehouseWaybillRecords({onScanTargetChange,search='',dateFi
       <div className="bg-white rounded-xl border border-slate-200/70 overflow-hidden" style={{boxShadow:'0 1px 2px rgba(15,23,42,0.04)'}}>
         <table className="w-full" aria-label="Real dispatch shipments" aria-busy={loading||itemsLoading}>
           <thead style={{backgroundColor:'#F4F6F9'}}><tr>
-            {['JO No.','Client','Item','Qty','Method','Status'].map(label=><th key={label} scope="col" className="font-dm text-left px-4 py-3" style={{fontSize:11,fontWeight:600,color:'#64748B',letterSpacing:0.4,textTransform:'uppercase'}}>{label}</th>)}
+            {['JO No.','Client','Item','Qty','Method','Status'].map(label=><th scope="col" role="columnheader" key={label} className="font-dm text-left px-4 py-3" style={{fontSize:11,fontWeight:600,color:'#64748B',letterSpacing:0.4,textTransform:'uppercase'}}>{label}</th>)}
           </tr></thead>
           <tbody>
             {loading&&!hasSnapshot ? <tr><td colSpan={6} className="px-4 py-6 text-center font-dm" style={{fontSize:12,color:'#94A3B8'}}>Loading authenticated dispatch shipments...</td></tr>
@@ -329,7 +354,8 @@ export function RealWarehouseWaybillRecords({onScanTargetChange,search='',dateFi
       </div>
       {itemsLoading&&<p role="status" className="mt-2 text-xs text-slate-500">Loading persisted shipment item details...</p>}
       {!itemsLoading&&(failedItemIds.length>0||visibleShipments.some(row=>!dispatchSummary(row).available))&&<p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500"><span>Some shipment item details are unavailable. Quantities are not estimated.</span>{failedItemIds.length>0&&<button type="button" disabled={busy} onClick={retryItemDetails} className="rounded border border-slate-300 bg-white px-3 py-1.5 font-semibold">Retry shipment details</button>}</p>}
-      {dateFilter!=='all'&&<p className="mt-2 text-xs text-slate-500">Filtered by actual dispatch date, or planned date when not dispatched. Undated shipments are excluded.</p>}
+      <RecordPagination label="pending shipments" page={pageScope===scope?page:1} total={total} pageSize={12} disabled={busy||loading||itemsLoading||Boolean(selectedId)||snapshotKey!==queryKey} onPage={setPage}/>
+      {dateFilter!=='all' &&<p className="mt-2 text-xs text-slate-500">Filtered by actual dispatch date, or planned date when not dispatched. Undated shipments are excluded.</p>}
       {preview && (
         <div role="dialog" aria-modal="true" aria-label="Waybill Preview" className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/70 p-4">
           <div className="flex max-h-[90vh] w-full max-w-4xl flex-col rounded-xl bg-white shadow-2xl">

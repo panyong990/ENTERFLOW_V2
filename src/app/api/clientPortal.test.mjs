@@ -105,6 +105,7 @@ function poSubmission(quotations) {
   const messages = [];
   const closed = [];
   const dataSource = readFileSync(new URL('../components/client/data.tsx', import.meta.url), 'utf8');
+  const requireFromData = createRequire(new URL('../components/client/data.tsx', import.meta.url));
   const dataModule = new Module('clientData.fixture.cjs');
   dataModule.require = request => {
     if (request === 'react') return { createContext: () => ({}), useMemo: factory => factory() };
@@ -116,7 +117,7 @@ function poSubmission(quotations) {
     } };
     if (request === './adapters' || request === '../../store/attachments') return {};
     if (request === '../../notificationModel.mjs') return require('../notificationModel.mjs');
-    return require(request);
+    return requireFromData(request);
   };
   dataModule._compile(transformSync(dataSource, { loader: 'tsx', format: 'cjs' }).code, 'clientData.fixture.cjs');
   const orders = dataModule.exports.useOrderAdapter({ profile: null, bundles: [{ order: { id: '19' }, quotations }], refreshOrder: async id => refreshes.push(id) });

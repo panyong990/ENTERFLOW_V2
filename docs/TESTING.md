@@ -1,5 +1,48 @@
 # ENTER-FLOW test procedures
 
+## Permanent offline verification support (Step413-D, 2026-12-07)
+
+Run from the repository root with the installed dependencies. These commands use
+intercepted local fixtures and block the eager database singleton; they do not
+authorize shared-database tests, closed Task002 reruns or live browser suites.
+
+```powershell
+node --test backend/test/support/verification-isolation.test.mjs
+node --import ./backend/test/support/mock-database.js --import ./backend/test/phase2-offline-env.mjs --import ./backend/test/support/offline-browser-guard.mjs --import ./backend/test/support/cache-absence-guard.mjs --test src/app/components/operations/operationsLogistics.browser.test.mjs src/app/components/operations/operationsWaybills.browser.test.mjs src/app/components/accounting/accountingDashboard.browser.test.mjs src/app/components/sales/dashboardIntegration.browser.test.mjs src/app/components/warehouse-dispatch.browser.test.mjs
+```
+
+`offline-browser-css.mjs` compiles current source CSS in memory. The browser guard
+permits local GET assets and test-specific intercepted handlers; unhandled API,
+external traffic, mutation requests and WebSockets fail closed. The mock database
+and offline environment preloads must remain in backend/HTTP fixture commands.
+`read-only-browser.mjs` and `read-only-role-policy.mjs` retain bounded live-read
+safeguards for separately approved windows; importing them grants no live access.
+Historical root runners remain for replay and are not permanent test prerequisites.
+
+Generate an exact current Step414 file inventory without running tests:
+
+```powershell
+node scripts/verification/offline-suite.mjs --inventory ./step414-membership.local.json
+```
+
+The suite runner requires an explicit batch and `--execute`, sanitizes inherited
+credentials, runs at the repository root, preloads isolation, and refuses to
+overwrite evidence. See `Step414_Comprehensive_Verification_Plan.txt` for the
+prepared batch commands and held live/TLS prerequisites. Do not run all batches
+as part of Step413-D.
+
+The isolated build helper disables dotenv and requires output outside this
+repository; it does not empty directories or write tracked `dist`:
+
+```powershell
+$verificationOutput = Join-Path $env:TEMP ('ENTERFLOW_BUILD_' + [Guid]::NewGuid().ToString('N'))
+node scripts/verification/isolated-build.mjs $verificationOutput
+```
+
+Shared MySQL access through Tailscale does not share local document storage.
+GD-078 remains a known storage-integration and authentic-document-verification
+limitation; document loss is not established. This workflow changes no storage.
+
 ## MAIN Dispatch Labels Real Mode binding — offline (2026-11-26)
 
 22 distinct frontend checks passed across the focused run and affected-case reruns: real dispatch data/selection/search, preview/generation/read-back, mocked confirmation/reprint, manual verification and synthetic-camera cleanup. Retained Demo table markup matches integrated MAIN. No backend or live tests were repeated; PDF/paper remain deferred. Scope, commands and evidence (local evidence: `WAREHOUSE_DISPATCH_UI_INTEGRATION_2026-11-26.md`; not tracked in Git).

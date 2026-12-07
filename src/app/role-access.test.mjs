@@ -107,7 +107,8 @@ test("each defined employee role maps to existing role-specific Demo workspace i
   assert.equal(Object.hasOwn(allowedFor, "sales_staff"), false, "Sales Staff has no separate backend role definition in this project");
   const workspace = await readFile(new URL("./components/RealRoleWorkspace.tsx", import.meta.url), "utf8");
   for (const screen of ["AnalyticsFullView", "Dashboard", "SalesOrders", "OperationsProductionFloor", "ProductionFloor", "Inventory", "WaybillScanner", "WaybillMonitoring", "Logistics", "OperationsLogistics", "Accounting", "DeliveryReceipts", "Clients", "NotificationsCenter", "UserManagementView", "Settings"]) {
-    assert.match(workspace, new RegExp(`import \\{[^}]*${screen}[^}]*\\} from`), `${screen} must reuse the existing workspace`);
+    const moduleName=screen==='OperationsLogistics'?'Logistics':screen;
+    assert.ok(workspace.includes(`const ${screen} = lazy(() => import("./${moduleName}").then(module => ({ default: module.${screen} })))`), `${screen} must lazily reuse the same original module/export`);
   }
   assert.match(workspace, /role === "operations"/);
 });
@@ -127,6 +128,6 @@ test("real employee shell mounts existing stores in isolated real mode", async (
   assert.match(source, /RealRoleWorkspace/);
   assert.match(source, /!isAllowedWorkspaceRoute\(role, active\)/);
   assert.match(source, /mode="real"/);
-  assert.match(app, /if\(identity\.roleCode!==['"]admin['"]\)return <RealEmployeeShell/);
+  assert.match(app, /if\(identity\.roleCode!==['"]admin['"]\)return <Suspense fallback=\{<WorkspaceLoading \/>\}>\s*<RealEmployeeShell/);
   assert.match(app, /if\(demo\) return .*DemoApp/);
 });

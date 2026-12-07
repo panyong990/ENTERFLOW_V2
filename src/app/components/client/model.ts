@@ -1,3 +1,4 @@
+import {financialDaysRemaining} from "../../../../shared/paymentDates.mjs";
 import type { BOMLine, CostConfig } from "../../store/materials";
 import type { ClientView } from "./adapters";
 /* Quotation document — what the client sees */
@@ -295,6 +296,10 @@ export interface CancellationRequestHistory {
 }
 
 export interface Inquiry {
+  source?: import('./adapters').OrderBundle;
+  sourceInvoice?: import('../../api/clientPortal').ClientInvoice;
+  orderId?: string;
+  poRejectionReason?: string;
   legacyReference?: string;
   id: string;
   code: string;
@@ -505,12 +510,7 @@ export function hasValidSignedDeliveryReceipt(inquiry: Inquiry): boolean {
 }
 
 export function paymentDaysRemaining(invoiceDueDate: string, now = new Date()): number | undefined {
-  const dueDate = new Date(invoiceDueDate);
-  if (Number.isNaN(dueDate.getTime())) return undefined;
-  dueDate.setHours(0, 0, 0, 0);
-  const today = new Date(now);
-  today.setHours(0, 0, 0, 0);
-  return Math.ceil((dueDate.getTime() - today.getTime()) / (24 * 60 * 60 * 1000));
+  return financialDaysRemaining(invoiceDueDate,now);
 }
 
 export function resolveProductBOM(inquiry: Inquiry, productIndex: number): BOMLine[] | undefined {

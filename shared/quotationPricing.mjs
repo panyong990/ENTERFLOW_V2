@@ -1,6 +1,8 @@
 // Prices use ten-thousandths of a peso until each line is extended.
+/** @param {bigint} value @param {bigint} divisor */
 export const rounded = (value, divisor) => (value + divisor / 2n) / divisor;
 
+/** @param {bigint} material @param {bigint} labor @param {bigint} markup @param {bigint} discount @param {bigint} vat */
 export function quotationUnitCosts(material, labor, markup, discount, vat) {
   const base = material + labor;
   const withMarkup = base + rounded(base * markup, 1_000_000n);
@@ -9,11 +11,14 @@ export function quotationUnitCosts(material, labor, markup, discount, vat) {
   return { base, withMarkup, discounted, final };
 }
 
+/** @param {bigint} includedCents @param {bigint} quantity */
 export function quotationAddonPerUnit(includedCents, quantity) {
   return quantity > 0n ? rounded(includedCents * 100n, quantity) : 0n;
 }
 
+/** @param {bigint} unitPrice @param {bigint} quantity */
 export const quotationLineCents = (unitPrice, quantity) => rounded(unitPrice * quantity, 100n);
+/** @param {bigint} total @param {bigint} percent */
 export const quotationDownpaymentCents = (total, percent) => rounded(total * percent, 100n);
 
 export function quotationDecimal(value, scale = 4) {

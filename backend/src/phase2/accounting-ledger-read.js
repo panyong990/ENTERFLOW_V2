@@ -6,9 +6,9 @@ import {readWarehouseSnapshot} from '../services/warehouse-read-snapshot.js';
 
 export function validateLedgerQuery(query) {
   object(query,['section','q','status','from','to','page','pageSize']);
-  requireThat(['downpayment','active-cycle','fulfillment'].includes(query.section));
+  requireThat(['downpayment','active-cycle','fulfillment','history'].includes(query.section));
   const status=query.status??'ALL';
-  requireThat((query.section==='fulfillment'?['ALL']:query.section==='downpayment'?['ALL','AWAITING VERIFICATION','VERIFIED','REJECTED']:['ALL','AWAITING VERIFICATION','REJECTED','PAID/COMPLETED']).includes(status));
+  requireThat((['fulfillment','history'].includes(query.section)?['ALL']:query.section==='downpayment'?['ALL','AWAITING VERIFICATION','VERIFIED','REJECTED']:['ALL','AWAITING VERIFICATION','REJECTED','PAID/COMPLETED']).includes(status));
   for(const key of ['page','pageSize'])requireThat(query[key]===undefined||typeof query[key]==='string'&&/^[1-9]\d*$/.test(query[key]));
   const page=paging({...query,pageSize:query.pageSize??'10'});
   const q=query.q===undefined?'':text(query.q,254,false);
@@ -20,10 +20,10 @@ export function validateLedgerQuery(query) {
 export function ledgerFilter(q) {
   const paid="(e.status='paid' AND e.outstandingAmount=0 AND e.hasPendingProof=0)";
   const cycle="EXISTS(SELECT 1 FROM ledger_payments lp WHERE lp.invoiceId=e.id AND lp.paymentType IN ('BALANCE_PAYMENT','FULL_PAYMENT'))";
-  const where=[q.section==='fulfillment'?"e.fulfillmentStatus='completed' AND e.signedDeliveryReceiptReceivedAt IS NOT NULL":q.section==='downpayment'?`NOT ${cycle}`:cycle];
+  const where=[q.section==='history'?paid:q.section==='fulfillment'?"e.fulfillmentStatus='completed' AND e.signedDeliveryReceiptReceivedAt IS NOT NULL":q.section==='downpayment'?`NOT ${cycle}`:cycle];
   // Active ledger excludes fully settled invoices. The existing cycle filter
   // PAID/COMPLETED therefore remains empty here; history is a separate view.
-  if(q.section!=='fulfillment')where.push(`NOT ${paid}`);
+  if(!['fulfillment','history'].includes(q.section))where.push(`NOT ${paid}`);
   const params=[];
   if(q.q){where.push("(LOCATE(?,e.reference)>0 OR LOCATE(?,e.legacyInvoiceReference)>0 OR LOCATE(?,e.businessPurchaseOrderReference)>0 OR LOCATE(?,e.legacyPurchaseOrderReference)>0 OR LOCATE(?,e.companyName)>0 OR LOCATE(?,e.orderReference)>0)");params.push(...Array(6).fill(q.q));}
   if(q.from){where.push('e.issuedOn>=?');params.push(q.from);}

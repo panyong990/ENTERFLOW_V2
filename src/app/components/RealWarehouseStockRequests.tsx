@@ -1,5 +1,5 @@
 import { useStockRequestRevalidation } from "./useStockRequestRevalidation";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   processStockRequest,
   verifyStockReplenishment
@@ -16,8 +16,8 @@ import { StockRequestsModal, type StockRequestPresentation } from "./StockReques
 import { useMaterials } from "../store/materials";
 import { mapStockRequestRecord, type ApiRequest } from "./stockRequestPresentation";
 
-export function RealWarehouseStockRequests({ onClose }: { onClose: () => void }) {
-  const { rawMaterials, synchronizeInventory } = useMaterials();
+export function RealWarehouseStockRequests({ onClose, initialRequestId }: { onClose: () => void; initialRequestId?: string }) {
+  const { rawMaterials, inventoryLoading, synchronizeInventory } = useMaterials();
   const session = useSession();
   const recoveryAccount = String(
     "userId" in session ? session.userId ?? "" : ""
@@ -37,6 +37,22 @@ export function RealWarehouseStockRequests({ onClose }: { onClose: () => void })
   const { load, acquire, synchronize } = useStockRequestRevalidation({
     apply: setRows, setLoading, setError,
   });
+  const observedInventory = useRef(rawMaterials);
+  const inventoryInitialized = useRef(false);
+  useEffect(() => {
+    if (inventoryLoading) return;
+    const changed = observedInventory.current !== rawMaterials;
+    observedInventory.current = rawMaterials;
+    if (!inventoryInitialized.current) {
+      inventoryInitialized.current = true;
+      return;
+    }
+    // Inventory refreshed elsewhere may invalidate these observations. Read
+    // the authoritative request graph again; never substitute inventory-store
+    // quantities. The existing controller still defers protected drafts/writes.
+    if (changed && !mutationLock.current) void load();
+  }, [rawMaterials, inventoryLoading, load]);
+
 
 
 
@@ -278,6 +294,7 @@ export function RealWarehouseStockRequests({ onClose }: { onClose: () => void })
     <StockRequestsModal
       mode="warehouse"
       onClose={onClose}
+      initialRequestId={initialRequestId}
       adapter={{
         requests, loading, error, saving,
         retry: load,

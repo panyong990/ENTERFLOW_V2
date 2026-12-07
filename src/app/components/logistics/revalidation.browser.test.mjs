@@ -59,8 +59,8 @@ const jobs = Array.from({ length: 21 }, (_, index) => ({
 function dashboardData() {
   return {
     metrics: { activeDeliveries: '15', inTransit: '5', delivered: '8', activeJobs: '21' },
-    activeDeliveries: [],
-    deliveryMethods: [],
+    activeDeliveries: Array.from({length:10},(_,i)=>({id:String(i+1),jobReference:'JO-'+(i+1),client:'Synthetic client',itemSummary:null,quantity:null,method:'Company Vehicle',status:i<5?'in_transit':'pending'})),
+    deliveryMethods: [{id:'1',label:'Company Vehicle',count:'23'}],
     activeJobs: jobs.slice(0, 20),
     previews: { deliveryLimit: 10, jobsLimit: 20 },
     asOf: '2026-12-06T00:00:00.000Z',

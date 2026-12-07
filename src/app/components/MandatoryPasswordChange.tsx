@@ -1,16 +1,19 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 
-export function MandatoryPasswordChange({ onComplete }: { onComplete: () => void }) {
+export function MandatoryPasswordChange({ onComplete, mandatory = true }: { onComplete: () => void; mandatory?: boolean }) {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const lifetime = useRef(new AbortController());
+  useEffect(()=>{const controller=new AbortController();lifetime.current=controller;return()=>controller.abort();},[]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (lock.current) return;
 
     if (!currentPassword || currentPassword.length > 1024) {
       setError("Enter your current password.");
@@ -29,31 +32,35 @@ export function MandatoryPasswordChange({ onComplete }: { onComplete: () => void
       return;
     }
 
-    setBusy(true);
+    lock.current = true; setBusy(true);
     setError("");
 
     try {
       await api("/api/auth/change-password", {
         method: "POST",
+        signal: lifetime.current.signal,
         body: { currentPassword, newPassword }
       });
+      if(lifetime.current.signal.aborted)return;
       setCurrentPassword("");
       setNewPassword("");
       setConfirmation("");
       onComplete();
     } catch (cause) {
+      if(lifetime.current.signal.aborted)return;
       setError(cause instanceof Error ? cause.message : "Password change failed.");
     } finally {
+      lock.current = false;
       setBusy(false);
     }
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-slate-50 px-4 py-8">
+    <main className={mandatory ? "min-h-screen flex items-center justify-center bg-slate-50 px-4 py-8" : "max-w-md"}>
       <form onSubmit={submit} className="w-full max-w-md rounded-xl border bg-white p-6 shadow-sm">
         <h1 className="text-xl font-bold text-slate-900">Change your password</h1>
         <p className="mt-2 mb-6 text-sm text-slate-600">
-          You must change your initial password before accessing your Enter-Flow workspace.
+          {mandatory ? "You must change your initial password before accessing your Enter-Flow workspace." : "Change your own password. You will sign in again after a successful change."}
         </p>
 
         <label className="mb-1 block text-sm font-medium">Current password</label>

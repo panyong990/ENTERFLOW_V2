@@ -1,3 +1,4 @@
+import {pendingPage} from '../../../backend/test/support/pending-waybill-page.mjs';
 // Offline browser fixture: every HTTP request is fulfilled locally; no backend/MySQL.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,7 +31,7 @@ async function fixture(t, { unknownGeneration = false, blockedPrint = false, clo
     if (/^\/api\/warehouse\/shipments\/[0-9]+\/sketches$/.test(new URL(route.request().url()).pathname)) return json({success:true,data:[]});
     if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body><div id="root"></div></body></html>' });
     if(url.pathname.startsWith('/api/warehouse/shipments'))calls.push({path:url.pathname,method});
-    if (url.pathname === '/api/warehouse/shipments') return state.failList?json({success:false,message:'Shipment list unavailable'},503):json({ success: true, data: [shipment] });
+    if (url.pathname === '/api/warehouse/shipments') return state.failList?json({success:false,message:'Shipment list unavailable'},503):json({ success: true, data: pendingPage([shipment],route.request()) });
     if (url.pathname === '/api/warehouse/shipments/20') return json({ success: true, data: { ...shipment, waybills: state.waybill ? [state.waybill] : [] } });
     if (url.pathname === '/api/phase2/warehouse/deliveries/20/waybill' && method === 'POST') {
       const body = route.request().postDataJSON(); state.writes.push(body);
@@ -100,12 +101,12 @@ test('unknown generation outcome blocks retries until GET reconciliation reveals
   assert.equal(state.writes.length, 1); assert.equal(state.waybill.qrIdentifier, 'QR-SERVER-STORED'); assert.deepEqual(state.unexpected, []);
 });
 
-test('Warehouse shipment revalidation coalesces focus events, polls only when visible, and reuses shipment details', { timeout: 30000 }, async t => {
+test('Warehouse shipment revalidation coalesces focus events, polls only when visible, and uses authoritative page lines', { timeout: 30000 }, async t => {
   const { page, calls } = await fixture(t, { clock: true, autoOpen: false });
   const listCalls=()=>calls.filter(call=>call.path==='/api/warehouse/shipments').length;
   const detailCalls=()=>calls.filter(call=>call.path==='/api/warehouse/shipments/20').length;
   assert.equal(listCalls(),1);
-  assert.equal(detailCalls(),1);
+  assert.equal(detailCalls(),0,'persisted lines in the page avoid a full shipment read');
 
   await page.evaluate(()=>{window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));});
   assert.equal(listCalls(),1,'focus and visibility events inside the minimum interval do not duplicate the initial read');
@@ -114,7 +115,7 @@ test('Warehouse shipment revalidation coalesces focus events, polls only when vi
   await page.clock.fastForward(60_000);
   await visibleRefresh;
   assert.equal(listCalls(),2);
-  assert.equal(detailCalls(),1,'existing shipment details are reused during list revalidation');
+  assert.equal(detailCalls(),0,'the refreshed page carries authoritative lines without detail fan-out');
 
   await page.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});document.dispatchEvent(new Event('visibilitychange'));});
   await page.clock.fastForward(120_000);

@@ -1,3 +1,9 @@
+
+import {
+  readWorkflowInquiryRecords,
+  workflowStatusIds
+} from './owner-workflow-records.js';
+
 import { ok, fail, read, rows, failure } from './core.js';
 
 import {
@@ -16,6 +22,8 @@ import {
 import {
   buildOwnerSalesReport
 } from './owner-sales-calculation.js';
+
+import { readOwnerInquirySummary } from './owner-inquiry-summary.js';
 
 const MAX_SOURCE_ROWS=50000;
 
@@ -380,6 +388,69 @@ export function createOwnerSalesService({
 }) {
 
   return {
+
+    workflowRecords(query={}) {
+      if (
+        !query ||
+        typeof query !== 'object' ||
+        Array.isArray(query) ||
+        ![Object.prototype,null].includes(
+          Object.getPrototypeOf(query)
+        )
+      ) return Promise.resolve(fail('VALIDATION_ERROR'));
+
+      const descriptors =
+        Object.getOwnPropertyDescriptors(query);
+
+      if (!Reflect.ownKeys(descriptors).every(key =>
+        typeof key === 'string' &&
+        Object.hasOwn(descriptors[key], 'value')
+      )) return Promise.resolve(fail('VALIDATION_ERROR'));
+
+      const {status, ...baseQuery} = query;
+
+      const now = clock();
+      const filters =
+        validateOwnerSalesRecordsQuery(baseQuery, now);
+
+      if (
+        !filters ||
+        filters.section !== 'inquiries' ||
+        (status !== undefined &&
+          !workflowStatusIds.includes(status))
+      ) {
+        return Promise.resolve(fail('VALIDATION_ERROR'));
+      }
+
+      return readSalesRecordsSnapshot(
+        db, async connection => {
+          const source =
+            await readOwnerSalesSource(connection);
+
+          const report = buildOwnerSalesReport({
+            month: filters.month,
+            months: filters.months,
+            now,
+            includeRecords: true,
+            ...source
+          });
+
+          return ok(await readWorkflowInquiryRecords({
+            connection,
+            report,
+            source,
+            filters: {...filters, status}
+          }));
+        }
+      );
+    },
+
+    inquirySummary(inquiryId) {
+      return readSalesRecordsSnapshot(
+        db, connection =>
+          readOwnerInquirySummary(connection, inquiryId)
+      );
+    },
 
     records(query={}) {
 

@@ -136,3 +136,23 @@ test('Only top two positive-demand products are highlighted', () => {
     rows.filter(row => row.highlighted).length, 2
   );
 });
+
+
+test('historical ranking partitions companies once while preserving BIGINT identity, order deduplication and ties', () => {
+  let visits = 0;
+  const a = { ...item, id: '1', clientId: '18446744073709551615', client: 'A' };
+  const b = { ...item, id: '2', itemCode: 'FG-002', clientId: '18446744073709551614', client: 'B' };
+  const unknown = { ...item, id: '3', itemCode: 'FG-003', clientId: null, client: 'Unknown' };
+  const rows = [a, b, unknown];
+  const orders = [a, b, unknown].map((record, index) => ({ ...order, id: String(index), clientId: record.clientId,
+    get products() { visits++; return [product, product]; }
+  }));
+  const ranked = rankFinishedGoods(rows, [...orders, orders[0], { ...order, archived: true }]);
+  assert.deepEqual(ranked.map(row => [row.item.id, row.recurringOrders, row.rank, row.highlighted]), [
+    ['1', 1, 1, true], ['2', 1, 2, true], ['3', 0, 3, false]
+  ]);
+  assert.equal(visits, 2);
+  assert.deepEqual(getTopClientsByOrders(rows, orders), [
+    {clientId:a.clientId,client:'A',totalOrders:1}, {clientId:b.clientId,client:'B',totalOrders:1}
+  ]);
+});

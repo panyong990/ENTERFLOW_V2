@@ -1,5 +1,5 @@
 import {phase2Errors} from '../controllers/phase2-response.js';
-import { createPoUploadDiagnostics } from '../controllers/service-failure-log.js';
+import { createPoUploadDiagnostics, logServiceFailure } from '../controllers/service-failure-log.js';
 import { Router } from 'express';
 import express from 'express';
 import { pool } from '../config/database.js';
@@ -54,13 +54,9 @@ export function createDocumentRouter({ logger = console, service = createDocumen
     res.once('close', close);
     try { return respond(res, await sketchService.submit({ clientId: req.auth.clientId, userId: req.auth.userId, ...req.inquiryUpload, submissionKey: req.get('Idempotency-Key'), context: { requestId: req.requestId, signal: controller.signal } }), 201); }
     catch (error) {
-  console.error('[INQUIRY ROUTE SUBMISSION ERROR]', {
-    code: error?.code,
-    message: error?.message,
-    stack: error?.stack
-  });
-  return respond(res, { code: 'SUBMISSION_FAILED' });
-}
+      logServiceFailure({ logger, operation: 'client.inquiry.submit', requestId: req.requestId, stage: 'service_call', error });
+      return respond(res, { code: 'SUBMISSION_FAILED' });
+    }
     finally { res.off('close', close); }
   });
   router.get('/client/inquiry-submissions/:key', createClientAccountMiddleware(), permission('inquiries', 'create'), async (req, res) => {

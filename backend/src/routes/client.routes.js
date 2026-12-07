@@ -36,6 +36,7 @@ export function createClientRouter({ service = createClientPortalService({ db: p
     return controller.createInquiry(req, res, next);
   });
   router.get('/orders', permission('orders', 'read'), permission('inquiries', 'read'), controller.listOrders);
+  router.get('/orders/versions', permission('orders', 'read'), permission('inquiries', 'read'), controller.orderVersions);
   router.get('/orders/:id/quotations', permission('orders', 'read'), permission('quotations', 'read'), controller.quotations);
   router.post('/orders/:id/quotations/:quotationId/decision', permission('orders', 'read'), permission('quotations', 'update'), createOriginMiddleware(), express.json({ limit: '16kb' }), controller.decideQuotation);
   router.post('/orders/:id/purchase-order', permission('orders', 'read'), createOriginMiddleware(), express.json({ limit: '16kb' }), controller.submitPurchaseOrder);

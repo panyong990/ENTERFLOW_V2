@@ -5,7 +5,7 @@ import {
   Tooltip,ResponsiveContainer
 } from "recharts";
 import {api} from "../api/client";
-import {startProductionAutoRefresh} from "./productionAutoRefresh.js";
+import {useOwnerReadResource} from "./owner/useOwnerReadResource";
 import {productionMonth,productionDateLabel,manilaToday} from "./productionCalendarModel.mjs";
 
 type Category="stockIn"|"stockOut";
@@ -89,52 +89,15 @@ function validate(report:Report,month:string){
 }
 
 export function RealOwnerInventoryMovements({month}:{month:string}){
-  const [report,setReport]=useState<Report|null>(null);
-  const [error,setError]=useState(false);
-  const [attempt,setAttempt]=useState(0);
-
+  const resource=useOwnerReadResource(`owner:movements:${month}`,true,async signal=>validate(await api<Report>("/api/owner/analytics/inventory/movements?"+new URLSearchParams({month}),{signal}),month));
+  const report=resource.data,error=Boolean(resource.error);
   const [selection,setSelection]=useState<{
     week:number;category:Category|"all"
   }|null>(null);
 
   const recordsRef=useRef<HTMLElement|null>(null);
 
-  useEffect(()=>{
-    const controller=new AbortController();
-    let pending=false;
 
-    async function load(){
-      if(pending || controller.signal.aborted)return;
-      pending=true;
-
-      try{
-        const result=await api<Report>(
-          "/api/owner/analytics/inventory/movements?"+
-          new URLSearchParams({month}).toString(),
-          {signal:controller.signal}
-        );
-
-        const next=validate(result,month);
-
-        if(!controller.signal.aborted){
-          setReport(next);
-          setError(false);
-        }
-      }catch{
-        if(!controller.signal.aborted)setError(true);
-      }finally{
-        pending=false;
-      }
-    }
-
-    void load();
-    const stop=startProductionAutoRefresh(load);
-
-    return ()=>{
-      stop();
-      controller.abort();
-    };
-  },[month,attempt]);
 
   useEffect(()=>{
     if(selection){
@@ -224,7 +187,7 @@ export function RealOwnerInventoryMovements({month}:{month:string}){
               :"Inventory movements could not be loaded."}
             <button type="button"
               className="ml-3 font-semibold underline"
-              onClick={()=>setAttempt(v=>v+1)}>Retry</button>
+              onClick={()=>void resource.refresh()}>Retry</button>
           </div>
         )}
 
@@ -325,7 +288,7 @@ export function RealOwnerInventoryMovements({month}:{month:string}){
               </div>
             </div>
 
-            
+
 
             {current.weeks.every(w=>w.start>today) && (
               <p className="mt-3 text-center font-dm text-sm text-slate-500">

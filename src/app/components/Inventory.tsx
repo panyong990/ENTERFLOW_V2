@@ -4,7 +4,7 @@ import {
 } from "../api/warehouseMaterialHistory";
 import { WarehouseReference } from "./WarehouseReference";
 import { RealWarehouseMaterialHistory } from "./RealWarehouseMaterialHistory";
-import { useState, useMemo, useEffect, useLayoutEffect, useRef } from "react";
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { X, History, Pencil, Search, Boxes, ChevronDown, ChevronUp, Plus, SlidersHorizontal, CheckCircle2, AlertTriangle, CircleX } from "lucide-react";
 import { Toaster, toast } from "sonner";
 import { getFinishedGoodStockStatus, getRawMaterialStockStatus, useMaterials, partCategoryMeta, type FinishedGood, type PartCategory, type RawMaterial, type Unit } from "../store/materials";
@@ -37,7 +37,7 @@ type RealMaterialCreate = { name: string; category: PartCategory | null; unit: s
 
 /* ─────────── Component ─────────── */
 
-export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finished" }) {
+export function Inventory({ initialTab = "raw", targetStockRequestId, targetShortageId }: { initialTab?: "raw" | "finished"; targetStockRequestId?: string; targetShortageId?: string }) {
   const { rawMaterials, finishedGoods: fg, updateMaterial, addMaterial, inventoryLoading, inventoryError, refreshInventory, synchronizeInventory } = useMaterials();
   const { role, mode } = useSession();
   const realMode = mode === "real";
@@ -67,8 +67,17 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
   const [showStockRequests, setShowStockRequests] = useState(false);
   const [showMaterialShortages, setShowMaterialShortages] = useState(false);
   const [hasInventorySnapshot, setHasInventorySnapshot] = useState(false);
+  const joinInitialProviderRead = useRef(inventoryLoading && initialTab === "raw");
+  const requestInitialInventory = useCallback(() => {
+    // Join only the provider read already underway on the initial raw mount.
+    // Later raw-tab entries and every post-write reconciliation still read fresh.
+    const join = joinInitialProviderRead.current;
+    joinInitialProviderRead.current = false;
+    return !join;
+  }, []);
   const warehouseRevalidation = useWarehouseRevalidation({
     enabled: realMode && role === "warehouse" && tab === "raw",
+    initialRequest: requestInitialInventory,
     refresh: async () => {
       await synchronizeInventory();
       return true;
@@ -109,6 +118,12 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
     warehouseRevalidation.protection
   ]);
 
+
+  useEffect(() => {
+    if (role !== "warehouse") return;
+    if (targetStockRequestId) setShowStockRequests(true);
+    if (targetShortageId) setShowMaterialShortages(true);
+  }, [role, targetStockRequestId, targetShortageId]);
   const warehouseStockRequestCount = stockRequests.filter((request) => request.status === "pending" || request.status === "update_requested").length;
   const inventorySummary = useMemo(() => {
     const statuses = [
@@ -616,8 +631,8 @@ export function Inventory({ initialTab = "raw" }: { initialTab?: "raw" | "finish
             : null
           : <HistoryDrawer m={historyFor} onClose={() => setHistoryFor(null)} />
       )}
-      {showStockRequests && (realMode ? <RealWarehouseStockRequests onClose={() => setShowStockRequests(false)} /> : <StockRequestsModal mode="warehouse" onClose={() => setShowStockRequests(false)} />)}
-{realMode && role === "warehouse" && showMaterialShortages && <RealWarehouseShortages onClose={() => setShowMaterialShortages(false)} />}
+      {showStockRequests && (realMode ? <RealWarehouseStockRequests initialRequestId={targetStockRequestId} onClose={() => setShowStockRequests(false)} /> : <StockRequestsModal mode="warehouse" onClose={() => setShowStockRequests(false)} />)}
+{realMode && role === "warehouse" && showMaterialShortages && <RealWarehouseShortages initialReportId={targetShortageId} onClose={() => setShowMaterialShortages(false)} />}
       {readOnly && selectedItem && (
         <InventoryDetailsDrawer
           realMode={realMode}

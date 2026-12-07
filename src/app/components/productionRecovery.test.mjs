@@ -191,8 +191,32 @@ test("list loading, API errors, verified empty results, and pagination limits st
   for (const name of ["ProductionFloor", "OperationsProductionFloor"]) {
     assert.match(render(name, [], { loading: true }), /Loading Job Orders/);
     assert.match(render(name, [], { error: "List API failed" }), /List API failed/);
-    assert.match(render(name, [], { items: [] }), /No matching job orders/i);
-    assert.match(render(name, [], { total: 101 }), name==='OperationsProductionFloor'?/Showing 1–6 of 101 job orders/:/Showing 1 of 101 matching Job Orders/);
+    const empty = render(name, [], {
+      items: [], total: 0, detail: null
+    });
+    assert.match(empty, /No matching job orders/i);
+    assert.match(empty, /Showing 0\u20130 of 0 job orders/i);
+
+    const pageSize = name === "OperationsProductionFloor" ? 6 : 12;
+    const items = Array.from({length:pageSize},(_,index)=>({
+      ...job,
+      id:String(501+index),
+      reference:"JO-SYNTHETIC-"+(501+index)
+    }));
+
+    const firstPage = render(name, [], {
+      items, total: 101, page: 1, detail: null
+    });
+
+    assert.match(firstPage,
+      new RegExp("Showing 1\\u2013"+pageSize+" of 101 job orders","i")
+    );
+
+    for(const item of items){
+      assert.ok(firstPage.includes(item.reference),item.reference);
+    }
+
+    assert.doesNotMatch(firstPage,/No matching job orders/i);
   }
 });
 
@@ -316,7 +340,36 @@ test("View Full Details defaults to the existing Overview and exposes Stage Acti
   const overview = render("ProductionFloor", [[7, "501"]]);
   assert.match(overview, /Specifications/);
   assert.match(overview, /Stage Activity/);
-  const activity = render("ProductionFloor", [[7, "501"], [12, "activity"]]);
+  const overviewButton = runtime.buttons.find(button =>
+    button.children === "Overview" &&
+    typeof button.onClick === "function"
+  );
+  const activityButton = runtime.buttons.find(button =>
+    button.children === "Stage Activity" &&
+    typeof button.onClick === "function"
+  );
+
+  assert.ok(overviewButton);
+  assert.ok(activityButton);
+  assert.equal(overviewButton["aria-pressed"],true);
+  assert.equal(activityButton["aria-pressed"],false);
+  assert.doesNotMatch(overview,/Activity Records/);
+
+  activityButton.onClick();
+
+  const transition = runtime.writes.pop();
+  assert.ok(transition,"Activity button must update drawer state");
+  assert.equal(transition[1],"activity");
+
+  const activity = render("ProductionFloor",[
+    [7,"501"],transition
+  ]);
+
+  assert.equal(runtime.buttons.find(button=>
+    button.children==="Stage Activity"
+  )["aria-pressed"],true);
+
   assert.match(activity, /Activity Records/);
   assert.match(activity, /Stored rework reason/);
+  assert.equal((activity.match(/User ID: 8/g) ?? []).length,4);
 });

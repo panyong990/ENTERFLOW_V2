@@ -4,6 +4,7 @@ import { PRODUCTION_AUTO_REFRESH_OPTIONS } from "./productionAutoRefresh.js";
 import { useProductionJobOrders } from "./useProductionJobOrders";
 import { useWarehouseRevalidation } from "./useWarehouseRevalidation";
 import {RecordPagination} from './RecordPagination';
+import {ProductionProductSketches} from './ProductionProductSketches';
 import { formatProductionEventTime, latestProductionStageEvent, productionSpecifications, ProductionDetailStatus, ProductionJobOrderDocument } from "./productionJobOrderPresentation";
 import {
   AlertTriangle, CheckCircle2, ChevronDown, Circle, ClipboardList,
@@ -15,7 +16,7 @@ import { JOTemplateModal, type JOTemplateData } from "./JOTemplateModal";
 
 const ACTIVE_STAGES = new Set(["jo", "in_production", "quality_inspection"]);
 const COMPLETED_STAGES = new Set(["ready_for_dispatch", "dispatched", "delivered", "paid", "overdue"]);
-type MonitoringInquiry = Pick<Inquiry, "id" | "code" | "joNumber" | "clientName" | "currentStage" | "paused" | "productionDueDate" | "dueDate" | "deliveryMethod" | "poNumber" | "poFileName" | "products" | "joCompletedAt" | "joSpecs" | "joSketch" | "urgent" | "stageHistory"> & { stage: string };
+type MonitoringInquiry = Pick<Inquiry, "id" | "code" | "joNumber" | "clientName" | "productionDueDate" | "dueDate" | "poNumber" | "poFileName" | "products" | "joCompletedAt" | "joSpecs" | "joSketch" | "urgent" | "stageHistory"> & { stage: string; currentStage?: number | null; paused?: boolean | null; deliveryMethod?: string };
 type JobStatusFilter = "all" | "inProgress" | "completed" | "overdue";
 type DueDateFilter = "all" | "overdue" | "today" | "upcoming";
 
@@ -63,7 +64,7 @@ function isCompleted(inquiry: MonitoringInquiry): boolean {
 }
 
 function getStageIndex(inquiry: MonitoringInquiry): number {
-  if (inquiry.currentStage !== undefined) {
+  if (inquiry.currentStage != null) {
     return Math.max(0, Math.min(inquiry.currentStage, PRODUCTION_STAGES.length));
   }
   if (COMPLETED_STAGES.has(inquiry.stage)) return PRODUCTION_STAGES.length;
@@ -577,6 +578,7 @@ function OperationsProductionFloorPage() {
               </section>
 
               {realMode && selectedDetail && <section><h2 className="font-syne mb-3 text-sm font-bold text-slate-900">Specifications</h2><div className="space-y-1 rounded-lg bg-slate-50 p-4 font-dm text-sm text-slate-700">{productionSpecifications(selectedDetail).map(line => <p key={line}>{line}</p>)}</div></section>}
+              {realMode && selectedDetail && <section><h2 className="font-syne mb-3 text-sm font-bold text-slate-900">Product Sketches</h2><ProductionProductSketches key={selectedDetail.id} jobOrderId={selectedDetail.id} /></section>}
 
               <section>
                 <h2 className="font-syne mb-3 text-sm font-bold text-slate-900">Ordered Products</h2>
@@ -894,7 +896,7 @@ function OperationsProductionFloorPage() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="font-syne text-sm font-bold text-slate-900">Job Order Document</h2>
-                    <p className="font-dm mt-1 text-xs text-slate-500">{realMode ? "Preview generated from the saved Job Order. Original document and drawing retrieval are unavailable." : "View the existing Job Order document generated from this record."}</p>
+                    <p className="font-dm mt-1 text-xs text-slate-500">{realMode ? "Preview generated from the saved Job Order. Product sketches can be viewed in Job Order details when available." : "View the existing Job Order document generated from this record."}</p>
                   </div>
                   <button type="button" onClick={() => setDocumentId(selectedJob.inquiry.id)} className="font-dm inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-white hover:opacity-90" style={{ backgroundColor: "#1A2B4A" }}>
                     <FileText size={15} /> View JO File

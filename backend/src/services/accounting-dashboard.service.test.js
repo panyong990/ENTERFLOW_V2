@@ -5,107 +5,236 @@ import { accountingPeriod, buildAccountingDashboard, createAccountingDashboardSe
 import { createAccountingRouter } from '../routes/accounting.routes.js';
 import { hasPermission } from '../config/permissions.js';
 
+
 const actor = { userId: '9', roleCode: 'accounting', accountType: 'employee' };
 const now = new Date('2026-12-04T08:00:00Z');
-const period = accountingPeriod(now);
-const invoice = { id: '9007199254740993', reference: 'INV-9007199254740993', client: 'Client A', amount: '100.00', verifiedAmount: '20.00', status: 'issued', dueOn: '2026-12-05', paymentCycleStartedAt: '2026-11-20', paymentTermCode: 'NET15' };
-const payment = { id: '1', amount: '20.00', approvalStatus: 'approved', paidOn: '2026-12-01' };
-const build = (invoices = [], payments = []) => buildAccountingDashboard(invoices, payments, period);
+const invoiceId = '9007199254740993';
 
-test('All six sections derive from persisted invoice balances and approved receipts', () => {
-  const result = build([invoice, { ...invoice, id: '2', dueOn: '2026-12-03', amount: '50.00', verifiedAmount: '0.00' }], [payment]);
+function invoice(id = invoiceId, overrides = {}) {
+  return {
+    id, poId: id, clientId: '1', clientName: 'Synthetic Client',
+    amount: '100.00', status: 'partially_paid',
+    issuedAt: '2026-11-10T00:00:00.000Z',
+    dueOn: '2026-12-05',
+    cycleStartedOn: '2026-11-20',
+    cycleStartedAt: '2026-11-20T04:00:00.000Z',
+    paymentTermCode: 'NET15',
+    ...overrides
+  };
+}
+
+function payment(id = '1', invoiceId = '9007199254740993', overrides = {}) {
+  return {
+    id, invoiceId, amount: '20.00',
+    status: 'approved', paymentType: 'DOWNPAYMENT',
+    approvedAt: '2026-11-30T16:15:00.000Z',
+    paidOn: '2026-11-30',
+    ...overrides
+  };
+}
+
+const termsFor = invoices => invoices.map(v => ({
+  id: v.id, paymentTermCode: v.paymentTermCode, hasPendingProof: '0'
+}));
+
+function build(invoices = [invoice()], payments = [payment()], clock = now) {
+  return buildAccountingDashboard(
+    { invoices, payments }, termsFor(invoices), clock, 0
+  );
+}
+
+function datedInvoice(id, dueOn, overrides = {}) {
+  const start = new Date(dueOn + 'T00:00:00Z');
+  start.setUTCDate(start.getUTCDate() - 15);
+  const cycleStartedOn = start.toISOString().slice(0, 10);
+
+  return invoice(id, {
+    dueOn, cycleStartedOn,
+    cycleStartedAt: cycleStartedOn + 'T04:00:00.000Z',
+    ...overrides
+  });
+}
+
+test('All six sections reconcile with verified financial records', () => {
+  const result = build([
+    invoice(),
+    datedInvoice('2', '2026-12-03', {
+      status: 'issued', amount: '50.00'
+    })
+  ]);
+
   assert.equal(result.totalReceivables, '130.00');
   assert.equal(result.collectedThisMonth, '20.00');
   assert.equal(result.overdueAmount, '50.00');
   assert.equal(result.overdueCount, 1);
   assert.equal(result.partialPaymentsCount, 1);
+  assert.equal(result.collectedPaymentCount, 1);
   assert.equal(result.upcomingDueDates.length, 1);
   assert.equal(result.partialPayments[0].verifiedAmount, '20.00');
   assert.equal(result.partialPayments[0].outstandingAmount, '80.00');
   assert.equal(result.partialPayments[0].progressPercent, 20);
 });
-test('Cancelled, voided and draft invoices never contribute to invoice metrics or lists', () => {
-  for (const status of ['cancelled','voided','void','draft','paid']) {
-    const result = build([{ ...invoice, status, dueOn: '2026-12-01' }]);
-    assert.equal(result.totalReceivables, '0.00');
-    assert.equal(result.overdueAmount, '0.00');
-    assert.equal(result.partialPaymentsCount, 0);
-    assert.deepEqual(result.upcomingDueDates, []);
+
+test('Collections use Manila approval time instead of stored payment date', () => {
+  assert.equal(build().collectedThisMonth, '20.00');
+
+  const previousMonth = build(
+    [invoice()],
+    [payment('1', invoiceId, {
+      approvedAt: '2026-11-30T15:59:59.999Z'
+    })]
+  );
+
+  assert.equal(previousMonth.collectedThisMonth, '0.00');
+  assert.equal(previousMonth.totalReceivables, '80.00');
+});
+
+test('Future approved payments fail closed', () => {
+  assert.throws(() => build(
+    [invoice()],
+    [payment('1', invoiceId, {
+      approvedAt: '2026-12-31T04:00:00.000Z'
+    })]
+  ), /chronology/);
+});
+
+test('Overpayments are rejected rather than clamped to zero', () => {
+  for (const amount of ['110.00', '199999999999999999.98']) {
+    assert.throws(() => build(
+      [invoice()], [payment('1', invoiceId, { amount })]
+    ), /Overpayment/);
   }
 });
-test('Fully paid, zero-value and overpaid invoices have no remaining receivable', () => {
-  for (const values of [{ verifiedAmount: '100.00' }, { verifiedAmount: '120.00', status: 'paid' }, { amount: '0.00', verifiedAmount: '0.00' }]) {
-    const result = build([{ ...invoice, dueOn: '2026-12-03', ...values }]);
-    assert.equal(result.totalReceivables, '0.00');
-    assert.equal(result.overdueAmount, '0.00');
-    assert.equal(result.partialPaymentsCount, 0);
-    assert.deepEqual(result.partialPayments, []);
+
+test('Fully paid invoices contribute collections but no receivable', () => {
+  const result = build(
+    [invoice(invoiceId, { status: 'paid' })],
+    [payment('1', invoiceId, { amount: '100.00' })]
+  );
+
+  assert.equal(result.totalReceivables, '0.00');
+  assert.equal(result.collectedThisMonth, '100.00');
+  assert.equal(result.partialPaymentsCount, 0);
+  assert.deepEqual(result.upcomingDueDates, []);
+});
+
+test('Unsupported invoice and payment histories fail closed', () => {
+  for (const status of ['draft', 'cancelled', 'voided']) {
+    assert.throws(() => build([invoice(invoiceId, { status })], []));
+  }
+  for (const status of ['pending', 'rejected', 'unverified']) {
+    assert.throws(() => build(
+      [invoice()], [payment('1', invoiceId, { status })]
+    ));
   }
 });
-test('Pending, rejected and unverified payments are excluded from collected amounts', () => {
-  const result = build([], [payment, ...['pending','rejected','unverified'].map((approvalStatus, i) => ({ ...payment, id: String(i + 2), amount: '999.00', approvalStatus }))]);
-  assert.equal(result.collectedThisMonth, '20.00');
-  assert.equal(result.collectedPaymentCount, 1);
+
+test('Invoice status must reconcile to approved transactions', () => {
+  assert.throws(() => build([invoice(invoiceId, { status: 'paid' })]));
+  assert.throws(() => build([invoice(invoiceId, { status: 'issued' })]));
 });
-test('Equal-valued downpayment and balance transactions count once each, not once per type or amount', () => {
-  const result = build([], [{ ...payment, transactionType: 'DOWNPAYMENT' }, { ...payment, id: '2', transactionType: 'BALANCE' }]);
+
+test('Equal-valued payment transactions count independently', () => {
+  const result = build([invoice()], [
+    payment(),
+    payment('2', invoiceId, { paymentType: 'BALANCE' })
+  ]);
   assert.equal(result.collectedThisMonth, '40.00');
   assert.equal(result.collectedPaymentCount, 2);
 });
-test('Duplicate invoice or payment IDs fail rather than double-count', () => {
-  assert.throws(() => build([invoice, invoice]), /Duplicate/);
-  assert.throws(() => build([], [payment, payment]), /Duplicate/);
+
+test('Duplicate and orphan financial identities are rejected', () => {
+  assert.throws(() => build([invoice(), invoice()]));
+  assert.throws(() => build([invoice()], [payment(), payment()]));
+  assert.throws(() => build([], [payment()]));
 });
-test('Exact decimal sums and large BIGINT invoice identities never pass through floating point', () => {
-  const result = build([{ ...invoice, amount: '9007199254740993.11', verifiedAmount: '0.01' }], [{ ...payment, amount: '0.10' }, { ...payment, id: '2', amount: '0.20' }]);
-  assert.equal(result.totalReceivables, '9007199254740993.10');
+
+test('Exact cents and large invoice identities are preserved', () => {
+  const result = build(
+    [invoice(invoiceId, { amount: '9007199254740993.11' })],
+    [payment('1', invoiceId, { amount: '0.10' }),
+     payment('2', invoiceId, { amount: '0.20' })]
+  );
+
   assert.equal(result.collectedThisMonth, '0.30');
-  assert.equal(result.partialPayments[0].id, invoice.id);
+  assert.equal(result.totalReceivables, '9007199254740992.81');
+  assert.equal(result.partialPayments[0].id, invoiceId);
 });
-test('Verified SUM values beyond a single money column range safely settle an invoice', () => {
-  const result = build([{ ...invoice, verifiedAmount: '199999999999999999.98' }]);
-  assert.equal(result.totalReceivables, '0.00');
-  assert.equal(result.partialPaymentsCount, 0);
-});
-test('Manila midnight, year rollover and leap-month boundaries are deterministic', () => {
+
+test('Manila midnight, year rollover and leap month are deterministic', () => {
   assert.equal(accountingPeriod('2026-12-31T15:59:59Z').today, '2026-12-31');
-  assert.deepEqual(accountingPeriod('2026-12-31T16:00:00Z'), { today: '2027-01-01', monthStart: '2027-01-01', monthEndExclusive: '2027-02-01', timeZone: 'Asia/Manila' });
+  assert.equal(accountingPeriod('2026-12-31T16:00:00Z').today, '2027-01-01');
   assert.equal(accountingPeriod('2028-02-28T16:00:00Z').today, '2028-02-29');
   assert.equal(accountingPeriod('2028-02-28T16:00:00Z').monthEndExclusive, '2028-03-01');
 });
-test('Collected month is inclusive at start and exclusive at next month', () => {
-  const result = build([], ['2026-11-30','2026-12-01','2026-12-31','2027-01-01'].map((paidOn, i) => ({ ...payment, id: String(i+1), paidOn })));
-  assert.equal(result.collectedThisMonth, '40.00');
-});
-test('Due today is not overdue; next seven days includes today and the seventh day only', () => {
-  const result = build(['2026-12-03','2026-12-04','2026-12-11','2026-12-12'].map((dueOn, i) => ({ ...invoice, id: String(i+1), dueOn })));
+
+test('Due today is not overdue; next seven days includes days 0 and 7', () => {
+  const invoices = [
+    '2026-12-03', '2026-12-04', '2026-12-11', '2026-12-12'
+  ].map((date, i) => datedInvoice(String(i + 1), date, {
+    status: 'issued'
+  }));
+
+  const result = build(invoices, []);
   assert.equal(result.overdueCount, 1);
-  assert.deepEqual(result.upcomingDueDates.map(row => row.daysUntilDue), [0,7]);
+  assert.deepEqual(result.upcomingDueDates.map(r => r.daysUntilDue), [0, 7]);
 });
-test('Recorded dates are used unchanged for NET15 and NET30, with no recomputation', () => {
-  for (const paymentTermCode of ['NET15','NET30']) {
-    const result = build([{ ...invoice, paymentTermCode, paymentCycleStartedAt: '2026-01-01', dueOn: '2026-12-05' }]);
+
+test('Verified NET15 and NET30 retain recorded due dates', () => {
+  for (const paymentTermCode of ['NET15', 'NET30']) {
+    const result = build([invoice(invoiceId, {
+      paymentTermCode,
+      ...(paymentTermCode === 'NET30' ? {
+        cycleStartedOn: '2026-11-05',
+        cycleStartedAt: '2026-11-05T04:00:00.000Z',
+        issuedAt: '2026-11-01T00:00:00.000Z'
+      } : {})
+    })]);
     assert.equal(result.upcomingDueDates[0].dueOn, '2026-12-05');
-    assert.equal(result.upcomingDueDates[0].daysUntilDue, 1);
   }
 });
-test('Missing signed-DR cycle activation or recorded due date cannot create overdue/upcoming rows', () => {
-  for (const values of [{ paymentCycleStartedAt: null }, { dueOn: null }, { paymentTermCode: 'OTHER' }]) {
-    const result = build([{ ...invoice, dueOn: '2026-12-03', ...values }]);
-    assert.equal(result.totalReceivables, '80.00');
-    assert.equal(result.overdueAmount, '0.00');
-    assert.deepEqual(result.upcomingDueDates, []);
-    assert.equal(result.partialPaymentsCount, 1);
-    assert.equal(result.partialPayments[0].daysUntilDue, null);
-  }
+
+test('Missing verified signed receipt cannot create overdue or upcoming rows', () => {
+  const result = build([invoice(invoiceId, {
+    dueOn: '2026-12-03', cycleStartedAt: null
+  })]);
+  assert.equal(result.totalReceivables, '80.00');
+  assert.equal(result.overdueAmount, '0.00');
+  assert.deepEqual(result.upcomingDueDates, []);
+  assert.equal(result.partialPayments[0].daysUntilDue, null);
 });
-test('Upcoming lists sort by recorded date and numeric ID; partial lists flag overdue first', () => {
-  const result = build([{ ...invoice, id: '10' }, { ...invoice, id: '2' }, { ...invoice, id: '1', dueOn: '2026-12-03' }]);
-  assert.deepEqual(result.upcomingDueDates.map(row => row.id), ['2','10']);
+
+test('Missing cycle and due date retain receivables without inventing dates', () => {
+  const result = build([invoice(invoiceId, {
+    dueOn: null, cycleStartedOn: null, cycleStartedAt: null
+  })]);
+  assert.equal(result.totalReceivables, '80.00');
+  assert.equal(result.overdueCount, 0);
+  assert.deepEqual(result.upcomingDueDates, []);
+  assert.equal(result.partialPaymentsCount, 1);
+});
+
+test('Contradictory dated payment terms fail closed', () => {
+  assert.throws(() => build([invoice(invoiceId, {
+    paymentTermCode: 'OTHER'
+  })]), /payment term/);
+});
+
+test('Lists retain due-date and numeric-ID ordering', () => {
+  const invoices = [
+    datedInvoice('10', '2026-12-05'),
+    datedInvoice('2', '2026-12-05'),
+    datedInvoice('1', '2026-12-03')
+  ];
+
+  const result = build(invoices, invoices.map(v => payment(v.id, v.id)));
+  assert.deepEqual(result.upcomingDueDates.map(r => r.id), ['2', '10']);
+  assert.equal(result.partialPayments[0].id, '1');
   assert.equal(result.partialPayments[0].isOverdue, true);
 });
-test('Empty data returns genuine zeros and empty lists', () => {
-  const result = build();
+
+test('Empty source returns genuine zero totals and empty lists', () => {
+  const result = build([], []);
   assert.equal(result.totalReceivables, '0.00');
   assert.equal(result.collectedThisMonth, '0.00');
   assert.equal(result.overdueAmount, '0.00');
@@ -113,45 +242,100 @@ test('Empty data returns genuine zeros and empty lists', () => {
   assert.deepEqual(result.upcomingDueDates, []);
   assert.deepEqual(result.partialPayments, []);
 });
-test('Malformed financial or calendar data fails closed', () => {
-  for (const row of [{ ...invoice, amount: 'NaN' }, { ...invoice, dueOn: '2026-02-30' }, { ...invoice, verifiedAmount: '-1.00' }]) assert.throws(() => build([row]));
+
+test('Malformed money and missing payment term metadata fail closed', () => {
+  assert.throws(() => build([invoice(invoiceId, { amount: 'NaN' })]));
+  assert.throws(() => buildAccountingDashboard(
+    { invoices: [invoice()], payments: [payment()] }, [], now, 0
+  ));
 });
-function database({ fail = false } = {}) {
+
+function database({ fail = false, invalidEvents = '0', missingAudit = false } = {}) {
   const calls = [];
   const connection = {
-    async query(sql) { calls.push({ sql }); return [[]]; },
+    async query(sql) {
+      calls.push({ sql });
+      return [[]];
+    },
     async execute(sql, params) {
       calls.push({ sql, params });
-      assert.match(sql.trim(), /^SELECT/);
       if (fail) throw Error('Private database details');
-      if (sql.includes('totalInvoices')) return [[{ totalInvoices: 3, totalBilled: '250.00', pendingCollection: '80.00', paidAndClosed: '100.00', pendingInvoiceCount: 1, overdueAmount: '0.00', overdueCount: 0, partialPaymentsCount: 1 }]];
-      if (sql.includes('fulfillmentCompletedCount')) return [[{ fulfillmentCompletedCount: 7 }]];
-      if (sql.includes('collectedThisMonth')) return [[{ collectedThisMonth: '20.00', collectedPaymentCount: 1 }]];
-      return [sql.includes('FROM sales_invoice') ? [invoice] : [payment]];
+
+      if (sql.trim().startsWith('WITH invoice_events AS')) {
+        return [[
+          { kind: 'invoice', payload: {
+            ...invoice(), eventCount: missingAudit ? '0' : '1',
+            auditAmount: '100.00'
+          }},
+          { kind: 'payment', payload: {
+            ...payment(), eventCount: '1', auditAmount: '20.00'
+          }},
+          { kind: 'guard', payload: { invalidEvents } }
+        ]];
+      }
+
+      if (sql.includes('fulfillmentCompletedCount')) {
+        return [[{ fulfillmentCompletedCount: '7' }]];
+      }
+
+      assert.match(sql.trim(), /^SELECT CAST/);
+      assert.match(sql, /payment_terms paymentTermCode/);
+      return [termsFor([invoice()])];
     },
-    async rollback() { calls.push({ sql: 'ROLLBACK' }); }, release() {}, destroy() {}
+    async rollback() { calls.push({ sql: 'ROLLBACK' }); },
+    release() {},
+    destroy() {}
   };
+
   return { calls, async getConnection() { return connection; } };
 }
-test('Service uses bounded previews and independent global aggregates in one read-only snapshot', async () => {
+
+test('Service shares verified financial source inside one read-only snapshot', async () => {
   const db = database();
-  const result = await createAccountingDashboardService({ db, now: () => now }).dashboard(actor);
+  const result = await createAccountingDashboardService({
+    db, now: () => now
+  }).dashboard(actor);
+
   assert.equal(result.success, true);
   assert.equal(result.data.totalReceivables, '80.00');
-  assert.equal(result.data.totalInvoices, 3);
+  assert.equal(result.data.collectedThisMonth, '20.00');
+
+  const reads = db.calls.filter(c => /^(WITH|SELECT)/.test(c.sql.trim()));
+  assert.equal(reads.length, 3);
+  assert.match(reads[0].sql, /payment[.]confirmed/);
+  assert.match(reads[0].sql, /payment[.]reminder_sent/);
+  assert.match(reads[1].sql, /payment_terms paymentTermCode/);
+  assert.match(reads[1].sql, /hasPendingProof/);
+  assert.match(reads[2].sql, /fulfillmentCompletedCount/);
+  assert.match(reads[2].sql, /signed_delivery_receipt/);
+  assert.match(reads[2].sql, /delivery_item/);
+  assert.equal(result.data.totalInvoices, 1);
+  assert.equal(result.data.totalBilled, '100.00');
+  assert.equal(result.data.pendingCollection, '80.00');
+  assert.equal(result.data.paidAndClosed, '0.00');
   assert.equal(result.data.pendingInvoiceCount, 1);
   assert.equal(result.data.fulfillmentCompletedCount, 7);
-  assert.equal(result.data.partialPaymentsCount, 1);
-  const selects = db.calls.filter(call => /^SELECT/.test(call.sql));
-  assert.equal(selects.length, 4);
-  assert.match(selects[0].sql, /WHERE approval_status='approved' GROUP BY invoice_id/);
-  assert.match(selects[0].sql, /overdueAmount/);
-  assert.match(selects[2].sql, /ORDER BY invoice_id DESC LIMIT 200/);
-  assert.deepEqual(selects[0].params, ['2026-12-04','2026-12-04']);
-  assert.deepEqual(selects[3].params, ['2026-12-01','2027-01-01']);
-  assert.ok(db.calls.some(call => call.sql === 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY'));
+  assert.ok(db.calls.some(c =>
+    c.sql === 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY'
+  ));
   assert.equal(db.calls.at(-1).sql, 'ROLLBACK');
 });
+
+test('Missing audit evidence and unsupported events fail closed', async () => {
+  for (const db of [
+    database({ missingAudit: true }),
+    database({ invalidEvents: '1' })
+  ]) {
+    const result = await createAccountingDashboardService({
+      db, now: () => now
+    }).dashboard(actor);
+
+    assert.equal(result.success, false);
+    assert.equal(result.code, 'SERVICE_UNAVAILABLE');
+    assert.equal(result.data, undefined);
+  }
+});
+
 test('Service authorization and validation happen before database checkout', async () => {
   const service = createAccountingDashboardService({ db: null });
   for (const roleCode of ['owner','admin','sales','operations','production','warehouse','logistics','client']) assert.equal((await service.dashboard({ ...actor, roleCode })).code, 'FORBIDDEN');
@@ -195,4 +379,60 @@ test('Dashboard rejects unsupported queries and sanitizes database errors', asyn
   const response = await (await http(t, { fail: true }))();
   assert.equal(response.status, 503);
   assert.doesNotMatch(await response.text(), /Private/);
+});
+
+
+test('Global financial metrics retain pending proof exclusion', () => {
+  const invoices = [
+    invoice('1', { status: 'paid' }),
+    invoice('2', { status: 'paid' }),
+    invoice('3')
+  ];
+  const payments = [
+    payment('1', '1', { amount: '100.00' }),
+    payment('2', '2', { amount: '100.00' }),
+    payment('3', '3')
+  ];
+  const terms = termsFor(invoices);
+  terms[1].hasPendingProof = '1';
+
+  const data = buildAccountingDashboard(
+    { invoices, payments }, terms, now, 7
+  );
+
+  assert.equal(data.totalInvoices, 3);
+  assert.equal(data.totalBilled, '300.00');
+  assert.equal(data.pendingCollection, '80.00');
+  assert.equal(data.paidAndClosed, '100.00');
+  assert.equal(data.pendingInvoiceCount, 1);
+  assert.equal(data.fulfillmentCompletedCount, 7);
+
+  assert.throws(() => buildAccountingDashboard(
+    { invoices, payments }, terms, now, -1
+  ));
+
+  assert.throws(() => buildAccountingDashboard(
+    { invoices, payments },
+    terms.map(r => ({ ...r, hasPendingProof: 'unknown' })),
+    now, 7
+  ));
+});
+
+test('Bounded previews never truncate global financial totals', () => {
+  const invoices = Array.from({ length: 201 }, (_, i) =>
+    datedInvoice(String(i + 1), '2026-12-05'));
+
+  const payments = invoices.map(v => payment(v.id, v.id));
+  const data = build(invoices, payments);
+
+  assert.equal(data.totalInvoices, 201);
+  assert.equal(data.pendingInvoiceCount, 201);
+  assert.equal(data.partialPaymentsCount, 201);
+  assert.equal(data.totalBilled, '20100.00');
+  assert.equal(data.totalReceivables, '16080.00');
+  assert.equal(data.collectedThisMonth, '4020.00');
+  assert.equal(data.partialPayments.length, 200);
+  assert.equal(data.upcomingDueDates.length, 200);
+  assert.equal(data.partialPayments[0].id, '2');
+  assert.ok(!data.upcomingDueDates.some(r => r.id === '1'));
 });

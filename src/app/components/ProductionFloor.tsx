@@ -1,3 +1,4 @@
+import {RecordPagination} from "./RecordPagination";
 import { ProductionStageActivity, ProductionActivityDrawer, ProductionStageCompletionDialog, ProductionStageHoldDialog } from "./ProductionStageActivity";
 import { ProductionShortageControls } from "./ProductionShortageControls";
 import { ProductionProductSketches } from "./ProductionProductSketches";
@@ -227,7 +228,7 @@ function getJOTemplateData(job: Job): JOTemplateData {
   };
 }
 
-export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readOnly?: boolean }) {
+export function ProductionFloor({ readOnly: requestedReadOnly = false, targetJobOrderId, targetShortageId }: { readOnly?: boolean; targetJobOrderId?: string; targetShortageId?: string }) {
   const { mode, role } = useSession();
   const realMode = mode === "real";
   const readOnly = requestedReadOnly || realMode;
@@ -247,14 +248,25 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
   const mutationLock = useRef(false);
   const backgroundProtection = useRef(false);
   const protectionReasons = useRef(new Set<string>());
+  const [floorPage,setFloorPage]=useState(1);
+  const floorScope=JSON.stringify([searchQuery,joStatusFilter,stageFilter,dateFilter]);
+  const [floorPageScope,setFloorPageScope]=useState(floorScope);
+  const requestedPage=floorPageScope===floorScope?floorPage:1;
+  const dateRange=useMemo(()=>{
+    if(dateFilter==='all')return {};
+    const end=new Date();end.setHours(24,0,0,0);
+    const start=new Date();start.setHours(0,0,0,0);start.setDate(start.getDate()-(dateFilter==='7days'?6:dateFilter==='30days'?29:0));
+    return {createdFrom:start.toISOString(),createdTo:end.toISOString()};
+  },[dateFilter]);
   const remote = useProductionJobOrders(
-    { q: searchQuery, status: "all" },
+    { q: searchQuery, status: "all", view: "floor", page: requestedPage, pageSize: 12, stage: ({all:"all",molding:"0",spotting:"2",assembling:"3",quality:"quality"} as Record<string,string>)[stageFilter], jobStatus: joStatusFilter, ...dateRange },
     joFileJob?.id ?? stageMonitorId ?? detailId,
     realMode,
     mutationLock,
     PRODUCTION_AUTO_REFRESH_OPTIONS,
     backgroundProtection
   );
+  useEffect(()=>{if(floorPageScope!==floorScope){setFloorPageScope(floorScope);setFloorPage(1);}else if(remote.hasSnapshot&&remote.page!==floorPage)setFloorPage(remote.page);},[floorScope,floorPageScope,remote.page,remote.hasSnapshot,floorPage]);
   const updateBackgroundProtection = useCallback((reason: string, active: boolean) => {
     if (active) protectionReasons.current.add(reason);
     else protectionReasons.current.delete(reason);
@@ -276,12 +288,21 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
   const closeDetail = () => setDetailClosing(true);
   const hasActiveFilters = joStatusFilter !== "active" || stageFilter !== "all" || dateFilter !== "all";
 
+  useEffect(() => {
+    if (!realMode || !targetJobOrderId) return;
+    setSearchQuery("");
+    setDetailClosing(false);
+    setDetailTab("overview");
+    if (targetShortageId) setStageMonitorId(targetJobOrderId);
+    else setDetailId(targetJobOrderId);
+  }, [realMode, targetJobOrderId, targetShortageId]);
+
   /* Include JO workflow records through Logistics so completed JOs remain viewable. */
   const productionInquiries = useMemo(
     () => realMode ? [] : completedJOs,
     [realMode, completedJOs]
   );
-  const jobs: Job[] = useMemo(() => realMode ? (remote.hasSnapshot ? remote.items : []).map(item => {
+  const jobs: Job[] = useMemo(() => realMode ? (remote.hasSnapshot ? [...remote.items,...(remote.detail&&!remote.items.some(item=>item.id===remote.detail!.id)?[remote.detail]:[])] : []).map(item => {
     const record = remote.detail?.id === item.id && !remote.detailLoading && !remote.detailError ? remote.detail : item;
     return ({
     id: record.id, jo: record.reference, po: record.purchaseOrderReference ?? "Unavailable",
@@ -309,6 +330,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
     [jobs]
   );
   const visible = useMemo(() => {
+    if(realMode)return sortedJobs.filter(job=>remote.items.some(item=>item.id===job.id));
     const query = searchQuery.trim().toLocaleLowerCase();
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -405,6 +427,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
   };
 
   const monitoringJob = jobs.find((j) => j.id === stageMonitorId);
+  const shortageRecord = remote.detail?.id === stageMonitorId ? remote.detail : null;
 
   const recordReady = canRealWrite &&
     !remote.loading && !remote.error &&
@@ -544,12 +567,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
 
       </header>
 
-      {realMode && !remote.loading && !remote.error &&
-        remote.total > remote.items.length && (
-          <p role="status" className="px-6 pt-3 text-sm text-slate-600">
-            Showing {remote.items.length} of {remote.total} matching Job Orders.
-          </p>
-      )}
+      {realMode&&remote.hasSnapshot&&<div className="px-6"><RecordPagination label="Job Orders" page={remote.page} total={remote.total} pageSize={12} disabled={remote.loading||mutationBusy||backgroundProtection.current} onPage={setFloorPage}/></div>}
 
       <div className={`px-4 py-5 ${readOnly ? "pb-8" : "pb-28"} sm:px-6 lg:px-8 lg:py-8`}>
         <div className="relative mb-5 flex w-full max-w-[450px] flex-col items-stretch gap-2 sm:flex-row sm:items-center">
@@ -750,7 +768,7 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
                       {/* View JO File */}
                       <button
                         onClick={() => setJoFileJob(job)}
-                        title={realMode ? "Preview generated from the saved Job Order. Original document and drawing retrieval are unavailable." : undefined}
+                        title={realMode ? "Preview generated from the saved Job Order. Product sketches can be viewed in Job Order details when available." : undefined}
                         aria-label={`View JO file for ${job.jo}`}
                         className="font-dm flex items-center gap-1 text-white/70 hover:text-white"
                         style={{ fontSize: 13, fontWeight: 600 }}
@@ -995,12 +1013,11 @@ export function ProductionFloor({ readOnly: requestedReadOnly = false }: { readO
               monitoringJob.id,action,position,notes,holdReason
             )}
           mutationBusy={mutationBusy}
-          shortageControls={canRealWrite &&
-            remote.detail?.id === stageMonitorId &&
-            remote.detail ? (activityButton) => (
+          shortageControls={canRealWrite && shortageRecord ? (activityButton) => (
               <ProductionShortageControls
-                key={remote.detail.id}
-                record={remote.detail}
+                key={shortageRecord.id}
+                record={shortageRecord}
+                targetShortageId={targetShortageId}
                 busy={mutationBusy || remote.detailLoading || remote.loading || Boolean(remote.error) || Boolean(remote.detailError)}
                 onMutation={runShortageAction}
                 leadingAction={activityButton}
@@ -1494,7 +1511,7 @@ function RevertStageModal({
         <div className="p-5 flex flex-col gap-3.5 sm:p-6">
           {/* Warning Banner */}
           <div className="rounded-lg px-4 py-3 flex items-start gap-3" style={{ backgroundColor: "#FFFBEB", border: "1px solid #FDE68A" }}>
-            <AlertTriangle size={16} style={{ color: "#D97706", marginTop: 2, shrink: 0 }} />
+            <AlertTriangle size={16} style={{ color: "#D97706", marginTop: 2, flexShrink: 0 }} />
             <span className="font-dm" style={{ fontSize: 15, color: "#92400E" }}>
               {realMode ? "This stage and subsequent recorded progress will be reset. Previous activity history will be retained." : "Reverting this stage will update the production timeline and notify management."}
             </span>

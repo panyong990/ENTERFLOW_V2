@@ -5,6 +5,7 @@ const PROFILE_FIELDS = Object.freeze({
   cityProvince: 160,
   postalCode: 20,
   phone: 40,
+  preferredDeliveryMethodId: 20,
 });
 
 export function validateClientProfileUpdate(input) {
@@ -29,6 +30,11 @@ export function validateClientProfileUpdate(input) {
     }
 
     const value = descriptor.value;
+    if(key==='preferredDeliveryMethodId'){
+      if(value===null||typeof value==='string'&&/^[1-9]\d{0,19}$/.test(value)&&BigInt(value)<=18446744073709551615n)values[key]=value;
+      else errors[key]='Choose a valid delivery method or clear the preference.';
+      continue;
+    }
     if (value === null) {
       values[key] = null;
       continue;

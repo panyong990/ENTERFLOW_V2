@@ -1,7 +1,8 @@
+import {validateOwnerLogisticsReport, OWNER_LOGISTICS_METHODS as methods} from "./ownerLogisticsReportModel.mjs";
 import {useEffect,useRef,useState} from "react";
 import {Package,Truck,CheckCircle2} from "lucide-react";
 import {api} from "../api/client";
-import {startProductionAutoRefresh} from "./productionAutoRefresh.js";
+import {useOwnerReadResource} from "./owner/useOwnerReadResource";
 import {productionMonth} from "./productionCalendarModel.mjs";
 
 type Category="pending"|"inTransit"|"completed";
@@ -27,6 +28,7 @@ type Method={
 
 type Report={
   month:string;
+  timezone:"Asia/Manila";
   generatedAt:string;
   metrics:Record<Category,number>;
   records:Record<Category,Shipment[]>;
@@ -65,14 +67,6 @@ const cards=[
   }
 ] as const;
 
-const methods=[
-  "Company Vehicle",
-  "Lalamove",
-  "AP Cargo",
-  "Fast Cargo",
-  "Client Pick-up"
-];
-
 const methodColors:Record<string,string>={
   "Company Vehicle":"#15803D",
   "Lalamove":"#1A2B4A",
@@ -102,63 +96,7 @@ function dateLabel(value:string|null){
 }
 
 function validate(report:Report,month:string){
-  if(!report || report.month!==month ||
-     !Number.isFinite(Date.parse(report.generatedAt)))
-    throw Error("Invalid logistics report");
-
-  const ids=new Set<string>();
-
-  for(const {key} of cards){
-    const rows=report.records?.[key];
-
-    if(!Array.isArray(rows) ||
-       rows.length!==report.metrics?.[key])
-      throw Error("Shipment totals do not reconcile");
-
-    for(const row of rows){
-      const validStatus=key==="completed"
-        ?["delivered","picked_up"].includes(row.status)
-        :row.status===(key==="pending"?"pending":"in_transit");
-
-      if(!validStatus || typeof row.id!=="string" ||
-         ids.has(row.id) || !methods.includes(row.method))
-        throw Error("Invalid shipment record");
-
-      ids.add(row.id);
-    }
-  }
-
-  if(!Array.isArray(report.deliveryMethods) ||
-     report.deliveryMethods.length!==methods.length)
-    throw Error("Invalid delivery method distribution");
-
-  const completed=report.records.completed;
-  const methodIds=new Set<string>();
-
-  for(const method of methods){
-    const group=report.deliveryMethods.find(m=>m.method===method);
-    const expected=completed.filter(row=>row.method===method);
-
-    if(!group || !Array.isArray(group.records) ||
-       group.count!==expected.length ||
-       group.records.length!==expected.length)
-      throw Error("Delivery method totals do not reconcile");
-
-    const expectedIds=new Set(expected.map(row=>row.id));
-
-    for(const row of group.records){
-      if(!expectedIds.has(row.id)||methodIds.has(row.id))
-        throw Error("Invalid delivery method record");
-
-      methodIds.add(row.id);
-    }
-  }
-
-  if(!Number.isSafeInteger(report.undatedCompleted) ||
-     report.undatedCompleted<0)
-    throw Error("Invalid undated shipment count");
-
-  return report;
+  return validateOwnerLogisticsReport(report,month) as Report;
 }
 
 function StatusBadge({status}:{status:Shipment["status"]}){
@@ -200,48 +138,12 @@ function Timeliness({row}:{row:Shipment}){
 }
 
 export function RealOwnerLogistics({month}:{month:string}){
-  const [report,setReport]=useState<Report|null>(null);
-  const [error,setError]=useState(false);
-  const [attempt,setAttempt]=useState(0);
+  const resource=useOwnerReadResource(`owner:logistics:${month}`,true,async signal=>validate(await api<Report>("/api/owner/analytics/logistics?"+new URLSearchParams({month}),{signal}),month));
+  const report=resource.data,error=Boolean(resource.error);
   const [selection,setSelection]=useState<Selection|null>({kind:"status",key:"completed"});
   const recordsRef=useRef<HTMLElement|null>(null);
 
-  useEffect(()=>{
-    const controller=new AbortController();
-    let pending=false;
 
-    async function load(){
-      if(pending||controller.signal.aborted)return;
-      pending=true;
-
-      try{
-        const result=await api<Report>(
-          "/api/owner/analytics/logistics?"+
-          new URLSearchParams({month}).toString(),
-          {signal:controller.signal}
-        );
-
-        const next=validate(result,month);
-
-        if(!controller.signal.aborted){
-          setReport(next);
-          setError(false);
-        }
-      }catch{
-        if(!controller.signal.aborted)setError(true);
-      }finally{
-        pending=false;
-      }
-    }
-
-    void load();
-    const stop=startProductionAutoRefresh(load);
-
-    return ()=>{
-      stop();
-      controller.abort();
-    };
-  },[month,attempt]);
 
   useEffect(()=>{
     if(selection){
@@ -326,7 +228,7 @@ export function RealOwnerLogistics({month}:{month:string}){
               :"Logistics records could not be loaded."}
             <button type="button"
               className="ml-3 font-semibold underline"
-              onClick={()=>setAttempt(v=>v+1)}>
+              onClick={()=>void resource.refresh()}>
               Retry
             </button>
           </div>
@@ -565,7 +467,7 @@ export function RealOwnerLogistics({month}:{month:string}){
               </p>
             </div>
 
-            
+
 
           </div>
 

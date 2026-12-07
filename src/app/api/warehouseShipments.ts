@@ -44,6 +44,11 @@ export function listWarehouseShipments(limit = 100, signal?: AbortSignal, pendin
   return api<WarehouseShipment[]>(`/api/warehouse/shipments?limit=${limit}${pendingOnly ? '&view=pending-waybills' : ''}`, { signal });
 }
 
+export function pagePendingWarehouseShipments(filters:{page:number;q:string;from?:string;to?:string},signal?:AbortSignal){
+  const query=new URLSearchParams({view:'pending-waybills',page:String(filters.page),pageSize:'12',q:filters.q,...(filters.from?{from:filters.from,to:filters.to!}:{})});
+  return api<{items:WarehouseShipment[];total:number;page:number;pageSize:number}>(`/api/warehouse/shipments?${query}`,{signal});
+}
+
 export function getWarehouseShipment(id: string, signal?: AbortSignal) {
   return api<WarehouseShipment>(`/api/warehouse/shipments/${encodeURIComponent(id)}`, { signal });
 }

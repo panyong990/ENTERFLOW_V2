@@ -1,4 +1,5 @@
 import { planJobOrderInventory, applyJobOrderInventory } from './job-order-inventory.js';
+import {createClientOrderVersionService} from './client-order-versions.js';
 import { validateProductionStageCatalog } from './production-stage-policy.js';
 import { validateJobOrderAttachments } from './job-order-attachments.js';
 import { createDocumentWorkflowsService } from './documents.js';
@@ -159,8 +160,6 @@ export async function insertInquiry(c, clientId, userId, data) {
 
   requireThat(timestamp, 'SERVICE_UNAVAILABLE');
 
-  await notifyRole(c, 'sales', 'New inquiry', ref, 'inquiry');
-
   return {
     result: {
       id: inquiryId,
@@ -200,6 +199,7 @@ export function createClientInquiryService({
 export function createClientPortalService({
   db
 }) {
+  const orderVersions=createClientOrderVersionService({db});
   const reads = clientId => {
     requireThat(id(clientId), 'FORBIDDEN');
     return createPhase2Reads({
@@ -208,11 +208,12 @@ export function createClientPortalService({
     });
   };
   const service = {
+    orderVersions,
     profile: clientId => read(db, async c => {
       requireThat(id(clientId));
-      const client = await one(c, `SELECT CAST(client_id AS CHAR) id,company_name companyName,industry,contact_person contactPerson,email,phone,address_line1 addressLine1,address_line2 addressLine2,city_province cityProvince,zip_code postalCode,default_payment_terms paymentTermCode,status FROM client WHERE client_id=?`, [clientId]);
+      const client = await one(c, `SELECT CAST(client_id AS CHAR) id,company_name companyName,industry,contact_person contactPerson,email,phone,address_line1 addressLine1,address_line2 addressLine2,city_province cityProvince,zip_code postalCode,default_payment_terms paymentTermCode,CAST(preferred_delivery_method_id AS CHAR) preferredDeliveryMethodId,status FROM client WHERE client_id=?`, [clientId]);
       requireThat(client, 'NOT_FOUND');
-      const safe = Object.fromEntries(['id', 'companyName', 'industry', 'contactPerson', 'email', 'phone', 'addressLine1', 'addressLine2', 'cityProvince', 'postalCode', 'paymentTermCode', 'status'].filter(k => Object.hasOwn(client, k)).map(k => [k, client[k]]));
+      const safe = Object.fromEntries(['id', 'companyName', 'industry', 'contactPerson', 'email', 'phone', 'addressLine1', 'addressLine2', 'cityProvince', 'postalCode', 'paymentTermCode', 'preferredDeliveryMethodId', 'status'].filter(k => Object.hasOwn(client, k)).map(k => [k, client[k]]));
       return ok({
         ...safe,
         active: client.status ? client.status === 'active' : Boolean(Number(client.active)),
@@ -232,6 +233,7 @@ export function createClientPortalService({
         cityProvince: 'city_province',
         postalCode: 'zip_code',
         phone: 'phone',
+        preferredDeliveryMethodId: 'preferred_delivery_method_id',
       };
       return transaction(db, {
         userId,
@@ -241,18 +243,19 @@ export function createClientPortalService({
         requestId: auditRequestId(context),
       }, ['client'], async (c, actor) => {
         requireThat(actor.clientId === clientId, 'FORBIDDEN');
-        const current = await one(c, `SELECT CAST(client_id AS CHAR) id,company_name companyName,industry,contact_person contactPerson,email,phone,address_line1 addressLine1,address_line2 addressLine2,city_province cityProvince,zip_code postalCode,default_payment_terms paymentTermCode,status FROM client WHERE client_id=? FOR UPDATE`, [actor.clientId]);
+        const current = await one(c, `SELECT CAST(client_id AS CHAR) id,company_name companyName,industry,contact_person contactPerson,email,phone,address_line1 addressLine1,address_line2 addressLine2,city_province cityProvince,zip_code postalCode,default_payment_terms paymentTermCode,CAST(preferred_delivery_method_id AS CHAR) preferredDeliveryMethodId,status FROM client WHERE client_id=? FOR UPDATE`, [actor.clientId]);
         requireThat(current, 'NOT_FOUND');
         const changes = Object.fromEntries(Object.entries(validation.data).filter(([field, value]) => current[field] !== value));
         const fields = Object.keys(changes);
+        if(changes.preferredDeliveryMethodId!=null)await configuredDeliveryMethod(c,changes.preferredDeliveryMethodId);
         if (fields.length) {
           const assignments = fields.map(field => `${columns[field]}=?`).join(',');
           await changed(c, `UPDATE client SET ${assignments} WHERE client_id=?`, [...fields.map(field => changes[field]), actor.clientId]);
           await audit(c, actor, 'client.profile.updated', 'client', actor.clientId, { fields }, { fields });
         }
-        const updated = fields.length ? await one(c, `SELECT CAST(client_id AS CHAR) id,company_name companyName,industry,contact_person contactPerson,email,phone,address_line1 addressLine1,address_line2 addressLine2,city_province cityProvince,zip_code postalCode,default_payment_terms paymentTermCode,status FROM client WHERE client_id=?`, [actor.clientId]) : current;
+        const updated = fields.length ? await one(c, `SELECT CAST(client_id AS CHAR) id,company_name companyName,industry,contact_person contactPerson,email,phone,address_line1 addressLine1,address_line2 addressLine2,city_province cityProvince,zip_code postalCode,default_payment_terms paymentTermCode,CAST(preferred_delivery_method_id AS CHAR) preferredDeliveryMethodId,status FROM client WHERE client_id=?`, [actor.clientId]) : current;
         requireThat(updated, 'SERVICE_UNAVAILABLE');
-        const safe = Object.fromEntries(['id', 'companyName', 'industry', 'contactPerson', 'email', 'phone', 'addressLine1', 'addressLine2', 'cityProvince', 'postalCode', 'paymentTermCode', 'status'].filter(key => Object.hasOwn(updated, key)).map(key => [key, updated[key]]));
+        const safe = Object.fromEntries(['id', 'companyName', 'industry', 'contactPerson', 'email', 'phone', 'addressLine1', 'addressLine2', 'cityProvince', 'postalCode', 'paymentTermCode', 'preferredDeliveryMethodId', 'status'].filter(key => Object.hasOwn(updated, key)).map(key => [key, updated[key]]));
         return ok({ ...safe, active: updated.status === 'active', paymentTermLabel: paymentTermLabel(updated.paymentTermCode) });
       });
     }
@@ -364,7 +367,7 @@ export function createClientPortalService({
       revisionNumber: q.revisionNumber,
       reason
     });
-    await notifyRole(c, 'sales', 'Quotation revision requested', inquiryId, 'quotation');
+    await notifyRole(c, 'sales', 'Quotation revision requested', inquiry.reference, 'quotation');
     return ok({
       id: requestId,
       orderId: inquiryId,

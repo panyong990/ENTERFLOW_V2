@@ -1,7 +1,7 @@
+import {offlineBrowserCss} from '../../../../backend/test/support/offline-browser-css.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile, readdir } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import {installAccountingClock} from './revalidationClock.mjs';
@@ -31,9 +31,7 @@ before(async () => {
       }));
     } }]
   });
-  const assets = '.vite/accounting-dashboard-build/assets';
-  let css = 'html,body,#root{margin:0;min-height:100%;font-family:Arial,sans-serif}*{box-sizing:border-box}button{cursor:pointer}[role=alert]{color:#b91c1c}';
-  try { const cssName = (await readdir(assets)).find(name => name.endsWith('.css')); if (cssName) css = await readFile(`${assets}/${cssName}`, 'utf8'); } catch { /* Isolated browser assertions do not depend on a prior Vite build. */ }
+  const css = await offlineBrowserCss();
   server = createServer((req, res) => {
     if (req.url === '/bundle.js') { res.setHeader('Content-Type','text/javascript'); res.end(compiled.outputFiles[0].text); }
     else if (req.url === '/style.css') { res.setHeader('Content-Type','text/css'); res.end(css); }
@@ -46,7 +44,7 @@ before(async () => {
 after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)); });
 
 const row = { id:'9007199254740993',reference:'INV-9007199254740993',client:'Persisted Client',amount:'100.00',verifiedAmount:'20.00',outstandingAmount:'80.00',dueOn:'2026-12-05',paymentCycleStartedAt:'2026-11-20',paymentTermCode:'NET15',daysUntilDue:1,isOverdue:false,progressPercent:20 };
-const data = { period:{today:'2026-12-04',monthStart:'2026-12-01',monthEndExclusive:'2027-01-01',timeZone:'Asia/Manila'},totalInvoices:3,totalBilled:'250.00',pendingCollection:'130.00',paidAndClosed:'0.00',pendingInvoiceCount:2,fulfillmentCompletedCount:4,totalReceivables:'130.00',collectedThisMonth:'20.00',overdueAmount:'50.00',partialPaymentsCount:1,overdueCount:1,collectedPaymentCount:1,upcomingDueDates:[row],partialPayments:[{...row,dueOn:'2026-12-03',daysUntilDue:-1,isOverdue:true}] };
+const data = { period:{today:'2026-12-04',monthStart:'2026-12-01',monthEndExclusive:'2027-01-01',timeZone:'Asia/Manila'},totalInvoices:3,totalBilled:'250.00',pendingCollection:'130.00',paidAndClosed:'100.00',pendingInvoiceCount:2,fulfillmentCompletedCount:4,totalReceivables:'130.00',collectedThisMonth:'20.00',overdueAmount:'80.00',partialPaymentsCount:1,overdueCount:1,collectedPaymentCount:1,upcomingDueDates:[{...row,id:'2',reference:'INV-002',amount:'50.00',verifiedAmount:'0.00',outstandingAmount:'50.00',progressPercent:0}],partialPayments:[{...row,dueOn:'2026-12-03',paymentCycleStartedAt:'2026-11-18',daysUntilDue:-1,isOverdue:true}] };
 const empty = { ...data,totalInvoices:0,totalBilled:'0.00',pendingCollection:'0.00',paidAndClosed:'0.00',pendingInvoiceCount:0,fulfillmentCompletedCount:0,totalReceivables:'0.00',collectedThisMonth:'0.00',overdueAmount:'0.00',partialPaymentsCount:0,overdueCount:0,collectedPaymentCount:0,upcomingDueDates:[],partialPayments:[] };
 const fulfill = (route, value, status=200) => route.fulfill({status,contentType:'application/json',body:JSON.stringify(status===200?{success:true,data:value}:{success:false,message:'Unavailable'})});
 async function pageFor(t, respond=route=>fulfill(route,data), query='', controlled=false) {
@@ -84,7 +82,7 @@ test('Full Finance Dashboard connects all six original sections with a single re
   assert.equal(await page.getByLabel('Philippine peso').count(),2);
   assert.deepEqual(paths,['/api/accounting/dashboard']);
   assert.equal(await page.getByText('Supported records are loaded',{exact:false}).count(),0);
-  assert.equal(await page.getByText('₱50.00',{exact:true}).count(),1);
+  assert.equal(await page.getByText('₱80.00',{exact:true}).count(),1);
   assert.equal(await page.getByText('Due tomorrow',{exact:true}).count(),1);
   assert.equal(await page.getByText('Dec 5, 2026',{exact:true}).count(),1);
   assert.match(await page.locator('body').textContent(),/Balance: ₱80\.00 · Overdue/);
@@ -127,8 +125,89 @@ test('Malformed consolidated responses fail closed for every section', async t =
   assert.equal(await page.getByText('₱130.00',{exact:true}).count(),0);
   assert.equal(await page.getByRole('progressbar').count(),0);
 });
+
+test('Contradictory financial responses fail closed', async t => {
+  const cases = [
+    {
+      ...data,
+      period: {...data.period, today:'2026-12-32'}
+    },
+    {
+      ...data,
+      period: {...data.period, monthEndExclusive:'2027-02-01'}
+    },
+    {
+      ...data,
+      partialPayments:[{
+        ...data.partialPayments[0], outstandingAmount:'79.99'
+      }]
+    },
+    {
+      ...data,
+      partialPayments:[{
+        ...data.partialPayments[0], progressPercent:99
+      }]
+    },
+    {
+      ...data,
+      upcomingDueDates:[row]
+    },
+    {
+      ...data,
+      overdueAmount:'79.99'
+    },
+    {
+      ...data,
+      collectedPaymentCount:0
+    },
+    {
+      ...data,
+      pendingCollection:'129.99',
+      totalReceivables:'129.99'
+    },
+    {
+      ...data,
+      upcomingDueDates:[{
+        ...data.upcomingDueDates[0], daysUntilDue:2
+      }]
+    }
+  ];
+
+  for (const invalid of cases) {
+    const page = await pageFor(t, route => fulfill(route, invalid));
+    try {
+      await page.getByRole('alert').waitFor({timeout:10000});
+      assert.equal(await page.getByText('Unavailable',{exact:true}).count(),4);
+      assert.equal(await page.getByRole('progressbar').count(),0);
+    } finally {
+      await page.close();
+    }
+  }
+});
+
+test('A valid partial invoice can also appear in upcoming due dates', async t => {
+  const valid = {
+    ...data,
+    totalInvoices:1,
+    totalBilled:'100.00',
+    pendingCollection:'80.00',
+    paidAndClosed:'0.00',
+    pendingInvoiceCount:1,
+    totalReceivables:'80.00',
+    overdueAmount:'0.00',
+    overdueCount:0,
+    upcomingDueDates:[row],
+    partialPayments:[row]
+  };
+
+  const page = await pageFor(t, route => fulfill(route, valid));
+  await page.getByText('Due tomorrow',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('progressbar').count(),1);
+  assert.equal(await page.getByRole('alert').count(),0);
+});
+
 test('Large monetary values retain exact cents in the rendered cards', async t => {
-  const page=await pageFor(t,route=>fulfill(route,{...data,totalReceivables:'9007199254740993.11'}));
+  const page=await pageFor(t,route=>fulfill(route,{...data,totalBilled:'9007199254741113.11',pendingCollection:'9007199254740993.11',totalReceivables:'9007199254740993.11'}));
   await page.getByText('₱9,007,199,254,740,993.11',{exact:true}).waitFor();
 });
 test('Demo Mode preserves MAIN data/layout and makes no Accounting API requests', async t => {

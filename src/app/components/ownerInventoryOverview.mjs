@@ -1,26 +1,42 @@
+function verifiedDecimal(value,status){
+  if(status!=="verified" || value==null ||
+    !["number","string"].includes(typeof value)) return null;
+
+  const text=String(value);
+
+  if(!/^[0-9]+(?:[.][0-9]{1,4})?$/.test(text) ||
+    !Number.isFinite(Number(text))) return null;
+
+  const [whole,fraction=""]=text.split(".");
+
+  return BigInt(whole)*10000n +
+    BigInt(fraction.padEnd(4,"0"));
+}
+
 export function verifiedNumber(value,status){
-  if(status!=="verified" || value==null) return null;
-
-  if(typeof value!=="number" &&
-    (typeof value!=="string" || !/^\d+(\.\d+)?$/.test(value)))
-    return null;
-
-  const n=Number(value);
-  return Number.isFinite(n) && n>=0 ? n : null;
+  return verifiedDecimal(value,status)===null
+    ?null:Number(value);
 }
 
 export function classifyMaterial(material){
-  const quantity=verifiedNumber(
+  const exactQuantity=verifiedDecimal(
     material.qtyInStock,material.quantityStatus
   );
-  const threshold=verifiedNumber(
+
+  const exactThreshold=verifiedDecimal(
     material.threshold,material.thresholdStatus
   );
 
-  const status=quantity===null?"unknown":
-    quantity===0?"out":
-    threshold===null?"unknown":
-    quantity<=threshold?"low":"healthy";
+  const quantity=exactQuantity===null
+    ?null:Number(material.qtyInStock);
+
+  const threshold=exactThreshold===null
+    ?null:Number(material.threshold);
+
+  const status=exactQuantity===null?"unknown":
+    exactQuantity===0n?"out":
+    exactThreshold===null?"unknown":
+    exactQuantity<=exactThreshold?"low":"healthy";
 
   return {...material,quantity,verifiedThreshold:threshold,status};
 }

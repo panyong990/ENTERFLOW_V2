@@ -16,7 +16,15 @@ test("Real Client cancellation uses the authenticated workflow while preserving 
   assert.match(portal, /disabled=\{cancellationSubmitting \|\| !cancelReason.trim\(\) \|\| !cancelTermsAcknowledged\}/);
   assert.match(portal, /demoCancellationMode/);
   assert.match(data, /if \(!input.termsAcknowledged\) throw new Error/);
-  assert.match(data, /await clientPortalApi.requestCancellation\(orderId, \{ reason: input.reason, termsAcknowledged: true \}\)/);
+  assert.match(data, /await clientPortalApi.requestCancellation\(orderId, \{ reason: input.reason, termsAcknowledged: true \}, getMutationSignal\?\.\(\)\)/);
+  assert.match(data, /signal\.throwIfAborted\(\)/);
+
+  const cancellationApi = api.split(/\r?\n/).find(line =>
+    line.includes("requestCancellation:")
+  );
+  assert.ok(cancellationApi);
+  assert.match(cancellationApi,/signal\?: AbortSignal/);
+  assert.match(cancellationApi,/\{ method: "POST", body: input, signal \}/);
   assert.match(api, /\/api\/client\/orders\/\$\{encodeURIComponent\(orderId\)\}\/cancellation/);
   assert.match(portal, /setCancellationError\(message\)/);
 });

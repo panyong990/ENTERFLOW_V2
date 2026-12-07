@@ -10,7 +10,7 @@ type RefreshContext = {
 type Options = {
   enabled: boolean;
   scopeKey?: string | number | null;
-  initialRequest?: boolean;
+  initialRequest?: boolean | (() => boolean);
   minIntervalMs?: number;
   refresh: (signal: AbortSignal, context: RefreshContext) => Promise<boolean | void> | boolean | void;
   onError?: (error: unknown) => void;
@@ -55,7 +55,8 @@ export function useWarehouseRevalidation({
     window.addEventListener("focus", update);
     document.addEventListener("visibilitychange", update);
 
-    if (initialRequest) void instance.request({ force: true });
+    const requestInitially = typeof initialRequest === "function" ? initialRequest() : initialRequest;
+    if (requestInitially) void instance.request({ force: true });
 
     return () => {
       window.clearInterval(timer);

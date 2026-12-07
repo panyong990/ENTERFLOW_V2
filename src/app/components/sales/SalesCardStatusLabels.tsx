@@ -20,7 +20,7 @@ export function SalesCardStatusLabels({ inquiry, unavailable }: { inquiry: LiveI
   const positiveMoney = (value?: string) => /^\d+(\.\d+)?$/.test(value ?? "") && /[1-9]/.test(value ?? "");
   const knownMoney = (value?: string) => /^\d+(\.\d+)?$/.test(value ?? "");
   const ready = currentPO?.status === "validated" && readyForJobOrder(detail) &&
-    quotation?.id === currentPO.acceptedQuotationId && quotation.status === "accepted" &&
+    quotation?.id === currentPO.acceptedQuotationId && quotation?.status === "accepted" &&
     invoices.length === detail.invoices.length && invoices.length > 0 && invoices.every(invoice =>
       ["issued", "partially_paid", "paid"].includes(invoice.status ?? "") && positiveMoney(invoice.requiredDownpayment) &&
       moneyAtLeast(invoice.verifiedDownpaymentAmount, invoice.requiredDownpayment));

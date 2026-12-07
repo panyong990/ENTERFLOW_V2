@@ -11,10 +11,11 @@ import { createPhase2Reads } from '../../../backend/src/phase2/reads.js';
 import { fixture, result } from '../../../backend/test/phase2-service-fixture.mjs';
 
 const require = createRequire(import.meta.url);
-const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
+const sourceFiles=new Map();
+const read = name => {const url=new URL(name,import.meta.url),source=readFileSync(url,'utf8');sourceFiles.set(source,url);return source;};
 function compile(source, stubs = {}) {
   const module = new Module('po-reason.fixture.cjs');
-  module.require = name => Object.hasOwn(stubs, name) ? stubs[name] : require(name);
+  module.require = name => Object.hasOwn(stubs, name) ? stubs[name] : createRequire(sourceFiles.get(source)??import.meta.url)(name);
   module._compile(transformSync(source, { loader: 'tsx', format: 'cjs', jsx: 'automatic' }).code, 'po-reason.fixture.cjs');
   return module.exports;
 }
@@ -34,13 +35,13 @@ function historyCall(source, functionName) {
   assert(call, `${functionName} must expose the shared PO decision history`);
   return source.slice(call.start, call.end);
 }
-const history = compile(read('./PurchaseOrderHistory.tsx'));
+const history = compile(read('./PurchaseOrderHistory.tsx'),{'./SecureDocumentPreview':{SecureDocumentPreview:()=>null}});
 const model = compile(read('./client/model.ts'));
 const { project } = compile(read('./client/adapters.ts'), { '../../workflowTimestamps.mjs': timestamps });
 const tracker = compile(read('./client/statusTracker.ts'));
 const { inquiryDraft } = compile(read('./sales/drafts.ts'), { sonner: { toast: {} } });
 const { originalSalesInquiry } = compile(read('./sales/useOriginalSalesAdapter.ts'), {
-  '../../api/salesOrders.js':{}, './drafts':{inquiryDraft}, './usePipelineDetails':{}, './cancellationModel.mjs':{}, './useSalesInvoiceGeneration':{}
+  '../../api/salesOrders.js':{}, './drafts':{inquiryDraft}, './usePipelineDetails':{}, './useSalesReadResource':{}, './cancellationModel.mjs':{}, './useSalesInvoiceGeneration':{}
 });
 const { mapSalesPurchaseOrder } = compile(read('../api/salesOrderDocuments.js'), { './client': { api() { throw Error('No requests permitted'); } } });
 const portal = read('./ClientPortal.tsx'), sales = read('./sales/SalesDocumentSections.tsx');
@@ -89,7 +90,8 @@ test('issued Client Orders retain earlier links through compact access and hide 
   assert.equal(model.primaryOrderReference(inquiry), 'INQ-019');
   assert(model.orderDocumentReferences(inquiry).includes('Invoice: INV-original'));
   const html = renderToStaticMarkup(React.createElement(ClientDetails,{inquiry,isInvoiceSent:true}));
-  assert.match(html,/View earlier PO submissions · PO-015.*1 submission/);
+  assert.match(html,/View earlier PO submissions.*1 submission/);
+  assert.match(html,/PO-015/);
   assert.match(html,/purchase-order-files\/7015\?purchaseOrderId=15/);
   assert.doesNotMatch(html,/PO submission history|purchase-order-files\/7017/);
 });
@@ -150,8 +152,10 @@ test('each order owns a separate closed PO submission history with its exact fil
     assert.doesNotMatch(attrs,/\b(?:name|open)(?:=|\s|$)/);
     assert.match(summaryAttrs,/focus-visible:outline/);
   }
-  assert.match(panels[0][3], /PO-015.*1 submission/);
-  assert.match(panels[1][3], /PO-016.*2 submissions/);
+  assert.match(panels[0][3], /1 submission/);
+  assert.match(panels[0][4], /PO-015/);
+  assert.match(panels[1][3], /2 submissions/);
+  assert.match(panels[1][4], /PO-016/);
   assert.match(panels[0][4], /purchase-order-files\/7015\?purchaseOrderId=15/);
   assert.doesNotMatch(panels[1][4], /First reason|purchaseOrderId=15/);
   assert.match(panels[1][4], /Approved.*Latest/s);

@@ -15,18 +15,19 @@ function form({ lines = [1], parts = [['sketch:1', 'drawing.pdf', '%PDF-1.7\nske
   if (extra) body.append(...extra);
   return body;
 }
-async function harness(t, { role = 'client', account = 'client', allowed = true, parserOnly = false, json = false, failCode } = {}) {
+async function harness(t, { role = 'client', account = 'client', allowed = true, parserOnly = false, json = false, failCode, thrownError, logger = console } = {}) {
   const calls = [];
   const service = {
-    async submit(args) { calls.push(['submit', args]); return failCode ? { success: false, code: failCode } : { success: true, data: { id: '91', reference: 'INQ-2026-000001', stageCode: 'inquiry', submittedAt: '2026-11-18T00:00:00.000Z', itemCount: 1 } }; },
+    async submit(args) { calls.push(['submit', args]); if (thrownError) throw thrownError; return failCode ? { success: false, code: failCode } : { success: true, data: { id: '91', reference: 'INQ-2026-000001', stageCode: 'inquiry', submittedAt: '2026-11-18T00:00:00.000Z', itemCount: 1 } }; },
     async status(args) { calls.push(['status', args]); return { success: true, data: null }; },
     async listSketches(args) { calls.push(['list', args]); return { success: true, data: [{ id: '301', originalFilename: 'drawing.pdf' }] }; },
     async retrieveSketch(args) { calls.push(['retrieve', args]); return { success: true, data: { originalFilename: 'drawing.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\nprivate') } }; }
   };
-  const dependencies = { sketchService: service, service: {}, appOrigin: 'http://localhost:5173', permissionChecker: () => allowed,
+  const dependencies = { logger, sketchService: service, service: {}, appOrigin: 'http://localhost:5173', permissionChecker: () => allowed,
     validateSessionService: async value => value === token ? { userId: '9', sessionId: '10', active: 1, accountType: account, roleCode: role, clientId: '21' } : null,
     updateSessionActivityService: async () => true };
   const app = express();
+  app.use((req, res, next) => { req.requestId = key; next(); });
   if (parserOnly) app.post('/test', createInquiryUploadMiddleware({ maxFileBytes: 20, maxTotalBytes: 25 }), (req, res) => { calls.push(['parsed', req.inquiryUpload]); res.json({ success: true }); });
   else if (json) app.use('/api/client', createClientRouter({ ...dependencies, inquiryService: { async createInquiry(clientId, userId, body) { calls.push(['legacy', { clientId, userId, body }]); return { success: true, data: { id: '91' } }; } } }));
   else app.use('/api/documents', createDocumentRouter(dependencies));
@@ -137,4 +138,26 @@ test('status is authenticated and client-scoped', async t => {
   assert.equal(response.status, 200);
   assert.equal((await response.json()).data, null);
   assert.equal(h.calls[0][1].clientId, '21');
+});
+
+
+test('inquiry route failures emit only allowlisted diagnostics and preserve correlation and generic response', async t => {
+  for (const code of ['ER_PARSE_ERROR', 'SYNTHETIC_PRIVATE_CREDENTIAL']) {
+    const entries=[];
+    const secret='SYNTHETIC_PASSWORD=private SQL SELECT secret FROM private_table C:/private/client/file.pdf';
+    const error=Object.assign(new Error(secret),{code,stack:secret,sql:secret,password:secret});
+    const h=await harness(t,{thrownError:error,logger:{error:value=>entries.push(value)}});
+    const response=await h.request('/api/documents/client/inquiries',{method:'POST',body:form()});
+    assert.equal(response.status,503);
+    const body=await response.json();
+    assert.equal(body.success,false);assert.equal(body.code,'SUBMISSION_FAILED');
+    assert.doesNotMatch(JSON.stringify(body),/SYNTHETIC_PASSWORD|private_table|client\/file/);
+    assert.equal(entries.length,1);
+    const event=JSON.parse(entries[0]);
+    assert.deepEqual(Object.keys(event).sort(),['category','code','event','operation','requestId','stage','statusCode']);
+    assert.equal(event.operation,'client.inquiry.submit');assert.equal(event.requestId,key);
+    assert.equal(event.code,code==='ER_PARSE_ERROR'?code:'UNKNOWN_ERROR');
+    assert.equal(event.category,code==='ER_PARSE_ERROR'?'database_query_error':'unhandled_error');
+    assert.doesNotMatch(entries[0],/SYNTHETIC_|private_table|file.pdf|password|stack/);
+  }
 });

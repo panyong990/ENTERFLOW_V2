@@ -152,7 +152,7 @@ export function isEligibleReminder(invoice: Invoice): boolean {
       const verified = moneyStringCents(record.verifiedDownpaymentAmount);
       return Boolean(invoice.id && invoice.inv && invoice.client && required > verified);
     }
-    return Boolean(invoice.id && invoice.inv && invoice.client && balance > 0 && record.dueOn && ['NET15', 'NET30'].includes(record.paymentTermCode));
+    return Boolean(invoice.id && invoice.inv && invoice.client && balance > 0 && record.dueOn && ['NET15', 'NET30'].includes(record.paymentTermCode ?? ''));
   }
   return Boolean(
     invoice.id
@@ -267,7 +267,7 @@ function hasActivePaymentCycle(inquiry: Inquiry): boolean {
 export function hasBackendPaymentCycle(invoice: Invoice): boolean {
   const record = invoice.backend?.invoice;
   if (!record || !['issued', 'partially_paid'].includes(record.status ?? '') ||
-      !record.paymentCycleStartedAt || !record.dueOn || !['NET15', 'NET30'].includes(record.paymentTermCode)) return false;
+      !record.paymentCycleStartedAt || !record.dueOn || !['NET15', 'NET30'].includes(record.paymentTermCode ?? '')) return false;
   const signedAt = record.signedDeliveryReceiptReceivedAt;
   if (typeof signedAt !== 'string' || signedAt.slice(0, 10) !== record.paymentCycleStartedAt) return false;
   return typeof record.outstandingAmount === 'string' && moneyStringCents(record.outstandingAmount) > 0n;
@@ -355,12 +355,12 @@ function KPI({ label, value, unavailable = false, accent = "#0F172A" }: { label:
   );
 }
 
-export function Accounting() {
+export function Accounting({ targetInvoiceId }: { targetInvoiceId?: string } = {}) {
   const { mode, userId, role } = useSession();
-  return <AccountingLedger key={JSON.stringify([mode, userId, role])} />;
+  return <AccountingLedger key={JSON.stringify([mode, userId, role])} targetInvoiceId={targetInvoiceId} />;
 }
 
-function AccountingLedger() {
+function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
   const [query, setQuery] = useState("");
   const [payments, setPayments] = useState<Record<string, PaymentEntry[]>>({});
   const [newPmt, setNewPmt] = useState<Record<string, { amount: string; method: string; ref: string; datePaid: string }>>({});
@@ -384,16 +384,19 @@ function AccountingLedger() {
   const { push: pushNotif } = useNotifications();
   const { name: issuingStaff, mode = "demo" } = useSession();
   const realMode = mode === "real";
+  const [historyPage,setHistoryPage]=useState(1);
   const [paymentPage,setPaymentPage]=useState<'overview'|'downpayment'|'active-cycle'|'fulfillment'>('overview');
   const [scope,setScope]=useState({q:'',from:'',to:''});
   const overviewScope=useRef({query:'',dateFrom:'',dateTo:'',downpaymentFilter,activeCycleFilter});
   useEffect(()=>{
     if(scope.q===query.trim()&&scope.from===dateFrom&&scope.to===dateTo)return;
-    const timer=setTimeout(()=>{setScope({q:query.trim(),from:dateFrom,to:dateTo});setSectionPages(p=>paymentPage==='overview'?{'downpayment':1,'active-cycle':1,fulfillment:1}:{...p,[paymentPage]:1});},300);
+    const timer=setTimeout(()=>{setScope({q:query.trim(),from:dateFrom,to:dateTo});setHistoryPage(1);setSectionPages(p=>paymentPage==='overview'?{'downpayment':1,'active-cycle':1,fulfillment:1}:{...p,[paymentPage]:1});},300);
     return()=>clearTimeout(timer);
   },[query,dateFrom,dateTo,scope,paymentPage]);
-  const remote = useRealAccounting(realMode,realMode&&view==='active'?{section:paymentPage,...scope,downpaymentStatus:downpaymentFilter,cycleStatus:activeCycleFilter,downpaymentPage:sectionPages.downpayment,cyclePage:sectionPages['active-cycle'],fulfillmentPage:sectionPages.fulfillment}:undefined,Boolean(paymentToReject||receiptToIssue||editingReceipt));
+  const remote = useRealAccounting(realMode,realMode?{section:view==='history'?'history':paymentPage,...scope,historyPage,downpaymentStatus:downpaymentFilter,cycleStatus:activeCycleFilter,downpaymentPage:sectionPages.downpayment,cyclePage:sectionPages['active-cycle'],fulfillmentPage:sectionPages.fulfillment}:undefined,Boolean(paymentToReject||receiptToIssue||editingReceipt));
   const sectionState=(key:string)=>remote.sections?.[key as LedgerPageKey];
+  const historyState=remote.sections?.history;
+  useEffect(()=>{if(view==='history'&&historyState?.data&&!historyState.loading&&!historyState.error&&historyPage!==historyState.data.page)setHistoryPage(historyState.data.page);},[view,historyState?.data,historyState?.loading,historyState?.error,historyPage]);
   const currentPageState=paymentPage==='overview'?undefined:sectionState(paymentPage);
   useEffect(()=>{
     if(paymentPage!=='overview'&&currentPageState?.data&&!currentPageState.loading&&!currentPageState.error&&sectionPages[paymentPage]!==currentPageState.data.page)setSectionPages(p=>({...p,[paymentPage]:currentPageState.data!.page}));
@@ -416,6 +419,9 @@ function AccountingLedger() {
       setInvoicePreview(current => current === pending ? { id, error: "Invoice preview could not be loaded." } : current);
     }
   };
+  useEffect(() => {
+    if (realMode && targetInvoiceId) void openInvoicePreview(targetInvoiceId);
+  }, [realMode, targetInvoiceId]);
   const unavailableFinancialOperation = (operation: string) => {
     toast.info(`${operation} is unavailable`, { description: "This operation has no authenticated financial API; nothing was saved." });
   };
@@ -596,12 +602,12 @@ function AccountingLedger() {
     },
   ].filter((section) => (view !== "history" || section.key === "active-cycle") && (paymentPage==='overview'||section.key===paymentPage) && (view==='history'||ledgerSectionFilter==='all'||section.key===ledgerSectionFilter))
     .map(section=>{
-      const state=sectionState(section.key),data=state?.data;
-      const records=realMode&&view==='active'&&remote.sections
+      const state=view==='history'?remote.sections?.history:sectionState(section.key),data=state?.data;
+      const records=realMode&&remote.sections
         ? rows.filter(row=>data?.items.some(invoice=>invoice.id===row.id))
         : section.rows;
-      const total=realMode&&view==='active'&&remote.sections?data?.total??0:records.length;
-      const page=realMode&&view==='active'&&data?data.page:sectionPages[section.key as LedgerPageKey];
+      const total=realMode&&remote.sections?data?.total??0:records.length;
+      const page=realMode&&data?data.page:sectionPages[section.key as LedgerPageKey];
       return {...section,total,page,rows:view==='history'?records:realMode&&remote.sections?records:paymentPage==='overview'?records.slice(0,5):records.slice((page-1)*10,page*10)};
     });
 
@@ -713,7 +719,7 @@ function AccountingLedger() {
     if (!Number.isFinite(enteredAmount) || amountCents <= 0) { toast.error("Invalid amount"); return; }
     const target = byClient(invoice.client).find((inquiry) => inquiry.id === invoice.id);
     const allowance = target ? paymentSubmissionAllowance(target) : null;
-    if (!allowance?.paymentType || amountCents > toMoneyCents(allowance.maxAmount)) {
+    if (!target || !allowance?.paymentType || amountCents > toMoneyCents(allowance.maxAmount)) {
       toast.error("Payment exceeds the amount currently due", {
         description: allowance?.maxAmount
           ? `Maximum payment: ₱${formatMoney(allowance.maxAmount)}`
@@ -1797,7 +1803,7 @@ function AccountingLedger() {
   .map((payment, index, verifiedPayments) => (
                                         <tr key={payment.id} className="bg-white border-b border-slate-100">
                                           <td className="px-3 py-2.5 font-dm text-xs text-slate-600">{payment.paidOn ? new Date(payment.paidOn).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Manila" }) : "—"}</td>
-                                          <td className="px-3 py-2.5 font-dm text-xs text-slate-900">{payment.paymentType.replaceAll("_", " ")} · {payment.method ?? "—"} {payment.referenceNumber ?? ""}
+                                          <td className="px-3 py-2.5 font-dm text-xs text-slate-900">{payment.paymentType?.replaceAll("_", " ") ?? "Unavailable"} · {payment.method ?? "—"} {payment.referenceNumber ?? ""}
                                             <button disabled title="Receipt updates are unavailable." className="ml-2 text-slate-400" aria-label="Edit receipt"><Pencil size={11} /></button>
                                           </td>
                                           <td className="px-3 py-2.5 text-xs text-slate-400">—</td>
@@ -1968,6 +1974,7 @@ function AccountingLedger() {
                 </tbody>
               </table>
               </div>
+              {view==='history'&&realMode&&remote.sections?.history?.data&&<RecordPagination label="settled invoices" page={remote.sections.history.data.page} total={remote.sections.history.data.total} pageSize={10} disabled={remote.loading||remote.busy} onPage={setHistoryPage}/>}
               {view==='active'&&paymentPage!=='overview'&&!sectionState(section.key)?.loading&&(!sectionState(section.key)?.error||Boolean(sectionState(section.key)?.data))&&<RecordPagination disabled={remote.loading||remote.busy} page={section.page} total={section.total} pageSize={10} label="invoices" onPage={page=>setSectionPages(p=>({...p,[section.key]:page}))}/>}
             </section>
           ))}

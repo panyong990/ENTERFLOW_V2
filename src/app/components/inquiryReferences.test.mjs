@@ -7,13 +7,13 @@ import {transformSync} from 'esbuild';
 const require=createRequire(import.meta.url);
 function compile(file,stubs={}){
   const module=new Module('inquiry-reference-view.fixture.cjs');
-  module.require=name=>name==='../../workflowTimestamps.mjs'?timestamps:Object.hasOwn(stubs,name)?stubs[name]:require(name);
+  module.require=name=>name==='../../workflowTimestamps.mjs'?timestamps:Object.hasOwn(stubs,name)?stubs[name]:createRequire(new URL(file,import.meta.url))(name);
   module._compile(transformSync(readFileSync(new URL(file,import.meta.url),'utf8'),{loader:'tsx',format:'cjs'}).code,'inquiry-reference-view.fixture.cjs');
   return module.exports;
 }
 const client=compile('./client/adapters.ts');
 const drafts=compile('./sales/drafts.ts',{'sonner':{toast:{info(){}}}});
-const sales=compile('./sales/useOriginalSalesAdapter.ts',{'../../api/salesOrders.js':{},'./drafts':drafts,'./usePipelineDetails':{},'./cancellationModel.mjs':{},'./useSalesInvoiceGeneration':{}});
+const sales=compile('./sales/useOriginalSalesAdapter.ts',{'../../api/salesOrders.js':{},'./drafts':drafts,'./usePipelineDetails':{},'./useSalesReadResource':{},'./cancellationModel.mjs':{},'./useSalesInvoiceGeneration':{}});
 
 test('Sales archive classification honors explicit state, keeps the reason, and preserves pipeline handoff', () => {
   const row = { id: '19', reference: 'INQ-019', companyName: 'Client', stageCode: 'po', archivedAt: null };
@@ -73,5 +73,6 @@ test('Client, Sales list and Sales detail show the PO identity independently of 
     assert.match(source,/\{submission\.poNumber\}/);
   }
   const source=readFileSync(new URL('./ClientPortal.tsx',import.meta.url),'utf8');
-  assert.match(source,/purchaseOrderId=\$\{encodeURIComponent\(inquiry\.source\.purchaseOrder\?\.id/);
+  assert.match(source,/inquiry\.poFileId && inquiry\.source\?\.purchaseOrder\?\.id/);
+  assert.match(source,/purchaseOrderId=\$\{encodeURIComponent\(inquiry\.source\.purchaseOrder\.id\)/);
 });

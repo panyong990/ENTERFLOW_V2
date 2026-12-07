@@ -63,7 +63,7 @@ test('signed DR keeps authenticated view and download actions with compact attac
   assert.match(portal, /"bg-emerald-50 text-emerald-800"/);
   assert.match(portal, /: "Received"/);
   assert.match(portal, /r\.signedDRFileName/);
-  assert.match(portal, /FileText size=\{19\}.*ImageIcon size=\{19\}.*File size=\{19\}/s);
+  assert.match(portal, /FileText size=\{19\}.*ImageIcon size=\{19\}.*FileIcon size=\{19\}/s);
   assert.match(portal, /void openStoredReceipt\(r, true\)/);
   assert.match(portal, /void openStoredReceipt\(r, true, true\)/);
   assert.match(portal, /Signed DR uploaded.*pending submission/);

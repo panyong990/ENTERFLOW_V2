@@ -1,9 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { getDocument, GlobalWorkerOptions } from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-
-GlobalWorkerOptions.workerSrc = workerUrl;
 
 export interface ClientReceiptPreview {
   url: string;
@@ -46,6 +42,11 @@ export default function ClientReceiptViewer({
         const output: string[] = [];
 
         if (blob.type === "application/pdf") {
+          const [{getDocument,GlobalWorkerOptions},{default:workerUrl}]=await Promise.all([
+            import('pdfjs-dist'),import('pdfjs-dist/build/pdf.worker.min.mjs?url')
+          ]);
+          if(!active)return;
+          GlobalWorkerOptions.workerSrc=workerUrl;
           const task = getDocument({
             data: new Uint8Array(await blob.arrayBuffer()),
             isEvalSupported: false

@@ -63,7 +63,7 @@ export interface AccountingPayment {
   proofFileId: string | null;
 }
 
-export type AccountingLedgerSection='downpayment'|'active-cycle'|'fulfillment';
+export type AccountingLedgerSection='downpayment'|'active-cycle'|'fulfillment'|'history';
 export interface AccountingLedgerQuery {section:AccountingLedgerSection;q:string;status:string;from:string;to:string;page:number;pageSize:number}
 export interface AccountingLedgerPage {items:AccountingInvoice[];payments:AccountingPayment[];proofs:PaymentProofQueueRow[];total:number;page:number;pageSize:number}
 export async function getAccountingLedgerPage(query:AccountingLedgerQuery,signal?:AbortSignal){

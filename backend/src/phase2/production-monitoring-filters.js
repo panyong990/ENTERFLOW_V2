@@ -7,15 +7,22 @@ const today = 'DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR)';
 const overdue = `(${active} AND j.due_date < ${today})`;
 
 export function productionMonitoringFilters(query) {
-  object(query,['view','q','status','stage','jobStatus','dueDate','page','pageSize']);
-  requireThat(query.view==='monitoring' && (query.status===undefined || query.status==='all'));
+  object(query,['view','q','status','stage','jobStatus','dueDate','page','pageSize','createdFrom','createdTo']);
+  const floor=query.view==='floor';
+  requireThat(['monitoring','floor'].includes(query.view) && (query.status===undefined || query.status==='all'));
   for(const key of ['page','pageSize'])requireThat(query[key]===undefined || ['string','number'].includes(typeof query[key]) && /^[1-9]\d*$/.test(String(query[key])));
   requireThat(query.q===undefined || typeof query.q==='string');
   const stage=query.stage??'all',status=query.jobStatus??'all',due=query.dueDate??'all';
-  requireThat(stage==='all' || typeof stage==='string' && /^[0-8]$/.test(stage));
-  requireThat(['all','inProgress','completed','overdue'].includes(status));
+  requireThat(stage==='all' || floor&&stage==='quality' || typeof stage==='string' && /^[0-8]$/.test(stage));
+  requireThat((floor?['active','completed']:['all','inProgress','completed','overdue']).includes(status));
   requireThat(['all','overdue','today','upcoming'].includes(due));
   const where=[],params=[];
+  if(floor&&status==='active')where.push(`${active} AND NOT ${completed}`);
+  if(query.createdFrom!==undefined||query.createdTo!==undefined){
+    requireThat(floor&&[query.createdFrom,query.createdTo].every(v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[.]\d{3}Z$/.test(v)&&Number.isFinite(Date.parse(v)))&&query.createdFrom<query.createdTo);
+    where.push('j.created_at>=? AND j.created_at<?');params.push(...[query.createdFrom,query.createdTo].map(v=>v.replace('T',' ').replace('Z','')));
+  }
+
   // Preserve the monitoring screen's active, non-overdue In Progress filter;
   // its separate KPI retains the existing status='in_production' definition.
   if(status==='inProgress')where.push(`${active} AND NOT ${completed} AND (j.due_date IS NULL OR j.due_date >= ${today})`);
@@ -42,8 +49,8 @@ export function productionMonitoringFilters(query) {
       FROM job_order_stage js JOIN production_stage s ON s.stage_id=js.stage_id GROUP BY js.jo_id
     ) `;
     join=' LEFT JOIN monitoring_stages ms ON ms.jo_id=j.jo_id';
-    where.push(`(COALESCE(ms.stageCursor,0)=?${stage==='8'?` OR (${completed} AND ms.stageCursor=9)`:''})`);
-    params.push(Number(stage));
+    where.push(`(COALESCE(ms.stageCursor,0)${stage==='quality'?'>=':'='}?${stage==='8'?` OR (${completed} AND ms.stageCursor=9)`:''})`);
+    params.push(stage==='quality'?7:Number(stage));
   }
   return {where,params,prefix,join,order:`CASE WHEN ${active} THEN 0 WHEN ${completed} THEN 1 ELSE 2 END,j.created_at DESC,j.jo_id DESC`};
 }

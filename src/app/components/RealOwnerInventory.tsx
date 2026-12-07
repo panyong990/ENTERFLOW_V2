@@ -1,7 +1,7 @@
 import {useEffect,useState,useRef} from "react";
 import {Boxes,CheckCircle2,AlertTriangle,AlertCircle,X} from "lucide-react";
 import {getInventory} from "../api/inventory.js";
-import {startProductionAutoRefresh} from "./productionAutoRefresh.js";
+import {useOwnerReadResource} from "./owner/useOwnerReadResource";
 import {buildInventoryOverview} from "./ownerInventoryOverview.mjs";
 
 const statuses=[
@@ -22,46 +22,12 @@ type Filter={
 };
 
 export function RealOwnerInventory(){
-  const [report,setReport]=useState<ReturnType<
-    typeof buildInventoryOverview
-  >|null>(null);
-
-  const [error,setError]=useState(false);
-  const [attempt,setAttempt]=useState(0);
+  const resource=useOwnerReadResource('owner:inventory',true,async signal=>buildInventoryOverview(await getInventory(signal)));
+  const report=resource.data,error=Boolean(resource.error);
   const [selection,setSelection]=useState<Filter|null>(null);
   const records=useRef<HTMLElement|null>(null);
 
-  useEffect(()=>{
-    const controller=new AbortController();
-    let pending=false;
 
-    async function load(){
-      if(pending || controller.signal.aborted) return;
-      pending=true;
-
-      try{
-        const payload=await getInventory(controller.signal);
-        const next=buildInventoryOverview(payload);
-
-        if(!controller.signal.aborted){
-          setReport(next);
-          setError(false);
-        }
-      }catch{
-        if(!controller.signal.aborted) setError(true);
-      }finally{
-        pending=false;
-      }
-    }
-
-    void load();
-    const stop=startProductionAutoRefresh(load);
-
-    return ()=>{
-      controller.abort();
-      stop();
-    };
-  },[attempt]);
 
   useEffect(()=>{
     if(selection)
@@ -114,7 +80,7 @@ export function RealOwnerInventory(){
           {report?"Showing last available inventory. Refresh failed."
             :"Inventory could not be loaded."}
           <button type="button" className="ml-3 font-bold underline"
-            onClick={()=>setAttempt(v=>v+1)}>Retry</button>
+            onClick={()=>void resource.refresh()}>Retry</button>
         </div>
       )}
 

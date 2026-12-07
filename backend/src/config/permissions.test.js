@@ -102,10 +102,10 @@ test('sales cannot verify payments', () => {
   assert.equal(hasPermission('sales', 'payments', 'verify'), false);
 });
 
-test('sales can read notifications but cannot modify them', () => {
+test('sales can update only authenticated notification read state', () => {
   assert.equal(hasPermission('sales', 'notifications', 'read'), true);
   assert.equal(hasPermission('sales', 'notifications', 'create'), false);
-  assert.equal(hasPermission('sales', 'notifications', 'update'), false);
+  assert.equal(hasPermission('sales', 'notifications', 'update'), true);
   assert.equal(hasPermission('sales', 'notifications', 'delete'), false);
 });
 
@@ -147,6 +147,10 @@ test('logistics can manage delivery records and view waybills', () => {
   assert.equal(hasPermission('logistics', 'deliveries', 'read'), true);
   assert.equal(hasPermission('logistics', 'deliveries', 'update'), true);
   assert.equal(hasPermission('logistics', 'waybills', 'read'), true);
+  assert.equal(hasPermission('logistics', 'notifications', 'read'), true);
+  assert.equal(hasPermission('logistics', 'notifications', 'update'), true);
+  assert.equal(hasPermission('logistics', 'notifications', 'delete'), false);
+  assert.equal(hasPermission('logistics', 'notifications', 'create'), false);
 });
 
 test('logistics cannot manage inventory or payments', () => {
@@ -219,12 +223,14 @@ test('invoice permissions allow client viewing, Sales issuance, and Accounting r
   assert.equal(hasPermission('accounting', 'invoices', 'read'), true);
 });
 
-test('notification update permission is limited to clients and Accounting', () => {
+test('notification update permission is limited to clients, Sales, and authorized internal roles', () => {
   assert.equal(hasPermission('client', 'notifications', 'update'), true);
-  assert.equal(hasPermission('sales', 'notifications', 'update'), false);
+  assert.equal(hasPermission('sales', 'notifications', 'update'), true);
   assert.equal(hasPermission('admin', 'notifications', 'update'), false);
   assert.equal(hasPermission('accounting', 'notifications', 'read'), true);
   assert.equal(hasPermission('accounting', 'notifications', 'update'), true);
+  assert.equal(hasPermission('logistics', 'notifications', 'read'), true);
+  assert.equal(hasPermission('logistics', 'notifications', 'update'), true);
 });
 
 test('client cannot approve orders or access internal operational records', () => {

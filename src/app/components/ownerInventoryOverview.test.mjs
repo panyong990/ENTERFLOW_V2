@@ -71,3 +71,30 @@ test("Empty inventory is valid; malformed inventory is not",()=>{
   assert.throws(()=>buildInventoryOverview({}));
   assert.throws(()=>buildInventoryOverview({materials:[item,item]}));
 });
+
+
+test("Exact four-decimal stock classification",()=>{
+  const large={
+    ...item,
+    qtyInStock:"10000000000000.0001",
+    threshold:"10000000000000.0000"
+  };
+
+  assert.equal(classifyMaterial(large).status,"healthy");
+
+  assert.equal(classifyMaterial({
+    ...large,qtyInStock:"10000000000000.0000"
+  }).status,"low");
+
+  assert.equal(classifyMaterial({
+    ...large,qtyInStock:"9999999999999.9999"
+  }).status,"low");
+
+  assert.equal(classifyMaterial({
+    ...item,qtyInStock:"0.0001",threshold:"0.0000"
+  }).status,"healthy");
+
+  assert.equal(classifyMaterial({
+    ...item,qtyInStock:"0.00001"
+  }).status,"unknown");
+});

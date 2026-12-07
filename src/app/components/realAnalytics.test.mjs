@@ -15,6 +15,7 @@ test("Real Mode routes to the complete Analytics interface", () => {
   assert.match(analytics, /Reporting Period/);
 });
 
+const executive = await readFile(new URL("./RealOwnerExecutiveOverview.tsx",import.meta.url),"utf8");
 const realOverview = await readFile(
   new URL("./RealOwnerOverview.tsx", import.meta.url),
   "utf8"
@@ -26,7 +27,7 @@ const ownerReadResource = await readFile(
 
 test("Real Owner overview uses the authenticated analytics service", () => {
   assert.match(analytics, /const realMode = mode === "real"/);
-  assert.match(analytics, /<RealOwnerOverview key=\{reportMonth\} month=\{reportMonth\}/);
+  assert.match(analytics, /<RealOwnerExecutiveOverview key=\{reportMonth\} month=\{reportMonth\}/);
   assert.match(analytics, /view === "all" && !realMode/);
   assert.match(realOverview, /\/api\/owner\/analytics\/overview\?month=/);
   assert.doesNotMatch(realOverview, /useOrders|useMaterials|localStorage|sessionStorage/);
@@ -52,7 +53,7 @@ test("Owner reads use visible-only scheduled revalidation and cancellation", () 
   assert.match(ownerReadResource, /document\.addEventListener\("visibilitychange", onVisibilityChange\)/);
   assert.match(ownerReadResource, /document\.visibilityState === "visible"/);
   assert.match(ownerReadResource, /controller\.dispose\(\)/);
-  assert.match(ownerReadResource, /const revalidate = \(\) => void controller\.request\(\)/);
+  assert.match(ownerReadResource, /const revalidate = \(\) => void \(controller\.pending \? controller\.resume\(\) : controller\.request\(\)\)/);
   assert.doesNotMatch(ownerReadResource, /setInterval\([^,]+,\s*30000\)/);
 });
 
@@ -182,7 +183,7 @@ test("Executive department highlights use live records", () => {
 });
 
 test("Executive overview preserves the existing department navigation and drawer", () => {
-  assert.match(analytics, /onNavigate=\{setView\}/);
+  assert.match(analytics, /onNavigate=\{department=>\{.*setView\(department\)/);
   assert.match(departmentHighlights, /onNavigate\(department\.id\)/);
   assert.match(realOverview, /<OwnerMetricDrawer/);
   assert.doesNotMatch(realOverview, />\s*Selected metric\s*</);

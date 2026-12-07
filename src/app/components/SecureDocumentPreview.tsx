@@ -27,6 +27,10 @@ export function SecureDocumentPreview({
     setError("");
 
     async function load() {
+      if (!path.trim()) {
+        setError("This document is unavailable.");
+        return;
+      }
       try {
         const response = await fetch(path, {
           credentials: "same-origin",

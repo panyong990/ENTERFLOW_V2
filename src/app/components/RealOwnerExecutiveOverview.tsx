@@ -1,4 +1,4 @@
-import {useEffect,useState} from "react";
+import {useEffect,useState,useRef} from "react";
 import {
   TrendingUp,Wallet,Calculator,ShoppingCart,
   FileCheck,Truck,ChevronRight
@@ -13,7 +13,8 @@ import {getInventory} from "../api/inventory.js";
 import {listProductionJobOrders} from "../api/productionJobOrders.js";
 import {buildInventoryOverview} from "./ownerInventoryOverview.mjs";
 import {loadOwnerProductionSchedule} from "./ownerProductionSchedule.mjs";
-import {startProductionAutoRefresh} from "./productionAutoRefresh.js";
+import {useOwnerReadResource} from "./owner/useOwnerReadResource";
+import {quotationDecimal} from "../../../shared/quotationPricing.mjs";
 
 type Department=
   "revenue"|"sales"|"payments"|
@@ -104,7 +105,7 @@ async function loadRevenue(month:string,signal:AbortSignal){
 
   check(rows.length===Number(month.slice(5)));
 
-  const trend=rows.map((row:any,index:number)=>{
+  const trend: {month:string;label:string;amount:string;value:number}[]=rows.map((row:any,index:number)=>{
     check(row.month===month.slice(0,4)+"-"+
       String(index+1).padStart(2,"0"));
 
@@ -123,7 +124,7 @@ async function loadRevenue(month:string,signal:AbortSignal){
 
   const invoicedSales=decimal(data.summary.invoicedSales);
 
-  check(Number(trend.at(-1)?.amount)===Number(invoicedSales));
+  check(quotationDecimal(trend.at(-1)?.amount,2)===quotationDecimal(invoicedSales,2));
 
   return {invoicedSales,trend};
 }
@@ -319,69 +320,23 @@ function Metric({label,value,color=navy,icon:Icon,note,onClick}:{
 export function RealOwnerExecutiveOverview({
   month,onNavigate
 }:Props){
-  const [data,setData]=useState<Partial<Reports>>({});
-  const [failures,setFailures]=useState<Department[]>([]);
-  const [loading,setLoading]=useState(true);
-  const [revision,setRevision]=useState(0);
-
-  useEffect(()=>{
-    const controller=new AbortController();
-    const signal=controller.signal;
-    let pending=false;
-
-    const loaders={
-      revenue:()=>loadRevenue(month,signal),
-      sales:()=>loadSales(month,signal),
-      payments:()=>loadPayments(month,signal),
-      production:()=>loadProduction(month,signal),
-      inventory:()=>loadInventory(signal),
-      logistics:()=>loadLogistics(month,signal)
-    };
-
-    async function load(){
-      if(pending||signal.aborted)return;
-      pending=true;
-
-      try{
-        // Limit simultaneous requests to two.
-        for(let index=0;index<departments.length;index+=2){
-          if(signal.aborted)return;
-
-          await Promise.all(
-            departments.slice(index,index+2).map(async key=>{
-              try{
-                const result=await loaders[key]();
-
-                if(signal.aborted)return;
-
-                setData(previous=>({...previous,[key]:result}));
-                setFailures(previous=>previous.filter(
-                  item=>item!==key
-                ));
-              }catch{
-                if(!signal.aborted)
-                  setFailures(previous=>
-                    previous.includes(key)?previous:[...previous,key]
-                  );
-              }
-            })
-          );
-        }
-      }finally{
-        pending=false;
-        if(!signal.aborted)setLoading(false);
-      }
+  const previous=useRef<{month:string;data:Partial<Reports>}>({month,data:{}});
+  const resource=useOwnerReadResource(`owner:executive:${month}`,true,async signal=>{
+    const data:Partial<Reports>=previous.current.month===month?{...previous.current.data}:{};
+    const failures:Department[]=[];
+    const loaders={revenue:()=>loadRevenue(month,signal),sales:()=>loadSales(month,signal),payments:()=>loadPayments(month,signal),production:()=>loadProduction(month,signal),inventory:()=>loadInventory(signal),logistics:()=>loadLogistics(month,signal)};
+    for(let index=0;index<departments.length;index+=2){
+      if(signal.aborted)throw new Error('Request cancelled');
+      await Promise.all(departments.slice(index,index+2).map(async key=>{
+        try { const result=await loaders[key]();Object.assign(data,{[key]:result}); }
+        catch { failures.push(key); }
+      }));
     }
-
-    void load();
-
-    const stop=startProductionAutoRefresh(load);
-
-    return ()=>{
-      controller.abort();
-      stop();
-    };
-  },[month,revision]);
+    if(signal.aborted)throw new Error('Request cancelled');
+    return {data,failures};
+  });
+  const data=resource.data?.data??{},failures=resource.data?.failures??[],loading=resource.loading;
+  useEffect(()=>{if(resource.data)previous.current={month,data:resource.data.data};},[month,resource.data]);
 
   const {revenue,sales,payments,production,inventory,logistics}=data;
 
@@ -426,7 +381,7 @@ export function RealOwnerExecutiveOverview({
           Refresh unavailable for {failures.join(", ")}.
           Showing last available values, if any.
           <button type="button" className="ml-3 font-bold underline"
-            onClick={()=>setRevision(v=>v+1)}>Retry</button>
+            onClick={()=>void resource.refresh()}>Retry</button>
         </div>
       )}
 
@@ -521,7 +476,7 @@ export function RealOwnerExecutiveOverview({
 
       <div className="grid min-w-0 gap-5 xl:grid-cols-2">
 
-        
+
 <div className="flex min-w-0 flex-col [&>section]:flex-1">
   {sales?(
     <OwnerSalesConversion pipeline={sales.pipeline}/>
@@ -590,7 +545,7 @@ export function RealOwnerExecutiveOverview({
 
         </section>
 
-        
+
 <section className={panel} aria-label="Logistics">
 
   <SectionTitle title="Logistics"

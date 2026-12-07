@@ -20,7 +20,7 @@ const categories = new Map([
 
 const operations = new Set([
   ...['quotations','purchaseOrder','jobOrders','delivery','invoices','payments','detail'].map(operation => `orders.read.${operation}`),
-  'sales.dashboard', 'inventory.list', 'auth.register',
+  'sales.dashboard', 'inventory.list', 'auth.register', 'client.inquiry.submit',
   ...['list', 'detail', 'rejectInquiry', 'createQuotation', 'rejectionHistory', 'quotations',
     'processPurchaseOrder', 'generateInvoice', 'createJobOrders', 'purchaseOrder',
     'jobOrders', 'delivery', 'stockAvailability'].map(operation => `sales.orders.${operation}`)

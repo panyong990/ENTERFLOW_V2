@@ -6,7 +6,7 @@ import {
   notificationStyle,
   type Department,
 } from "../store/notifications";
-import { notificationTargetId } from "../notificationModel.mjs";
+import { notificationCategoriesForRole, notificationTargetId, ownerAnalyticsViewForCategory } from "../notificationModel.mjs";
 import { useSession } from "../store/session";
 import type { Role } from "./Login";
 import { useOrders } from "../store/orders";
@@ -18,7 +18,7 @@ import { toast } from "sonner";
 interface Props {
   role?: Role;
   clientName?: string;
-  onNavigate?: (id: string, inquiryId?: string) => void;
+  onNavigate?: (id: string, inquiryId?: string, stockRequestId?: string) => void;
 }
 
 export function NotificationBell({ role: roleProp, clientName, onNavigate }: Props) {
@@ -33,8 +33,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
   const countAvailable = session.mode !== 'real' || available && (!loading || items.length > 0);
   const [readFilter, setReadFilter] = useState<"all" | "unread" | "read">("all");
   const [categoryFilter, setCategoryFilter] = useState<"all" | Department>("all");
-  const availableCategories = [...new Set(items.map((notification) => notification.dept))]
-    .sort((left, right) => notificationStyle(left).label.localeCompare(notificationStyle(right).label));
+  const availableCategories = notificationCategoriesForRole(role) as Department[];
   const categoryOptionsKey = availableCategories.join("|");
   const visibleItems = items.filter((notification) => {
     const read = isReadFor(notification, role, notificationClient);
@@ -48,6 +47,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
   const [dropdownMaxHeight, setDropdownMaxHeight] = useState(540);
   const [receiptToView, setReceiptToView] = useState<NonNullable<ReturnType<typeof findReceiptForNotification>> | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const bellButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setReadFilter("all");
@@ -64,6 +64,9 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
     function onClickOutside(e: MouseEvent) {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') { setOpen(false); bellButtonRef.current?.focus(); }
+    }
     function updateDropdownPosition() {
       if (!ref.current) return;
       const bounds = ref.current.getBoundingClientRect();
@@ -78,11 +81,13 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
     if (open) {
       updateDropdownPosition();
       document.addEventListener("mousedown", onClickOutside);
+      document.addEventListener("keydown", onKeyDown);
       window.addEventListener("resize", updateDropdownPosition);
       window.addEventListener("scroll", updateDropdownPosition, true);
     }
     return () => {
       document.removeEventListener("mousedown", onClickOutside);
+      document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", updateDropdownPosition);
       window.removeEventListener("scroll", updateDropdownPosition, true);
     };
@@ -100,7 +105,13 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
     }
     const destination = notificationDestination(notification, role);
     if (destination) {
-      if (canNavigateToNotification(role, destination)) navigate?.(destination, notificationTargetId(notification));
+      if (canNavigateToNotification(role, destination)) navigate?.(destination,
+        role === 'owner' ? undefined
+          : role === 'production' ? notification.jobOrderId ?? notificationTargetId(notification)
+          : role === 'logistics' ? notification.deliveryId ?? notificationTargetId(notification)
+          : notification.stockRequestId ? notification.inquiryId : notificationTargetId(notification),
+        role === 'owner' ? ownerAnalyticsViewForCategory(notification.dept)
+          : role === 'production' ? notification.materialShortageId : notification.stockRequestId);
       else toast.info("This notification has no destination available to your role.");
     }
     setOpen(false);
@@ -115,7 +126,11 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
   return (
     <div ref={ref} className="relative">
       <button
+        ref={bellButtonRef}
         aria-label={!countAvailable ? 'Notifications (unavailable)' : `Notifications (${unreadCount} unread)`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-controls="notification-bell-popup"
         onClick={() => {
           if (!open && available && !marking) refresh?.();
           setOpen(value => !value);
@@ -135,6 +150,9 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
 
       {open && (
         <div
+          id="notification-bell-popup"
+          role="dialog"
+          aria-label="Notifications"
           className="absolute top-12 z-50 bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col"
           style={{ boxShadow: "0 16px 48px rgba(15,23,42,0.18)", maxHeight: dropdownMaxHeight, width: "min(400px, calc(100vw - 2rem))", left: dropdownLeft }}
         >
@@ -202,13 +220,13 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
           {/* List */}
           <div className="min-h-0 flex-1 overflow-auto">
             {session.mode === 'real' && error && items.length > 0 && <div role="alert" className="px-5 py-2 text-xs text-amber-800">Showing last confirmed notifications. <button onClick={() => refresh?.(true)} className="underline">Retry</button></div>}
-            {session.mode === 'real' && !available ? <div role="status" className="px-5 py-8 text-center font-dm text-xs text-slate-500">Notifications are unavailable for this role.</div> : session.mode === 'real' && (loading || error) && items.length === 0 ? <div className="px-5 py-8 text-center font-dm text-xs text-slate-500">{loading ? 'Loading notifications…' : error}<button onClick={() => refresh?.(true)} className="ml-2 rounded border px-2 py-1">Retry</button></div> : items.length === 0 ? (
+            {session.mode === 'real' && !available ? <div role="status" className="px-5 py-8 text-center font-dm text-xs text-slate-500">Notifications are unavailable for this role.</div> : session.mode === 'real' && (loading || error) && items.length === 0 ? <div className="px-5 py-8 text-center font-dm text-xs text-slate-500">{loading ? 'Loading notifications…' : error}<button onClick={() => refresh?.(true)} className="ml-2 rounded border px-2 py-1">Retry</button></div> : items.length === 0 && categoryFilter === "all" ? (
               <div className="px-5 py-8 text-center font-dm" style={{ fontSize: 12, color: "#94A3B8" }}>
                 No notifications for your role yet.
               </div>
             ) : visibleItems.length === 0 ? (
               <div className="px-5 py-8 text-center font-dm" style={{ fontSize: 12, color: "#94A3B8" }}>
-                No notifications match these filters.
+                {categoryFilter === "all" ? "No notifications match these filters." : `No ${notificationStyle(categoryFilter).label} notifications match these filters.`}
               </div>
             ) : (
               visibleItems.map((n) => {
@@ -219,7 +237,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
                     key={n.id}
                     onClick={() => handleClick(n)}
                     className="w-full px-5 py-3 flex flex-col gap-1 text-left hover:bg-slate-50 border-b border-slate-100 transition-colors"
-                    style={{ backgroundColor: read ? "white" : "#FEFCE8" }}
+                    style={{ backgroundColor: read ? "white" : "#FFF7F7" }}
                   >
                     <div className="flex items-center gap-2">
                       <span className="font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 9, fontWeight: 800, backgroundColor: d.bg, color: d.color, letterSpacing: 0.5, textTransform: "uppercase" }}>

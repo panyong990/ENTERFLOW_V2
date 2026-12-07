@@ -137,7 +137,7 @@ export function StockRequestsProvider({ children, mode = "demo" }: { children: R
       materials,
     };
     const allSufficient = materials.length > 0 && materials.every((material) => material.status === "sufficient");
-    const next = requestsRef.current.map((item) => item.requestId !== requestId ? item : {
+    const next = requestsRef.current.map((item): StockRequest => item.requestId !== requestId ? item : {
       ...item,
       status: allSufficient ? "updated" : "update_requested",
       latestResponse: response,
@@ -156,7 +156,7 @@ export function StockRequestsProvider({ children, mode = "demo" }: { children: R
     if (!request || !request.latestResponse
       || (request.status !== "responded" && request.status !== "updated")
       || (!requestedMaterials && !request.latestResponse.materials.some((material) => material.status === "shortage"))) return false;
-    const next = requestsRef.current.map((item) => item.requestId === requestId ? {
+    const next = requestsRef.current.map((item): StockRequest => item.requestId === requestId ? {
       ...item,
       status: "update_requested",
       updateRequestedAt: new Date().toISOString(),

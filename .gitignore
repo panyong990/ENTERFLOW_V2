@@ -50,3 +50,27 @@ node_modules
 /backend/src/**/*.bak
 /src/app/**/*.bak
 /backend/test/evidence/**/*.log
+
+# Local verification evidence (permanent tooling lives under scripts/verification
+# and backend/test/support; do not ignore those source directories).
+/.step411-finala-audit/
+/.step411-gatea-evidence/
+/.step411-gateb-evidence/
+/.step411-r12-evidence/
+/.step412a-evidence/
+/.step413-evidence/
+/.step413b-evidence/
+/.step413c-evidence/
+/.step413d-evidence/
+/.step411k-build/
+/__pycache__/
+/Step413D_Archive_and_Relocation_Manifest.json
+/step414-membership.local.json
+/.step414a-evidence/
+/.step414b-evidence/
+/Step414A_Final_Test_Results.json
+
+# Root task-local diagnostics/private launchers are not delivery source.
+# Permanent verification stays under scripts/verification and backend/test/support.
+/.step41*
+/debug.log

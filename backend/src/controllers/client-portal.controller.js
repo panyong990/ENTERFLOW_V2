@@ -30,6 +30,10 @@ function respond(response, result, successStatus = 200) {
 
 export function createClientPortalController({ service }) {
   return {
+    orderVersions: async (request,response) => {
+      try{return respond(response,await service.orderVersions(request.auth.clientId,request.query));}
+      catch{return respond(response,{success:false,code:'SERVICE_UNAVAILABLE'});}
+    },
     createInquiry: async (request, response) => {
       try { return respond(response, await service.createInquiry(request.auth.clientId, request.auth.userId, request.body), 201); }
       catch { return respond(response, { success: false, code: 'SERVICE_UNAVAILABLE' }); }

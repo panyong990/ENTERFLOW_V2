@@ -45,7 +45,9 @@ test('Sales order list is company-wide, filtered, sorted, paginated, and not dup
   assert.equal(result.data.items.length, 1);
   assert.equal(result.data.items[0].id, '9007199254740993');
   assert.equal(result.data.items[0].archived, false);
-  assert.equal(h.calls.length, 2);
+  assert.equal(h.calls.length, 4);
+  assert.deepEqual(h.calls[2].params,['9007199254740993']);
+  assert.deepEqual(h.calls[3].params,['9007199254740993','9007199254740993']);
   assert.match(h.calls[1].sql, /ORDER BY i\.created_at DESC,i\.inquiry_id DESC/);
   assert.deepEqual(h.calls[1].params.slice(-2), ['10', '0']);
 });
@@ -54,7 +56,7 @@ test('cancellation history includes archived orders and filters both count and p
   const h = database({ rows: [{ ...order,status:'cancelled', archiveReason: 'cancelled', archivedAt: '2026-11-18T00:00:00Z' }] });
   const result = await createSalesOrdersService(h).list({ status: 'all', cancellationStatus: 'approved', pageSize: '10' });
   assert.equal(result.data.items[0].archived, true);
-  for (const call of h.calls) {
+  for (const call of h.calls.slice(0,2)) {
     assert.match(call.sql, /EXISTS\(SELECT 1 FROM cancellation_request cr WHERE cr.inquiry_id=i.inquiry_id AND cr.status=\?\)/);
     assert.doesNotMatch(call.sql, /o.archived_at IS NULL/);
     assert.deepEqual(call.params.slice(0,1),['approved']);
@@ -213,6 +215,7 @@ function quotationDatabase({missingPrice=false,unitPrice='10',existingQuotes=[],
 const quotationBody = {
   deliveryMethodId:'82', status: 'sent', issuedOn: '2026-11-18', validUntil: '2026-12-18', paymentTermCode: 'NET15',
   timeOfDelivery: '14 days', placeOfDelivery: 'Client site', note: 'Prepared estimate', noteHighlighted: false,
+  shipping: { label: 'Lalamove', amount: '15.50', includeInUnitPrice: false },
   downpaymentPercent: 20, vatType: 'Exclusive', vatRate: 12, includeLabor: true, applyMarkup: true, applyVat: false,
   discountPercent: 0, costing:[{orderItemId:'11',uomId:'1',laborCost:5,markupPercent:10,materials:[{rawMaterialId:'61',qtyPerFilter:'2',uomId:'1'}]}]
 };
@@ -221,11 +224,13 @@ test('Sales quotation preparation calculates server-side costing, persists a sen
   const h = quotationDatabase();
   const result = await createSalesOrdersService(h).createQuotation('91',{...quotationBody,baseQuotationId:h.savedQuotes.at(-1)?.id??null}, { userId: '8', roleCode: 'sales', accountType: 'employee' });
   assert.equal(result.success, true);
-  assert.equal(result.data.totalAmount, '55.00');
+  assert.equal(result.data.totalAmount, '70.50');
+  assert.equal(h.savedQuotes.at(-1).subtotal, '55.00');
+  assert.equal(h.savedQuotes.at(-1).addonsTotal, '15.50');
   assert.equal(result.data.rawMaterialCost, '40.00');
   assert.equal(result.data.laborCost, '10.00');
   assert.equal(result.data.markupAmount, '5.00');
-  assert.equal(result.data.downpaymentAmount, '11.00');
+  assert.equal(result.data.downpaymentAmount, '14.10');
   const bomQuery=h.calls.find(call=>call.sql.includes('FROM raw_material WHERE'))?.sql??'';
   assert.match(bomQuery, /is_active=1 FOR SHARE/);
   assert.match(bomQuery, /FROM raw_material WHERE/);
@@ -239,13 +244,13 @@ test('Sales quotation history returns only the selected estimate material snapsh
 });
 
 for (const [label, overrides, total] of [
-  ['exclusive VAT after discount', { vatType: 'Exclusive', applyVat: true, vatRate: 12, discountPercent: 10 }, '55.44'],
-  ['inclusive VAT', { vatType: 'Inclusive', applyVat: true, vatRate: 12, discountPercent: 10 }, '49.50'],
-  ['zero-rated VAT', { vatType: 'Zero-Rated', applyVat: true, vatRate: 12, discountPercent: 10 }, '49.50'],
-  ['disabled VAT', { applyVat: false, vatRate: 12, discountPercent: 10 }, '49.50'],
-  ['disabled labor', { includeLabor: false, vatType: 'Exclusive', applyVat: true, vatRate: 12, discountPercent: 10 }, '44.35'],
-  ['disabled markup', { applyMarkup: false, vatType: 'Exclusive', applyVat: true, vatRate: 12, discountPercent: 10 }, '50.40'],
-  ['full discount', { discountPercent: 100 }, '0.00'],
+  ['exclusive VAT after discount', { vatType: 'Exclusive', applyVat: true, vatRate: 12, discountPercent: 10 }, '70.94'],
+  ['inclusive VAT', { vatType: 'Inclusive', applyVat: true, vatRate: 12, discountPercent: 10 }, '65.00'],
+  ['zero-rated VAT', { vatType: 'Zero-Rated', applyVat: true, vatRate: 12, discountPercent: 10 }, '65.00'],
+  ['disabled VAT', { applyVat: false, vatRate: 12, discountPercent: 10 }, '65.00'],
+  ['disabled labor', { includeLabor: false, vatType: 'Exclusive', applyVat: true, vatRate: 12, discountPercent: 10 }, '59.85'],
+  ['disabled markup', { applyMarkup: false, vatType: 'Exclusive', applyVat: true, vatRate: 12, discountPercent: 10 }, '65.90'],
+  ['full discount', { discountPercent: 100 }, '15.50'],
 ]) test(`Sales server calculation preserves ${label}`, async () => {
   const h = quotationDatabase();
   const result = await createSalesOrdersService(h).createQuotation('91', { ...quotationBody, ...overrides }, { userId: '8', roleCode: 'sales', accountType: 'employee' });

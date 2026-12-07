@@ -66,7 +66,7 @@ function SidebarContent({ active = "dashboard", onNavigate, onLogout, role, badg
   const {mode}=useSession();
   const allowed = allowedFor[role];
   const useOwnerAnalytics = role === "owner" && Boolean(ownerAnalytics);
-  const visible = useOwnerAnalytics ? ownerAnalyticsItems : navItems.filter((n) => (allowed.includes(n.id) || (role === "production" && mode === "real" && n.id === "production-calendar")) && (n.id!=='inquiry-rejections'||mode==='real') && !(role === "accounting" && n.id === "sales") && !(role === "owner" && ["clients","users","settings"].includes(n.id)));
+  const visible = useOwnerAnalytics ? ownerAnalyticsItems : navItems.filter((n) => (allowed.includes(n.id) || ((role === "production" || role === "operations") && mode === "real" && n.id === "production-calendar")) && (n.id!=='inquiry-rejections'||mode==='real') && !(role === "accounting" && n.id === "sales") && !(role === "owner" && ["clients","users","settings"].includes(n.id)));
   const meta = roleMetas[role];
   const sb = { ...roleSidebar[role], user: userName ?? roleSidebar[role].user };
   const initials = sb.user.split(" ").map(s => s[0]).slice(0, 2).join("");

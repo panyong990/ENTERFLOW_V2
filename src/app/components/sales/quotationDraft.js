@@ -1,9 +1,11 @@
 // Restore editable inputs only. Saved monetary strings stay in document history;
 // the server recalculates prices for every newly saved revision.
+/** @param {import('../useSalesOrderDocuments').SalesQuotation[]} quotations @param {import('../useSalesOrders').SalesOrderItem[]} items */
 export function restoreQuotationInputs(quotations, items) {
   const latest = [...quotations].filter(q => ['draft', 'approved', 'sent', 'accepted', 'superseded', 'rejected', 'expired'].includes(q.status))
     .sort((a, b) => b.revisionNumber - a.revisionNumber)[0];
   if (!latest) return { costs: {}, document: undefined, latest: undefined };
+  /** @type {Record<number, import('../../store/materials').CostConfig>} */
   const costs = {};
   items.forEach((item, index) => {
     const row = latest.costing?.find(cost => String(cost.orderItemId) === String(item.id));

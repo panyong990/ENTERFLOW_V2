@@ -104,8 +104,9 @@ test('one sketch commits inquiry, metadata, link and receipt together with no ob
   assert.equal(h.state.objects.size, 1);
   assert.equal(h.state.files[0].params[5], '7');
   assert.equal(h.state.files[0].params[6].length, 64);
-  assert.deepEqual(Object.keys(result.data).sort(), ['id', 'itemCount', 'reference', 'stageCode', 'submittedAt']);
-  assert.match(result.data.reference, /^INQ-[a-f0-9-]{36}$/);
+  assert.deepEqual(Object.keys(result.data).sort(), ['id', 'itemCount', 'legacyReference', 'reference', 'stageCode', 'submittedAt']);
+  assert.equal(result.data.reference, 'INQ-101');
+  assert.match(result.data.legacyReference, /^INQ-[a-f0-9-]{36}$/);
 });
 
 test('every product requires exactly one sketch, regardless of upload order', async () => {

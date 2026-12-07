@@ -93,7 +93,7 @@ test('profile and orders use authenticated clientId, not caller-supplied ownersh
 
 test('client profile updates use authenticated membership, existing client read permission, and same-origin protection', async t => {
   const h = await harness(t);
-  const body = { industry: 'Manufacturing', addressLine1: 'Synthetic address' };
+  const body = { industry: 'Manufacturing', addressLine1: 'Synthetic address',preferredDeliveryMethodId:'9007199254740993' };
   const response = await h.request('/profile', true, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   assert.equal(response.status, 200);
   assert.deepEqual(h.calls.at(-1), ['profile-update', '21', '9', body, { requestId: undefined }]);

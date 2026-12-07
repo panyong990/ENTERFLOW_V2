@@ -2,8 +2,9 @@ import {pipelineRowSignature,shouldRefreshPipelineDetail} from './pipelineRefres
 
 // One queue for automatic and explicit reads keeps the four-request bound even
 // when a row changes or a mutation completes during an existing batch.
-export function createPipelineDetailReader({load,apply,onError=()=>{},now=()=>Date.now(),concurrency=4}){
+export function createPipelineDetailReader({load,apply,onError=()=>{},now=()=>Date.now(),concurrency=4,automatic=true}){
   const cache=new Map(),errors=new Map(),pending=new Map();
+  const watched=new Map();
   let rows=new Map(),queue=[],active=0,disposed=false;
   function cancel(task){task.controller.abort();task.resolve(false);if(pending.get(task.id)===task)pending.delete(task.id);}
   function drain(){
@@ -17,7 +18,7 @@ export function createPipelineDetailReader({load,apply,onError=()=>{},now=()=>Da
       }).catch(cause=>{
         if(!disposed&&!task.controller.signal.aborted&&pending.get(task.id)===task){errors.set(task.id,true);onError(task.id,cause);}
         return false;
-      }).then(task.resolve).finally(()=>{active--;if(pending.get(task.id)===task)pending.delete(task.id);drain();});
+      }).then(result=>{active--;if(pending.get(task.id)===task)pending.delete(task.id);task.resolve(result);drain();});
     }
   }
   function read(row,force=false){
@@ -29,15 +30,16 @@ export function createPipelineDetailReader({load,apply,onError=()=>{},now=()=>Da
     const task={id,signature,controller:new AbortController(),promise,resolve};pending.set(id,task);queue.push(task);drain();return promise;
   }
   return {
-    updateRows(next){
+    updateRows(next,{forceWatched=false}={}){
       if(disposed)return Promise.resolve([]);
       rows=new Map(next.map(row=>[String(row.id),row]));
       for(const task of pending.values()){const row=rows.get(task.id);if(!row||pipelineRowSignature(row)!==task.signature)cancel(task);}
       for(const id of cache.keys())if(!rows.has(id)){cache.delete(id);errors.delete(id);}
-      return Promise.all(next.map(row=>read(row)));
+      return Promise.all(next.filter(row=>automatic||watched.has(String(row.id))).map(row=>read(row,forceWatched&&watched.has(String(row.id))&&!pending.has(String(row.id)))));
     },
+    watchOrder(id){id=String(id);if(disposed)return()=>{};watched.set(id,(watched.get(id)??0)+1);const row=rows.get(id);if(row)void read(row);return()=>{const count=watched.get(id)??0;if(count<=1)watched.delete(id);else watched.set(id,count-1);};},
     refreshOrder(id){const row=rows.get(String(id));return !disposed&&row?read(row,true):Promise.resolve(false);},
-    dispose(){disposed=true;for(const task of pending.values())cancel(task);queue=[];cache.clear();errors.clear();},
+    dispose(){disposed=true;for(const task of pending.values())cancel(task);queue=[];cache.clear();errors.clear();watched.clear();},
     cache,
   };
 }

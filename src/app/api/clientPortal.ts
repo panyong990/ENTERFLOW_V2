@@ -1,12 +1,13 @@
 import { api, queryString } from "./client";
 
 export interface ClientProfile {
+  preferredDeliveryMethodId?: string | null;
   id: string; companyName: string; industry: string | null; contactPerson: string | null;
   email: string | null; phone: string | null; addressLine1: string | null; addressLine2: string | null;
   cityProvince: string | null; postalCode: string | null; paymentTermCode: string | null;
   paymentTermLabel: string | null; active: boolean; joinedOn: string | null;
 }
-export type ClientProfileUpdate = Partial<Pick<ClientProfile, 'industry' | 'phone' | 'addressLine1' | 'addressLine2' | 'cityProvince' | 'postalCode'>>;
+export type ClientProfileUpdate = Partial<Pick<ClientProfile, 'industry' | 'phone' | 'addressLine1' | 'addressLine2' | 'cityProvince' | 'postalCode' | 'preferredDeliveryMethodId'>>;
 
 export interface ClientOrder {
   legacyReference?: string;
@@ -19,6 +20,7 @@ export interface ClientOrder {
 
 export interface ClientOrderItem { id: string; lineNumber: number; quantity: string | number; specificationId: string; [key: string]: unknown }
 export interface ClientOrderDetail extends ClientOrder {
+  latestQuotationStatus?: string | null;
   items: ClientOrderItem[];
   quotations?: ClientQuotation[];
   purchaseOrder?: ClientPurchaseOrder | null;
@@ -87,6 +89,7 @@ function withQuery(path: string, values: Record<string, string | number | undefi
 }
 
 export const clientPortalApi = {
+  orderVersions: (ids: string[],signal?:AbortSignal)=>api<{contract:string;items:{id:string;version:string}[]}>(withQuery('/api/client/orders/versions',{ids:ids.join(',')}),{signal}),
   profile: (signal?: AbortSignal) => api<ClientProfile>("/api/client/profile", { signal }),
   updateProfile: (input: ClientProfileUpdate, signal?: AbortSignal) => api<ClientProfile>("/api/client/profile", { method: "PATCH", body: input, signal }),
   dashboard: (signal?: AbortSignal) => api<ClientDashboard>("/api/client/dashboard", { signal }),

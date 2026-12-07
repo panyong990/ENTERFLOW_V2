@@ -1,8 +1,8 @@
+import {offlineBrowserCss} from '../../../../backend/test/support/offline-browser-css.mjs';
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {build} from 'esbuild';
-import {readFile,readdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 
 // Actual exported page, adapter, hook, drawer and document viewers; HTTP fixtures
@@ -17,7 +17,7 @@ before(async()=>{
       b.onLoad({filter:/.*/,namespace:'asset'},()=>({loader:'js',contents:`export default '/unused-worker.mjs';`}));
       b.onLoad({filter:/.*/,namespace:'fixture'},a=>({loader:'js',contents:a.path.endsWith('/session')?`export const useSession=()=>({mode:location.search==='?demo'?'demo':'real',role:'operations',userId:'9'});`:a.path.endsWith('/orders')?`export const useOrders=()=>({inquiriesByStage:()=>[]});export const PRODUCTION_STAGES=[];export const hasValidSignedDeliveryReceipt=()=>false;export const poNumberForDisplay=x=>x;`:a.path.endsWith('/notifications')?`export const useNotifications=()=>({push:()=>{}});`:`export const NotificationBell=()=>null;`}));
     }}]});
-  const assets='.vite/accounting-dashboard-build/assets';const cssName=(await readdir(assets)).find(n=>n.endsWith('.css'));const css=await readFile(`${assets}/${cssName}`,'utf8');
+  const css=await offlineBrowserCss();
   server=createServer((req,res)=>{if(req.url==='/bundle.js'){res.setHeader('Content-Type','text/javascript');res.end(result.outputFiles[0].text);}else if(req.url==='/style.css'){res.setHeader('Content-Type','text/css');res.end(css);}else{res.setHeader('Content-Type','text/html');res.end('<!doctype html><link rel="stylesheet" href="/style.css"><div id="root"></div><script src="/bundle.js"></script>');}});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${server.address().port}`;browser=await chromium.launch({headless:true});
 });
@@ -86,20 +86,21 @@ test('Missing persisted receipt documents show unavailable without file actions'
 test('Browser focus and visibility revalidate once without polling or a permanent Refresh action',async t=>{
   let calls=0;const page=await open(t,r=>{calls++;return send(r,data);});await page.getByText('WB-ABC',{exact:true}).waitFor();await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+16000;window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));Date.now=now;});await page.waitForResponse(r=>r.url().includes('/api/operations/logistics?'));await page.getByText('WB-ABC',{exact:true}).waitFor();await page.waitForTimeout(100);assert.equal(calls,2);assert.equal(await page.getByRole('button',{name:/Refresh/}).count(),0);
 });
-test('A list refresh preserves an open signed-receipt preview without refetching details',async t=>{
+test('Focus refreshes selected metadata while preserving the signed-receipt preview without refetching its bytes',async t=>{
   let listCalls=0,detailCalls=0,fileCalls=0;
   const page=await open(t,r=>{
     const path=new URL(r.request().url()).pathname;
     if(path==='/api/operations/logistics'){listCalls++;return send(r,{...data,metrics:{...data.metrics,activeDeliveries:listCalls===1?'32':'33'}});}
     if(path.endsWith('/files/702')){fileCalls++;return r.fulfill({status:200,contentType:'image/png',body:png});}
-    if(path.endsWith('/1')){detailCalls++;return send(r,detail);}
+    if(path.endsWith('/1')){detailCalls++;return send(r,{...detail,driverName:detailCalls===1?'Recorded Driver':'Refreshed Driver'});}
     return normal(r);
   });
   const d=await drawer(page);await d.getByRole('button',{name:'View signed Delivery Receipt',exact:true}).click();
   const preview=page.getByRole('dialog',{name:'Signed Delivery Receipt document',exact:true});await preview.getByAltText('signed-dr.png').waitFor();
   await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+16000;window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));Date.now=now;});
   await page.getByTestId('active-count').filter({hasText:'33'}).waitFor();assert.equal(await d.isVisible(),true);assert.equal(await preview.isVisible(),true);
-  assert.equal(listCalls,2);assert.equal(detailCalls,1);assert.equal(fileCalls,1);
+  await d.getByText('Refreshed Driver',{exact:true}).waitFor();
+  assert.equal(listCalls,2);assert.equal(detailCalls,2);assert.equal(fileCalls,1);
 });
 test('Demo Mode keeps the original page and never requests Real Mode endpoints',async t=>{
   const calls=[];const page=await open(t,r=>{calls.push(r.request().url());return send(r,data);},'?demo');await page.getByRole('heading',{name:'Logistics',exact:true}).waitFor();assert.deepEqual(calls,[]);assert.equal(await page.getByText('WB-ABC',{exact:true}).count(),0);

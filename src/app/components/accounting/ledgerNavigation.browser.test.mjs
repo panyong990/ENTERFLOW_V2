@@ -19,6 +19,21 @@ const summary={totalInvoices:260,totalBilled:'260000.00',pendingCollection:'2600
 const send=(route,data,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(status===200?{success:true,data}:{success:false,code:'SERVICE_UNAVAILABLE',message:'Section unavailable'})});
 const setup=page=>page.getByRole('region',{name:'DOWNPAYMENT / PAYMENT SETUP',exact:true});
 const cycle=page=>page.getByRole('region',{name:'ACTIVE PAYMENT CYCLE',exact:true});
+test('verified payment history preserves a nullable recorded payment type without crashing or inventing one',async t=>{
+  const {page}=await open(t,{custom:async(route,{records})=>{
+    const url=new URL(route.request().url());
+    if(url.pathname!=='/api/accounting/ledger-page')return false;
+    const q=url.searchParams,items=records.filter(row=>row.section===q.get('section')).slice(0,1);
+    const payments=items.map(row=>({id:'10001',invoiceId:row.id,orderId:row.orderId,paymentType:null,submittedAmount:'100.00',verifiedAmount:'100.00',verificationStatus:'verified',proofFileId:null,paidOn:null,submittedAt:'2026-12-05T08:00:00Z',reviewedAt:null,method:'Bank Transfer',referenceNumber:'Recorded reference',rejectionReason:null}));
+    await send(route,{items,payments,proofs:[],total:items.length,page:1,pageSize:Number(q.get('pageSize'))});
+    return true;
+  }});
+  const errors=[];page.on('pageerror',error=>errors.push(error.message));
+  await setup(page).getByRole('button',{name:'View All',exact:true}).click();
+  await setup(page).getByText('INV-001',{exact:true}).click();
+  await setup(page).getByText(/Unavailable.*Bank Transfer.*Recorded reference/).waitFor().catch(async error=>{console.log('NULL TYPE FIXTURE',await page.locator('body').innerText(),errors);throw error;});
+  assert.deepEqual(errors,[]);
+});
 async function open(t,{custom,demo=false,controlled=false}={}){
   const page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(6500);t.after(()=>page.close());const calls=[],records=Array.from({length:260},(_,n)=>invoice(n+1)),reviewed=new Set();
   if(controlled)await installAccountingClock(page);
@@ -84,7 +99,7 @@ test('existing expanded payment controls verify once and re-read authoritative r
 });
 test('Demo stays independent and Paid & Closed History retains its existing navigation',async t=>{
   const demo=await open(t,{demo:true});await demo.page.getByRole('heading',{name:'Payments Ledger',exact:true}).waitFor();assert.equal(demo.calls.length,0);assert.equal(await demo.page.getByRole('button',{name:'View All',exact:true}).count(),3);
-  const {page,calls}=await open(t);await setup(page).getByText('INV-001',{exact:true}).waitFor();await page.getByRole('button',{name:/View Paid & Closed History/}).click();await page.getByRole('heading',{name:'Paid & Closed History',exact:true}).waitFor();assert.ok(calls.some(c=>c.path==='/api/accounting/invoices'));
+  const {page,calls}=await open(t);await setup(page).getByText('INV-001',{exact:true}).waitFor();await page.getByRole('button',{name:/View Paid & Closed History/}).click();await page.getByRole('heading',{name:'Paid & Closed History',exact:true}).waitFor();assert.ok(calls.some(c=>c.path==='/api/accounting/ledger-page'&&c.query.section==='history'));
 });
 
 test('dedicated status changes reset page atomically and do not reload the summary',async t=>{
@@ -141,7 +156,7 @@ test('official receipt confirmation remains protected and issuance immediately s
   let issued=false;const settled={...invoice(1),status:'paid',verifiedAmount:'1000.00',verifiedDownpaymentAmount:'200.00',outstandingAmount:'0.00',hasPendingProof:0,latestProofStatus:'verified',lines:[]};
   const {page,calls}=await open(t,{controlled:true,custom:async route=>{
     const url=new URL(route.request().url());
-    if(url.pathname==='/api/accounting/invoices'){await send(route,[{...settled,officialReceiptStatus:issued?'issued':'not_issued',officialReceiptReference:issued?'OR-001':null,officialReceiptDocumentId:issued?'71':null}]);return true;}
+    if(url.pathname==='/api/accounting/ledger-page'&&url.searchParams.get('section')==='history'){await send(route,{items:[{...settled,officialReceiptStatus:issued?'issued':'not_issued',officialReceiptReference:issued?'OR-001':null,officialReceiptDocumentId:issued?'71':null}],payments:[],proofs:[],total:1,page:1,pageSize:10});return true;}
     if(url.pathname==='/api/accounting/invoices/1'){await send(route,settled);return true;}
     if(url.pathname.endsWith('/official-receipt')){assert.equal(route.request().method(),'POST');assert.deepEqual(route.request().postDataJSON(),{confirmed:true});issued=true;await send(route,{documentId:'71',reference:'OR-001',alreadyIssued:false});return true;}return false;
   }});
@@ -149,7 +164,7 @@ test('official receipt confirmation remains protected and issuance immediately s
   const number=page.getByLabel('OR Number');assert.equal(await number.getAttribute('readonly'),'');const input=await number.inputValue(),before=calls.length;
   await page.evaluate(()=>{window.accountingAdvance(61_000);window.accountingTick();});await page.waitForTimeout(100);assert.equal(calls.length,before);assert.equal(await number.inputValue(),input);
   await page.getByRole('button',{name:'Issue Official Receipt',exact:true}).last().click();await page.getByRole('button',{name:'View Official Receipt',exact:true}).waitFor();await page.waitForTimeout(150);
-  assert.equal(calls.filter(c=>c.method==='POST').length,1);assert.equal(calls.filter(c=>c.path==='/api/accounting/invoices').length,2);
+  assert.equal(calls.filter(c=>c.method==='POST').length,1);assert.equal(calls.filter(c=>c.path==='/api/accounting/ledger-page'&&c.query.section==='history').length,2);
 });
 
 test('incoming fulfillment signed-receipt rows paginate past one hundred through the server',async t=>{
@@ -166,4 +181,60 @@ test('incoming fulfillment signed-receipt rows paginate past one hundred through
   await region.getByText('INV-430',{exact:true}).waitFor();assert.equal(await region.locator('tbody>tr').count(),10);
   assert.equal(await region.getByText('FULLY PAID',{exact:true}).count(),10);
   assert.ok(calls.some(c=>c.query.section==='fulfillment'&&c.query.page==='13'));
+});
+
+
+test('held ledger GET blocks fresh payment decisions and preserves selected proof identity until reconciliation',async t=>{
+  let hold=false;const pending=[];
+  const {page,calls}=await open(t,{controlled:true,custom:async(route,{records})=>{
+    const u=new URL(route.request().url());
+    if(hold&&u.pathname==='/api/accounting/ledger-page'){
+      await new Promise(resolve=>pending.push(resolve));
+      const q=u.searchParams,items=records.filter(r=>r.section===q.get('section')).slice(0,5);
+      await send(route,{items,payments:items.map(r=>({id:String(Number(r.id)+10000),invoiceId:r.id,orderId:r.orderId,paymentType:'DOWNPAYMENT',submittedAmount:'100.00',verifiedAmount:null,verificationStatus:'pending',proofFileId:'55'})),proofs:items.map(r=>({id:String(Number(r.id)+10000),invoiceId:r.id,orderId:r.orderId,verificationStatus:'pending',fileId:'55'})),total:q.get('section')==='fulfillment'?0:130,page:1,pageSize:5});return true;
+    }return false;
+  }});
+  await setup(page).getByText('INV-001',{exact:true}).waitFor();await cycle(page).getByText('INV-131',{exact:true}).waitFor();
+  await setup(page).getByText('INV-001',{exact:true}).click();const proof=setup(page).locator('button[aria-controls="client-payment-details-1:10001"]');await proof.click();
+  hold=true;await page.evaluate(()=>{window.accountingAdvance(61_000);window.accountingTick();});await page.waitForTimeout(100);assert.equal(pending.length,3);
+  const reject=setup(page).getByRole('button',{name:'Reject Payment',exact:true}).first(),verify=setup(page).getByRole('button',{name:'VERIFY PAYMENT',exact:true}).first();
+  assert.equal(await reject.isDisabled(),true);assert.equal(await verify.isDisabled(),true);
+  assert.equal(await proof.getAttribute('aria-expanded'),'true');assert.equal(await page.getByRole('dialog').count(),0);
+  hold=false;pending.splice(0).forEach(resolve=>resolve());await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Reject Payment'&&!b.disabled));
+  await reject.click();const dialog=page.getByRole('dialog',{name:'Reject Payment',exact:true});await dialog.getByRole('textbox').fill('Retain this exact reason and proof selection');
+  const before=calls.length;await page.evaluate(()=>{window.accountingAdvance(61_000);window.accountingTick();});await page.waitForTimeout(100);
+  assert.equal(await dialog.getByRole('textbox').inputValue(),'Retain this exact reason and proof selection');assert.equal(calls.length,before);
+  assert.equal(await proof.getAttribute('aria-expanded'),'true');assert.equal(calls.filter(c=>c.method==='POST').length,0);
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();await page.waitForTimeout(150);assert.ok(calls.length>before,'reads resume after protection ends');
+});
+
+test('legacy invoice GET begun before receipt confirmation cannot replace its captured invoice or issue a transaction',async t=>{
+  const settled={...invoice(1),status:'paid',verifiedAmount:'1000.00',verifiedDownpaymentAmount:'200.00',outstandingAmount:'0.00',hasPendingProof:0,latestProofStatus:'verified',lines:[]};
+  let hold=false,release;const {page,calls}=await open(t,{controlled:true,custom:async route=>{
+    const p=new URL(route.request().url()).pathname;
+    if(p==='/api/accounting/ledger-page'&&new URL(route.request().url()).searchParams.get('section')==='history'){
+      if(hold)await new Promise(resolve=>release=resolve);
+      await send(route,{items:[settled],payments:[],proofs:[],total:1,page:1,pageSize:10});return true;
+    }if(p==='/api/accounting/invoices/1'){await send(route,settled);return true;}return false;
+  }});
+  await setup(page).getByText('INV-001',{exact:true}).waitFor();await page.getByRole('button',{name:/View Paid & Closed History/}).click();await page.getByRole('button',{name:'Issue Official Receipt',exact:true}).waitFor();
+  hold=true;await page.evaluate(()=>{window.accountingAdvance(61_000);window.accountingTick();});await page.waitForTimeout(100);assert.equal(typeof release,'function');
+  await page.getByRole('button',{name:'Issue Official Receipt',exact:true}).click();const number=page.getByLabel('OR Number');await number.waitFor();const before=await number.inputValue();
+  hold=false;release();await page.waitForTimeout(100);assert.equal(await number.inputValue(),before);assert.equal(await number.getAttribute('readonly'),'');
+  assert.equal(calls.filter(c=>c.method==='POST').length,0);assert.match(await number.locator('xpath=../../..').textContent(),/INV-001/);
+  await page.getByRole('button',{name:'Cancel',exact:true}).last().click();const count=calls.length;await page.evaluate(()=>{window.accountingAdvance(61_000);window.accountingTick();});await page.waitForTimeout(150);assert.ok(calls.length>count);
+});
+
+test('settled history: >100 closed invoices, full-population date/search, exact preview and preserved maintenance scope',async t=>{
+ let fail=false;const settled=Array.from({length:137},(_,n)=>({...invoice(n+1000),reference:'CLOSED-'+(n+1),section:'history',status:'paid',verifiedAmount:'1000.00',outstandingAmount:'0.00',hasPendingProof:n>134?1:0,companyName:n===124?'Older settled needle':'Settled client',issuedOn:n%2?'2026-12-05':'2025-01-01'}));
+ const {page,calls}=await open(t,{controlled:true,custom:async route=>{
+  const u=new URL(route.request().url());if(u.pathname==='/api/accounting/ledger-page'&&u.searchParams.get('section')==='history'){
+   if(fail){await send(route,null,503);return true;}const q=u.searchParams;let rows=settled.filter(r=>!r.hasPendingProof);if(q.get('q'))rows=rows.filter(r=>r.companyName.includes(q.get('q'))||r.reference.includes(q.get('q')));if(q.get('from'))rows=rows.filter(r=>r.issuedOn>=q.get('from'));if(q.get('to'))rows=rows.filter(r=>r.issuedOn<=q.get('to'));const size=10,total=rows.length,p=Math.min(Number(q.get('page')),Math.max(1,Math.ceil(total/size)));await send(route,{items:rows.slice((p-1)*size,p*size),payments:[],proofs:[],total,page:p,pageSize:size});return true;
+  }
+  if(u.pathname.startsWith('/api/accounting/invoices/')){await send(route,{...settled.find(r=>r.id===u.pathname.split('/').at(-1)),lines:[]});return true;}return false;
+ }});
+ await setup(page).getByText('INV-001',{exact:true}).waitFor();await page.getByRole('button',{name:/View Paid & Closed History/}).click();await page.getByText('Showing 1–10 of 135 settled invoices.').waitFor();await page.getByRole('button',{name:'Page 14',exact:true}).click();await page.getByText('Showing 131–135 of 135 settled invoices.').waitFor();await page.getByText('CLOSED-135',{exact:true}).waitFor();assert.equal(await page.getByText('CLOSED-136',{exact:true}).count(),0);
+ await page.getByPlaceholder('Search invoice, PO, or client...').fill('Older settled needle');await page.getByText('Showing 1–1 of 1 settled invoices.').waitFor();await page.getByText('CLOSED-125',{exact:true}).click();await page.getByRole('button',{name:'View Invoice',exact:true}).first().click();await page.waitForTimeout(100);assert.ok(calls.some(c=>c.path==='/api/accounting/invoices/1124'));await page.getByRole('button',{name:'Close',exact:true}).last().click();
+ fail=true;await page.evaluate(()=>{window.accountingAdvance(61_000);window.accountingTick();});await page.getByRole('alert').filter({hasText:'Section unavailable'}).first().waitFor();assert.equal(await page.getByPlaceholder('Search invoice, PO, or client...').inputValue(),'Older settled needle');assert.ok(await page.getByText('CLOSED-125',{exact:true}).count());fail=false;await page.getByRole('button',{name:'Retry',exact:true}).first().click();await page.getByText('Showing 1–1 of 1 settled invoices.').waitFor();
+ await page.getByPlaceholder('Search invoice, PO, or client...').fill('');await page.getByTitle('From',{exact:true}).fill('2025-01-01');await page.getByTitle('To',{exact:true}).fill('2025-01-01');await page.getByText('Showing 1–10 of 68 settled invoices.').waitFor();assert.equal(calls.filter(c=>c.method!=='GET').length,0);assert.ok(calls.some(c=>c.query.section==='history'&&c.query.from==='2025-01-01'));
 });

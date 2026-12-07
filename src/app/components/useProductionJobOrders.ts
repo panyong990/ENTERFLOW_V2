@@ -26,7 +26,7 @@ export interface ProductionJobOrder {
   preparedByName?: string | null;
   requestedDeliveryDate?: string | null;
   deliveryMethodId?: string | null;
-  deliveryMethodLabel?: string | null; createdAt: string | null; status: string; currentStageCursor: number | null;
+  createdAt: string | null; status: string; currentStageCursor: number | null;
   currentStageLabel: string | null; paused: boolean | null; pauseReason: string | null; acceptedQuotationId: string | null;
   purchaseOrderId: string | null; purchaseOrderReference: string | null; poDocumentAvailable: boolean;
   manualHold?: boolean;
@@ -55,11 +55,10 @@ type ProductionAutoRefreshOptions = {
   now?: () => number;
   retainSnapshot?: boolean;
   isProtected?: () => boolean;
-  retainSnapshot?: boolean;
 };
 
 export function useProductionJobOrders(
-  filters: { q: string; status: string; page?: number; pageSize?: number; view?: 'monitoring'; stage?: string; jobStatus?: string; dueDate?: string },
+  filters: { q: string; status: string; page?: number; pageSize?: number; view?: 'monitoring' | 'floor'; createdFrom?: string; createdTo?: string; stage?: string; jobStatus?: string; dueDate?: string },
   selectedId: string | null,
   enabled = true,
   autoRefresh?: { current: boolean },
@@ -139,7 +138,7 @@ export function useProductionJobOrders(
             page?:number;pageSize?:number;
           };
 
-          if(filters.view==='monitoring')validateProductionMonitoringPage(data,filters.pageSize);
+          if(filters.view==='monitoring'||filters.view==='floor')validateProductionMonitoringPage(data,filters.pageSize);
 
           setItems((data.items ?? []).map(mapProductionJobOrder));
           setTotal(Number(data.total ?? 0));

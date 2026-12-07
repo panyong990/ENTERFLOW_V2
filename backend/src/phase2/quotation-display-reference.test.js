@@ -83,6 +83,7 @@ test('Sales and Client reads attach the same exact alias to a quotation and its 
     displayReference: 'QT-001', revisionDisplayReference: 'QT-001-R07' };
   for (const clientId of [null, '29']) {
     const h = phase2Fixture({ handler(sql, params) {
+    if (/^\s*SELECT\s+COUNT\(\*\) paymentCount/.test(sql)) { assert.match(sql,/FROM payment_transaction t/);return [{paymentCount:0,linkedCount:0,documentCount:0,documentId:null}]; }
       if (sql.startsWith('WITH family_rows')) return [matched];
       if (sql.includes('FROM inquiry i JOIN client')) return [{ id: '15', reference: 'INQ-original' }];
       if (sql.includes('FROM quotation WHERE')) return [{ id: '10', reference, revisionNumber: 7, status: 'accepted' }];

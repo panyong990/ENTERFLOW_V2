@@ -25,6 +25,17 @@ export const validSubmissionKey = key =>
   typeof key === 'string' &&
   /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(key);
 
+// Only classify a missing object after the caller has checked its record and
+// ownership. Permission, transport and other storage failures stay unavailable.
+async function retrieveStoredObject(objects, input) {
+  try {
+    return await objects.get(input);
+  } catch (error) {
+    requireThat(!['ENOENT', 'NOT_FOUND', 404].includes(error?.code), 'NOT_FOUND');
+    throw error;
+  }
+}
+
 export function createDocumentWorkflowsService({
   db,
   storage,
@@ -1132,7 +1143,7 @@ export function createDocumentWorkflowsService({
 
       requireThat(doc, 'NOT_FOUND');
 
-      const content = await objects.get({
+      const content = await retrieveStoredObject(objects, {
         bucketName: doc.bucketName,
         objectKey: doc.objectKey,
         generation: doc.generation
@@ -1181,7 +1192,7 @@ export function createDocumentWorkflowsService({
       }]);
     }
 
-    const obj = await objects.get({
+    const obj = await retrieveStoredObject(objects, {
       bucketName: doc.bucketName,
       objectKey: doc.objectKey,
       generation: doc.generation
@@ -1276,7 +1287,7 @@ export function createDocumentWorkflowsService({
       'NOT_FOUND'
     );
 
-    const saved = await objects.get({
+    const saved = await retrieveStoredObject(objects, {
       bucketName: record.bucketName,
       objectKey: record.objectKey,
       generation: record.generation

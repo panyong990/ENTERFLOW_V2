@@ -25,7 +25,7 @@ for (const method of methods) {
 }
 test('Sales list binds search, cancellation decision and stage in both count and page SQL', async () => {
   const h = fixture({
-    handler: s => s.startsWith('SELECT COUNT') ? [{
+    handler: s => s.includes('WHERE inquiry_id IN (')||s.includes('UNION ALL SELECT CAST(q.inquiry_id AS CHAR) orderId')?[]:s.startsWith('SELECT COUNT') ? [{
       total: '1'
     }] : s.includes('FROM inquiry i JOIN client') ? [{
       id: '9007199254740993',
@@ -43,13 +43,16 @@ test('Sales list binds search, cancellation decision and stage in both count and
   assert.equal(data.page, 1);
   assert.equal(data.items[0].id, '9007199254740993');
   assert.equal(data.items[0].paymentTermLabel, '30-Day Terms');
-  for (const c of h.calls.filter(c => c.params)) {
+  for (const c of h.calls.filter(c => c.params).slice(0,2)) {
     assert(!c.sql.includes("' OR 1=1"));
     assert(c.params.includes("%' OR 1=1%"));
     assert(c.params.includes('rejected'));
     assert.match(c.sql, /EXISTS\(SELECT 1 FROM cancellation_request/);
   }
-  assert.deepEqual(h.calls.filter(c => c.params).at(-1).params.slice(-2), ['10', '0']);
+  assert.deepEqual(h.calls.filter(c => c.params)[1].params.slice(-2), ['10', '0']);
+  const enrichment=h.calls.filter(c=>c.params).slice(2);
+  assert.equal(enrichment.length,2);
+  for(const call of enrichment)assert(call.params.every(id=>id==='9007199254740993'));
 });
 for (const query of [{
   creatorId: '8'
@@ -91,6 +94,7 @@ test('Invoice overdue calculation uses unpaid balance and due date rather than u
 test('Invoice accounting SQL sums actual approved payments independently of proof-file multiplicity', async () => {
   const h = fixture({
     handler: sql => {
+      if (/^\s*SELECT\s+COUNT\(\*\) paymentCount/.test(sql)) { assert.match(sql,/FROM payment_transaction t/);return [{paymentCount:0,linkedCount:0,documentCount:0,documentId:null}]; }
       assert.match(sql, /SELECT SUM\(t.amount\) FROM payment_transaction/);
       assert.match(sql, /approval_status='approved'/);
       assert(!/JOIN proof_of_payment_file|SUM\(DISTINCT/.test(sql));
@@ -157,24 +161,27 @@ test('Another user cannot mark a notification read', async () => {
   result(await createSalesNotificationsService(h).markRead('10', '99'), 'NOT_FOUND');
   assert.deepEqual(h.calls[0].params, ['99', '10']);
 });
-test('Management revenue aggregates approved transactions once without many-to-many joins', async () => {
-  const h = fixture({
-    handler: sql => {
-      assert(!/JOIN|SUM\(DISTINCT/i.test(sql));
-      assert.match(sql, /payment_transaction/);
+test('Management revenue aggregates audited approved transactions once without monetary fan-out', async () => {
+  const amount = '9007199254740993.00';
+  const h = fixture({ handler: sql => {
+    if (sql.includes('pendingInquiries')) return [{ pendingInquiries:'1', quotationsSent:'2', purchaseOrdersReceived:'3', activePurchaseOrders:'3' }];
+    if (sql.includes('invoice_events')) {
       assert.match(sql, /approval_status='approved'/);
-      return sql.includes('pendingInquiries') ? [{
-        pendingInquiries: '1',
-        quotationsSent: '2',
-        purchaseOrdersReceived: '3',
-        verifiedRevenue: '9007199254740993.00'
-      }] : [{
-        month: '2026-11',
-        amount: '9007199254740993.00'
-      }];
+      assert.doesNotMatch(sql, /SUM\(DISTINCT/i);
+      return [
+        {kind:'invoice',payload:{id:'1',poId:'1',clientId:'1',clientName:'Synthetic',amount,status:'paid',issuedAt:'2026-11-01T00:00:00Z',eventCount:'1',auditAmount:amount}},
+        {kind:'payment',payload:{id:'1',invoiceId:'1',amount,status:'approved',approvedAt:'2026-11-20T02:00:00Z',eventCount:'1',auditAmount:amount}},
+        {kind:'guard',payload:{invalidEvents:'0'}}
+      ];
     }
-  });
-  const data = result(await createSalesDashboardService(h).dashboard());
-  assert.equal(data.verifiedRevenue, '9007199254740993.00');
-  assert.equal(data.monthlyVerifiedRevenue[0].amount, data.verifiedRevenue);
+    if (sql.includes('FROM purchase_order p') || sql.includes('FROM job_order')) return [];
+    throw new Error('Unexpected SQL in audited revenue fixture');
+  }});
+  h.connection.query=async sql=>{assert(['SET TRANSACTION ISOLATION LEVEL REPEATABLE READ','START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY'].includes(sql));h.calls.push({sql});return [[],[]];};
+  const data = result(await createSalesDashboardService({...h,clock:()=>new Date('2026-12-06T06:00:00Z')}).dashboard());
+  assert.equal(data.verifiedRevenue,amount);
+  assert.equal(data.monthlyVerifiedRevenue.find(row=>row.month==='2026-11').amount,amount);
+  assert.equal(data.currentMonthVerifiedRevenue,'0.00');
+  assert.equal(data.monthlyVerifiedRevenue.filter(row=>row.amount!=='0.00').length,1);
+  assert.equal(data.invoices,undefined);assert.equal(data.payments,undefined);
 });

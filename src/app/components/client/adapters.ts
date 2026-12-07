@@ -1,3 +1,4 @@
+import { normalizeClientStage as sharedNormalizeClientStage } from '../../../../shared/orderWorkflowStatus.mjs';
 import { quotationRevisionState } from '../../../../shared/quotationValidity.mjs';
 import { formatWorkflowTimestamp, purchaseOrderFileUploadedAt } from "../../workflowTimestamps.mjs";
 import type { ClientProfile, ClientOrderDetail, ClientQuotation, ClientPurchaseOrder, ClientJobOrder, ClientShipment, ClientInvoice, ClientPayment } from '../../api/clientPortal';
@@ -16,7 +17,7 @@ export interface OrderBundle {
   errors: string[];
 }
 export type Surface = 'orders' | 'jobs' | 'status' | 'shipments' | 'invoices';
-export type ClientView = Inquiry & { source: OrderBundle; orderId: string; publicStage: string; sourceInvoice?: ClientInvoice; sourceJob?: ClientJobOrder; sourceShipment?: ClientShipment };
+export type ClientView = Inquiry & { source: OrderBundle; orderId: string; ownedClientId: string; publicStage: string; sourceInvoice?: ClientInvoice; sourceJob?: ClientJobOrder; sourceShipment?: ClientShipment };
 
 export function draftMoney(value: unknown): number {
   // API decimals remain strings in OrderBundle; numeric draft calculations require exact cents.
@@ -73,16 +74,16 @@ function quote(q: ClientQuotation): QuotationDoc {
   } as QuotationDoc;
 }
 // Public Client contracts expose labels rather than internal stage codes. Unknown labels stay unknown.
-const stages: Record<string, Stage> = { Inquiry: 'inquiry', 'New Inquiry': 'inquiry', Quotation: 'quotation', 'Quotation Sent': 'quotation', 'Purchase Order': 'po', 'PO Received': 'po', 'Job Order': 'jo', 'In Production': 'in_production', 'Quality Inspection': 'quality_inspection', 'Ready for Dispatch': 'ready_for_dispatch', Dispatched: 'dispatched', Delivered: 'delivered', Paid: 'paid', Overdue: 'overdue' };
-const normalizedStages = new Map(Object.entries({ ...stages, 'PO Validation': 'po', 'PO Submitted': 'po' } as Record<string, Stage>)
-  .map(([label, stage]) => [label.toLowerCase(), stage]));
-export function normalizeClientStage(label: string | null | undefined): Stage {
-  return normalizedStages.get(label?.trim().replace(/\s+/g, ' ').toLowerCase() ?? '') ?? 'unavailable';
+export function normalizeClientStage(
+  label: string | null | undefined
+): Stage {
+  return sharedNormalizeClientStage(label) as Stage;
 }
+
 export function project(bundle: OrderBundle, profile: ClientProfile, surface: Surface): ClientView[] {
   const { order, quotations, purchaseOrder } = bundle;
   const latest = quotations.at(-1);
-  const base = { archived:!!order.archivedAt,archiveReason:order.archiveReason??undefined,archiveNote:order.archiveNote??undefined,archiveDate:order.archivedAt??undefined, id: order.id, orderId: order.id, source: bundle, publicStage: order.stageLabel ?? 'Stage unavailable',
+  const base = { archived:!!order.archivedAt,archiveReason:order.archiveReason??undefined,archiveNote:order.archiveNote??undefined,archiveDate:order.archivedAt??undefined, id: order.id, orderId: order.id, ownedClientId: profile.id, source: bundle, publicStage: order.stageLabel ?? 'Stage unavailable',
     code: order.reference, legacyReference: order.legacyReference, clientName: profile.companyName, contactPerson: profile.contactPerson ?? '—',
     paymentTerms: order.paymentTermLabel ?? '—', submittedDate: formatWorkflowTimestamp(order.submittedAt, 'Unavailable'),
     stage: normalizeClientStage(order.stageLabel), products: order.items.map(product),

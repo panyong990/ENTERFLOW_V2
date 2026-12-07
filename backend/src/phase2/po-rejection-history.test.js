@@ -81,7 +81,9 @@ test('all existing decisions remain ordered while the current reason follows the
 });
 
 test('Sales list retains the latest submission reference and separately exposes the original business reference', async () => {
-  const h=fixture({handler(sql){
+  const h=fixture({handler(sql,params){
+    if(sql.startsWith('SELECT CAST(inquiry_id AS CHAR) orderId,CAST(quotation_id AS CHAR)')){assert.deepEqual(params,['19']);return [];}
+    if(sql.includes('FROM cancellation_request WHERE inquiry_id IN')){assert.deepEqual(params,['19','19']);return [];}
     if(sql.startsWith('SELECT COUNT'))return [{total:1}];
     if(sql.includes('FROM inquiry i JOIN client'))return [{id:'19',reference:'INQ-legacy',purchaseOrderId:'17',businessPurchaseOrderId:'15'}];
   }});

@@ -13,7 +13,7 @@ test('Real Inventory keeps the existing interface and routes maintenance through
   assert.match(inventory, /onContextMenu=\{\(event\) =>/);
   assert.match(inventory, /Pencil size=\{13\} \/> Update/);
   assert.match(inventory, /quantityOnHand/);
-  assert.match(inventory, /realMode \? "—"/);
+  assert.match(inventory, /Number\.isFinite\(m\.qtyInStock\)/);
   assert.match(inventory, /const canMaintainRealMaterials = realMode && \(role === "warehouse" \|\| role === "admin"\)/);
   assert.match(inventory, /createInventoryMaterialRequest/);
   assert.match(inventory, /updateInventoryMaterialRequest/);
@@ -47,7 +47,7 @@ test('Sales quotation preview preserves authenticated reference pricing and expl
   assert.match(preparation, /qtyPerFilter: qty/);
   assert.match(preparation, /materials: costingMaterials\[index\]/);
   assert.doesNotMatch(preparation, /approvedCostingPrice\s*[:=]/);
-  assert.match(materials, /getInventory\(controller\.signal\)/);
+  assert.match(materials, /getInventory\(signal\)/);
 });
 
 test('Real Inventory exposes unknown stock separately and shows Finished Goods quantities and status', async () => {
@@ -55,8 +55,8 @@ test('Real Inventory exposes unknown stock separately and shows Finished Goods q
   assert.match(materials, /available: Number\.NaN/);
   const finishedGoods = await readFile(new URL('./FinishedGoodsOrderActivity.tsx', import.meta.url), 'utf8');
   assert.match(finishedGoods, /getFinishedGoodStockStatus/);
-  assert.match(finishedGoods, /stockStatus: warehouseFinishedGoodStatus\(row\.item\)/);
-  assert.match(finishedGoods, /quantityLabel: row\.item\.qtyInStock === null/);
+  assert.match(finishedGoods, /warehouseFinishedGoodStatus\(row\.item\)/);
+  assert.match(finishedGoods, /row\.item\.qtyInStock === null/);
   assert.match(finishedGoods, /row\.item\.quantityStatus === "provisional_sample"/);
   assert.match(finishedGoods, /\{quantityLabel\}/);
   assert.match(finishedGoods, /stockStatus\.label/);
@@ -66,7 +66,10 @@ test('Real Stock Request views retain order, quotation, original stock snapshots
   const warehouseRequests = await readFile(new URL('./RealWarehouseStockRequests.tsx', import.meta.url), 'utf8');
   const salesRequests = await readFile(new URL('./sales/RealSalesStockRequests.tsx', import.meta.url), 'utf8');
   assert.match(warehouseRequests, /<StockRequestsModal/);
-  assert.match(warehouseRequests, /inventoryUpdates/);
+  assert.match(warehouseRequests, /createStockReplenishmentSubmission/);
+  assert.match(warehouseRequests, /verifyStockReplenishment/);
+  assert.match(warehouseRequests, /synchronizeInventory/);
+  assert.doesNotMatch(warehouseRequests, /inventoryUpdates/);
   assert.match(salesRequests, /<StockRequestsModal/);
   assert.match(salesRequests, /createStockRequest/);
   // Readiness now comes from persisted BOM assessments, not the former manual
@@ -89,9 +92,9 @@ test('Real Production uses authenticated Job Order retrieval while keeping the e
   assert.doesNotMatch(productionReal, /label=\{key\} value=\{detail\[key\]\}/);
   assert.match(await readFile(new URL('../api/productionJobOrders.js', import.meta.url), 'utf8'), /\/api\/production\/job-orders/);
   assert.match(operationsProduction, /const realMode = mode === "real"/);
-  assert.match(operationsProduction, /realMode \? "—"/);
+  assert.match(operationsProduction, /Production job order metrics/);
   assert.match(operationsProduction, /useProductionJobOrders/);
-  assert.match(operationsProduction, /Job Orders are loaded from the authenticated Production API/);
+  assert.match(operationsProduction, /view:'monitoring'/);
 });
 
 test('Q02 Warehouse observes only edited fields and keeps raw sample indicators', () => {
@@ -108,9 +111,9 @@ test('Q02 Warehouse observes only edited fields and keeps raw sample indicators'
 
 test('Q02 Stock Request history does not infer current stock status from unversioned request snapshots', async () => {
   const modal = await readFile(new URL('./StockRequestsModal.tsx', import.meta.url), 'utf8');
-  assert.match(modal, /Verification provenance for request-time snapshots is not recorded/);
-  assert.match(modal, /Current stock status uses Warehouse observations/);
-  assert.match(modal, /: !apiMode && "shortageAtRequest" in material/);
+  assert.match(modal, /stockAtRequest/);
+  assert.match(modal, /liveStock/);
+  assert.doesNotMatch(modal, /stockAtRequest\s*\?\?\s*material\.stock/);
   assert.match(modal, /material.stockAtRequest == null \? "Not recorded"/);
   assert.match(modal, /material.shortageAtRequest == null \? "Not recorded"/);
   assert.match(modal, /response.status === "sufficient" \? "SUFFICIENT" : "SHORTAGE"/);

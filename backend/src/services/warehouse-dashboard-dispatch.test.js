@@ -131,3 +131,17 @@ test('Activity sorting handles SQL UTC dates and ISO dates', () => {
 
   assert.equal(result[0].id, '2');
 });
+
+
+test('Unallocated quantities remain eligible after partial printing', async () => {
+  await loadReadyForDispatch({}, async (connection, sql) => {
+    assert.match(sql, /ji\.quantity > COALESCE\(\(/);
+    assert.match(sql, /SUM\(di\.quantity\)/);
+    assert.match(sql, /di\.jo_item_id = ji\.jo_item_id/);
+    assert.match(sql, /d\.jo_id = j\.jo_id/);
+    assert.match(sql, /d\.status <> 'cancelled'/);
+    assert.match(sql, /d\.status = 'pending'/);
+    assert.match(sql, /w\.printed_at IS NOT NULL/);
+    return [];
+  });
+});

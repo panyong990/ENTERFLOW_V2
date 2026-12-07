@@ -1,5 +1,19 @@
 const departments=new Set(['sales','production','warehouse','logistics','payments','system']);
 const clientFacingDepartments=new Set(['sales','logistics','payments']);
+const notificationCategoriesByRole=Object.freeze({
+  sales:Object.freeze(['sales','payments','warehouse']),
+  accounting:Object.freeze(['payments','logistics']),
+  warehouse:Object.freeze(['sales','production','warehouse']),
+  production:Object.freeze(['production','warehouse']),
+  logistics:Object.freeze(['warehouse','logistics']),
+  owner:Object.freeze(['sales','production','warehouse','logistics','payments']),
+  operations:Object.freeze(['sales','production','warehouse','logistics','payments']),
+  default:Object.freeze(['sales','production','warehouse','logistics','payments','system']),
+});
+/** @returns {readonly ('sales'|'production'|'warehouse'|'logistics'|'payments'|'system')[]} */
+export function notificationCategoriesForRole(role) {
+  return notificationCategoriesByRole[role]??notificationCategoriesByRole.default;
+}
 export function notificationListState(totalCount,visibleCount) {
   if(totalCount===0)return 'empty-history';
   return visibleCount===0?'filtered-empty':'records';
@@ -25,16 +39,42 @@ export function notificationTime(value, now=Date.now()) {
   if(minutes<1440)return `${Math.floor(minutes/60)} hr ago`;
   return new Date(timestamp).toLocaleString('en-PH',{timeZone:'Asia/Manila',dateStyle:'medium',timeStyle:'short'});
 }
-export function notificationLink(dept,role) {
+export function notificationLink(dept,role,title) {
   if(role==='client')return ({sales:'orders',payments:'accounting',production:'status',warehouse:'status',logistics:'logistics'})[dept];
   if(role==='accounting')return ({payments:'accounting',logistics:'delivery-receipts'})[dept];
-  if(role==='sales')return dept==='sales'?'sales':undefined;
-  if(dept==='production'&&['production','operations','owner'].includes(role))return 'production';
+  if(role==='sales')return ['sales','payments','warehouse'].includes(dept)?'sales':undefined;
+  if(role==='warehouse'&&dept==='sales')return 'inventory';
+  if(role==='warehouse'&&dept==='production')return 'inventory';
+  if(role==='production'&&dept==='warehouse')return 'production';
+  if(role==='logistics'&&['warehouse','logistics'].includes(dept))return 'logistics';
+  if(role==='owner'&&['sales','production','warehouse','logistics','payments'].includes(dept))return 'analytics';
+  if(role==='operations') {
+    if(dept==='sales')return 'sales';
+    if(dept==='production')return title==='Completed JO ready for Warehouse'?'waybill':'production';
+    if(dept==='warehouse')return title==='Completed JO ready for Warehouse'?'waybill':'inventory';
+    if(dept==='logistics')return 'logistics';
+    return undefined;
+  }
+  if(dept==='production'&&role==='production')return 'production';
   if(dept==='warehouse'&&role==='warehouse')return 'inventory';
   return undefined;
 }
+export function ownerAnalyticsViewForCategory(dept) {
+  return ({sales:'sales',production:'production',warehouse:'inventory',logistics:'logistics',payments:'payments'})[dept];
+}
+const ownerToastTitles=new Set([
+  'New inquiry','Purchase Order received','Invoice issued','Payment verified',
+  'Delivery ready for Receipt','Delivery Receipt ready for issuance',
+  'Signed Delivery Receipt received','All manufacturing stages completed',
+  'Completed JO ready for Warehouse','Production stage reverted'
+]);
+export function shouldToastNotification(role,title) {
+  if(role==='operations')return true;
+  if(role==='owner')return ownerToastTitles.has(title);
+  return ['sales','accounting','warehouse','production','logistics'].includes(role);
+}
 export function notificationTargetId(notification) {
-  return notification.deliveryId ?? notification.invoiceId ?? notification.inquiryId;
+  return notification.stockRequestId ?? notification.materialShortageId ?? notification.inquiryId ?? notification.jobOrderId ?? notification.deliveryId ?? notification.invoiceId;
 }
 // Validate complete pagination before replacing a snapshot. Never silently
 // truncate, duplicate records across pages, or use Demo data on a failed read.

@@ -195,3 +195,126 @@ test("Generated PDF contains every applicable shipment",async()=>{
     await pdf.destroy();
   }
 });
+
+
+function updateExportShipment(input,field,value){
+  const record=input.records.completed[0];
+  const id=record.id;
+
+  record[field]=value;
+
+  for(const group of input.deliveryMethods){
+    for(const row of group.records){
+      if(row.id===id) row[field]=value;
+    }
+  }
+}
+
+test("Reject completion after report generation",()=>{
+  const input=fixture();
+
+  updateExportShipment(input,"completedDate","2026-12-20");
+  updateExportShipment(input,"timeliness","late");
+
+  assert.throws(()=>buildOwnerLogisticsDocument(input),
+    /Invalid Logistics report data/);
+});
+
+test("Reject incorrect delivery timeliness",()=>{
+  const input=fixture();
+
+  updateExportShipment(input,"timeliness","late");
+
+  assert.throws(()=>buildOwnerLogisticsDocument(input),
+    /Invalid Logistics report data/);
+});
+
+test("Reject conflicting delivery method records",()=>{
+  const input=structuredClone(fixture());
+
+  // Separate the method copy from the canonical record,
+  // as happens after JSON serialization.
+  input.deliveryMethods=JSON.parse(
+    JSON.stringify(input.deliveryMethods)
+  );
+
+  input.deliveryMethods[0].records[0].method="Lalamove";
+
+  assert.throws(()=>buildOwnerLogisticsDocument(input),
+    /Invalid Logistics report data/);
+});
+
+test("Reject completion timeliness for pending shipments",()=>{
+  const input=fixture();
+
+  input.records.pending[0].timeliness="on_time";
+
+  assert.throws(()=>buildOwnerLogisticsDocument(input),
+    /Invalid Logistics report data/);
+});
+
+test("Reject future dispatch dates",()=>{
+  const input=fixture();
+
+  updateExportShipment(input,"dispatchDate","2026-12-20");
+
+  assert.throws(()=>buildOwnerLogisticsDocument(input),
+    /Invalid Logistics report data/);
+});
+
+test("Reject future reporting months",()=>{
+  const input=fixture("2027-01",[]);
+
+  assert.throws(()=>buildOwnerLogisticsDocument(input),
+    /Invalid Logistics report data/);
+});
+
+test("Reject invalid report timestamp calendar dates",()=>{
+  const input=fixture();
+
+  input.generatedAt="2026-02-30T08:00:00.000Z";
+
+  assert.throws(()=>buildOwnerLogisticsDocument(input),
+    /Invalid Logistics report data/);
+});
+
+test("Export respects Philippine midnight",()=>{
+  const input=fixture("2026-12",[
+    shipment("301",{
+      completedDate:"2026-12-06"
+    })
+  ]);
+
+  const rows=[
+    shipment("301",{
+      completedDate:"2026-12-06"
+    })
+  ];
+
+  const actual={
+    ...buildLogisticsReport("2026-12",rows,"2026-12-06"),
+    timezone:"Asia/Manila",
+    generatedAt:"2026-12-05T17:00:00.000Z"
+  };
+
+  const result=buildOwnerLogisticsDocument(actual);
+
+  assert.equal(result.sections[2].rows.length,1);
+  assert.equal(result.sections[2].rows[0][5],"2026-12-06");
+  assert.equal(result.sections[2].rows[0][7],"Late");
+});
+
+test("Client pickup has no delivery timeliness in export",()=>{
+  const input=fixture("2026-12",[
+    shipment("302",{
+      method:"Client Pick-up",
+      status:"picked_up",
+      estimatedDate:null
+    })
+  ]);
+
+  const result=buildOwnerLogisticsDocument(input);
+
+  assert.equal(result.sections[2].rows[0][6],"Picked Up");
+  assert.equal(result.sections[2].rows[0][7],"N/A");
+});

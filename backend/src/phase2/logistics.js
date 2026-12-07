@@ -5,6 +5,7 @@ import {resolveDispatchEstimate} from "./delivery-estimate.js";
 import {pagedLogisticsShipments,shipmentCompletionSql,fulfillmentCompletionSql} from './logistics-pagination.js';
 import {readWarehouseSnapshot} from '../services/warehouse-read-snapshot.js';
 import {pagedAccountingDeliveries} from './accounting-delivery-pagination.js';
+import {pagedPendingWaybills} from './warehouse-pending-pagination.js';
 import { ensureWaybill, recordWaybillPrint, makeShortWaybillReference } from './waybillGeneration.js';
 const handoff = "EXISTS(SELECT 1 FROM audit_event ae WHERE ae.subject_type='delivery' AND ae.subject_id=d.delivery_id AND ae.action='delivery.handed_off') AND EXISTS(SELECT 1 FROM waybill hw WHERE hw.delivery_id=d.delivery_id AND hw.printed_at IS NOT NULL) AND EXISTS(SELECT 1 FROM delivery_receipt hdr JOIN document hd ON hd.document_id=hdr.document_id AND hd.storage_status='available' WHERE hdr.delivery_id=d.delivery_id)";
 export { handoff as logisticsHandoffPredicate };
@@ -107,6 +108,10 @@ export function createShipmentReadService({
   const authorized = actor => requireThat(actor?.accountType === 'employee' && actor.roleCode === roleCode && id(actor.userId), 'FORBIDDEN');
   return {
     listShipments: async (actor, query = {}) => {
+      if(roleCode==='warehouse'&&query.pendingWaybillsOnly===true&&query.page!==undefined){
+        try {authorized(actor);return await readWarehouseSnapshot(db,c=>pagedPendingWaybills(c,query,{from:deliveryFrom,columns:deliveryColumns}));}
+        catch(error){return failure(error);}
+      }
       if (roleCode === 'accounting' && printedWaybillOnly && query.view !== undefined) {
         try {
           authorized(actor);
@@ -480,7 +485,7 @@ export function createDeliveryOperations({
           await audit(c, a, 'delivery.handed_off', 'delivery', target, null, {
             receiptId: receipt
           });
-          await notifyRole(c, 'logistics', 'Delivery handed off', target, 'delivery');
+          await notifyRole(c, 'logistics', 'Delivery handed off', `Delivery #${target}: Ready for Logistics dispatch.`, 'delivery');
         }
       }
       return ok({
@@ -552,7 +557,7 @@ export function createDeliveryOperations({
         );
 
         await notifyRole(
-          c,'logistics','Delivery handed off',target,'delivery'
+          c,'logistics','Delivery handed off',`Delivery #${target}: Ready for Logistics dispatch.`,'delivery'
         );
 
         return ok({

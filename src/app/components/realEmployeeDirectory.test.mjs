@@ -56,7 +56,7 @@ test("Employee Directory remains separate from Admin Employee Management and pre
 test("Owner executive overview uses the authorized Owner analytics API", () => {
   const source = read("RealOwnerOverview.tsx");
   assert.match(source, /\/api\/owner\/analytics\/overview\?month=/);
-  assert.match(read("AnalyticsFullView.tsx"), /<RealOwnerOverview key=\{reportMonth\}/);
+  assert.match(read("AnalyticsFullView.tsx"), /<RealOwnerExecutiveOverview key=\{reportMonth\}/);
   assert.doesNotMatch(source, /\/api\/sales\//);
 });
 

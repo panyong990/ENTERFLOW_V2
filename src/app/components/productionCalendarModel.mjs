@@ -57,6 +57,7 @@ export function productionStatus(job, today) {
   return job.status === "in_production" ? "progress" : "prepared";
 }
 
+/** @template T @param {T[]} jobs @returns {Map<string, T[]>} */
 export function groupProductionDeadlines(jobs, status, today) {
   const dates = new Map();
   for (const job of jobs) {
@@ -68,6 +69,7 @@ export function groupProductionDeadlines(jobs, status, today) {
   return dates;
 }
 
+/** @template T @param {T[]} jobs */
 export function previewDayJobs(jobs) {
   return { visible: jobs.slice(0, 2), overflow: Math.max(0, jobs.length - 2) };
 }

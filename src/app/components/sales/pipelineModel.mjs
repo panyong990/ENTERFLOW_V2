@@ -25,6 +25,7 @@ export function verifiedInvoicePaid(order, invoiceId, required) {
   const total = values.reduce((sum, value) => sum + value.integer * 10n ** BigInt(scale - value.scale), 0n);
   return total >= decimal(required).integer * 10n ** BigInt(scale - decimal(required).scale);
 }
+/** @param {{purchaseOrders?: import('../useSalesOrderDocuments').SalesPurchaseOrder[];purchaseOrderId?: string | null} | null | undefined} order @param {string | null | undefined} expectedId */
 export function currentSalesPurchaseOrder(order, expectedId) {
   const po = order?.purchaseOrders?.[0];
   return po?.id && po.id === expectedId && po.id === order.purchaseOrderId ? po : undefined;

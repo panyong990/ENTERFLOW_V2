@@ -1,3 +1,4 @@
+import { useSalesReadResource } from "./sales/useSalesReadResource";
 import { useEffect, useRef, useState } from "react";
 import {
   Search, Building2, Phone, Mail, MapPin, X, Pencil,
@@ -8,6 +9,10 @@ import { NotificationBell } from "./NotificationBell";
 import { toast, Toaster } from "sonner";
 import { useSession } from "../store/session";
 import { getSalesClient } from "../api/salesClients.js";
+import {
+  SalesClientProfileEditor,
+  type SalesEditableProfile
+} from "./sales/SalesClientProfileEditor";
 import { getSalesOrderJobOrders, listSalesOrders } from "../api/salesOrders.js";
 import { filterClientOrderHistory, loadClientOrderHistory, paginateClientOrderHistory } from "../clientInfoHistory.mjs";
 import { getOwnerClient, listOwnerClients, type ClientDirectoryProfile } from "../api/ownerClients";
@@ -40,7 +45,42 @@ interface Client {
   totalOrders: number | null; totalRevenue: number; status: "active" | "inactive" | null;
   ownerCounts?: { totalOrders?: number | null; activeJobs?: number | null };
   paymentTerms?: string; lastOrder?: string; notes?: string;
+  salesProfile?: SalesEditableProfile;
   transactions: Transaction[]; jobs: JobOrder[];
+}
+
+function readSalesEditableProfile(
+  row: ClientDirectoryProfile
+): SalesEditableProfile | undefined {
+  const profile = row as ClientDirectoryProfile & {
+    profileRevision?: unknown;
+  };
+
+  if (
+    typeof profile.profileRevision !== "string" ||
+    !/^[a-f0-9]{64}$/.test(profile.profileRevision)
+  ) return undefined;
+
+  const fields = [
+    "industry", "addressLine1", "addressLine2",
+    "cityProvince", "postalCode"
+  ] as const;
+
+  if (!fields.every(field =>
+    Object.hasOwn(profile, field) &&
+    (profile[field] === null ||
+      typeof profile[field] === "string")
+  )) return undefined;
+
+  return {
+    id: profile.id,
+    profileRevision: profile.profileRevision,
+    industry: profile.industry ?? null,
+    addressLine1: profile.addressLine1 ?? null,
+    addressLine2: profile.addressLine2 ?? null,
+    cityProvince: profile.cityProvince ?? null,
+    postalCode: profile.postalCode ?? null
+  };
 }
 
 const CLIENTS_DATA: Client[] = import.meta.env.DEV ? [
@@ -193,6 +233,9 @@ export function Clients() {
 
   const fromRemote = (row: ClientDirectoryProfile): Client => ({
     id: row.id,
+    salesProfile: realMode && role === "sales"
+      ? readSalesEditableProfile(row)
+      : undefined,
     name: row.companyName,
     industry: ownerReal ? row.industry?.trim() || "Not specified" : row.industry ?? "",
     contact: ownerReal ? row.contactPerson?.trim() ?? "" : row.contactPerson ?? "",
@@ -419,7 +462,23 @@ export function Clients() {
       {/* Client Detail Drawer */}
       {drawerClient && (
         <ClientDetailDrawer
+          key={realMode && role === "sales" ? drawerClient.id : undefined}
           client={drawerClient}
+          onSalesProfileSaved={profile => {
+            setSelected(previous => previous?.id === profile.id ? {
+              ...previous,
+              industry: profile.industry ?? "",
+              address: [
+                profile.addressLine1,
+                profile.addressLine2,
+                profile.cityProvince,
+                profile.postalCode
+              ].filter(Boolean).join(", "),
+              salesProfile: profile
+            } : previous);
+
+            void salesRemote.refresh();
+          }}
           ownerReal={ownerReal}
           readOnly={realMode}
           loading={ownerReal ? ownerDetail.loading : detailLoading}
@@ -442,26 +501,30 @@ export function Clients() {
 
 /* ─── Client Detail Drawer (580px) ─── */
 function ClientDetailDrawer({
-  client, onClose, onUpdate, readOnly = false, ownerReal = false, loading = false, loadError = "", retry,
+  client, onClose, onUpdate, readOnly = false, ownerReal = false, loading = false, loadError = "", retry, onSalesProfileSaved,
 }: {
-  client: Client; onClose: () => void; onUpdate: (c: Client) => void; readOnly?: boolean; ownerReal?: boolean; loading?: boolean; loadError?: string; retry?: () => void;
+  client: Client; onClose: () => void; onUpdate: (c: Client) => void; readOnly?: boolean; ownerReal?: boolean; loading?: boolean; loadError?: string; retry?: () => void; onSalesProfileSaved?: (profile: SalesEditableProfile) => void;
 }) {
   const { role } = useSession();
   const [tab, setTab] = useState<"overview" | "transactionsOrders">("overview");
   const [draft, setDraft] = useState({ ...client });
+  const salesEditorLocked = useRef(false);
   const [expandedTx, setExpandedTx] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [transactionQuery, setTransactionQuery] = useState("");
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [pendingTab, setPendingTab] = useState<"overview" | "transactionsOrders" | null>(null);
   const [formError, setFormError] = useState("");
-  const [salesHistory, setSalesHistory] = useState<{ clientId: string; transactions: Transaction[]; jobs: JobOrder[] } | null>(null);
-  const [salesHistoryLoading, setSalesHistoryLoading] = useState(false);
-  const [salesHistoryError, setSalesHistoryError] = useState<{ clientId: string; message: string } | null>(null);
-  const [salesHistoryVersion, setSalesHistoryVersion] = useState(0);
+  const salesHistoryResource = useSalesReadResource(
+    JSON.stringify(["sales-client-history", client.id]),
+    role === "sales" && readOnly && !ownerReal && tab === "transactionsOrders" && !editing,
+    signal => loadClientOrderHistory(client.id, listSalesOrders, getSalesOrderJobOrders, signal)
+  );
+  const salesHistoryLoading = salesHistoryResource.loading;
+  const salesHistoryError = salesHistoryResource.error;
   const [transactionPage, setTransactionPage] = useState(1);
-  const currentSalesHistory = salesHistory?.clientId === client.id ? salesHistory : null;
-  const transactionSource = readOnly ? currentSalesHistory?.transactions ?? [] : client.transactions;
+  const currentSalesHistory = salesHistoryResource.data;
+  const transactionSource: Transaction[] = readOnly ? currentSalesHistory?.transactions ?? [] : client.transactions;
   const filteredTransactions = filterClientOrderHistory(transactionSource, transactionQuery);
   const transactionPageData = paginateClientOrderHistory(filteredTransactions, transactionPage, 5);
   const hasUnsavedChanges = clientInfoChanged(client, draft);
@@ -476,21 +539,11 @@ function ClientDetailDrawer({
     setTransactionPage(current => Math.min(current, transactionPageData.pageCount));
   }, [transactionPageData.pageCount]);
 
-  useEffect(() => {
-    if (role !== "sales" || !readOnly || ownerReal || tab !== "transactionsOrders") return;
-    const controller = new AbortController();
-    setSalesHistoryLoading(true);
-    setSalesHistoryError(null);
-    loadClientOrderHistory(client.id, listSalesOrders, getSalesOrderJobOrders, controller.signal)
-      .then(history => setSalesHistory({ clientId: client.id, ...history }))
-      .catch(error => {
-        if (!controller.signal.aborted) setSalesHistoryError({ clientId: client.id, message: error instanceof Error ? error.message : "Unable to load client orders." });
-      })
-      .finally(() => { if (!controller.signal.aborted) setSalesHistoryLoading(false); });
-    return () => controller.abort();
-  }, [client.id, ownerReal, readOnly, role, salesHistoryVersion, tab]);
-
   const requestClose = () => {
+    if (salesEditorLocked.current) {
+      toast.info("Finish or cancel the company profile edit first.");
+      return;
+    }
     if (editing && hasUnsavedChanges) {
       setPendingTab(null);
       setConfirmDiscard(true);
@@ -501,6 +554,11 @@ function ClientDetailDrawer({
 
   const requestTabChange = (nextTab: "overview" | "transactionsOrders") => {
     if (nextTab === tab) return;
+
+    if (salesEditorLocked.current) {
+      toast.info("Finish or cancel the company profile edit first.");
+      return;
+    }
     if (editing && hasUnsavedChanges) {
       setPendingTab(nextTab);
       setConfirmDiscard(true);
@@ -604,9 +662,9 @@ function ClientDetailDrawer({
               {client.name.split(" ").map((s) => s[0]).slice(0, 2).join("")}
             </div>
             <div>
-              <h2 className="font-syne" style={{ fontSize: 20, fontWeight: 700, color: "#0F172A" }}>{ownerReal ? client.name : draft.name}</h2>
+              <h2 className="font-syne" style={{ fontSize: 20, fontWeight: 700, color: "#0F172A" }}>{readOnly ? client.name : draft.name}</h2>
               <p className="font-dm" style={{ fontSize: 12, color: "#64748B" }}>
-                {(ownerReal ? client.industry : draft.industry) || "Industry not specified"}
+                {(readOnly ? client.industry : draft.industry) || "Industry not specified"}
                 {(!ownerReal || client.since !== "—") && ` · Client since ${client.since}`}
               </p>
             </div>
@@ -676,6 +734,19 @@ function ClientDetailDrawer({
         {/* Content */}
         <div className="flex-1 overflow-auto p-6 flex flex-col gap-5">
           {/* ─── OVERVIEW TAB ─── */}
+          {tab === "overview" && readOnly && role === "sales" &&
+            !ownerReal && !loading && !loadError &&
+            client.salesProfile && onSalesProfileSaved && retry && (
+              <SalesClientProfileEditor
+                profile={client.salesProfile}
+                onSaved={onSalesProfileSaved}
+                onReload={retry}
+                onNavigationLockChange={locked => {
+                  salesEditorLocked.current = locked;
+                }}
+              />
+            )}
+
           {tab === "overview" && (
             <>
               <section>
@@ -731,7 +802,7 @@ function ClientDetailDrawer({
                   />
                 ) : (
                   <p className="whitespace-pre-wrap font-dm" style={{ fontSize: 13, lineHeight: 1.6, color: client.notes ? "#334155" : "#64748B" }}>
-                    {client.notes || "No internal notes."}
+                    {readOnly ? "Internal notes are not available in Real Mode." : client.notes || "No internal notes."}
                   </p>
                 )}
               </section>}
@@ -743,9 +814,9 @@ function ClientDetailDrawer({
             if (ownerReal) return <OwnerClientHistory clientId={client.id} />;
             if (readOnly && role !== "sales") return <section className="rounded-lg border border-slate-200 bg-slate-50 p-4 font-dm text-sm text-slate-600">Transaction and job-order summaries are provided by separate Sales order APIs and are not included in this client-directory response.</section>;
             if (readOnly && salesHistoryLoading) return <div role="status" className="p-8 text-center font-dm text-sm text-slate-500">Loading client transactions and job orders…</div>;
-            if (readOnly && salesHistoryError?.clientId === client.id) return <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 font-dm text-sm text-red-800">Client transactions could not be loaded. {salesHistoryError.message}<button type="button" onClick={() => setSalesHistoryVersion(value => value + 1)} className="ml-2 underline">Retry</button></div>;
+            if (readOnly && salesHistoryError && !currentSalesHistory) return <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 font-dm text-sm text-red-800">Client transactions could not be loaded. {salesHistoryError}<button type="button" onClick={() => void salesHistoryResource.refresh()} className="ml-2 underline">Retry</button></div>;
             const displayTransactions = transactionSource;
-            const displayJobs = readOnly ? currentSalesHistory?.jobs ?? [] : client.jobs;
+            const displayJobs: JobOrder[] = readOnly ? currentSalesHistory?.jobs ?? [] : client.jobs;
             const transactions = filteredTransactions;
             return (
               <section className="flex flex-col gap-0">
@@ -761,6 +832,7 @@ function ClientDetailDrawer({
                     style={{ fontSize: 12 }}
                   />
                 </div>
+                {readOnly && salesHistoryError && currentSalesHistory && <div role="alert" className="p-3 text-sm text-red-800">Refresh unavailable. Last verified client history is shown. <button type="button" className="underline" onClick={() => void salesHistoryResource.refresh()}>Retry client history</button></div>}
                 {readOnly && !currentSalesHistory && !salesHistoryLoading && <div role="status" className="p-8 text-center font-dm rounded-lg border border-slate-200 text-slate-500">No order history has been returned.</div>}
                 {displayTransactions.length === 0 && (!readOnly || currentSalesHistory) && (
                   <div className="p-8 text-center font-dm rounded-lg border border-slate-200" style={{ fontSize: 13, color: "#64748B" }}>

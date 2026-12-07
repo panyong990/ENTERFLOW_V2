@@ -1,0 +1,15 @@
+STEP414 FINAL REMAINING BLOCKERS
+2026-12-07 Asia/Singapore
+As of UTC: 2026-12-06T23:54:08.083607+00:00
+Status: verified integrated working tree; no staging, commit, Git merge commit or push performed. Final explicit commit/push approval is required by the user request.
+
+REMAINING LIMITS / BLOCKERS
+GD-016/GD-017 remain PARTIAL: current matched live Client/Sales performance and real multi-user/large-history acceptance are unverified. The F live diagnostic package was not executed. Historical E2 approximately29.1s Client acquisition/29.4s visible and5s Sales median remain dated observations; offline G milliseconds are not new live acceptance.
+GD-078 remains BLOCKED: shared document storage and genuine original-byte/cross-machine acceptance are unresolved; no data-loss conclusion or storage provisioning is implied. GD-030 remains OPEN: original TEST04/05 evidence remains unavailable; no historical success was fabricated or search restarted.
+SAL-023's approved five-field editor is implemented and tested offline. The broader permanent item remains PARTIAL because genuine shared-MySQL persistence is unverified and internal notes are not approved. Operations calendar visibility and operational-summary CSV are implementation-complete only within the explicitly approved scopes; genuine live/consultation UAT remains partial. No broader reporting permissions or protected field editing was added.
+No whole department or all192 requirements are declared complete. Predictive forecasting remains excluded under DEC-B02; unrelated scope decisions and paper reconciliation were not pursued. No shared/live DB, live accounts, genuine document retrieval or business mutation was used in this task.
+Final commit/push approval is the remaining delivery gate. No commit, Git merge commit or push has occurred. If protected changes or new remote commits appear, preserve both developers work and reconcile safely; never force-push.
+
+PRESERVED ATTEMPTS
+H8's32 diagnostics and all first-run failures remain in external evidence. Initial failures included omitted source/public-CA/inventory proposal fixtures, stale financial/Demo expectations, stock notification doubles, incomplete strict response fixtures and the old CSS cache dependency. One unchanged client-applications test worker exited with Windows native code3221226505; its exact unchanged retry, the clean full candidate backend run and the final active backend run passed. No assertion was disabled to obtain those passes.
+Automatic review initially rejected restoration of the legacy notice using the completed G task's older notification freeze. Read-only preimage/dispatcher/regression evidence and the current user's explicit necessary-integration authority were supplied; the narrow restoration was then accepted. No review rejection remains unresolved.

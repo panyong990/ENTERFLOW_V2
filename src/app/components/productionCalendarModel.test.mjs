@@ -6,9 +6,9 @@ import {
   productionDateLabel, productionMonth, productionStatus, readProductionCalendarRecords, shiftProductionMonth
 } from "./productionCalendarModel.mjs";
 
-test("Calendar subroute is limited to Production without widening existing role access", () => {
+test("Calendar subroute is limited to Production and read-only Operations", () => {
   for (const role of [...Object.keys(allowedFor), "client", "unknown"]) {
-    assert.equal(isAllowedWorkspaceRoute(role, "production-calendar"), role === "production", role);
+    assert.equal(isAllowedWorkspaceRoute(role, "production-calendar"), role === "production" || role === "operations", role);
   }
   assert.equal(isAllowedWorkspaceRoute("operations", "production"), true);
   assert.equal(isAllowedWorkspaceRoute("sales", "production"), false);

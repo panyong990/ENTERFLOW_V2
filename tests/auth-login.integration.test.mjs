@@ -7,7 +7,7 @@ import { createAuthRouter } from '../backend/src/routes/auth.routes.js';
 import { createApiProxy } from '../config/api-proxy.mjs';
 
 const origin = 'http://localhost:5173';
-const identity = { userId: '9001', roleCode: 'admin', accountType: 'employee', displayName: 'Synthetic' };
+const identity = { userId: '9001', roleCode: 'admin', accountType: 'employee', displayName: 'Synthetic', mustChangePassword: false };
 const token = 'b'.repeat(64);
 const noLimit = (_request, _response, next) => next();
 

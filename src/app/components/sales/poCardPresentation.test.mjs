@@ -24,7 +24,7 @@ function extract(file, name, preamble, stubs) {
   assert(node, `Missing actual ${name} component`);
   return compile(`${preamble}\n${source.slice(node.start, node.end)}\nexport {${name}};`, stubs)[name];
 }
-const hooks = { ...React, useState: value => [value, () => {}], useRef: value => ({ current: value }) };
+const hooks = { ...React, useState: value => [value, () => {}], useRef: value => ({ current: value }), useEffect() {} };
 const panelSource = readFileSync(new URL('./QuotationHistoryPanel.tsx', import.meta.url), 'utf8');
 const panel = compile(panelSource);
 const statusLabels = compile(readFileSync(new URL('./SalesCardStatusLabels.tsx', import.meta.url), 'utf8'), {
@@ -196,7 +196,7 @@ test('issued invoice retains view and history while hiding further decisions and
 });
 
 const InquiryCard = extract('../SalesOrders.tsx', 'InquiryCard', `
-  import {useState,useRef} from 'react';
+  import {useState,useRef,useEffect} from 'react';
   import {FileText,Calculator,ArrowRight,CheckCircle2,X,AlertTriangle,ChevronDown,ChevronUp,Paperclip,Eye} from 'lucide-react';
   import {QuotationHistoryPanel} from 'panel';
   import {SalesCardStatusLabels,LiveSalesCardActions} from 'card-components';

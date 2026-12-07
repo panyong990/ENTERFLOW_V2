@@ -148,7 +148,7 @@ test('production trace keeps the submission ID and displays the stable business 
   assert.equal(job.purchaseOrder.reference, 'PO-015'); assert.equal(job.purchaseOrder.legacyReference, legacy);
   assert.equal(job.trace.purchaseOrderId, '16'); assert.equal(job.trace.purchaseOrderReference, 'PO-015');
   const detailQuery = h.calls.find(c =>
-    c.sql.includes('FROM job_order j JOIN purchase_order p')
+    /^SELECT\s+CAST\(j.jo_id AS CHAR\)/.test(c.sql) && c.sql.includes('FROM job_order j JOIN purchase_order p')
   );
   assert.ok(detailQuery);
   assert.deepEqual(detailQuery.params, ['100']);

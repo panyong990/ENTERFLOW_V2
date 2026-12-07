@@ -12,7 +12,7 @@ import { resolveProductBOM, type ProductLine, useOrders } from "../store/orders"
 import { GROUP_TEMPLATES, groupForType, PART_TO_CATEGORY } from "../store/filterTemplates";
 import { useNotifications } from "../store/notifications";
 import { useSession } from "../store/session";
-import { useStockRequests, type StockRequest, type StockRequestMaterial, type StockRequestStatus } from "../store/stockRequests";
+import { useStockRequests, type StockRequest, type StockRequestMaterial, type StockResponseMaterial, type StockRequestStatus } from "../store/stockRequests";
 
 type Mode = "sales" | "warehouse";
 
@@ -601,7 +601,7 @@ export function StockRequestsModal({ mode, onClose, initialRequestId, adapter }:
                       ))}</tr>
                     </thead>
                     <tbody>
-                      {(selectedRequest.latestResponse?.materials ?? selectedRequest.requestedMaterials).map((material) => {
+                      {(selectedRequest.latestResponse?.materials ?? selectedRequest.requestedMaterials).map((material: StockRequestMaterial | StockResponseMaterial) => {
                         const response = "currentQuantity" in material ? material : undefined;
                         return (
                           <tr key={material.materialId} style={{ borderTop: "1px solid #E2E8F0" }}>

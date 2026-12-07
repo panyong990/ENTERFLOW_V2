@@ -1,5 +1,6 @@
 import { jobOrderReferenceSql } from './job-order-reference.js';
 import { quotationDeliveryMethod } from './delivery-method.js';
+import {readQuotationChildren} from './quotation-children.js';
 import { ok, read as databaseRead, rows, one, id, requireThat, paging, paymentTermLabel, decimal, revision, inquiryRevision, validDownpayment } from './core.js';
 import { logServiceFailure } from '../controllers/service-failure-log.js';
 import { currentRequestId } from '../config/request-context.js';
@@ -8,6 +9,7 @@ import { inquiryReference, inquiryReferenceSql } from './inquiry-reference.js';
 import { businessPurchaseOrderReferenceSql, purchaseOrderReference, purchaseOrderReferenceSql, publicPurchaseOrder } from './purchase-order-reference.js';
 import { validateSalesOrderListQuery } from '../validation/sales.validation.js';
 import { manilaDate, quotationDaysBetween } from '../../../shared/quotationValidity.mjs';
+import {createOrderReadContext} from './order-read-context.js';
 export function termDisplay(row) {
   return {
     ...row,
@@ -18,7 +20,7 @@ export function invoiceDisplay(row) {
   const outstanding = decimal(row.outstandingAmount, 2);
   return {
     ...termDisplay(row),
-    isOverdue: row.status !== 'cancelled' && outstanding > 0n && Boolean(row.dueOn) && String(row.dueOn instanceof Date ? row.dueOn.toISOString().slice(0, 10) : row.dueOn).slice(0, 10) < new Date().toISOString().slice(0, 10)
+    isOverdue: row.status !== 'cancelled' && outstanding > 0n && Boolean(row.dueOn) && String(row.dueOn instanceof Date ? row.dueOn.toISOString().slice(0, 10) : row.dueOn).slice(0, 10) < manilaDate()
   };
 }
 export const inquiryColumns = `CAST(i.inquiry_id AS CHAR) id,i.inquiry_no reference,(SELECT CAST(sp.po_id AS CHAR) FROM purchase_order sp JOIN quotation sq ON sq.quotation_id=sp.quotation_id WHERE sq.inquiry_id=i.inquiry_id ORDER BY sp.po_id DESC LIMIT 1) purchaseOrderId,(SELECT CAST(bp.po_id AS CHAR) FROM purchase_order bp JOIN quotation bq ON bq.quotation_id=bp.quotation_id WHERE bq.inquiry_id=i.inquiry_id ORDER BY bp.po_id ASC LIMIT 1) businessPurchaseOrderId,(SELECT sp.po_no FROM purchase_order sp JOIN quotation sq ON sq.quotation_id=sp.quotation_id WHERE sq.inquiry_id=i.inquiry_id ORDER BY sp.po_id DESC LIMIT 1) legacyPurchaseOrderReference,CAST(i.client_id AS CHAR) clientId,c.company_name companyName,i.status stageCode,i.status,i.contact_person contactPerson,i.payment_terms paymentTermCode,i.required_by_date requestedDeliveryDate,i.general_notes generalNotes,i.rejection_reason rejectionReason,i.created_at createdAt,i.updated_at updatedAt,(SELECT COALESCE(SUM(t.amount),0) FROM payment_transaction t JOIN sales_invoice sv ON sv.invoice_id=t.invoice_id JOIN purchase_order sp ON sp.po_id=sv.po_id JOIN quotation sq ON sq.quotation_id=sp.quotation_id WHERE sq.inquiry_id=i.inquiry_id AND t.approval_status='approved') verifiedPaymentAmount,(SELECT v.total_amount FROM sales_invoice v JOIN purchase_order p ON p.po_id=v.po_id JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=i.inquiry_id ORDER BY v.invoice_id DESC LIMIT 1) invoiceAmount,(SELECT COUNT(*) FROM inquiry_item ci WHERE ci.inquiry_id=i.inquiry_id) itemCount,(SELECT q.status
@@ -28,7 +30,7 @@ export const inquiryColumns = `CAST(i.inquiry_id AS CHAR) id,i.inquiry_no refere
   LIMIT 1) latestQuotationStatus,(SELECT CAST(q.valid_until AS CHAR) FROM quotation q WHERE q.inquiry_id=i.inquiry_id AND q.is_current=1 LIMIT 1) latestQuotationValidUntil,(SELECT EXISTS(SELECT 1 FROM quotation_revision_request rr JOIN quotation rq ON rq.quotation_id=rr.quotation_id WHERE rq.inquiry_id=i.inquiry_id AND (rr.status='pending' OR rr.status='approved' AND NOT EXISTS(SELECT 1 FROM audit_event ae WHERE ae.subject_type='quotation_revision_request' AND ae.subject_id=rr.request_id AND ae.action='quotation.revision_fulfilled')))) hasBlockingRevision,(SELECT EXISTS(SELECT 1 FROM purchase_order p JOIN quotation pq ON pq.quotation_id=p.quotation_id WHERE pq.inquiry_id=i.inquiry_id) OR EXISTS(SELECT 1 FROM sales_invoice v JOIN purchase_order p ON p.po_id=v.po_id JOIN quotation pq ON pq.quotation_id=p.quotation_id WHERE pq.inquiry_id=i.inquiry_id) OR EXISTS(SELECT 1 FROM job_order j JOIN purchase_order p ON p.po_id=j.po_id JOIN quotation pq ON pq.quotation_id=p.quotation_id WHERE pq.inquiry_id=i.inquiry_id)) hasDownstream`;
 export const invoiceFrom = 'sales_invoice v JOIN purchase_order p ON p.po_id=v.po_id JOIN quotation q ON q.quotation_id=p.quotation_id JOIN inquiry i ON i.inquiry_id=q.inquiry_id';
 const dimensionText = column => `TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM CAST(ii.${column} AS CHAR)))`;
-export const quotationLineSpecifications = `NULLIF(CONCAT_WS(' · ',
+export const quotationLineSpecifications = `NULLIF(CONCAT_WS(' Â· ',
   CONCAT('OD1 ',${dimensionText('od1_mm')},' mm'), CONCAT('OD2 ',${dimensionText('od2_mm')},' mm'), CONCAT('ID1 ',${dimensionText('id1_mm')},' mm'),
   CONCAT('ID2 ',${dimensionText('id2_mm')},' mm'), CONCAT('Height ',${dimensionText('height_mm')},' mm'),
   CONCAT('Media: ',NULLIF(TRIM(ii.filter_media),'')), CONCAT('Rating: ',NULLIF(TRIM(ii.filtration_rating),''))),'') subDescription`;
@@ -244,11 +246,19 @@ export function createPhase2Reads({
             'id-desc': 'i.inquiry_id DESC'
           }[q.sort];
         const data = await rows(c, `SELECT ${inquiryColumns} FROM ${from} WHERE ${filter} ORDER BY ${sort} LIMIT ? OFFSET ?`, [...values, String(pageSize), String((page - 1) * pageSize)]);
+        let summaryQuotes=[],summaryRequests=[];let summaryAliases=new Map();
+        if(!clientId&&data.length){
+          const ids=data.map(row=>row.id),bind=ids.map(()=>'?').join(',');
+          summaryQuotes=await rows(c,`SELECT CAST(inquiry_id AS CHAR) orderId,CAST(quotation_id AS CHAR) id,quotation_no reference,status FROM quotation WHERE inquiry_id IN (${bind}) ORDER BY revision_no,quotation_id`,ids);
+          if(summaryQuotes.some(row=>isGeneratedQuotationReference(row.reference)))summaryAliases=await quotationDisplayReferences(c,{inquiryIds:ids});
+          summaryRequests=await rows(c,`SELECT CAST(inquiry_id AS CHAR) orderId,CAST(request_id AS CHAR) id,'cancellation' kind,reason,status,submitted_at requestedAt FROM cancellation_request WHERE inquiry_id IN (${bind}) UNION ALL SELECT CAST(q.inquiry_id AS CHAR) orderId,CAST(r.request_id AS CHAR) id,'quotation_revision' kind,r.reason,r.status,r.submitted_at requestedAt FROM quotation_revision_request r JOIN quotation q ON q.quotation_id=r.quotation_id WHERE q.inquiry_id IN (${bind})`,[...ids,...ids]);
+        }
         const businessDate = manilaDate();
         return ok({
           items: data.map(r => ({
             ...publicInquiry(r, clientId, businessDate),
             archived: ['cancelled', 'rejected', 'archived'].includes(r.status),
+            ...(!clientId?{searchQuotations:summaryQuotes.filter(q=>q.orderId===r.id).map(q=>({...q,...quotationAliasFields(summaryAliases,q.id,q.reference)})),pipelineRequests:summaryRequests.filter(request=>request.orderId===r.id)}:{}),
             ...(quotationMatch?.quotationId && quotationMatch.inquiryId === r.id ? { matchedQuotationId: quotationMatch.quotationId } : {})
           })),
           total,
@@ -257,7 +267,11 @@ export function createPhase2Reads({
         });
       });
     },
-    detail: inquiryId => read(db, async c => {
+    detail: inquiryId => read(db, async connection => {
+      const c=createOrderReadContext(connection,{onComplete:metrics=>{
+        if(process.env.ORDER_READ_DIAGNOSTICS==='1')logger.info('order_read',metrics);
+      }});
+      try {
       const inquiry = await owned(c, inquiryId);
       const items = await rows(c, `SELECT CAST(ii.inquiry_item_id AS CHAR) id,CAST(ii.inquiry_item_id AS CHAR) specificationId,CAST(ii.inquiry_id AS CHAR) orderId,ii.line_no lineNumber,CAST(ii.filter_type_id AS CHAR) filterTypeId,ft.filter_type_name filterTypeCode,ii.filter_name filterName,ii.quantity,ii.od1_mm od1,ii.od2_mm od2,ii.id1_mm id1,ii.id2_mm id2,ii.height_mm height,ii.overall_height_mm overallHeight,ii.filter_media media,ii.inner_core innerCore,ii.outer_core outerCore,ii.o_ring oring,ii.gasket,ii.filtration_rating filtrationRating,ii.template_specifications templateSpecifications,CAST(ii.sketch_document_id AS CHAR) sketchDocumentId FROM inquiry_item ii JOIN filter_type ft ON ft.filter_type_id=ii.filter_type_id WHERE ii.inquiry_id=? ORDER BY ii.line_no`, [inquiryId]);
       const revisionRequests = await rows(c, `SELECT CAST(rr.request_id AS CHAR) id,CAST(rr.quotation_id AS CHAR) quotationId,q.quotation_no quotationReference,q.revision_no revisionNumber,rr.reason,rr.status,rr.submitted_at requestedAt,rr.reviewed_at decidedAt,rr.review_note reviewNote,
@@ -297,6 +311,7 @@ export function createPhase2Reads({
         if (quote?.revisionDisplayReference) request.quotationDisplayReference = quote.revisionDisplayReference;
       }
       return ok(result);
+      } finally {c.complete();}
     }, 'detail'),
     quotations: inquiryId => read(db, async c => {
       await owned(c, inquiryId);
@@ -306,6 +321,9 @@ export function createPhase2Reads({
         FROM quotation WHERE inquiry_id=?${clientId ? " AND status NOT IN ('draft','approved')" : ''} ORDER BY revision_no,quotation_id`, [inquiryId]);
       const aliases = quotes.some(q => isGeneratedQuotationReference(q.reference))
         ? await quotationDisplayReferences(c, { inquiryIds: [inquiryId] }) : new Map();
+      const lineSql = `SELECT CAST(qi.quotation_item_id AS CHAR) id,CAST(qi.quotation_id AS CHAR) quotationId,CAST(qi.inquiry_item_id AS CHAR) orderItemId,qi.line_no lineNumber,qi.description,${quotationLineSpecifications},qi.quantity,qi.unit_price unitPrice,qi.line_total lineTotal,CAST(qi.uom_id AS CHAR) uomId,u.abbreviation unitLabel FROM quotation_item qi JOIN unit_of_measure u ON u.uom_id=qi.uom_id LEFT JOIN inquiry_item ii ON ii.inquiry_item_id=qi.inquiry_item_id WHERE qi.quotation_id=? ORDER BY qi.line_no`;
+      const addonSql = 'SELECT CAST(quotation_addon_id AS CHAR) id,CAST(quotation_id AS CHAR) quotationId,addon_type kind,CAST(raw_material_id AS CHAR) materialId,label,quantity,unit_price unitPrice,line_total lineTotal,include_in_unit_price includeInUnitPrice FROM quotation_addon WHERE quotation_id=? ORDER BY quotation_addon_id';
+      const children = quotes.length > 1 ? await readQuotationChildren(c,quotes.map(q=>q.id),lineSql,addonSql) : null;
       for (const q of quotes) {
         if (clientId) {
           for (const key of Object.keys(q)) if (!['id', 'reference', 'revisionNumber', 'isCurrent', 'isLatestRevision', 'status', 'issuedOn', 'validUntil', 'createdAt', 'decidedAt', 'paymentTermCode', 'totalAmount', 'subtotal', 'addonsTotal', 'downpaymentPercent', 'downpaymentAmount', 'sentAt', 'timeOfDelivery', 'placeOfDelivery', 'note', 'highlightTag', 'requiresDownpayment'].includes(key)) delete q[key];
@@ -318,13 +336,10 @@ export function createPhase2Reads({
         q.isLatestRevision = Boolean(Number(q.isCurrent ?? q.isLatestRevision));
         q.downpaymentValid = validDownpayment(q.downpaymentPercent, q.downpaymentAmount, q.totalAmount);
         q.paymentTermLabel = paymentTermLabel(q.paymentTermCode);
-        q.lines = await rows(c, `SELECT CAST(qi.quotation_item_id AS CHAR) id,CAST(qi.quotation_id AS CHAR) quotationId,CAST(qi.inquiry_item_id AS CHAR) orderItemId,qi.line_no lineNumber,qi.description,${quotationLineSpecifications},qi.quantity,qi.unit_price unitPrice,qi.line_total lineTotal,CAST(qi.uom_id AS CHAR) uomId,u.abbreviation unitLabel FROM quotation_item qi JOIN unit_of_measure u ON u.uom_id=qi.uom_id LEFT JOIN inquiry_item ii ON ii.inquiry_item_id=qi.inquiry_item_id WHERE qi.quotation_id=? ORDER BY qi.line_no`, [q.id]);
+        q.lines = children ? children.lines.get(q.id) : await rows(c,lineSql,[q.id]);
         for (const line of q.lines) for (const key of Object.keys(line)) if (!['id', 'quotationId', 'orderItemId', 'lineNumber', 'description', 'subDescription', 'quantity', 'unitPrice', 'lineTotal', 'uomId', 'unitLabel'].includes(key)) delete line[key];
         try {
-  q.addons = await rows(c,
-    'SELECT CAST(quotation_addon_id AS CHAR) id,CAST(quotation_id AS CHAR) quotationId,addon_type kind,CAST(raw_material_id AS CHAR) materialId,label,quantity,unit_price unitPrice,line_total lineTotal,include_in_unit_price includeInUnitPrice FROM quotation_addon WHERE quotation_id=? ORDER BY quotation_addon_id',
-    [q.id]
-  );
+  q.addons = children ? children.addons.get(q.id) : await rows(c,addonSql,[q.id]);
 } catch (error) {
   if (error?.code !== 'ER_NO_SUCH_TABLE') throw error;
   q.addons = [];
@@ -561,7 +576,10 @@ for (const record of invoices) {
     payments: inquiryId => read(db, async c => {
       await owned(c, inquiryId);
       const proofs = await rows(c, `SELECT CAST(r.receipt_id AS CHAR) id,CAST(r.invoice_id AS CHAR) invoiceId,r.amount_declared submittedAmount,r.review_status verificationStatus,r.review_note rejectionReason,r.sent_at submittedAt,r.reviewed_at reviewedAt,CASE WHEN r.review_status='verified' THEN (SELECT SUM(t.amount) FROM payment_transaction t WHERE t.client_receipt_id=r.receipt_id AND t.approval_status='approved') ELSE NULL END verifiedAmount,(SELECT CAST(MIN(f.document_id) AS CHAR) FROM proof_of_payment_file f JOIN document d ON d.document_id=f.document_id AND d.storage_status='available' WHERE f.receipt_id=r.receipt_id) proofFileId FROM proof_of_payment r JOIN sales_invoice v ON v.invoice_id=r.invoice_id JOIN purchase_order p ON p.po_id=v.po_id JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=? ORDER BY r.receipt_id DESC`, [inquiryId]);
-      for (const r of proofs) r.files = await rows(c, 'SELECT CAST(f.document_id AS CHAR) fileId,d.uploaded_at uploadedAt FROM proof_of_payment_file f JOIN document d ON d.document_id=f.document_id WHERE f.receipt_id=? ORDER BY f.document_id', [r.id]);
+      if(proofs.length>1){
+        const files=await rows(c,`SELECT CAST(f.receipt_id AS CHAR) receiptId,CAST(f.document_id AS CHAR) fileId,d.uploaded_at uploadedAt FROM proof_of_payment_file f JOIN document d ON d.document_id=f.document_id WHERE f.receipt_id IN (${proofs.map(()=>'?').join(',')}) ORDER BY f.receipt_id,f.document_id`,proofs.map(r=>r.id));
+        for(const r of proofs)r.files=files.filter(f=>f.receiptId===r.id).map(({receiptId,...file})=>file);
+      }else for (const r of proofs) r.files = await rows(c, 'SELECT CAST(f.document_id AS CHAR) fileId,d.uploaded_at uploadedAt FROM proof_of_payment_file f JOIN document d ON d.document_id=f.document_id WHERE f.receipt_id=? ORDER BY f.document_id', [r.id]);
       return ok(clientId ? proofs.map(r => pick(r, ['id', 'invoiceId', 'submittedAmount', 'verificationStatus', 'rejectionReason', 'submittedAt', 'reviewedAt', 'verifiedAmount', 'proofFileId', 'files'])) : proofs);
     }, 'payments'),
     dashboard: () => read(db, async c => {

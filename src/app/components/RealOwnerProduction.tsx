@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { X, CheckCircle2, Clock3, AlertCircle, Circle } from "lucide-react";
 import { listProductionJobOrders } from "../api/productionJobOrders.js";
-import { startProductionAutoRefresh } from "./productionAutoRefresh.js";
+import {useOwnerReadResource} from "./owner/useOwnerReadResource";
 import { loadOwnerProductionSchedule } from "./ownerProductionSchedule.mjs";
 import { productionDateLabel, productionMonth } from "./productionCalendarModel.mjs";
 import type { CalendarJob } from "./useProductionCalendarRecords";
@@ -31,7 +31,7 @@ type Bucket = {
   jobs:{job:CalendarJob; category:Category}[];
 };
 
-type Schedule = {
+export type Schedule = {
   month:string;
   mode:Mode;
   today:string;
@@ -57,16 +57,11 @@ function weekLabel(row:Bucket) {
 
 export function RealOwnerProduction({month}: {month:string}) {
   const mode = "month" as const;
-  const [attempt,setAttempt] = useState(0);
-
-  const [snapshot,setSnapshot] = useState<{
-    key:string;
-    report:Schedule;
-    updated:string;
-  } | null>(null);
-
-  const [failure,setFailure] = useState<string|null>(null);
-
+  const resource=useOwnerReadResource(`owner:production:${month}:${mode}`,true,async signal=>({
+    report:await loadOwnerProductionSchedule(listProductionJobOrders,month,mode,signal),updated:new Date().toISOString()
+  }));
+  const snapshot=resource.data?{key:month+":"+mode,...resource.data}:null;
+  const failure=resource.error?month+":"+mode:null;
   const [selection,setSelection] = useState<{
     bucket:string;
     category:Category|null;
@@ -80,52 +75,7 @@ export function RealOwnerProduction({month}: {month:string}) {
   const hasData = Boolean(report);
   const error = failure === key;
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let pending = false;
 
-    async function load() {
-      if (pending || controller.signal.aborted) return;
-
-      pending = true;
-
-      try {
-        const data = await loadOwnerProductionSchedule(
-          listProductionJobOrders,
-          month,
-          mode,
-          controller.signal
-        );
-
-        if (controller.signal.aborted) return;
-
-        setSnapshot({
-          key,
-          report:data,
-          updated:new Date().toISOString()
-        });
-
-        setFailure(null);
-      } catch {
-        if (!controller.signal.aborted) {
-          setFailure(key);
-        }
-      } finally {
-        pending = false;
-      }
-    }
-
-    void load();
-
-    const stop = startProductionAutoRefresh(() => {
-      void load();
-    });
-
-    return () => {
-      stop();
-      controller.abort();
-    };
-  },[month,mode,key,attempt]);
 
   const viewport = useRef<HTMLDivElement>(null);
 
@@ -329,7 +279,7 @@ export function RealOwnerProduction({month}: {month:string}) {
             Could not refresh Production Calendar records.
             {hasData && " Showing the last available schedule."}
             <button type="button"
-              onClick={() => setAttempt(n=>n+1)}
+              onClick={() => void resource.refresh()}
               className="ml-2 font-semibold underline">
               Retry
             </button>
@@ -525,7 +475,9 @@ export function RealOwnerProduction({month}: {month:string}) {
 
             {report.chartTotal===0 && (
               <p className="text-center font-dm text-xs text-slate-500">
-                No scheduled job orders in this period.
+                {report.scheduled === 0
+                  ? "No scheduled job orders in this period."
+                  : "No job orders can be displayed in the chart for this period. Review the schedule exceptions below."}
               </p>
             )}
 

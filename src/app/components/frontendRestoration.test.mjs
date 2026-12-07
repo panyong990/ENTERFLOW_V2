@@ -23,7 +23,9 @@ test('Owner and Operations API integrations live in the components reached by th
   assert.match(workspace, /<OperationsProductionFloor/);
   assert.match(workspace, /<AnalyticsFullView/);
   assert.match(workspace, /<Dashboard variant=\{role\}/);
-  assert.match(read('./AnalyticsFullView.tsx'), /'\/api\/owner\/dashboard', realMode && role === 'owner'/);
+  assert.match(read('./AnalyticsFullView.tsx'), /<RealOwnerExecutiveOverview/);
+  assert.match(read('./RealOwnerExecutiveOverview.tsx'), /useOwnerReadResource/);
+  assert.match(read('./RealOwnerExecutiveOverview.tsx'), /\/api\/owner\/analytics/);
   assert.match(read('./Dashboard.tsx'), /useProductionJobOrders/);
   assert.match(read('./OperationsProductionFloor.tsx'), /useProductionJobOrders/);
 });

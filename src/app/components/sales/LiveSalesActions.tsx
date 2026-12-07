@@ -7,6 +7,7 @@ import type { ClientInvoice } from "../../api/clientPortal";
 import type { SalesPurchaseOrder, SalesQuotation } from "../useSalesOrderDocuments";
 import type { SalesOrderDetail } from "../useSalesOrders";
 import { useSalesOrderDetail } from "../useSalesOrders";
+import { useSalesHistorySnapshot } from "./useSalesHistorySnapshot";
 import { getSalesOrder, mapSalesOrder, sumVerifiedPaymentAmounts } from "../../api/salesOrders.js";
 import { getSalesPurchaseOrder, processSalesPurchaseOrder, reviewSalesQuotationRevision } from "../../api/salesOrderDocuments.js";
 import { getReferenceData } from "../../api/referenceData";
@@ -99,6 +100,7 @@ const approvedRevisionAwaitingQuote = Boolean(
     ["inquiry", "quotation"].includes(effectiveStageCode);
 
   const canQuote = Boolean(
+    !error &&
     detail?.items.length &&
     !row.archivedAt &&
     (
@@ -157,7 +159,11 @@ const approvedRevisionAwaitingQuote = Boolean(
 }
 
 export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onSaved, renderJO }: { inquiry: LiveInquiry; action: string; confirmedInvoice?: ClientInvoice; onClose: () => void; onSaved: () => void; renderJO: (inquiry: Inquiry, footer: React.ReactNode, context: Omit<RealJobOrderFormOptions, "footer">) => React.ReactNode }) {
-  const remote = useSalesOrderDetail(true, inquiry.id, action === "quotation");
+  const editableOrder = useSalesOrderDetail(action !== "history", inquiry.id, action === "quotation");
+  const history = useSalesHistorySnapshot(action === "history", inquiry.id);
+  const remote = action === "history"
+    ? { data: history.data?.detail ?? null, loading: history.loading, error: history.error, retry: history.refresh }
+    : editableOrder;
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [reason, setReason] = useState("");
@@ -237,9 +243,9 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
         </div>}
     </ModalShell>;
   }
-  if (!detail || (action !== "quotation" && (remote.loading || remote.error))) return <ModalShell title={action === "jo" ? "Generate Job Order" : "Sales order review"} subtitle={inquiry.code} onClose={close} size="lg">{remote.error ? <p role="alert">{remote.error} <button onClick={remote.retry}>Retry</button></p> : <p role="status">Loading current order details…</p>}</ModalShell>;
+  if (!detail || (action !== "quotation" && action !== "history" && (remote.loading || remote.error))) return <ModalShell title={action === "jo" ? "Generate Job Order" : "Sales order review"} subtitle={inquiry.code} onClose={close} size="lg">{remote.error ? <p role="alert">{remote.error} <button onClick={remote.retry}>Retry</button></p> : <p role="status">Loading current order details…</p>}</ModalShell>;
   if (action === "quotation") return <RealQuotationPreparation orderId={inquiry.id} detail={detail} onClose={close} onSaved={status => { onSaved(); onClose(); toast.success(status === "sent" ? "Quotation sent and saved." : "Quotation draft saved."); }} />;
-  if (action === "history") return <OrderDetail key={inquiry.id} detail={detail} loading={remote.loading} error={remote.error} retry={remote.retry} onClose={close} readOnly />;
+  if (action === "history") return <OrderDetail key={inquiry.id} detail={detail} loading={remote.loading} error={history.data ? "" : remote.error} backgroundError={history.error} historySnapshot={history.data ?? undefined} retry={remote.retry} onClose={close} readOnly />;
   const joQuote = action === "jo" ? acceptedQuotationForJobOrder(detail) : undefined;
   const quotationPaymentTerms = joQuote?.paymentTermCode === "NET15" ? "15-Day Terms" :
     joQuote?.paymentTermCode === "NET30" ? "30-Day Terms" : undefined;
@@ -255,18 +261,17 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
       typeof value === "string" && !Number.isNaN(Date.parse(value)))
     .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
 
-  const joInquiry = {
+  const joInquiry: Inquiry = {
     ...inquiry,
-    payments: detail.payments,
-    deliveryMethod: joQuote?.deliveryMethodLabel,
+    deliveryMethod: inquiry.deliveryMethod,
     quotationDoc: inquiry.quotationDoc
       ? {
           ...inquiry.quotationDoc,
-          deliveryMethod: joQuote?.deliveryMethodLabel,
+          deliveryMethod: joQuote?.deliveryMethodLabel ?? undefined,
           timeOfDelivery: joQuote?.timeOfDelivery ?? ""
         }
       : inquiry.quotationDoc
-  } as Inquiry;
+  };
 
   const attachmentsReady =
     otherFiles.length <= 5 &&
@@ -286,7 +291,7 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
     );
 
     const finalMethod = deliveryMethods.find(method => method.name === finalDeliveryMethod);
-  const joDeadline = calculateProductionDeadline(joQuote?.timeOfDelivery, finalDeliveryMethod,
+  const joDeadline = calculateProductionDeadline(joQuote?.timeOfDelivery ?? undefined, finalDeliveryMethod,
     new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Manila" })));
   const joMissingRequirements = [
     !readyForJobOrder(detail) && "Approved PO and verified downpayment",
@@ -319,7 +324,7 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
     if (!joQuote || !latestQuote || latestQuote.id !== joQuote.id || latestQuote.paymentTermCode !== joQuote.paymentTermCode) {
       throw new Error("Accepted quotation terms changed. Reopen the Job Order form and review the current terms.");
     }
-    const deadline = calculateProductionDeadline(joQuote?.timeOfDelivery, finalDeliveryMethod,
+    const deadline = calculateProductionDeadline(joQuote?.timeOfDelivery ?? undefined, finalDeliveryMethod,
       new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Manila" })));
     if (!finalMethod || !deadline) throw new Error("Select a valid final delivery method and verify the production deadline.");
     if (!Object.values(joChecks).every(Boolean)) throw new Error("Complete the final verification checklist.");

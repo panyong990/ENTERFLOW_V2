@@ -2,6 +2,7 @@
 const id = value => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value) && BigInt(value) <= 18446744073709551615n;
 const qr = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 120 && !/[^\x20-\x7e]/.test(value);
 const text = value => typeof value === 'string' && value.trim() ? value : 'Not available';
+/** @template T @param {T} value @param {string} deliveryId @param {{waybillId:string;qrIdentifier:string;reference:string} | null} expected @param {boolean} printed */
 export function validateWaybillResponse(value, deliveryId, expected = null, printed = false) {
   if (!value || !id(value.id) || value.deliveryId !== deliveryId || !qr(value.qrIdentifier) ||
     typeof value.reference !== 'string' || !value.reference.trim() || value.reference.length > 80 ||

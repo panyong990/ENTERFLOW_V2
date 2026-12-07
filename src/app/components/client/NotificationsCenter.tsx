@@ -53,7 +53,7 @@ export function NotificationsCenter({ role: roleProp, clientName, onNavigate }: 
     if (isOfficialReceiptNotification(notification)) {
       const receipt = findReceiptForNotification(notification, allInqs, notificationClient);
       if (receipt) setReceiptToView(receipt);
-      else toast.error("Official Receipt files are not yet available from the Client API.");
+      else toast.error("Official Receipt unavailable for this notification.");
       return;
     }
     const destination = notificationDestination(notification, role);

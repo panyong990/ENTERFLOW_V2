@@ -2,6 +2,8 @@
 
 2026-11-23, Asia/Singapore. Backend contract for Part 2; frontend integration and runtime activation are separate. See [completion evidence](PHASE_2_PART_2_BACKEND_COMPLETION_REPORT.md).
 
+Step414-B reconciliation, 2026-12-07: the JO deduction, delivery-cycle commencement, supported-method count and notification matrix below reflect current implementation and later approved decisions. The remaining dated definitions are not fresh database, shared-storage or full live acceptance evidence.
+
 ## Shared conventions and security
 
 Existing `/api/auth`, `/api/client`, `/api/sales`, `/api/documents`, `/api/accounting`, `/api/inventory`, `/api/stock-requests`, `/api/production`, `/api/warehouse`, `/api/logistics`, `/api/admin`, and `/api/owner` mounts remain. The additional operations below are mounted at `/api/phase2`.
@@ -65,7 +67,7 @@ Client PO JSON submission at `/api/client/orders/:id/purchase-order` requires `r
 
 Sales PO processing remains `/api/sales/orders/:id/purchase-order/process`, with `decision:validated|rejected` and rejection reason. Decisions are audited. Invoice issuance remains `/api/sales/orders/:id/invoice` and requires a validated PO.
 
-`POST /api/sales/orders/:id/job-orders` requires explicit `poVerified:true`, `specsVerified:true`, `termsVerified:true`, and `dueDate` (`productionDueDate` alias retained). It requires the validated PO/current accepted quotation, issued invoice, confirmed downpayment and configured production stages. It creates one JO header with item snapshots and stages; it does not deduct stock. Result is `{orderId,acceptedQuotationId,purchaseOrderId,jobOrders:[...]}`. Reads retain `{orderId,jobOrders}` and delivery `{orderId,shipments,waybills,deliveryReceipts}` containers. A new Job Order inherits payment terms from its accepted quotation. The request accepts a configured final `deliveryMethodId` and has no payment-term override.
+`POST /api/sales/orders/:id/job-orders` requires explicit `poVerified:true`, `specsVerified:true`, `termsVerified:true`, and `dueDate` (`productionDueDate` alias retained). It requires the validated PO/current accepted quotation, issued invoice, confirmed downpayment and configured production stages. It creates one JO header with item snapshots and stages. Current approved workflow code plans and locks required material balances, then applies the deduction and stock movements in the same Job Order transaction; failures roll back the combined creation/deduction. Repeated creation is rejected. Manufacturing is not started automatically. Result is `{orderId,acceptedQuotationId,purchaseOrderId,jobOrders:[...]}`. Reads retain `{orderId,jobOrders}` and delivery `{orderId,shipments,waybills,deliveryReceipts}` containers. A new Job Order inherits payment terms from its accepted quotation. The request accepts a configured final `deliveryMethodId` and has no payment-term override.
 
 The Phase 2 schema has no quotation-to-uploaded-file association. Quotation reads do not manufacture a quotation PDF/file ID. Existing supported private document routes cover sketches, PO files, payment proofs and delivery documents. Adding a persistent quotation-file relationship needs separate schema/product approval.
 
@@ -92,16 +94,29 @@ Additional operations under `/api/phase2`:
 | `POST /warehouse/deliveries/:id/waybill` | `printed:true` records explicit print acknowledgement; does not imply an external courier call. |
 | `POST /documents/deliveries/:id` | Accounting/Logistics multipart upload, scoped to the destination delivery by audit evidence. |
 | `POST /accounting/deliveries/:id/receipt` | `documentId`, optional boolean `handoff`; handoff requires available receipt and printed waybill. |
-| `PATCH /logistics/deliveries/:id` | `status`, optional `receivedBy`/`trackingLink`; only valid post-handoff transitions. Full delivery starts the NET15/NET30 invoice clock. |
+| `PATCH /logistics/deliveries/:id` | `status`, optional `receivedBy`/`trackingLink`; only valid post-handoff transitions. Records physical completion; this alone does not start the NET15/NET30 invoice clock. |
 | `POST /logistics/deliveries/:id/signed-receipt` | `documentId`; available scoped document and completed delivery required. |
 | `GET /documents/deliveries/:id/files/:fileId` | Private authenticated, parent-scoped download; generation-aware storage read. |
 
-Production detail includes items, stages, events/productionEvents, PO trace, plans and shortages. Rush changes priority without skipping stages. Delivery methods must be configured for Lalamove, company vehicle or pickup as approved; there is no automated courier integration claim. Logistics cannot read a delivery before its recorded handoff. Client tracking excludes internal driver/actor/cost/storage details.
+Production detail includes items, stages, events/productionEvents, PO trace, plans and shortages. Rush changes priority without skipping stages. All five existing active supported delivery methods remain eligible under their existing rules; there is no automated courier integration claim. Logistics cannot read a delivery before its recorded handoff. Client tracking excludes internal driver/actor/cost/storage details.
+
+Current signed-receipt processing starts an eligible NET15/NET30 invoice cycle only when all ordered quantities are covered by completed deliveries with officially submitted available signed receipts. It initializes the delivery/due dates once and does not rewrite existing historical dates. Financial overdue evaluation uses the approved Asia/Manila inclusive due day, becoming overdue at the start of the following Philippine calendar day.
 
 ## Notifications, reporting and administration
 
-`GET /api/phase2/notifications` and `PATCH /api/phase2/notifications/:id/read` are per-user and enforce the existing notification permissions. The original matrix is unchanged: Client can read/update; Sales can read; other employee roles have no notification grant. A broader employee inbox/read-state feature needs explicit RBAC approval. Existing Client and Sales notification paths remain.
+`GET /api/phase2/notifications` and `PATCH /api/phase2/notifications/:id/read` are per-user and enforce current permissions. Client, Owner, Operations, Production, Warehouse and Accounting have read/update grants; Sales has read only. Admin and Logistics have no notification grant in the current matrix. Existing Client and Sales notification paths remain. Event recipients and safe navigation are separately constrained; a role grant does not prove every event has that recipient. No permission is widened by this documentation correction.
 
 `GET /api/phase2/reference-data` returns actual active configured references and the two payment-term labels. It requires an existing orders/inventory/production/deliveries read grant. Missing lists remain empty; writes report missing prerequisites. `GET /api/phase2/reports/summary` requires reports read permission and aggregates actual invoices and approved payments independently of file joins.
 
 Administration revalidates active Admin authority, preserves the initial Admin's protected identity/self-access, serializes identity uniqueness, revokes sessions for relevant identity/role/status/password changes, and writes audits. Employee ID/department/job title have no corresponding Phase 2 columns; explicitly supplied supported metadata is kept in audit JSON and read back from there. Historical missing metadata is returned as null. Owner directory is a read-only restricted projection. No role, employee, Client account or operational reference is silently provisioned.
+
+
+## Step414 final integration: restricted Sales company profile
+
+GET /api/sales/clients/:id includes profileRevision, an opaque revision for the approved company fields. PATCH /api/sales/clients/:id requires an authenticated Sales employee, existing clients.read and clients.update permissions, trusted JSON origin, and an 8 KiB body limit.
+
+The body has exactly revision (64 lowercase hexadecimal characters from authoritative detail) and a nonempty changes object. Permitted fields: industry, addressLine1, addressLine2, cityProvince, postalCode. Existing nullable/text-length validation applies. Identity, registered contacts, credentials, account status, payment terms, preference fields and internal notes are excluded.
+
+The transaction rechecks the current actor, locks the client row, compares its revision, applies parameterized column-whitelisted updates, inserts audit evidence on the same connection and reads back the saved profile. Confirmed success returns the full profile and new revision. Stale revisions:409 CONFLICT; invalid fields:400 VALIDATION_ERROR; missing clients:404 NOT_FOUND. An uncertain commit returns503 WRITE_OUTCOME_UNKNOWN, never confirmed success. Reload authoritative detail after any unconfirmed outcome before another save; no automatic mutation retries.
+
+Acceptance here is offline HTTP/transaction/mounted-drawer evidence. Current shared-MySQL persistence, schema compatibility and live accounts remain unverified. No database change or migration is part of this operation.

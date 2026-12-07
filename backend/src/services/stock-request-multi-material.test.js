@@ -53,6 +53,17 @@ function harness({
 
     async execute(sql, params = []) {
       calls.push({ sql, params });
+      if (sql.includes('FROM stock_request sr JOIN inquiry') && sql.includes('sr.requested_by_user_id')) {
+        assert.deepEqual(params,['501']);
+        return [[{userId:'8',inquiryReference:'INQ-091',status:state.status}]];
+      }
+      if (sql.startsWith('INSERT INTO notification')) {
+
+        assert.equal(params.length,8);assert.equal(params[0],'8');
+        assert.equal(params[3],'stock_request');assert.deepEqual(params.slice(0,4),params.slice(4));
+        return [{affectedRows:1}];
+      }
+
 
       assert.equal(
         [...sql].filter(c => c === "?").length,

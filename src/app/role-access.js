@@ -69,7 +69,7 @@ export function resolveWorkspaceRoute(role, route) {
 }
 
 export function isAllowedWorkspaceRoute(role, route) {
-  if (route === "production-calendar") return role === "production";
+  if (route === "production-calendar") return role === "production" || role === "operations";
   if (route === "inventory-finished") return allowedFor[role]?.includes("inventory") ?? false;
   if (route === "logistics-active-jobs") return role === "logistics";
   return allowedFor[role]?.includes(route) ?? false;

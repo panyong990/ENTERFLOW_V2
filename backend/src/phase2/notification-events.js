@@ -1,15 +1,15 @@
 // Fill MAIN event gaps at committed business transitions. Called on the existing
 // transaction connection after audit insertion; no polling or UI action emits events.
-import {inquiryReference} from './inquiry-reference.js';
+import {inquiryReference,inquiryReferenceSql} from './inquiry-reference.js';
 import {jobOrderReference} from './job-order-reference.js';
 const policies={
-  'inquiry.submitted':{roles:['owner','operations'],title:'New inquiry',type:'inquiry'},
-  'job_order.created':{roles:['owner','operations'],title:'Job order prepared',type:'production'},
+  'inquiry.submitted':{roles:['owner','operations','sales'],title:'New inquiry',type:'inquiry'},
+  'job_order.created':{roles:['owner','operations','production'],title:'Job order prepared',type:'production'},
   'quotation.accepted':{roles:['sales'],title:'Quotation accepted',type:'quotation',column:'quotation_no',clientDecision:true},
   'quotation.rejected':{roles:['sales'],title:'Quotation rejected',type:'quotation',column:'quotation_no',clientDecision:true},
   'purchase_order.received':{roles:['owner','operations','sales'],client:true,title:'Purchase Order received',type:'purchase_order',table:'purchase_order',column:'po_no'},
   'payment.proof_submitted':{roles:['owner','operations','accounting'],title:'Payment proof submitted',type:'payment',table:'proof_of_payment'},
-  'quotation.sent':{roles:['owner','operations','sales'],title:'Quotation sent',type:'quotation',table:'quotation',column:'quotation_no'},
+  'quotation.sent':{roles:['owner','operations'],title:'Quotation sent',type:'quotation',table:'quotation',column:'quotation_no'},
   'invoice.issued':{roles:['owner','operations','accounting'],title:'Invoice issued',type:'invoice',table:'sales_invoice'},
   'payment.proof_verified':{roles:['owner','operations','sales','accounting'],title:'Payment verified',type:'payment',table:'proof_of_payment'},
   'delivery.created':{roles:['owner','operations','accounting'],title:'Delivery ready for Receipt',type:'delivery'},
@@ -17,6 +17,39 @@ const policies={
 };
 
 export async function dispatchNotificationEvent(c,{action,subject,after,actorRole}) {
+  if(action==='stock_request.created') {
+    // A Sales-created request is actionable for Warehouse. Keep the event
+    // recipient and category scoped here rather than exposing it by UI filter.
+    if(actorRole!=='sales')return;
+    const [[request]]=await c.execute(`SELECT ${inquiryReferenceSql('i.inquiry_id')} inquiryReference
+      FROM stock_request sr JOIN inquiry i ON i.inquiry_id=sr.inquiry_id
+      WHERE sr.stock_request_id=?`,[subject]);
+    if(!request)return;
+    const [recipients]=await c.execute(`SELECT CAST(u.user_id AS CHAR) id FROM user_account u
+      JOIN role r ON r.role_id=u.role_id WHERE LOWER(r.role_name)='warehouse'
+      AND u.status='active' AND NOT EXISTS(SELECT 1 FROM client_user cu WHERE cu.client_user_id=u.user_id)`);
+    const message=`SR-${subject}: ${request.inquiryReference}. Sales submitted a stock request for Warehouse review.`;
+    for(const {id:userId} of recipients)await c.execute('INSERT INTO notification(user_id,title,message,notification_type) SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM notification WHERE user_id=? AND title=? AND message=? AND notification_type=?)',
+      [userId,'Sales stock request received',message,'sales',userId,'Sales stock request received',message,'sales']);
+    return;
+  }
+  if(action==='stock_request.processed') {
+    const [[request]]=await c.execute(`SELECT CAST(u.user_id AS CHAR) userId,${inquiryReferenceSql('i.inquiry_id')} inquiryReference,sr.status
+      FROM stock_request sr JOIN inquiry i ON i.inquiry_id=sr.inquiry_id
+      JOIN user_account u ON u.user_id=sr.requested_by_user_id JOIN role r ON r.role_id=u.role_id
+      WHERE sr.stock_request_id=? AND u.status='active' AND LOWER(r.role_name)='sales'
+        AND NOT EXISTS(SELECT 1 FROM client_user cu WHERE cu.client_user_id=u.user_id)`,[subject]);
+    if(!request)return;
+    const sufficient=request.status==='updated';
+    const title=sufficient?'Stock Request response received':'Stock Request needs review';
+    const lineCount=Array.isArray(after?.observations)?after.observations.length:0;
+    const message=`SR-${subject}: ${request.inquiryReference}. ${sufficient
+      ? 'Warehouse confirmed the requested materials are sufficient.'
+      : 'Warehouse reported insufficient or unverified stock; review the latest quantities.'} ${lineCount} material lines reviewed.`;
+    await c.execute('INSERT INTO notification(user_id,title,message,notification_type) SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM notification WHERE user_id=? AND title=? AND message=? AND notification_type=?)',
+      [request.userId,title,message,'stock_request',request.userId,title,message,'stock_request']);
+    return;
+  }
   const handoverReady=action==='delivery.created'&&after?.warehouseHandover===true;
   const policy=handoverReady
     ? {...policies[action],title:'Delivery Receipt ready for issuance'}
@@ -52,9 +85,10 @@ export async function dispatchNotificationEvent(c,{action,subject,after,actorRol
     if(handoverReady) reference=`Delivery #${subject}: ${reference}`;
   }
   else if(action==='delivery_receipt.signed') {
-    const [[row]]=await c.execute('SELECT CAST(j.jo_id AS CHAR) jobId,YEAR(j.jo_date) referenceYear FROM signed_delivery_receipt sr JOIN delivery_receipt dr ON dr.delivery_receipt_id=sr.delivery_receipt_id JOIN delivery d ON d.delivery_id=dr.delivery_id JOIN job_order j ON j.jo_id=d.jo_id WHERE sr.signed_dr_id=?',[subject]);
+    const [[row]]=await c.execute('SELECT CAST(d.delivery_id AS CHAR) deliveryId,CAST(j.jo_id AS CHAR) jobId,YEAR(j.jo_date) referenceYear FROM signed_delivery_receipt sr JOIN delivery_receipt dr ON dr.delivery_receipt_id=sr.delivery_receipt_id JOIN delivery d ON d.delivery_id=dr.delivery_id JOIN job_order j ON j.jo_id=d.jo_id WHERE sr.signed_dr_id=?',[subject]);
     if(!row)throw new Error('Notification signed receipt identity unavailable');
-    reference=jobOrderReference(row.jobId,row.referenceYear);
+    details=row;
+    reference=`Delivery #${row.deliveryId}: ${jobOrderReference(row.jobId,row.referenceYear)}`;
   }
   else if(policy.column) {
     const [[row]]=await c.execute('SELECT quotation_no reference FROM quotation WHERE quotation_id=?',[subject]);

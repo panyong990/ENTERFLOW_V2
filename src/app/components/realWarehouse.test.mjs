@@ -8,8 +8,8 @@ test("Real Warehouse inventory and stock requests remain API-backed", () => {
   const source = read("Inventory.tsx");
   assert.match(source, /getInventory|useMaterials/);
   assert.match(source, /RealWarehouseStockRequests/);
-  assert.match(source, /SHIPMENTS/);
-  assert.match(source, /RealWarehouseShipments/);
+  assert.match(read("WaybillScanner.tsx"), /RealWarehouseWaybillRecords/);
+  assert.match(read("RealWarehouseWaybillRecords.tsx"), /pagePendingWarehouseShipments/);
 });
 
 test("Real Warehouse shipments provide list/detail, loading, empty, error, and retry states", () => {
@@ -22,9 +22,9 @@ test("Real Warehouse shipments provide list/detail, loading, empty, error, and r
 test("Inventory presents distinct empty, filtered, loading, unavailable, and retry states", () => {
   const inventory = read("Inventory.tsx");
   const finishedGoods = read("FinishedGoodsOrderActivity.tsx");
-  assert.match(inventory, /No inventory material records are available/);
+  assert.match(inventory, /No raw materials are available/);
   assert.match(inventory, /No materials match the selected search and filters/);
-  assert.match(inventory, /Number\.isFinite\(m\.threshold\) \? m\.threshold : "Not recorded"/);
+  assert.match(inventory, /Number\.isFinite\(m\.threshold\).*: "Not recorded"/);
   assert.match(finishedGoods, /Loading authenticated finished-good inventory/);
   assert.match(finishedGoods, /Finished-good inventory is unavailable/);
   assert.match(finishedGoods, /No finished-good inventory records are available/);

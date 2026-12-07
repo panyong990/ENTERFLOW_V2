@@ -132,7 +132,7 @@ export function QuotationBuilder({ inquiry, productBoms, manufacturingUnitCost, 
   const shippingCost = shippingOpen ? shippingAmount : 0;
   const totalQty = lineItems.reduce((s, li) => s + li.qty, 0);
   const materialAvailability = lineItems.map((lineItem, productIndex) => {
-    const requirements = new Map<string, { material?: StockResponseMaterial; quantity: number }>();
+    const requirements = new Map<string, { material?: RawMaterial; quantity: number }>();
     for (const bomLine of productBoms?.[productIndex] ?? []) {
       const required = bomLine.qtyConsumed * lineItem.qty;
       const existing = requirements.get(bomLine.materialId);

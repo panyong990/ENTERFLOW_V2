@@ -1,3 +1,4 @@
+import {pendingPage} from '../../../backend/test/support/pending-waybill-page.mjs';
 // All network requests fulfilled locally; camera calls fail; no backend/MySQL.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,7 +23,7 @@ async function fixture(t,{hold=false,code,status=409}={}) {
     const json=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
     if (/^\/api\/warehouse\/shipments\/[0-9]+\/sketches$/.test(path)) return json({success:true,data:[]});
     if(path==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><div id="root"></div>'});
-    if(path==='/api/warehouse/shipments'&&method==='GET')return json({success:true,data:['41','42'].map(shipment)});
+    if(path==='/api/warehouse/shipments'&&method==='GET')return json({success:true,data:pendingPage(['41','42'].map(shipment),route.request())});
     const detail=/^\/api\/warehouse\/shipments\/(41|42)$/.exec(path);
     if(detail&&method==='GET')return json({success:true,data:shipment(detail[1])});
     const scan=/^\/api\/warehouse\/shipments\/(41|42)\/waybill\/scan$/.exec(path);

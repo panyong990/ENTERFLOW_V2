@@ -92,7 +92,7 @@ export function NotificationBell({ role: roleProp, clientName, onNavigate }: Pro
     if (isReceipt) {
       const receipt = findReceiptForNotification(notification, [...inquiries, ...completedJOs], notificationClient);
       if (receipt) setReceiptToView(receipt);
-      else toast.error("Official Receipt files are not yet available from the Client API.");
+      else toast.error("Official Receipt unavailable for this notification.");
       setOpen(false);
       return;
     }

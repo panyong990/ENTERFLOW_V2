@@ -45,7 +45,7 @@ const baseBundle = invoice => ({ order: { id: '19', reference: 'INQ-019', compan
 async function issuedInvoice() {
   const h = fixture({ handler(sql, params) {
     if (sql.includes('FROM inquiry i JOIN client')) return [{ id: '19', reference: 'legacy' }];
-    if (sql.includes('FROM sales_invoice v JOIN purchase_order')) return [{ id: '69', orderId: '19', purchaseOrderId: '16', quotationId: '9', reference: 'INV-069',
+    if (sql.includes('FROM sales_invoice v JOIN purchase_order')) return [{ id: '69', orderId: '19', purchaseOrderId: '16', quotationId: '9', quotationReference:'QT-009', quotationDisplayReference:'QT-009', reference: 'INV-069',
       status: 'issued', issuedOn: '2026-11-28', issuedAt: '2026-11-28T04:00:00Z', amount: '100.00', paymentTermCode: 'NET15',
       requiredDownpayment: '20.00', verifiedDownpaymentAmount: '0.00', verifiedAmount: '0.00', outstandingAmount: '100.00' }];
     if (sql.includes('COUNT(t.official_receipt_document_id) linkedCount')) {
@@ -68,22 +68,22 @@ test('the actual Client invoices filter includes an issued invoice without a sen
 });
 
 test('Client and Sales use the same existing invoice format and the linked historical quotation', async () => {
-  const invoice = await issuedInvoice(); const bundle = baseBundle(invoice);
+  const invoice = await issuedInvoice(); invoice.purchaseOrderReference='PO-015'; const bundle = baseBundle(invoice);
   const [view] = adapters.project(bundle, { companyName: 'Fixture', contactPerson: 'Client contact' }, 'invoices');
   const html = renderToStaticMarkup(React.createElement(preview.InvoicePreviewModal, { inquiry: view, onClose() {}, canSend: true, onSend() { throw Error('No send action'); } }));
-  for (const text of ['INVOICE', 'ITEM / PRODUCT', 'DESCRIPTION / SPECIFICATION', 'QTY', 'UNIT PRICE', 'AMOUNT', 'PAYMENT INFORMATION', 'Original filter', 'PO-015', 'Print', 'Download PDF', 'Issued — available to client']) assert(html.includes(text), text);
+  for (const text of ['INVOICE', 'Product', 'Qty', 'Unit price', 'Amount', 'Payment summary', 'Payment instructions', 'Original filter', 'PO-015', 'Print / Save PDF']) assert(html.includes(text), text);
   assert(!html.includes('SEND INVOICE TO CLIENT')); assert(!html.includes('Draft — Sales review')); assert(!html.includes('Unrelated latest revision'));
-  assert.match(html, /Quotation:<\/b> QT-009/);
+  assert.match(html, /Quotation<\/b> QT-009/);
   assert.doesNotMatch(html, /QT-010/);
-  assert.match(html, /Issued: Nov 28, 2026, 12:00 PM/);
-  assert(html.includes('max-width:820px')); assert(html.includes('font-size:30px'));
+  assert.match(html, /Nov 28, 2026/);
+  assert(html.includes('max-w-[820px]')); assert(html.includes('invoice-paper'));
   const detail = { ...bundle.order, quotations: bundle.quotations, purchaseOrders: [bundle.purchaseOrder], invoices: bundle.invoices, payments: [], jobOrders: [] };
   const salesHTML = renderToStaticMarkup(React.createElement(salesPreview.SalesIssuedInvoice, { detail, onClose() {} }));
   assert.equal(salesHTML, html);
 });
 
 test('invoice payment state uses approved invoice aggregates, not issuance or another invoice proof', async () => {
-  const invoice = await issuedInvoice(); const bundle = baseBundle(invoice);
+  const invoice = await issuedInvoice(); invoice.purchaseOrderReference='PO-015'; const bundle = baseBundle(invoice);
   bundle.payments = [{ id: '7', invoiceId: '70', verificationStatus: 'verified', submittedAmount: '100.00', verifiedAmount: '100.00' }];
   let [view] = adapters.project(bundle, { companyName: 'Fixture' }, 'invoices');
   assert.equal(model.paymentState(view).totalVerifiedPayments, 0);
@@ -98,7 +98,7 @@ test('Sales history preview selects the requested invoice and its exact quotatio
   const invoice = await issuedInvoice();
   const bundle = baseBundle(invoice);
   const detail = { ...bundle.order, quotations: bundle.quotations, purchaseOrders: [bundle.purchaseOrder],
-    invoices: [invoice, { ...invoice, id: '70', reference: 'INV-070', quotationId: '10' }], payments: [], jobOrders: [] };
+    invoices: [invoice, { ...invoice, id: '70', reference: 'INV-070', quotationId: '10', quotationReference: 'QT-010', quotationDisplayReference: 'QT-010' }], payments: [], jobOrders: [] };
   const html = renderToStaticMarkup(React.createElement(salesPreview.SalesIssuedInvoice, { detail, invoiceId: '70', onClose() {} }));
   assert.match(html, /INV-070/);
   assert.match(html, /QT-010/);
@@ -116,7 +116,7 @@ test('the confirmed generation response renders the main invoice layout even bef
   const html = renderToStaticMarkup(React.createElement(salesPreview.SalesIssuedInvoice, {
     detail, invoiceId: invoice.id, confirmedInvoice: invoice, onClose() {}
   }));
-  for (const label of ['INV-069', 'Client contact', 'Original filter', '15-Day Terms', 'Nov 28, 2026', '₱50.00', '₱100.00', 'Print', 'Download PDF']) assert(html.includes(label), label);
+  for (const label of ['INV-069', 'Client contact', 'Original filter', '15-Day Terms', 'Nov 28, 2026', '₱50.00', '₱100.00', 'Print / Save PDF']) assert(html.includes(label), label);
   assert.match(html, /<td[^>]*>2<\/td>/);
   assert.doesNotMatch(html, /Unrelated latest revision|SEND INVOICE/);
 });
@@ -129,21 +129,22 @@ test('the existing printable invoice shows stored line money and separates proje
   const [view] = adapters.project(bundle, { companyName: 'Fixture' }, 'invoices');
   const html = renderToStaticMarkup(React.createElement(preview.InvoicePreviewModal, { inquiry: view, onClose() {} }));
   assert.match(html, /Synthetic filter media.*₱15\.4831.*₱154\.83/s);
-  assert.match(html, /OUTSTANDING BALANCE<\/span><b>₱100\.00/);
-  assert.match(html, /PROJECTED AFTER VERIFIED DOWNPAYMENT<\/span><b>₱80\.00/);
-  assert.match(html, /Due date<\/span><b>—/);
+  assert.match(html, /Outstanding balance<\/dt><dd[^>]*>₱100\.00/);
+  assert.match(html, /Projected balance after downpayment verification<\/dt><dd>₱80\.00/);
+  assert.match(html, /Balance due date<\/dt><dd>Pending signed delivery receipt/);
   const source = read('./InvoicePreviewModal.tsx');
-  assert.equal((source.match(/window\.print\(\)/g) ?? []).length, 2);
+  assert.equal((source.match(/window\.print\(\)/g) ?? []).length, 1);
 });
 
-test('both invoice previews show a linked quotation alias on screen and keep the stored reference in the document', async () => {
+test('both invoice previews show the exact linked quotation revision without unrelated reference fallback', async () => {
   const invoice = await issuedInvoice();
+  invoice.quotationDisplayReference = 'QT-001-R02';
   const bundle = baseBundle(invoice);
   bundle.quotations[0] = { ...bundle.quotations[0], reference: 'QT-original-stored', displayReference: 'QT-001', revisionDisplayReference: 'QT-001-R02' };
   const [view] = adapters.project(bundle, { companyName: 'Fixture', contactPerson: 'Client contact' }, 'invoices');
   const html = renderToStaticMarkup(React.createElement(preview.InvoicePreviewModal, { inquiry: view, onClose() {} }));
-  assert.match(html, /Shared invoice document · Quotation QT-001-R02/);
-  assert.match(html, /Quotation:<\/b> QT-original-stored/);
+  assert.match(html, /Quotation<\/b> QT-001-R02/);
+  assert.doesNotMatch(html, /QT-009|QT-010|Unrelated latest revision/);
   const detail = { ...bundle.order, quotations: bundle.quotations, purchaseOrders: [bundle.purchaseOrder],
     invoices: [invoice], payments: [], jobOrders: [] };
   assert.equal(renderToStaticMarkup(React.createElement(salesPreview.SalesIssuedInvoice, { detail, onClose() {} })), html);

@@ -1,25 +1,31 @@
+import { lazy, Suspense } from "react";
+import { WorkspaceLoading } from "./WorkspaceLoading";
+import type { OwnerAnalyticsNavigation } from "./AnalyticsFullView";
+const Dashboard = lazy(() => import("./Dashboard").then(module => ({ default: module.Dashboard })));
+const SalesOrders = lazy(() => import("./SalesOrders").then(module => ({ default: module.SalesOrders })));
+const ProductionFloor = lazy(() => import("./ProductionFloor").then(module => ({ default: module.ProductionFloor })));
+const ProductionCalendar = lazy(() => import("./ProductionCalendar").then(module => ({ default: module.ProductionCalendar })));
+const OperationsProductionFloor = lazy(() => import("./OperationsProductionFloor").then(module => ({ default: module.OperationsProductionFloor })));
+const Inventory = lazy(() => import("./Inventory").then(module => ({ default: module.Inventory })));
+const WaybillScanner = lazy(() => import("./WaybillScanner").then(module => ({ default: module.WaybillScanner })));
+const WaybillHistory = lazy(() => import("./WaybillHistory").then(module => ({ default: module.WaybillHistory })));
+const WaybillMonitoring = lazy(() => import("./WaybillMonitoring").then(module => ({ default: module.WaybillMonitoring })));
+const Logistics = lazy(() => import("./Logistics").then(module => ({ default: module.Logistics })));
+const LogisticsActiveJobs = lazy(() => import("./Logistics").then(module => ({ default: module.LogisticsActiveJobs })));
+const OperationsLogistics = lazy(() => import("./Logistics").then(module => ({ default: module.OperationsLogistics })));
+const Accounting = lazy(() => import("./Accounting").then(module => ({ default: module.Accounting })));
+const DeliveryReceipts = lazy(() => import("./DeliveryReceipts").then(module => ({ default: module.DeliveryReceipts })));
+const UserManagementView = lazy(() => import("./UserManagementView").then(module => ({ default: module.UserManagementView })));
+const Clients = lazy(() => import("./Clients").then(module => ({ default: module.Clients })));
+const NotificationsCenter = lazy(() => import("./NotificationsCenter").then(module => ({ default: module.NotificationsCenter })));
+const AnalyticsFullView = lazy(() => import("./AnalyticsFullView").then(module => ({ default: module.AnalyticsFullView })));
+const Settings = lazy(() => import("./Settings").then(module => ({ default: module.Settings })));
+const AdminDashboard = lazy(() => import("./AdminDashboard").then(module => ({ default: module.AdminDashboard })));
+const EmployeeManagement = lazy(() => import("./EmployeeManagement").then(module => ({ default: module.EmployeeManagement })));
+const ClientManagement = lazy(() => import("./ClientManagement").then(module => ({ default: module.ClientManagement })));
+const RolesPermissions = lazy(() => import("./RolesPermissions").then(module => ({ default: module.RolesPermissions })));
+
 import { resolveWorkspaceRoute, type EmployeeRole } from "../role-access";
-import { Dashboard } from "./Dashboard";
-import { SalesOrders } from "./SalesOrders";
-import { ProductionFloor } from "./ProductionFloor";
-import { ProductionCalendar } from "./ProductionCalendar";
-import { OperationsProductionFloor } from "./OperationsProductionFloor";
-import { Inventory } from "./Inventory";
-import { WaybillScanner } from "./WaybillScanner";
-import { WaybillHistory } from "./WaybillHistory";
-import { WaybillMonitoring } from "./WaybillMonitoring";
-import { Logistics, LogisticsActiveJobs, OperationsLogistics } from "./Logistics";
-import { Accounting } from "./Accounting";
-import { DeliveryReceipts } from "./DeliveryReceipts";
-import { UserManagementView } from "./UserManagementView";
-import { Clients } from "./Clients";
-import { NotificationsCenter } from "./NotificationsCenter";
-import { AnalyticsFullView, type OwnerAnalyticsNavigation } from "./AnalyticsFullView";
-import { Settings } from "./Settings";
-import { AdminDashboard } from "./AdminDashboard";
-import { EmployeeManagement } from "./EmployeeManagement";
-import { ClientManagement } from "./ClientManagement";
-import { RolesPermissions } from "./RolesPermissions";
 
 function OriginalRoleScreen({ role, route, onNavigate, targetInquiryId, ownerAnalytics }: { ownerAnalytics?: OwnerAnalyticsNavigation; role: EmployeeRole; route: string; onNavigate: (id: string, inquiryId?: string) => void; targetInquiryId?: string }) {
   if (route === "dashboard" && role === "admin") return <AdminDashboard />;
@@ -27,7 +33,7 @@ function OriginalRoleScreen({ role, route, onNavigate, targetInquiryId, ownerAna
   if (route === "sales") return <SalesOrders targetInquiryId={targetInquiryId} />;
   if (route === "production" && role === "operations") return <OperationsProductionFloor />;
   if (route === "production") return <ProductionFloor />;
-  if (route === "production-calendar" && role === "production") {
+  if (route === "production-calendar" && (role === "production" || role === "operations")) {
     return (
       <main aria-labelledby="production-calendar-title" className="h-full min-w-0 overflow-auto bg-[#F4F6F9]">
         <header className="sticky top-0 z-10 border-b border-slate-200/70 bg-white px-4 py-5 sm:px-8">
@@ -67,7 +73,7 @@ export function RealRoleWorkspace({ role, route, onNavigate, targetInquiryId, ow
 
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     <div className="min-h-0 flex-1 overflow-hidden" aria-label="Existing role workspace">
-      <OriginalRoleScreen ownerAnalytics={ownerAnalytics} role={role} route={resolveWorkspaceRoute(role, route)} onNavigate={onNavigate} targetInquiryId={targetInquiryId} />
+      <Suspense fallback={<WorkspaceLoading />}><OriginalRoleScreen ownerAnalytics={ownerAnalytics} role={role} route={resolveWorkspaceRoute(role, route)} onNavigate={onNavigate} targetInquiryId={targetInquiryId} /></Suspense>
     </div>
   </div>;
 }

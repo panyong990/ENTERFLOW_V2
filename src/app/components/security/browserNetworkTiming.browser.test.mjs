@@ -1,0 +1,11 @@
+import test from'node:test';import assert from'node:assert/strict';import{chromium}from'playwright';import{attachBrowserNetworkTiming}from'../../../../backend/test/support/browser-network-timing.mjs';
+import{installOrderDomReadinessProbe}from'../../../../backend/test/support/browser-dom-readiness.mjs';
+test('CDP lifecycle observes version completion and three actual browser fetch slots without body-callback races',async t=>{
+ const browser=await chromium.launch({headless:true});t.after(()=>browser.close());const page=await browser.newPage();await page.route('**/*',async route=>{const u=new URL(route.request().url());if(u.origin!=='http://network-timing.test')return route.abort();if(u.pathname==='/')return route.fulfill({contentType:'text/html',body:'<html><body>Offline network lifecycle fixture</body></html>'});await new Promise(r=>setTimeout(r,u.pathname.endsWith('/1')?80:20));return route.fulfill({contentType:'application/json',body:'{"fixtureOnly":true}'});});await page.routeWebSocket('**/*',s=>s.close());
+ const observer=await attachBrowserNetworkTiming(page,url=>new URL(url).pathname.startsWith('/api/client/'));await installOrderDomReadinessProbe(page,['1','2','3','4','5','6']);await page.goto('http://network-timing.test/');
+ await page.evaluate(async()=>{await(await fetch('/api/client/orders/versions?ids=1,2,3,4,5,6')).json();let next=1;await Promise.all(Array.from({length:3},async()=>{while(next<=6){const id=next++;await(await fetch('/api/client/orders/'+id)).json();}}));document.body.textContent='INQ-001 INQ-002 INQ-003 INQ-004 INQ-005 INQ-006';});
+ // Barrier in the CDP session after the browser's fetch+parse work, not a
+ // response.body observer used as the network completion clock.
+ await page.context().newCDPSession(page).then(async s=>{await s.send('Runtime.evaluate',{expression:'1'});await s.detach();});
+ const r=observer.trace.report();assert.equal(r.requests.length,7);assert(r.requests.every(x=>x.finished!==undefined));assert.equal(r.detailNetworkPeak,3);assert.equal(r.versionNetworkCompletedBeforeDetails,true);const dom=await page.evaluate(()=>window.__enterflowTimingDom);assert.deepEqual(dom.ready.orderIds,['1','2','3','4','5','6']);assert.match(dom.kind,/not internal provider/);await observer.close();
+});

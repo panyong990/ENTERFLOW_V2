@@ -39,3 +39,8 @@ test('client profile updates reject invalid values and field lengths', () => {
     { phone: '\ud800' },
   ]) assert.equal(validateClientProfileUpdate(input).success, false);
 });
+
+test('delivery preference accepts only nullable decimal-string BIGINT IDs',()=>{
+ for(const value of [null,'1','18446744073709551615'])assert.equal(validateClientProfileUpdate({preferredDeliveryMethodId:value}).success,true);
+ for(const value of [1,'0','01',' 1 ','18446744073709551616',"1 OR 1=1",{},undefined])assert.equal(validateClientProfileUpdate({preferredDeliveryMethodId:value}).success,false);
+});

@@ -27,7 +27,9 @@ export function getClientCompanySettings(clientName: string): ClientCompanySetti
     throw new Error(`Saved company settings for "${clientName}" are invalid.`);
   }
 
-  return settings;
+  return { companyName: settings.companyName, industry: settings.industry,
+    addressLine1: settings.addressLine1, addressLine2: settings.addressLine2,
+    cityProvince: settings.cityProvince, zip: settings.zip };
 }
 
 export function saveClientCompanySettings(clientName: string, settings: ClientCompanySettings): void {

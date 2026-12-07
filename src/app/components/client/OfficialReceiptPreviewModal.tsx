@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, Printer, X } from "lucide-react";
+import { SecureDocumentPreview } from "../SecureDocumentPreview";
 import type { OfficialReceipt } from "./model";
 
-export function OfficialReceiptPreviewModal({ receipt, onClose }: { receipt: OfficialReceipt; onClose: () => void }) {
+export function OfficialReceiptPreviewModal({ receipt, onClose }: { receipt: Pick<OfficialReceipt, "orNumber" | "invoiceId" | "invoiceNo" | "clientName" | "documentDataUrl"> & {secure?: boolean}; onClose: () => void }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const filename = `${receipt.orNumber}.html`;
+  const filename = `${receipt.orNumber}.${receipt.secure ? "pdf" : "html"}`;
   const [isLoading, setIsLoading] = useState(Boolean(receipt.documentDataUrl));
   const [hasError, setHasError] = useState(!receipt.documentDataUrl);
 
@@ -39,12 +40,12 @@ export function OfficialReceiptPreviewModal({ receipt, onClose }: { receipt: Off
           </div>
         </div>
         <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-slate-100 p-3 sm:p-5">
-          {isLoading && !hasError && (
+          {isLoading && !hasError && !receipt.secure && (
             <div className="absolute inset-0 z-10 flex items-center justify-center bg-slate-100 font-dm text-sm text-slate-500">
               Loading Official Receipt…
             </div>
           )}
-          {hasError ? (
+          {receipt.secure ? <SecureDocumentPreview path={receipt.documentDataUrl} label={receipt.orNumber + " Official Receipt"} /> : hasError ? (
             <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-center font-dm text-sm text-red-800">
               This Official Receipt could not be displayed. Please try downloading it or contact Accounting.
             </div>

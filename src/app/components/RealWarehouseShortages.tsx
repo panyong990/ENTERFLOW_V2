@@ -45,11 +45,11 @@ function eligible(report: Report) {
 }
 
 export function RealWarehouseShortages({
-  onClose
+  onClose, initialReportId
 }: {
-  onClose: () => void
+  onClose: () => void; initialReportId?: string
 }) {
-  const { refreshInventory } = useMaterials();
+  const { synchronizeInventory } = useMaterials();
 
   const [reports, setReports] = useState<Report[]>([]);
   const [filter, setFilter] = useState("all");
@@ -61,6 +61,7 @@ export function RealWarehouseShortages({
   const [confirming, setConfirming] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const lock = useRef(false);
+  const handledInitialReport = useRef<string | undefined>(undefined);
 
   const revalidation = useWarehouseRevalidation({
     enabled: true,
@@ -87,6 +88,31 @@ export function RealWarehouseShortages({
     );
   }, [confirming, revalidation.protection, saving]);
 
+
+  // Consume each navigation target once, after a confirmed read.
+  // Background refresh must not reopen a dismissed report.
+  useEffect(() => {
+    if (!initialReportId) {
+      handledInitialReport.current = undefined;
+      return;
+    }
+
+    if (
+      handledInitialReport.current === initialReportId ||
+      loading || error || saving || confirming ||
+      uncertain || lock.current
+    ) return;
+
+    handledInitialReport.current = initialReportId;
+
+    if (reports.some(report => report.id === initialReportId)) {
+      setSelectedId(initialReportId);
+    }
+  }, [
+    initialReportId, reports, loading, error,
+    saving, confirming, uncertain
+  ]);
+
   const selected = reports.find(r => r.id === selectedId);
 
   const visible = reports.filter(r =>
@@ -110,9 +136,12 @@ export function RealWarehouseShortages({
       );
 
       setConfirming(false);
-      setMessage("Materials supplied. Awaiting Production confirmation.");
+      setUncertain(true);
+      setMessage("Supply recorded. Verifying current inventory and report status.");
+      await synchronizeInventory();
+      // The protected report read resumes once the mutation lock is released.
       void revalidation.request(true);
-      await refreshInventory();
+      setMessage("Materials supplied. Inventory refreshed; check the latest report before another supply.");
     } catch (cause) {
       setUncertain(true);
       setConfirming(false);
@@ -128,13 +157,17 @@ export function RealWarehouseShortages({
   async function checkLatest() {
     if (lock.current) return;
 
-    const refreshed = await revalidation.request(true);
-
-    if (refreshed) {
-      setUncertain(false);
-      setConfirming(false);
-      await refreshInventory();
-    }
+    lock.current=true;
+    try {
+      await synchronizeInventory();
+      const refreshed = await revalidation.request(true);
+      if (refreshed) {
+        setUncertain(false); setConfirming(false); setError("");
+      }
+    } catch (cause) {
+      setUncertain(true);
+      setError(cause instanceof Error ? cause.message : "Inventory reconciliation could not be confirmed.");
+    } finally { lock.current=false; }
   }
 
   const primary =

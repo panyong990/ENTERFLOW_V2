@@ -26,10 +26,13 @@ test("General Notifications Center preserves its original interface", () => {
   assert.doesNotMatch(source,/Refresh notifications/);
 });
 
-test("Accounting notifications omit the manual refresh button while retaining load errors and automatic refresh",()=>{
+test("Sales and Accounting omit manual refresh while retaining errors and automatic refresh",()=>{
   const center=read("NotificationsCenter.tsx");
   const provider=read("../store/notifications.tsx");
   assert.match(center,/error && <button disabled=\{loading\} onClick=\{\(\) => refresh\?\.\(true\)\}/);
+  assert.match(center,/role !== 'sales' && role !== 'accounting' && role !== 'warehouse' && role !== 'production' && role !== 'logistics' && role !== 'owner' && role !== 'operations' && <div role="status"/);
+  assert.doesNotMatch(center,/Payment and logistics updates are available here/);
+  assert.match(center,/role !== 'sales' && role !== 'accounting' && role !== 'warehouse' && role !== 'production' && role !== 'logistics' && role !== 'owner' && role !== 'operations' && <button[\s\S]*?<Trash2 size=\{12\} \/> Clear read/);
   assert.match(center,/error \? <p role="alert">\{error\}<\/p>/);
   assert.match(provider,/useWarehouseRevalidation\(\{/);
 });
@@ -38,10 +41,12 @@ test("Accounting logistics notifications pass their delivery identity to the ope
   const bell=read("NotificationBell.tsx");
   const center=read("NotificationsCenter.tsx");
   const app=fs.readFileSync(new URL("../App.tsx",import.meta.url),"utf8");
+  const workspace=read("RealRoleWorkspace.tsx");
   const deliveries=read("DeliveryReceipts.tsx");
   assert.match(bell,/notificationTargetId\(notification\)/);
   assert.match(center,/notificationTargetId\(notification\)/);
-  assert.match(app,/<DeliveryReceipts targetDeliveryId=\{targetInquiryId\}/);
+  assert.match(app,/lazy\(\(\) => import\("\.\/components\/RealEmployeeShell"\)/);
+  assert.match(workspace,/<DeliveryReceipts targetDeliveryId=\{targetInquiryId\}/);
   assert.match(deliveries,/setExpandedDeliveryId\(target\.id\)/);
   assert.match(deliveries,/delivery-record-\$\{inquiry\.id\}/);
 });
@@ -86,7 +91,7 @@ test("Sales retains its existing authenticated notification endpoint", () => {
 test("Approved employee roles use authenticated account-scoped notification state", () => {
   const provider = read("../store/notifications.tsx");
 
-  assert.match(provider,/new Set<Role>\(\[\s*"production", "warehouse", "operations", "owner", "accounting"\s*\]\)/);
+  assert.match(provider,/new Set<Role>\(\[\s*"sales", "production", "warehouse", "operations", "owner", "accounting", "logistics"\s*\]\)/);
   assert.match(provider,/ScopedNotificationsProvider key=\{scope\}/);
   assert.match(provider,/realMode && role !== session\.role/);
   assert.match(provider,/\/api\/phase2\/notifications\?/);

@@ -49,11 +49,16 @@ test('overlapping creations use each database-assigned identity without an appli
 test('Client and Sales API reads expose the same short reference while retaining the legacy identity',async()=>{
   const legacy='INQ-c84fd8f6-9789-48a8-b735-876094446799';
   for(const clientId of [undefined,'29']){
-    const h=fixture({handler:sql=>sql.startsWith('SELECT COUNT')?[{total:1}]:
-      sql.includes('FROM inquiry i JOIN client')?[{id:'19',reference:legacy,status:'inquiry',paymentTermCode:'NET15'}]:undefined});
+    const h=fixture({handler(sql,params){
+      if(sql.startsWith('SELECT CAST(inquiry_id AS CHAR) orderId,CAST(quotation_id AS CHAR)')){assert.deepEqual(params,['19']);return [];}
+      if(sql.includes('FROM cancellation_request WHERE inquiry_id IN')){assert.deepEqual(params,['19','19']);return [];}
+      return sql.startsWith('SELECT COUNT')?[{total:1}]:sql.includes('FROM inquiry i JOIN client')?[{id:'19',reference:legacy,status:'inquiry',paymentTermCode:'NET15'}]:undefined;
+    }});
     const value=result(await createPhase2Reads({...h,clientId}).list({q:'INQ-019'})).items[0];
     assert.equal(value.id,'19');assert.equal(value.reference,'INQ-019');assert.equal(value.legacyReference,legacy);
-    for(const call of h.calls.filter(call=>call.params)){
+    const searchCalls=h.calls.filter(call=>call.params&&call.sql.includes('FROM inquiry i JOIN client'));
+    assert.equal(searchCalls.length,2,'Both list and count retain the same search/ownership predicate');
+    for(const call of searchCalls){
       assert.match(call.sql,/i.inquiry_no LIKE \?/);
       assert.match(call.sql,/CONCAT\('INQ-'/);
       assert.equal(call.params.filter(p=>p==='%INQ-019%').length,6);
@@ -80,7 +85,7 @@ test('notification search supports short and legacy references inside the existi
   const h=fixture({handler:sql=>sql.startsWith('SELECT COUNT')?[{total:0,unread:0}]:[]});
   result(await createSalesNotificationsService(h).list('9',{q:'INQ-019'}));
   for(const call of h.calls.filter(call=>call.params)){
-    assert.match(call.sql,/WHERE user_id=\?/);assert.match(call.sql,/EXISTS\(SELECT 1 FROM inquiry ni/);
+    assert.match(call.sql,/WHERE (?:n[.])?user_id=\?/);assert.match(call.sql,/EXISTS\(SELECT 1 FROM inquiry ni/);
     assert.equal(call.params[0],'9');assert.equal(call.params.filter(p=>p==='%INQ-019%').length, 8);
   }
 });

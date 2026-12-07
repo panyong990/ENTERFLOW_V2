@@ -1,3 +1,4 @@
+import {pendingPage} from '../../../backend/test/support/pending-waybill-page.mjs';
 // Full UI integration, existing API adapters, all requests intercepted. No live writes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,7 +24,7 @@ async function fixture(t,{failDetail=false,longReference=false}={}) {
     const json=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
     if (/^\/api\/warehouse\/shipments\/[0-9]+\/sketches$/.test(new URL(route.request().url()).pathname)) return json({success:true,data:[]});
     if(path==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><style>'+asset.css+'</style><div id="root"></div>'});
-    if(path==='/api/warehouse/shipments'&&method==='GET')return json({success:true,data:Object.values(data).map(({waybills,waybillItems,...row})=>row)});
+    if(path==='/api/warehouse/shipments'&&method==='GET')return json({success:true,data:pendingPage(Object.values(data),route.request())});
     const detail=/^\/api\/warehouse\/shipments\/(41|42|43)$/.exec(path);
     if(detail&&method==='GET')return failDetail&&detail[1]==='43'?json({success:false,message:'Fixture detail unavailable'},503):json({success:true,data:data[detail[1]]});
     const generate=/^\/api\/phase2\/warehouse\/deliveries\/(41|42)\/waybill$/.exec(path);
@@ -49,7 +50,41 @@ test('one MAIN dispatch table contains real data, expandable Waybill, stored QR/
   const h=await fixture(t);
   assert.equal(await h.page.getByRole('heading',{name:'Warehouse Shipment Records'}).count(),0);
   assert.equal(await h.page.getByText('Real dispatch records are unavailable.',{exact:true}).count(),0);
-  assert.deepEqual(await h.section.getByRole('columnheader').allTextContents(),['JO No.','Client','Item','Qty','Method','Status']);
+  const table=h.section.locator('table[aria-label="Real dispatch shipments"]');
+  await table.waitFor({state:'visible'});
+  assert.equal(await table.count(),1);
+
+  const headers=table.locator('thead th');
+  const expectedHeaders=['JO No.','Client','Item','Qty','Method','Status'];
+
+  assert.deepEqual(await headers.allTextContents(),expectedHeaders);
+
+  const semanticHeaders=await table.getByRole('columnheader').count();
+
+  if(semanticHeaders!==6){
+    console.log("HEADER_ROLE_DIAGNOSTIC",JSON.stringify({
+      visibleRoles:semanticHeaders,
+      rolesIncludingHidden:await table.getByRole(
+        'columnheader',{includeHidden:true}
+      ).count(),
+      headers:await headers.evaluateAll(nodes=>nodes.map(node=>({
+        text:node.textContent,
+        display:getComputedStyle(node).display,
+        visibility:getComputedStyle(node).visibility,
+        parentDisplay:getComputedStyle(node.parentElement).display,
+        width:node.getBoundingClientRect().width,
+        height:node.getBoundingClientRect().height
+      })))
+    }));
+  }
+
+  assert.equal(semanticHeaders,6,
+    "Dispatch headers must expose columnheader roles");
+
+  for(let index=0;index<expectedHeaders.length;index++){
+    assert.equal(await headers.nth(index).isVisible(),true,
+      "Dispatch header must be visible: "+expectedHeaders[index]);
+  }
   const row=h.section.locator('tr[data-shipment-id="41"]');assert.equal(await row.locator('td').nth(3).innerText(),'8');assert.equal(await row.locator('td').nth(5).innerText(),'Pending');
   await h.section.getByRole('button',{name:/Shipment 41/}).click();
   await h.section.getByText('WB-STORED-41',{exact:true}).waitFor();
@@ -98,6 +133,7 @@ test('item search uses persisted lines; unavailable quantities stay explicit and
   await h.section.getByRole('button',{name:/Shipment 43/}).click();await h.section.getByRole('alert').filter({hasText:'Fixture detail unavailable'}).waitFor();
   assert.equal(await h.page.getByRole('button',{name:'Start QR Scanner',exact:true}).isDisabled(),true);
   await h.section.getByLabel('Search ready-for-dispatch job orders').fill('Beta');
+  await h.section.locator('tr[data-shipment-id="41"]').waitFor();
   assert.equal(await h.section.locator('tr[data-shipment-id]').count(),1);assert.equal(await h.section.locator('tr[data-shipment-id]').getAttribute('data-shipment-id'),'41');
   assert.deepEqual(h.writes,[]);assert.deepEqual(h.unexpected,[]);
 });

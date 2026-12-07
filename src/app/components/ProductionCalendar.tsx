@@ -124,7 +124,7 @@ export function ProductionCalendar({ onOpenFloor }: { onOpenFloor: () => void })
   const [day, setDay] = useState<string>();
   const [directJobId, setDirectJobId] = useState<string>();
   const [expanded, setExpanded] = useState("");
-  const opener = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const calendar = useMemo(() => productionMonth(month), [month]);
   const fullMonth = useProductionCalendarRecords("calendar", { month, poll: !search });

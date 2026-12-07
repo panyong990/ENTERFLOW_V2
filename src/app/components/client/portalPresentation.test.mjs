@@ -67,10 +67,15 @@ test("historical invoice and official receipt access remain in the invoice workf
   assert.doesNotMatch(source, /source\?\.shipments\.every/);
 });
 
-test("Real Company Settings save only supported profile fields and keep identity and preferences read-only", async () => {
+test("Real Company Settings preserve read-only identity and support only the approved future delivery preference", async () => {
   const source = await readFile(new URL("../ClientPortal.tsx", import.meta.url), "utf8");
   assert.match(source, /const displayCompanyName = realMode \? profile\?\.companyName/);
-  assert.match(source, /Preferred delivery settings are unavailable for this account/);
+  const preference = await readFile(new URL("./DeliveryPreference.tsx", import.meta.url), "utf8");
+  assert.match(source, /realMode \? <DeliveryPreference\/>/);
+  assert.match(source, /<DeliveryPreference readOnly\/>/);
+  assert.match(preference, /saveProfile\(\{preferredDeliveryMethodId:expected\}\)/);
+  assert.match(preference, /Existing quotations, purchase orders, invoices and shipments remain unchanged/);
+  assert.match(preference, /Pick-up contacts and notification opt-outs remain unavailable/);
   assert.match(source, /Notification preferences are unavailable for this account/);
   assert.match(source, /saveProfile\(\{ industry, addressLine1: address1, addressLine2: address2, cityProvince, postalCode: zip, phone \}\)/);
   assert.match(source, /Contact Person remains read-only/);

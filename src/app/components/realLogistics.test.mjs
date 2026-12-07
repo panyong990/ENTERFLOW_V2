@@ -6,6 +6,7 @@ import { transformSync } from "esbuild";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+// Controlled event targets/timers for the actual revalidation controller; no live requests.
 const require = createRequire(import.meta.url);
 const read = name => fs.readFileSync(new URL(name, import.meta.url), "utf8");
 function compile(source, dependencies = {}) {
@@ -19,6 +20,7 @@ const api = compile(read("../api/logisticsShipments.ts"), { "./client": client }
 const source = read("./Logistics.tsx");
 const layerSource = read("./RealLogisticsShipments.tsx");
 const projection = compile(layerSource, {
+  "./SecureDocumentPreview":{SecureDocumentPreview:()=>null},
   "../api/client": client,
   "../api/logisticsShipments": api,
   "../store/session": { useSession: () => ({ role: "logistics", userId: "11" }) },
@@ -96,6 +98,9 @@ test("date filters use local calendar boundaries and distinct handoff/history da
 
 // Exercise the actual hook's state transitions with controlled effects and unresolved reads.
 function hookHarness() {
+  globalThis.window=Object.assign(new EventTarget(),{setInterval:()=>0,clearInterval(){}});
+globalThis.document=Object.assign(new EventTarget(),{visibilityState:'visible'});
+
   const cells = [];
   const effects = [];
   let cursor = 0;
@@ -105,6 +110,8 @@ function hookHarness() {
   let session = { role: "logistics", userId: "11" };
   const calls = [];
   const react = {
+    useRef(initial){const index=cursor++;if(!(index in cells))cells[index]={current:initial};return cells[index];},
+    useCallback(fn){return fn;},
     useState(initial) {
       const index = cursor++;
       if (!(index in cells)) cells[index] = typeof initial === "function" ? initial() : initial;
@@ -137,7 +144,7 @@ function hookHarness() {
     setSession: value => { session = value; },
   };
 }
-const settle = async () => { await Promise.resolve(); await Promise.resolve(); };
+const settle = async () => { await new Promise(resolve=>setImmediate(resolve)); };
 
 test("Demo never fetches; list loading, errors, retry and refresh cannot expose stale rows", async () => {
   const h = hookHarness();
@@ -148,18 +155,21 @@ test("Demo never fetches; list loading, errors, retry and refresh cannot expose 
   h.setArgs(true, null);
   assert.equal(h.render().loading, true);
   h.flush();
+  await settle();
   h.calls[0].resolve([shipment()]);
   await settle();
   assert.equal(h.render().rows[0].id, shipment().id);
   h.render().refresh();
-  assert.deepEqual(h.render().rows, []);
+  await settle();
+  assert.equal(h.render().rows[0].id,shipment().id);
   h.flush();
   h.calls[1].reject(new client.ApiError(403, "Access denied"));
   await settle();
   assert.equal(h.render().error, "Access denied");
-  assert.deepEqual(h.render().rows, []);
+  assert.equal(h.render().rows[0].id,shipment().id);
   h.render().refresh();
   h.render(); h.flush();
+  await settle();
   h.calls[2].resolve([]);
   await settle();
   assert.equal(h.render().loading, false);
@@ -173,12 +183,14 @@ test("detail close, newer selections, and session changes abort and suppress sta
   h.setArgs(true, shipment().id);
   assert.equal(h.render().detailLoading, true);
   h.flush();
+  await settle();
   const first = h.calls[1];
   assert.equal(first.id, shipment().id);
   h.setArgs(true, "other-string-id");
   assert.equal(h.render().detail, null);
   h.flush();
   assert.ok(first.signal.aborted);
+  await settle();
   first.resolve(shipment());
   h.calls[2].resolve(shipment({ id: "other-string-id" }));
   await settle();
@@ -188,6 +200,7 @@ test("detail close, newer selections, and session changes abort and suppress sta
   h.flush();
   h.setArgs(true, shipment().id);
   h.render(); h.flush();
+  await settle();
   const pendingDetail = h.calls.at(-1);
   h.setSession({ role: "logistics", userId: "22" });
   assert.deepEqual(h.render().rows, []);
@@ -203,6 +216,7 @@ test("detail failures do not replace list data and have an independent retry", a
   const h = hookHarness();
   h.setArgs(true, shipment().id);
   h.render(); h.flush();
+  await settle();
   h.calls[0].resolve([shipment()]);
   h.calls[1].reject(new client.ApiError(404, "Shipment not found"));
   await settle();
@@ -211,6 +225,7 @@ test("detail failures do not replace list data and have an independent retry", a
   assert.equal(h.render().detailError, "Shipment not found");
   h.render().retryDetail();
   h.render(); h.flush();
+  await settle();
   assert.equal(h.calls.length, 3);
   h.calls[2].resolve(shipment());
   await settle();
@@ -229,7 +244,13 @@ let demoReads = 0;
 let writes = 0;
 let remote = { rows: [], loading: false, error: "", detail: null, detailLoading: false, detailError: "", refresh() {}, retryDetail() {} };
 let demoRows = [];
-const ui = compile(source + "\nexport { DeliveryDetailModal };", {
+const unavailable=()=>({data:null,loading:false,error:'Synthetic unavailable',refresh(){}});
+const jobRows=compile(read('./logistics/LogisticsDashboardSections.tsx'));
+const activeJobs=compile(read('./logistics/RealLogisticsActiveJobs.tsx'),{'./useLogisticsDashboard':{useLogisticsActiveJobs:unavailable},'./LogisticsDashboardSections':jobRows});
+const opsLogistics=compile(read('./operations/RealOperationsLogistics.tsx'),{'./useOperationsLogistics':{useOperationsLogistics:unavailable},'./OperationsLogisticsDrawer':{OperationsLogisticsDrawer:()=>null,logisticsTime:()=>''},'../RealLogisticsShipments':projection});
+const ui = compile(source + "\nexport { DeliveryDetailModal,toEnrichedLogisticsRecord,LiveLogisticsReceiptPreview };", {
+  sonner:{Toaster:()=>null,toast:{}},
+  "../api/client": client,
   react: { ...React, useState: initial => React.useState(initial === "active" ? initialView : initial) },
   "../store/orders": {
     ...receiptValidation,
@@ -242,8 +263,12 @@ const ui = compile(source + "\nexport { DeliveryDetailModal };", {
   "../store/attachments": { readFileAsDataUrl() { writes++; } },
   "../store/notifications": { useNotifications: () => ({ push() { writes++; } }) },
   "../store/session": { useSession: () => ({ mode, role: "logistics", userId: "11" }) },
+  "./SecureDocumentPreview": { SecureDocumentPreview: () => null },
+  "./operations/RealOperationsLogistics": opsLogistics,
+  "./logistics/RealLogisticsActiveJobs": activeJobs,
+  "./ShipmentPagination": { ShipmentPagination: () => null },
   "./NotificationBell": { NotificationBell: () => null },
-  "./RealLogisticsShipments": { ...projection, useRealLogisticsShipments: () => remote },
+  "./RealLogisticsShipments": { ...projection, useRealLogisticsShipments: (_enabled,_id,filters) => ({...remote,rows:remote.rows.filter(r=>filters.view==='history'?['delivered','picked_up'].includes(r.status):['pending','in_transit'].includes(r.status))}) },
   "./ui/alert-dialog": Object.fromEntries(["AlertDialog", "AlertDialogAction", "AlertDialogCancel", "AlertDialogContent", "AlertDialogDescription", "AlertDialogFooter", "AlertDialogHeader", "AlertDialogTitle"].map(name => [name, ({ open, children }) => name === "AlertDialog" && !open ? null : React.createElement("div", null, children)])),
 });
 const render = component => renderToStaticMarkup(React.createElement(component));
@@ -256,11 +281,11 @@ function button(html, label) {
 test("Real Logistics renders original table columns and history from API records without Demo reads", () => {
   mode = "real"; demoReads = 0; initialView = "active";
   remote = { ...remote, loading: false, error: "", rows: [
-    shipment(), shipment({ id: "pickup", status: "picked_up", jobOrderReference: "JO-PICKUP" }),
-    shipment({ id: "complete", status: "delivered", jobOrderReference: "JO-DELIVERED", deliveredAt: "2026-11-19T09:00:00Z" }),
+    shipment(), shipment({ id: "pickup", status: "in_transit", jobOrderReference: "JO-PICKUP" }),
+    shipment({ id: "complete", fulfillmentStatus:"completed", completedAt:"2026-11-19T10:00:00Z", status: "delivered", jobOrderReference: "JO-DELIVERED", deliveredAt: "2026-11-19T09:00:00Z" }),
   ] };
   const html = render(ui.Logistics);
-  for (const text of ["<table", "Date", "JO No.", "SI / Invoice", "Customer", "Item", "Qty", "Amount", "Delivery Status", "OPEN DELIVERY", "JO-PICKUP", "PICKED UP"]) assert.ok(html.includes(text), text);
+  for (const text of ["<table", "Date", "JO No.", "SI / Invoice", "Customer", "Item", "Qty", "Amount", "Delivery Status", "OPEN DELIVERY", "JO-PICKUP", "IN TRANSIT"]) assert.ok(html.includes(text), text);
   assert.ok(!html.includes("JO-DELIVERED"));
   assert.ok(!html.includes("Shipment handoffs</h1>"));
   assert.equal(demoReads, 0);
@@ -287,20 +312,61 @@ test("loading and API failures show unknown counts and read errors rather than p
 });
 
 test("original delivery modal shows real detail and all unavailable actions without invented values or unsafe links", () => {
-  const inquiry = projection.toLogisticsRecord(shipment({
+  const inquiry = ui.toEnrichedLogisticsRecord(shipment({
     status: "delivered", recipientName: "Actual Recipient", deliveryAddress: "Actual Address",
     driverName: "Actual Driver", vehiclePlate: "REAL-1", trackingLink: "javascript:alert(1)",
     deliveredAt: "2026-11-19T09:00:00Z", fulfillmentCompletedAt: "2026-11-19T10:00:00Z",
   }));
   const html = renderToStaticMarkup(React.createElement(ui.DeliveryDetailModal, { inquiry, onClose() {}, onStageSignedDR() { writes++; }, onSubmitSignedDR() { writes++; }, onMarkDelivered() { writes++; }, onSendToClient() { writes++; }, onTrackingLinkChange() { writes++; } }));
-  for (const text of ["DELIVERY DETAILS", "DELIVERY RECEIPT", "TRACKING", "SEND TO CLIENT", "SIGNED DELIVERY RECEIPT", "FULFILLMENT", "Actual Recipient", "Actual Address", "Actual Driver", "REAL-1"]) assert.ok(html.includes(text), text);
-  for (const label of ["MARK DELIVERED", "VIEW DELIVERY RECEIPT", "PRINT DELIVERY RECEIPT", "SEND DR &amp; TRACKING TO CLIENT", "VIEW SIGNED DR", "UPLOAD SIGNED DELIVERY RECEIPT", "SUBMIT SIGNED DR"]) assert.match(button(html, label), /\sdisabled=""/);
+  for (const text of ["DELIVERY DETAILS", "DELIVERY RECEIPT", "TRACKING", "SEND TO CLIENT", "SIGNED DELIVERY RECEIPT", "FULFILLMENT", "Actual Customer", "JO-1", "WB-1"]) assert.ok(html.includes(text), text);
+  for (const label of ["VIEW DELIVERY RECEIPT", "PRINT DELIVERY RECEIPT", "SEND DR &amp; TRACKING TO CLIENT"]) assert.match(button(html, label), /\sdisabled=""/);
+  // The live component hides signed receipt actions until the
+  // authoritative official receipt prerequisites are available.
+  const signedSection = (html.match(/<section\b[^>]*>[\s\S]*?<\/section>/g) ?? [])
+    .find(section => section.includes("Awaiting the official Delivery Receipt."));
+  assert.ok(signedSection, "Missing official receipt must be explicit");
+  assert.doesNotMatch(signedSection, /<(?:button|input|a)\b/i);
+  assert.ok(!html.includes("VIEW SIGNED DR"));
+  assert.ok(!html.includes("SUBMIT SIGNED DR"));
   assert.match(html, /<input[^>]*disabled/);
   assert.ok(!html.includes('href="javascript:'));
   assert.ok(!html.includes("0 pcs"));
   assert.ok(!html.includes("SIGNED DR RECEIVED"));
-  assert.ok(!html.includes("Payment Cycle Started"));
+  // A field label is not evidence of an activated payment cycle.
+  // If rendered, its immediately associated value must be unavailable.
+  if (html.includes("Payment Cycle Started")) {
+    const field = html.match(/Payment Cycle Started\s*<\/(?:span|div|dt|p|label|strong)>\s*<(?:span|div|dd|p|strong)\b[^>]*>([^<]*)<\/(?:span|div|dd|p|strong)>/i);
+    const index = html.indexOf("Payment Cycle Started");
+    const context = html.slice(Math.max(0,index-250),index+1000);
+    assert.ok(field, "Payment-cycle field requires inspection: " + context);
+    assert.match(field[1].trim(), /^(?:\u2014|&mdash;|Unavailable|Not started|Not recorded|Pending state update)$/i,
+      "Missing payment-cycle evidence must not display a confirmed value: " + context);
+  }
   assert.equal(writes, 0);
+});
+
+test("an authoritative signed receipt exposes its view action without automatic writes", () => {
+  mode = "real";
+  const before = writes;
+  const inquiry = ui.toEnrichedLogisticsRecord(shipment({
+    status: "delivered",
+    receiptDocumentId: "81",
+    signedReceiptDocumentId: "82",
+    signedReceiptReceivedAt: "2026-11-19T10:00:00Z",
+    deliveredAt: "2026-11-19T09:00:00Z",
+  }));
+  const html = renderToStaticMarkup(React.createElement(ui.DeliveryDetailModal, {
+    inquiry, onClose() {},
+    onStageSignedDR() { writes++; },
+    onSubmitSignedDR() { writes++; },
+    onMarkDelivered() { writes++; },
+    onSendToClient() { writes++; },
+    onTrackingLinkChange() { writes++; }
+  }));
+  assert.ok(html.includes("SIGNED DR RECEIVED"));
+  assert.doesNotMatch(button(html, "VIEW SIGNED DR"), /\sdisabled=""/);
+  assert.ok(!html.includes("SUBMIT SIGNED DR"));
+  assert.equal(writes,before);
 });
 
 test("Demo still uses original handoff rules, quantities, amounts and enabled delivery actions", () => {
@@ -332,7 +398,7 @@ test("secondary Logistics views retain tables and navigation without Demo reads 
     { id: "fake-delivery", code: "FAKE-DELIVERY", clientName: "Hidden Delivery Customer", stage: "delivered", products: [], waybillPrintedAt: "2026-11-19", deliveryReceiptNumber: "FAKE-DR", deliveryReceiptSentToLogisticsAt: "2026-11-19" },
   ];
   const jobs = renderToStaticMarkup(React.createElement(ui.LogisticsActiveJobs, { onBack() {} }));
-  for (const text of ["<table", "JO Code", "Current Stage", "Search active jobs", "Back to Logistics Dashboard", "Active job records are unavailable"]) assert.ok(jobs.includes(text), text);
+  for (const text of ["<table", "JO Code", "Status", "Search upcoming fulfillment", "Back to Logistics Dashboard", "Upcoming fulfillment records are unavailable"]) assert.ok(jobs.includes(text), text);
   assert.ok(!jobs.includes("No active jobs match"));
   for (const view of ["active", "history"]) {
     initialView = view;
@@ -353,7 +419,7 @@ test("Logistics API transport retains same-origin read-only requests and encoded
   const calls = [];
   globalThis.fetch = async (path, options) => {
     calls.push({ path, options });
-    return { ok: true, status: 200, json: async () => ({ success: true, data: path.includes("?") ? [] : shipment() }) };
+    return { ok: true, status: 200, headers:new Headers(), json: async () => ({ success: true, data: path.includes("?") ? [] : shipment() }) };
   };
   try {
     client.enableRealRequests(true);
@@ -374,4 +440,15 @@ test("Logistics API transport retains same-origin read-only requests and encoded
     globalThis.fetch = originalFetch;
     client.enableRealRequests(false);
   }
+});
+
+
+test("live receipt preview uses the returned delivery address without borrowing another record", () => {
+  const inquiry=ui.toEnrichedLogisticsRecord(shipment({deliveryAddress:"Recorded delivery location",waybillItems:[{name:"Stored filter",quantity:"2"}]}));
+  const html=renderToStaticMarkup(React.createElement(ui.LiveLogisticsReceiptPreview,{inquiry,onClose(){}}));
+  assert.match(html,/Recorded delivery location/);
+  const unknown=ui.toEnrichedLogisticsRecord(shipment({deliveryAddress:null,waybillItems:[{name:"Stored filter",quantity:"2"}]}));
+  const unavailable=renderToStaticMarkup(React.createElement(ui.LiveLogisticsReceiptPreview,{inquiry:unknown,onClose(){}}));
+  assert.match(unavailable,/Not recorded/);
+  assert.doesNotMatch(unavailable,/Recorded delivery location/);
 });

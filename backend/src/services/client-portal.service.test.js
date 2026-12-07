@@ -55,12 +55,12 @@ test('Client order detail returns owned quotation revision request state for ref
     reason: 'Customer changed requirements.', resolution: 'declined', requestedAt: '2026-11-18T09:00:00.000Z',
     resolvedAt: '2026-11-18T11:00:00.000Z', requestedBy: 'client', response: 'Declined by Sales.'
   }]);
-  const requestQuery = h.calls.find(call => call.sql.includes("FROM quotation_revision_request"));
+  const requestQuery = h.calls.find(call => call.sql.startsWith("SELECT CAST(rr.request_id AS CHAR)"));
   assert.deepEqual(requestQuery.params, ['91']);
   assert.match(requestQuery.sql, /FROM quotation_revision_request/);
 });
 
-function harness({ profileRows = [], orderRows = [], itemRows = [], quotationRows = [], quotationLineRows = [], purchaseOrderRows = [], jobOrderRows = [], shipmentRows = [], invoiceRows = [], paymentRows = [], revisionRequestRows = [], cancellationRequestRows = [], dashboardCounts = {}, activityRows = [], deliveryRows = [], total = 0 } = {}) {
+function harness({ deliveryMethods = [], profileRows = [], orderRows = [], itemRows = [], quotationRows = [], quotationLineRows = [], purchaseOrderRows = [], jobOrderRows = [], shipmentRows = [], invoiceRows = [], paymentRows = [], revisionRequestRows = [], cancellationRequestRows = [], dashboardCounts = {}, activityRows = [], deliveryRows = [], total = 0 } = {}) {
   const calls = [];
   const connection = {
     async beginTransaction() {},
@@ -68,16 +68,34 @@ function harness({ profileRows = [], orderRows = [], itemRows = [], quotationRow
     async rollback() {},
     async execute(sql, params) {
       calls.push({sql,params});
+      if(sql.includes('FROM delivery_method WHERE delivery_method_id=?'))return [deliveryMethods.filter(m=>m.deliveryMethodId===params[0])];
       if(sql.includes('FROM user_account u JOIN role r')&&sql.includes('FOR SHARE'))return [[{userId:'9',roleCode:'client',status:'active',clientId:'21',clientStatus:'active',mustChangePassword:0}]];
       if(sql.includes('FROM user_account u JOIN role r'))return [[]];
       if (sql.startsWith('UPDATE client SET')) {
-        const fields = [...sql.matchAll(/\b(industry|address_line1|address_line2|city_province|zip_code|phone)=\?/g)].map(match => match[1]);
-        const keys = { industry: 'industry', address_line1: 'addressLine1', address_line2: 'addressLine2', city_province: 'cityProvince', zip_code: 'postalCode', phone: 'phone' };
+        const fields = [...sql.matchAll(/\b(industry|address_line1|address_line2|city_province|zip_code|phone|preferred_delivery_method_id)=\?/g)].map(match => match[1]);
+        const keys = { industry: 'industry', address_line1: 'addressLine1', address_line2: 'addressLine2', city_province: 'cityProvince', zip_code: 'postalCode', phone: 'phone',preferred_delivery_method_id:'preferredDeliveryMethodId' };
         fields.forEach((field, index) => { profileRows[0][keys[field]] = params[index]; });
         return [{ affectedRows: 1 }];
       }
       if (sql.startsWith('INSERT INTO audit_event')) return [{ affectedRows: 1, insertId: '990' }];
       if(sql.startsWith('UPDATE quotation SET'))return [{affectedRows:1}];
+      // Match the primary projection, not a nested reference/receipt subquery.
+      if (sql.startsWith('SELECT CAST(d.delivery_id AS CHAR)')) {
+        assert.match(sql, /FROM delivery d JOIN job_order/);
+        return [sql.includes('WHERE i.client_id=? AND d.status') ? deliveryRows : shipmentRows];
+      }
+      if (sql.startsWith('SELECT CAST(v.invoice_id AS CHAR)')) {
+        assert.match(sql, /FROM sales_invoice v JOIN purchase_order/);
+        return [invoiceRows.map(r => ({...r,outstandingAmount:r.outstandingAmount??r.amount??'0.00',verifiedAmount:r.verifiedAmount??'0.00'}))];
+      }
+      if (/^\s*SELECT\s+COUNT\(\*\) paymentCount/.test(sql)) {
+        assert.match(sql, /FROM payment_transaction t/);
+        assert.match(sql, /t.invoice_id=\?/);
+        assert.match(sql, /t.approval_status='approved'/);
+        assert.equal(params.length, 1);
+        return [[{paymentCount:0,linkedCount:0,documentCount:0,documentId:null}]];
+      }
+      if (sql.startsWith('SELECT CAST(i.inquiry_id AS CHAR)') && sql.includes('WHERE i.client_id=? ORDER BY i.updated_at')) return [activityRows];
       if(sql.includes('FROM document WHERE'))return [[{document_id:'90'}]];
       if(sql.includes('FROM delivery_method WHERE'))return [[{delivery_method_id:'1'}]];
       if(sql.includes('FROM waybill')||sql.includes('FROM delivery_receipt')||sql.includes('FROM signed_delivery_receipt')||sql.startsWith('SELECT CAST(document_id AS CHAR) fileId FROM proof_of_payment_file'))return [[]];
@@ -146,6 +164,17 @@ test('client profile update is denied when request identity does not match the a
   const result = await h.service.updateProfile('22', '9', { industry: 'Manufacturing' });
   assert.equal(result.code, 'FORBIDDEN');
   assert.equal(h.calls.some(call => call.sql.startsWith('UPDATE client SET')), false);
+});
+
+test('company delivery preference persists every supported active string ID and clears without altering business documents',async()=>{
+ const names=['Company Vehicle','Lalamove','AP Cargo','Fast Cargo','Client Pick-up'];
+ const methods=names.map((deliveryMethodLabel,i)=>({deliveryMethodLabel,deliveryMethodId:String(9007199254740993n+BigInt(i))}));
+ const h=harness({profileRows:[{id:'21',companyName:'Recorded client',preferredDeliveryMethodId:null,status:'active'}],deliveryMethods:methods});
+ for(const m of methods){const result=await h.service.updateProfile('21','9',{preferredDeliveryMethodId:m.deliveryMethodId});assert.equal(result.success,true,JSON.stringify(result));assert.equal((await h.service.profile('21')).data.preferredDeliveryMethodId,m.deliveryMethodId);}
+ assert.equal((await h.service.updateProfile('21','9',{preferredDeliveryMethodId:null})).success,true);assert.equal((await h.service.profile('21')).data.preferredDeliveryMethodId,null);
+ assert(h.calls.filter(c=>c.sql.startsWith('UPDATE')).every(c=>/^UPDATE client SET preferred_delivery_method_id=\? WHERE client_id=\?$/.test(c.sql)&&c.params[1]==='21'));
+ assert.equal((await h.service.updateProfile('21','9',{preferredDeliveryMethodId:'99'})).code,'DELIVERY_METHOD_REQUIRED');
+ assert.equal((await h.service.updateProfile('22','9',{preferredDeliveryMethodId:methods[0].deliveryMethodId})).code,'FORBIDDEN');
 });
 
 test('client profile update rejects protected identity fields before database access', async () => {
@@ -290,7 +319,7 @@ test('client quotation decisions are ownership-scoped, latest-revision-only, aud
   assert.equal(calls.some(call => typeof call === 'object' && call.sql.startsWith('INSERT INTO audit_event')), true);
 });
 
-test('Closed inquiries reject every client write before child operations',async()=>{for(const status of ['archived','cancelled','rejected'])for(const method of ['decideQuotation','requestQuotationRevision','submitPurchaseOrder']){const h=fixture({role:'client'});h.state.inquiry.status=status;const service=createClientPortalService(h);const value=method==='decideQuotation'?await service[method]('29','9','19','59',{decision:'accepted'}):await service[method]('29','9','19',method==='submitPurchaseOrder'?{reference:'PO-test',documentId:'90',deliveryMethodId:'1'}:{reason:'Please revise delivery'});assert.equal(value.code,'INVALID_STATE');h.assertRolledBack();}});
+test('Closed inquiries reject every client write before child operations',async()=>{for(const status of ['archived','cancelled','rejected'])for(const method of ['decideQuotation','requestQuotationRevision','submitPurchaseOrder']){const h=fixture({role:'client'});h.state.inquiry.status=status;const service=createClientPortalService(h);const value=method==='decideQuotation'?await service[method]('29','9','19','59',{decision:'accepted'}):await service[method]('29','9','19',method==='submitPurchaseOrder'?{quotationId:'59',documentId:'90'}:{reason:'Please revise delivery'});assert.equal(value.code,'INVALID_STATE');h.assertRolledBack();}});
 
 test('client quotation decisions reject invalid reasons before database access', async () => {
   const h = harness();
@@ -314,6 +343,7 @@ test('client quotation revision request is owned, reasoned, audited, and duplica
       if (sql.includes('FROM quotation WHERE inquiry_id=?')) return [[{ id: '301', reference: 'Q-91', revisionNumber: '2', status: 'sent' }]];
       if (sql.includes('FROM audit_event WHERE subject_type=\'quotation\'')) return [[]];
       if(sql.startsWith('SELECT request_id FROM quotation_revision_request')) return [pending ? [{ id: '801' }] : []];
+      if (sql.startsWith('SELECT rr.request_id FROM quotation_revision_request rr')) { assert.deepEqual(params,['301']); return [[]]; }
       if (sql.startsWith('INSERT INTO quotation_revision_request')) { pending = true; return [{ affectedRows: 1, insertId: '801' }]; }
       if (sql.startsWith('INSERT INTO audit_event')) return [{affectedRows:1,insertId:'1'}];
       throw new Error(`Unexpected SQL: ${sql}`);
@@ -364,13 +394,15 @@ test('client PO submission associates the latest accepted quotation, preserves d
       calls.push({sql,params});
       if(sql.includes('FROM user_account u JOIN role r')&&sql.includes('FOR SHARE'))return [[{userId:'9',roleCode:'client',status:'active',clientId:'21',clientStatus:'active',mustChangePassword:0}]];
       if(sql.includes('FROM user_account u JOIN role r'))return [[]];
+      if(sql.startsWith('SELECT CAST(cu.client_user_id AS CHAR) id FROM client_user cu JOIN inquiry')) { assert.equal(params[0],'91'); return [[]]; }
       if(sql.startsWith('UPDATE quotation SET'))return [{affectedRows:1}];
       if(sql.includes('FROM document WHERE'))return [[{document_id:'90'}]];
-      if(sql.includes('FROM delivery_method WHERE'))return [[{delivery_method_id:'1'}]];
+      if(sql.includes('FROM delivery_method WHERE')){ assert.deepEqual(params,['82']);return [[{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}]]; }
       if(sql.includes('FROM waybill')||sql.includes('FROM delivery_receipt')||sql.includes('FROM signed_delivery_receipt')||sql.startsWith('SELECT CAST(document_id AS CHAR) fileId FROM proof_of_payment_file'))return [[]];
       if (sql.includes('FROM inquiry WHERE')) return [[{ id: '91', clientId: '21', reference: 'INQ-91' }]];
       if (sql.includes('FROM quotation_addon qa')) return [[{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}]];
       if (sql.includes('FROM quotation WHERE')) return [[{ id: '301', reference: 'Q-91', revisionNumber: '2', status:'accepted',paymentTermCode:'NET15',totalAmount:'100.00',downpaymentPercent:'20.0000',downpaymentAmount:'20.00' }]];
+      if (sql.includes("JSON_CONTAINS_PATH(after_value,'one','$.deliveryMethodId')")) { assert.deepEqual(params,['301']); return [[]]; }
       if (sql.includes('FROM audit_event')) return [[{ action: 'quotation.accepted' }]];
       if (sql.includes('FROM purchase_order')) return [[]];
       if(sql.startsWith('UPDATE inquiry SET'))return [{affectedRows:1}];
@@ -380,9 +412,13 @@ test('client PO submission associates the latest accepted quotation, preserves d
     }
   };
   const service = createClientPortalService({ db: { getConnection: async () => connection } });
-  const result = await service.submitPurchaseOrder('21', '9', '91', { reference:'PO-CLIENT-1',documentId:'90',deliveryMethodId:'1'});
-  assert.equal(result.success, true); assert.equal(result.data.acceptedQuotationId, '301'); assert.equal(result.data.downpaymentPercent, 20); assert.equal(result.data.status, 'received');
+  const result = await service.submitPurchaseOrder('21', '9', '91', { quotationId:'301',documentId:'90'});
+  assert.equal(result.success, true, JSON.stringify({result,calls:calls.map(c=>typeof c==='string'?c:c.sql.slice(0,180))})); assert.equal(result.data.acceptedQuotationId, '301'); assert.equal(result.data.downpaymentPercent, 20); assert.equal(result.data.downpaymentAmount, 20); assert.equal(result.data.status, 'received');
+  const insert=calls.find(call=>typeof call==='object'&&call.sql.startsWith('INSERT INTO purchase_order'));
+  assert.equal(insert.params[1],'301');assert.equal(insert.params[4],'82');assert.equal(insert.params[5],'9');
+  assert.ok(calls.includes('COMMIT'));assert.ok(calls.some(call=>typeof call==='object'&&call.sql.startsWith('INSERT INTO audit_event')));
   assert.equal(calls.some(call => typeof call === 'object' && /job_orders|inventory|payments/.test(call.sql)), false);
+  assert.equal(calls.some(call=>typeof call==='object'&&/^(?:INSERT INTO|UPDATE) (?:job_order|raw_material|inventory_movement|payment_transaction)\b/.test(call.sql)),false);
 });
 
 test('purchase order projection preserves BIGINT IDs, timestamps, and safe file metadata', async () => {
@@ -431,7 +467,7 @@ test('delivery projection maps grounded statuses, preserves IDs, and excludes tr
   assert.equal(shipment.jobOrderId, '9007199254740996');
   assert.equal(shipment.status, 'In transit');
   assert.equal('trackingReference' in shipment,false);
-  assert.equal('trackingLink' in shipment, false);
+  assert.equal(shipment.trackingLink, null, 'Tracking is unavailable until an owned delivery receipt was sent.');
   assert.equal('driverName' in shipment, false);
   assert.equal('vehiclePlate' in shipment, false);
 });

@@ -33,6 +33,7 @@ function render({method='AP Cargo',recorded=true,changedPaymentTerm}={}) {
   module.require=name=>{
     if(name==='react')return hooks;
     if(name==='../useSalesOrders')return {useSalesOrderDetail:()=>({data:detail})};
+    if(name==='./useSalesHistorySnapshot')return {useSalesHistorySnapshot:(enabled,id)=>{assert.equal(enabled,false,'JO uses the editable detail resource, not history');assert.equal(id,'15');return {data:null,loading:false,error:'',refresh(){}};}};
     if(name==='../useSalesOrderDocuments')return {useSalesOrderDocuments:()=>({})};
     if(name==='../../api/salesOrders.js')return {
       getSalesOrder:async()=>changedPaymentTerm

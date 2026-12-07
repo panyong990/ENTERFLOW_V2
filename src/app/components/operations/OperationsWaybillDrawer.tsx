@@ -1,3 +1,4 @@
+import {useOwnerReadResource} from "../owner/useOwnerReadResource";
 import {useEffect,useRef,useState} from 'react';
 import {X,Eye} from 'lucide-react';
 import {api} from '../../api/client';
@@ -8,8 +9,8 @@ import {createPortal} from 'react-dom';
 
 export const monitoringDate=(v:string|null)=>v?new Date(v).toLocaleString('en-PH',{timeZone:'Asia/Manila',dateStyle:'medium',timeStyle:'short'}):'Not recorded';
 export function OperationsWaybillDrawer({id,onClose}:{id:string;onClose:()=>void}) {
-  const requests=useRef<AbortController|null>(null);
-  const[data,setData]=useState<OperationsWaybillRecord|null>(null),[error,setError]=useState(false),[retry,setRetry]=useState(0);
+  const detail=useOwnerReadResource(`operations:waybill:${id}`,true,signal=>getOperationsWaybill(id,signal));
+  const data=detail.data,error=Boolean(detail.error);
   const[document,setDocument]=useState<WaybillDocumentData|null>(null),[documentError,setDocumentError]=useState(false),[documentLoading,setDocumentLoading]=useState(false);
   const [modalOpen,setModalOpen]=useState(false);
   const previewRequest=useRef<AbortController|null>(null);
@@ -26,9 +27,7 @@ export function OperationsWaybillDrawer({id,onClose}:{id:string;onClose:()=>void
     previewButton.current?.focus();
   }
 
-  useEffect(()=>{const c=new AbortController();requests.current=c;setData(null);setError(false);
-    getOperationsWaybill(id,c.signal).then(r=>{if(!c.signal.aborted)setData(r);}).catch(()=>{if(!c.signal.aborted)setError(true);});return()=>c.abort();
-  },[id,retry]);
+
 
   useEffect(()=>{
     setModalOpen(false);
@@ -82,7 +81,7 @@ export function OperationsWaybillDrawer({id,onClose}:{id:string;onClose:()=>void
       <header className="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-6 py-4"><div><h2 className="font-syne text-lg font-bold text-slate-900">Waybill Details</h2><p className="text-xs text-slate-500">Read-only monitoring</p></div><button autoFocus aria-label="Close drawer" onClick={onClose}><X size={20}/></button></header>
       <div className="space-y-5 p-6">
         {!data&&!error&&<p role="status">Loading waybill details...</p>}
-        {error&&<p role="alert">Waybill details are unavailable. <button onClick={()=>setRetry(v=>v+1)} className="ml-2 rounded border px-3 py-1">Retry details</button></p>}
+        {error&&<p role="alert">Waybill details are unavailable. <button onClick={()=>void detail.refresh()} className="ml-2 rounded border px-3 py-1">Retry details</button></p>}
         {data&&<><dl className="grid grid-cols-2 gap-4 text-sm">{[['JO No.',data.jo],['Waybill No.',data.waybill??'Not created'],['Client',data.client],['Delivery Method',data.method],['Stage',data.jobStatus==='ready_for_dispatch'?'Ready for Dispatch':data.jobStatus],['Shipment status',data.shipmentStatus],['Purchase Order',data.po],['Contact',data.contact??'Not recorded'],['Processed',monitoringDate(data.processedAt)],['Processed by',data.processedBy??'Not recorded']].map(([label,value])=><div key={label}><dt className="text-xs font-semibold uppercase text-slate-400">{label}</dt><dd className="mt-1 text-slate-900">{value}</dd></div>)}</dl>
           <table className="w-full text-sm"><thead><tr><th className="p-2 text-left">Product</th><th className="p-2 text-left">Item Code</th><th className="p-2 text-left">Enter-Fil PN</th><th className="p-2 text-right">Qty</th></tr></thead><tbody>{data.items.map((item,i)=><tr key={`${item.itemId}:${i}`} className="border-t"><td className="p-2">{item.name}</td><td className="p-2">{item.itemCode??'Not recorded'}</td><td className="p-2">{item.enterFilPN??'Not recorded'}</td><td className="p-2 text-right">{item.quantity}</td></tr>)}</tbody></table>
           <p className="text-sm text-slate-500">Shipment quantity: {operationsShipmentQuantity(data.items)}</p>

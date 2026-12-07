@@ -19,11 +19,18 @@ export async function loadReadyForDispatch(
       WHERE j.status = 'ready_for_dispatch'
         AND j.archived_at IS NULL
         AND (
-          NOT EXISTS (
-            SELECT 1 FROM delivery d
-            JOIN waybill w ON w.delivery_id = d.delivery_id
-            WHERE d.jo_id = j.jo_id AND d.status <> 'cancelled'
-              AND w.printed_at IS NOT NULL
+          EXISTS (
+            SELECT 1
+            FROM job_order_item ji
+            WHERE ji.jo_id = j.jo_id
+              AND ji.quantity > COALESCE((
+                SELECT SUM(di.quantity)
+                FROM delivery_item di
+                JOIN delivery d ON d.delivery_id = di.delivery_id
+                WHERE di.jo_item_id = ji.jo_item_id
+                  AND d.jo_id = j.jo_id
+                  AND d.status <> 'cancelled'
+              ), 0)
           )
           OR EXISTS (
             SELECT 1 FROM delivery d

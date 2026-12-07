@@ -31,7 +31,7 @@ const track = factory => (type, props, key) => {
 let documents, remote, latestForDecision;
 let stockAvailability = { data: null, loading: false, error: '', refresh() {} };
 const decisions = [];
-const sections = compile(read('./SalesDocumentSections.tsx'), {
+const sections = compile(read('./SalesDocumentSections.tsx')+'\nexport { JobOrderSection };', {
   '../PurchaseOrderHistory': history,
   '../SecureDocumentPreview': { SecureDocumentPreview: () => null },
   './drafts': { templateFields: value => value ?? {} },
@@ -50,6 +50,11 @@ const actions = compile(read('./LiveSalesActions.tsx'), {
   '../../../../shared/quotationPricing.mjs': pricing,
   'react/jsx-runtime': { ...runtime, jsx: track(runtime.jsx), jsxs: track(runtime.jsxs) },
   '../useSalesOrders': { useSalesOrderDetail: () => remote },
+  './useSalesHistorySnapshot': { useSalesHistorySnapshot: () => ({
+    data: remote?.data ? { detail: remote.data, quotations: documents.quotations, purchaseOrder: documents.purchaseOrder,
+      jobOrders: [], delivery: { orderId: remote.data.id, shipments: [], waybills: [], deliveryReceipts: [] } } : null,
+    loading: remote?.loading, error: remote?.error, refresh: remote?.retry,
+  }) },
   '../useSalesOrderDocuments': { useSalesOrderDocuments: () => documents },
   '../../api/salesOrders.js': { ...orderApi, getSalesOrder: () => latestForDecision ?? noWrites() },
   '../../api/salesOrderDocuments.js': { ...api, processSalesPurchaseOrder: (...args) => decisions.push(args) },
@@ -89,6 +94,17 @@ const render = (detail, action = 'history', onSaved = noWrites, confirmedInvoice
   inquiry: { id: '19', code: 'INQ-019', salesDetail: detail, salesRecord: detail, products: [] }, action,
   confirmedInvoice, onClose() {}, onSaved, renderJO: noWrites,
 }));
+
+test('JO confirmation describes existing inventory deduction separately from manufacturing start', () => {
+  const html=renderToStaticMarkup(React.createElement(sections.JobOrderSection, {
+    jobOrders:[],loading:false,error:'',retry:noWrites,purchaseOrder:{id:'16',status:'validated'},
+    invoiceIssued:true,paymentVerified:true,createJobOrders:noWrites,createLoading:false,
+    createError:'',defaultDueDate:'2026-12-20',readOnly:false,
+  }));
+  assert.match(html,/Creation deducts the required raw materials/);
+  assert.match(html,/Manufacturing does not start automatically/);
+  assert.doesNotMatch(html,/Inventory is not deducted/);
+});
 
 test('an issued invoice opens the existing preview and a read failure offers a preview-only retry', () => {
   const detail = fixture();
@@ -295,13 +311,14 @@ test('missing collections and incomplete quotation/file metadata render empty st
   assert.equal(documents.quotations[1].lines, null); assert.equal(documents.quotations[1].files, null);
 });
 
-test('unavailable document history and missing order details show errors or empty states', () => {
+test('fallback document reads and unified history failures show errors or empty states', () => {
   const detail = fixture();
+  const fallback = () => renderToStaticMarkup(React.createElement(sections.OrderDetail, { detail, loading: false, error: '', retry() {}, onClose() {} }));
   documents.quotations = undefined; documents.purchaseOrder = null;
-  let html = render(detail);
+  let html = fallback();
   assert(html.includes('No quotations are associated')); assert(html.includes('No purchase order is associated'));
   documents.quotationsError = 'Quotation history unavailable'; documents.purchaseOrderError = 'PO history unavailable';
-  html = render(detail);
+  html = fallback();
   assert(html.includes('Quotation history unavailable')); assert(html.includes('PO history unavailable'));
   remote = { data: null, loading: false, error: 'Order history unavailable', retry() {} };
   assert(render(null).includes('Order history unavailable'));

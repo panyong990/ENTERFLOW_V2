@@ -4,7 +4,11 @@ import { project, type OrderBundle } from "../client/adapters";
 import { InvoicePreviewModal } from "../client/InvoicePreviewModal";
 
 // Sales and Client use the same existing invoice document and linked quotation snapshot.
-export function SalesIssuedInvoice({ detail, invoiceId, confirmedInvoice, onClose }: { detail: SalesOrderDetail; invoiceId?: string; confirmedInvoice?: ClientInvoice; onClose: () => void }) {
+export type SalesInvoicePreviewDetail = Pick<SalesOrderDetail, 'id' | 'reference' | 'companyName' | 'items' | 'jobOrders' | 'payments' | 'invoices' | 'quotations'> & {
+  contactPerson?: string | null;
+  purchaseOrders?: SalesOrderDetail['purchaseOrders'];
+};
+export function SalesIssuedInvoice({ detail, invoiceId, confirmedInvoice, onClose }: { detail: SalesInvoicePreviewDetail; invoiceId?: string; confirmedInvoice?: ClientInvoice; onClose: () => void }) {
   const records = (detail.invoices?.filter(Boolean) ?? []) as ClientInvoice[];
   const useConfirmation = confirmedInvoice?.id === invoiceId && confirmedInvoice?.orderId === detail.id &&
     !records.some(record => record.id === invoiceId);

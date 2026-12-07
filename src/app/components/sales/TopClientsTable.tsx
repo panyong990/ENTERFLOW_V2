@@ -7,7 +7,7 @@ export function TopClientsTable() {
   const state=result?'ready':remote.error?'error':'loading';
   return <div className="overflow-x-auto">{result && remote.error && <p role="alert" className="px-4 py-2 text-sm text-red-700">Client ranking could not be updated. Showing the last successful records. <button onClick={()=>void remote.refresh()} className="underline">Retry</button></p>}<table className="w-full min-w-[540px]">
     <thead style={{ backgroundColor: '#F4F6F9' }}><tr>
-      {['Rank', 'Client', 'Total Orders', 'Revenue', 'Last Order', 'Status'].map(heading =>
+      {['Rank', 'Client', 'Total Orders', 'Collections', 'Last Order', 'Status'].map(heading =>
         <th key={heading} className="font-dm text-left px-4 py-2.5" style={{ fontSize: 11, fontWeight: 600, color: '#64748B', letterSpacing: 0.4, textTransform: 'uppercase' }}>{heading}</th>)}
     </tr></thead>
     <tbody>

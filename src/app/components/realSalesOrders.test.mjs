@@ -13,6 +13,7 @@ const jobHook = await read('./useSalesJobOrders.ts');
 const documentsHook = await read('./useSalesOrderDocuments.ts');
 const deliveryApi = await read('../api/salesDelivery.js');
 const deliveryHook = await read('./useSalesDelivery.ts');
+const historySnapshot = await read('./sales/useSalesHistorySnapshot.ts');
 
 test('Real Sales uses the original status filters and loads all authenticated record pages', () => {
   const options = screen.slice(screen.indexOf('const salesOrdersStatusOptions'), screen.indexOf('function matchesSalesOrdersStatus'));
@@ -57,7 +58,8 @@ test('Sales document history uses associated quotation and purchase-order record
 });
 
 test('Authenticated Sales details load only returned product specifications', () => {
-  assert.match(actions, /useSalesOrderDetail\(true, inquiry\.id, action === "quotation"\)/);
+  assert.match(actions, /useSalesOrderDetail\(action !== "history", inquiry\.id, action === "quotation"\)/);
+  assert.match(actions, /useSalesHistorySnapshot\(action === "history", inquiry\.id\)/);
   assert.match(details, /const items = Array\.isArray\(detail\?\.items\)/);
   assert.match(details, /items\.map\(item => <ItemCard/);
   assert.match(details, /No product specifications are available for this order/);
@@ -67,16 +69,19 @@ test('Authenticated Sales details load only returned product specifications', ()
 });
 
 test('Sales order detail shows verified payment records without fabricating balances or receipts', () => {
-  assert.match(details, /<PaymentSection payments=\{Array\.isArray\(detail\.payments\) \? detail\.payments\.filter\(Boolean\) : \[\]\} invoices=\{records\(detail\.invoices\)\} \/>/);
+  assert.match(details, /<PaymentSection payments=\{paymentRecords\} invoices=\{invoiceRecords\}/);
   assert.match(details, /const verifiedTotal = sumVerifiedPaymentAmounts\(payments\)/);
   assert.match(details, /Verified payments total/);
   assert.match(details, /No payment records are available for this order/);
   assert.match(details, /verification status “verified” and a verified amount/);
-  assert.doesNotMatch(details, /balance due|outstanding balance|Official Receipt/);
+  assert.match(details, /invoice.outstandingAmount != null/);
+  assert.match(details, /invoices.find\(invoice => invoice.id === payment.invoiceId\)/);
 });
 
 test('Sales order detail reads actual Job Orders and production events without inventing BOM data', () => {
-  assert.match(details, /useSalesJobOrders\(Boolean\(detail\)/);
+  assert.match(details, /const enabled = Boolean\(detail\) && !loading && !error && !snapshot/);
+  assert.match(details, /useSalesJobOrders\(enabled, detail\?\.id/);
+  assert.match(historySnapshot, /jobOrders: detail\.jobOrders\.map\(mapSalesJobOrder\)/);
   assert.match(details, /jobOrder\.currentStageCursor/);
   assert.match(details, /jobOrder\.currentStageLabel/);
   assert.match(details, /jobOrder\.productionEvents/);
@@ -99,12 +104,14 @@ test('Sales list and detail requests cancel stale reads and expose retry paths',
 test('SalesOrders keeps the Demo workflow isolated from its authenticated branch', () => {
   assert.match(screen, /if \(live && appliedLiveTarget\.current === targetInquiryId\) return/);
   assert.match(screen, /session\.mode === "real" && session\.role === "sales"\) return <ApiSalesOrders/);
-  assert.match(screen, /return <DemoSalesOrders targetInquiryId=\{targetInquiryId\} \/>/);
+  assert.match(screen, /return <DemoSalesOrders targetInquiryId=\{targetInquiryId\} targetStockRequestId=\{targetStockRequestId\} \/>/);
   assert.match(screen, /session\.mode === "real"\) return <OperationsSalesMonitoring/);
 });
 
 test('Sales detail uses authenticated delivery reads without mixing shipment and receipt states', () => {
-  assert.match(details, /useSalesDelivery\(Boolean\(detail\)/);
+  assert.match(details, /useSalesDelivery\(enabled, detail\?\.id/);
+  assert.match(historySnapshot, /getSalesDelivery\(orderId, signal\)/);
+  assert.match(historySnapshot, /delivery\.orderId !== orderId/);
   for (const value of ['trackingReference', 'waybills', 'deliveryReceipts', 'signedReceipts', 'No signed receipt submission is available']) {
     assert.match(details, new RegExp(value));
   }

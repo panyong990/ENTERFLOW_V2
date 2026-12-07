@@ -5,10 +5,11 @@ import { useSettings, type CompanySettings } from "../store/settings";
 import { NotificationBell } from "./NotificationBell";
 import { useSession } from "../store/session";
 import { ownerContent, ownerHeader } from "./ownerWorkspace";
+import {MandatoryPasswordChange} from './MandatoryPasswordChange';
 
 export function Settings() {
   const { settings, update, save, mode } = useSettings();
-  const { mode: sessionMode, role } = useSession();
+  const { mode: sessionMode, role, name, userId } = useSession();
   const realMode = mode === "real" || sessionMode === "real";
   const ownerWorkspace = role === "owner";
   const unavailable = ownerWorkspace && realMode;
@@ -60,6 +61,10 @@ export function Settings() {
       </header>
 
       <div className={`max-w-5xl flex flex-col gap-6 ${ownerWorkspace ? ownerContent : "px-8 py-8"}`}>
+        {unavailable && <Section icon={Building2} title="My Account" desc="Your authenticated account; Admin manages account roles and login details.">
+          <dl className="font-dm text-sm text-slate-700"><dt>Name</dt><dd>{name}</dd><dt>Role</dt><dd>{role}</dd><dt>Account ID</dt><dd>{userId ?? 'Unavailable'}</dd></dl>
+          <MandatoryPasswordChange mandatory={false} onComplete={()=>window.dispatchEvent(new Event('enterflow:session-expired'))}/>
+        </Section>}
         {unavailable && <p className="font-dm text-sm text-slate-600">Saving company settings is unavailable. Saved company values can be viewed when provided.</p>}
         <Section icon={Building2} title="Company Information" desc="Used on quotation, JO, and invoice headers">
           <Row>

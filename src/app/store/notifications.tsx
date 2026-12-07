@@ -5,7 +5,7 @@ import { createRealReadOnlyProvider } from "./realMode.js";
 import { api } from "../api/client";
 import { useSession } from "./session";
 import type { SalesNotificationResult } from "../components/sales/useSalesWorkspaceData";
-import { notificationDepartment, notificationTime, notificationLink } from "../notificationModel.mjs";
+import { notificationDepartment, notificationTime, notificationLink, notificationTargetId, ownerAnalyticsViewForCategory, shouldToastNotification } from "../notificationModel.mjs";
 
 import { useWarehouseRevalidation } from "../components/useWarehouseRevalidation";
 
@@ -24,6 +24,9 @@ export interface Notification {
   inquiryId?: string;
   invoiceId?: string;
   deliveryId?: string;
+  stockRequestId?: string;
+  materialShortageId?: string;
+  jobOrderId?: string;
   resourceType?: "official-receipt";
   resourceId?: string;
   clientLink?: string;
@@ -158,7 +161,7 @@ function addScopeValue(values: string[] | undefined, key: string): string[] {
 }
 
 const approvedNotificationRoles = new Set<Role>([
-  "production", "warehouse", "operations", "owner", "accounting"
+  "sales", "production", "warehouse", "operations", "owner", "accounting", "logistics"
 ]);
 
 export function NotificationsProvider({
@@ -196,6 +199,7 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
 
   const [marking,setMarking] = useState(false);
   const mutation = useRef<AbortController | null>(null);
+  const seenNotificationIds = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     return () => mutation.current?.abort();
@@ -223,8 +227,13 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
             category?:string;
             type?:string;
             orderId?:string | null;
+            warehouseInquiryId?:string | null;
             invoiceId?:string | null;
             deliveryId?:string | null;
+            stockRequestId?:string | null;
+            materialShortageId?:string | null;
+            jobOrderId?:string | null;
+            inquiryId?:string | null;
             createdAt:string;
             isRead:boolean;
             searchText?:string;
@@ -256,6 +265,10 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
               typeof item.createdAt !== "string" ||
               typeof item.isRead !== "boolean" ||
               item.deliveryId != null && (typeof item.deliveryId !== 'string' || !/^[1-9]\d{0,19}$/.test(item.deliveryId)) ||
+              item.stockRequestId != null && (typeof item.stockRequestId !== 'string' || !/^[1-9]\d{0,19}$/.test(item.stockRequestId)) ||
+              item.materialShortageId != null && (typeof item.materialShortageId !== 'string' || !/^[1-9]\d{0,19}$/.test(item.materialShortageId)) ||
+              item.jobOrderId != null && (typeof item.jobOrderId !== 'string' || !/^[1-9]\d{0,19}$/.test(item.jobOrderId)) ||
+              item.inquiryId != null && (typeof item.inquiryId !== 'string' || !/^[1-9]\d{0,19}$/.test(item.inquiryId)) ||
               records.some(row => row.id === item.id)) {
             throw new Error("Notification records are incomplete. Refresh to retry.");
           }
@@ -266,12 +279,12 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
           const link = session.role === "sales"
             ? "sales"
             : dept === "production" &&
-                ["production","operations"].includes(session.role)
+                ["production"].includes(session.role)
               ? "production"
               : session.role === "warehouse" &&
                   item.title === "Completed JO ready for Warehouse"
                 ? "waybill"
-                : notificationLink(dept,session.role);
+                : notificationLink(dept,session.role,item.title);
 
           records.push({
             id:item.id,
@@ -281,15 +294,48 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
             time:notificationTime(item.createdAt),
             searchText:item.searchText,
             inquiryId:session.role === "sales"
-              ? item.orderId ?? undefined : undefined,
+              ? item.orderId ?? undefined
+              : ['warehouse','operations'].includes(session.role) ? item.inquiryId ?? item.warehouseInquiryId ?? item.orderId ?? undefined : undefined,
             invoiceId: item.invoiceId ?? undefined,
             deliveryId: item.deliveryId ?? undefined,
+            stockRequestId: item.stockRequestId ?? undefined,
+            materialShortageId: item.materialShortageId ?? undefined,
+            jobOrderId: item.jobOrderId ?? undefined,
             link,
             recipients:[session.role],
             read:item.isRead
           });
         }
-        if (records.length >= result.total) { context.commit(() => { setList(records); hasSnapshot.current = true; setError(''); }); return; }
+        if (records.length >= result.total) {
+          context.commit(() => {
+            if (['sales','accounting','warehouse','production','logistics','operations','owner'].includes(session.role)) {
+              const previous = seenNotificationIds.current;
+              const current = new Set(records.map(record => record.id));
+              if (previous) for (const record of records) {
+                if (previous.has(record.id) || record.read || !shouldToastNotification(session.role,record.title)) continue;
+                toast.info(record.title, {
+                  description: record.body,
+                  duration: 6000,
+                  action: { label: 'Open', onClick: () => {
+                    if (record.stockRequestId && session.role === 'sales') session.navigate?.('sales', record.inquiryId, record.stockRequestId);
+                    else if (record.stockRequestId && session.role === 'warehouse') session.navigate?.('inventory', undefined, record.stockRequestId);
+                    else if (record.link) session.navigate?.(record.link,
+                      session.role === 'production' ? record.jobOrderId ?? notificationTargetId(record)
+                        : session.role === 'logistics' ? record.deliveryId ?? notificationTargetId(record)
+                        : session.role === 'accounting' || session.role === 'warehouse' ? notificationTargetId(record) : record.inquiryId,
+                      session.role === 'production' ? record.materialShortageId
+                        : session.role === 'owner' ? ownerAnalyticsViewForCategory(record.dept) : undefined);
+                  } },
+                });
+              }
+              seenNotificationIds.current = current;
+            }
+            setList(records);
+            hasSnapshot.current = true;
+            setError('');
+          });
+          return;
+        }
         if (!result.items.length || result.page !== page) throw new Error('Notification records are incomplete. Refresh to retry.');
       }
     };
@@ -417,6 +463,39 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
     }
   }
 
+  async function persistAllScopedRead() {
+    if (!canMarkRead || !['sales','logistics','owner','operations'].includes(session.role) || mutation.current || loading || error) return;
+    const unreadIds = list.filter(item => !item.read).map(item => item.id);
+    if (!unreadIds.length) return;
+    const controller = new AbortController();
+    mutation.current = controller;
+    const release = revalidation.protection.acquire("notification-read-state");
+    setMarking(true);
+    try {
+      const result = await api<{ isRead: boolean; updatedCount: number }>(
+        '/api/phase2/notifications/read-all', { method: 'PATCH', signal: controller.signal }
+      );
+      if (controller.signal.aborted) return;
+      if (result?.isRead !== true || !Number.isSafeInteger(result.updatedCount) || result.updatedCount < 0) {
+        throw new Error('Read status could not be confirmed.');
+      }
+      setList(previous => previous.map(item =>
+        unreadIds.includes(item.id) ? { ...item, read: true } : item
+      ));
+    } catch {
+      if (!controller.signal.aborted) toast.error('Notification read status could not be confirmed', {
+        description: 'Review the refreshed records before retrying.'
+      });
+    } finally {
+      release();
+      if (!controller.signal.aborted) {
+        mutation.current = null;
+        setMarking(false);
+        void revalidation.request(true);
+      }
+    }
+  }
+
   const markRead: Ctx["markRead"] = (id, role, clientName) => {
     if (realMode) {
       if (canMarkRead && role === session.role &&
@@ -439,6 +518,7 @@ function ScopedNotificationsProvider({ children, mode = "demo" }: { children: Re
   const markAllRead: Ctx["markAllRead"] = (role, clientName) => {
     if (realMode) {
       if (canMarkRead && role === session.role) {
+        if (['sales','logistics','owner','operations'].includes(role)) { void persistAllScopedRead(); return; }
         void persistRead(list.filter(item => !item.read).map(item => item.id));
       }
       return;

@@ -18,6 +18,10 @@ function harness({
 
     async execute(sql, params) {
       calls.push({ sql, params });
+      if (sql.includes('FROM stock_request sr JOIN inquiry')) {assert.deepEqual(params,['501']);return [[{inquiryReference:'INQ-091'}]];}
+      if (sql.includes("LOWER(r.role_name)='warehouse'")) return [[{id:'9'}]];
+      if (sql.startsWith('INSERT INTO notification')) {assert.equal(params[0],'9');assert.equal(params[3],'sales');assert.deepEqual(params.slice(0,4),params.slice(4));return [{affectedRows:1}];}
+
 
       if (sql.includes('FROM user_account')) {
         return [[{
@@ -266,6 +270,20 @@ function processingHarness({
 
       if (sql.includes('SELECT CAST(inquiry_id AS CHAR) id FROM stock_request')) {
         return [[{ id: '91' }]];
+      }
+
+      // The stock_request.processed audit hook notifies the active Sales
+      // requester after the Warehouse response is persisted. Model that
+      // recipient lookup separately from the workflow's request lookup.
+      if (sql.includes('FROM stock_request sr') && sql.includes("LOWER(r.role_name)='sales'")) {
+        const sufficient = quantityStatus === 'verified'
+          && quantityOnHand !== null
+          && Number(quantityOnHand) >= 5;
+        return [[{
+          userId: '8',
+          inquiryReference: 'INQ-091',
+          status: sufficient ? 'updated' : 'update_requested'
+        }]];
       }
 
       if (sql.includes('FROM stock_request WHERE')) {

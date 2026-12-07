@@ -35,7 +35,7 @@ export function useSalesInvoiceGeneration() {
         return;
       }
       const po = currentSalesPurchaseOrder(detail, purchaseOrderId);
-      if (detail.stageCode !== "po" || detail.archivedAt || detail.invoices.length ||
+      if (!po || detail.stageCode !== "po" || detail.archivedAt || detail.invoices.length ||
         detail.requests.some((request: any) => request.kind === "cancellation" && request.status === "pending") ||
         !canGenerateInvoiceForPurchaseOrder(detail, po)) {
         throw new Error("Invoice requirements changed. Refresh the Sales order and review the approved PO.");

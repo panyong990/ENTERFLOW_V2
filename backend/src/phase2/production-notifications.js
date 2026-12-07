@@ -1,4 +1,4 @@
-import { notifyRole, requireThat } from './core.js';
+import { notify, notifyRole, requireThat, rows } from './core.js';
 
 const events = Object.freeze({
   stage_completed: {
@@ -27,7 +27,7 @@ const events = Object.freeze({
   }
 });
 
-export async function notifyProductionEvent(c,event,message) {
+export async function notifyProductionEvent(c,event,message,{excludeUserId,excludeRole}={}) {
   requireThat(Object.hasOwn(events,event));
 
   requireThat(
@@ -41,6 +41,9 @@ export async function notifyProductionEvent(c,event,message) {
   // Use the same connection and transaction as the business action.
   // Recipient identities are resolved on the server.
   for (const role of policy.roles) {
-    await notifyRole(c,role,policy.title,message,'production');
+    if(role===excludeRole&&excludeUserId) {
+      const recipients=await rows(c,"SELECT CAST(u.user_id AS CHAR) id FROM user_account u JOIN role r ON r.role_id=u.role_id WHERE LOWER(r.role_name)=? AND u.status='active' AND u.user_id<>? AND NOT EXISTS(SELECT 1 FROM client_user cu WHERE cu.client_user_id=u.user_id)",[role,excludeUserId]);
+      for(const recipient of recipients)await notify(c,recipient.id,policy.title,message,'production');
+    } else await notifyRole(c,role,policy.title,message,'production');
   }
 }

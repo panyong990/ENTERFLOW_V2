@@ -1386,7 +1386,7 @@ function InventoryTable({ rows }: { rows: InventoryRow[] }) {
             return (
               <tr key={material.id} className="border-t border-slate-100">
                 <td className="max-w-[140px] truncate px-2 py-2.5 font-dm" style={{ fontSize: 10, fontWeight: 600, color: palette.text }}>{material.name}</td>
-                <td className="px-2 py-2.5 font-dm" style={{ fontSize: 10, color: palette.muted }}>{partCategoryMeta[material.category].label}</td>
+                <td className="px-2 py-2.5 font-dm" style={{ fontSize: 10, color: palette.muted }}>{material.category ? partCategoryMeta[material.category].label : "Uncategorized"}</td>
                 <td className="px-2 py-2.5 font-syne" style={{ fontSize: 11, fontWeight: 700, color }}>{material.qtyInStock} {material.unit}</td>
                 <td className="px-2 py-2.5 font-dm" style={{ fontSize: 10, color: palette.muted }}>{material.threshold}</td>
                 <td className="px-2 py-2.5"><span className="rounded-full px-2 py-1 font-dm" style={{ fontSize: 9, fontWeight: 800, color, backgroundColor: status === "critical" ? "#FEF2F2" : "#FFFBEB" }}>{status}</span></td>

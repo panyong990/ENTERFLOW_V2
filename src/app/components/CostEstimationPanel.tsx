@@ -451,7 +451,7 @@ total: orderTotal,
                       <div className="font-mono-jb mt-1" style={{ fontSize: 10, color: "#475569" }}>
                         Required: {formatQty(requiredQuantity)} {material.unit} · Current Stock: {unavailable ? "Not recorded" : `${formatQty(material.qtyInStock)} ${material.unit}`}
                       </div>
-                      {insufficient && (
+                      {insufficient && shortage !== null && (
                         <div className="mt-2 font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#B45309" }}>
                           Shortage: {formatQty(shortage)} {material.unit}
                         </div>

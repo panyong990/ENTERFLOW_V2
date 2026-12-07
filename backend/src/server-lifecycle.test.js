@@ -15,7 +15,7 @@ function sensitiveError() {
   });
 }
 function fixture({ probe = async () => {}, end = async () => {}, listenError, closeError, expressCallback = true } = {}) {
-  const calls = [], logs = [], exits = [], decisions = [], callbacks = [], registrations = [];
+  const calls = [], logs = [], diagnostics = [], exits = [], decisions = [], callbacks = [], registrations = [];
   const listening = deferred(), cleaning = deferred();
   const server = new EventEmitter();
   server.close = callback => {
@@ -55,13 +55,13 @@ function fixture({ probe = async () => {}, end = async () => {}, listenError, cl
     testDatabaseConnection: () => { calls.push('probe'); return probe(); },
     pool: { end() { calls.push('end'); cleaning.resolve(); return end(); } },
     host: 'synthetic-host', port: 4321,
-    logger: { log: (...args) => logs.push(['log', ...args]), error: (...args) => logs.push(['error', ...args]) },
+    logger: { log: (...args) => {if(typeof args[0]==='string'&&args[0].startsWith('STARTUP_CHECK=')){assert.equal(args.length,1);assert.ok(['STARTUP_CHECK=DATABASE_CONNECTION','STARTUP_CHECK=DATABASE_PASSED'].includes(args[0]));diagnostics.push(args[0]);}else logs.push(['log', ...args]);}, error: (...args) => logs.push(['error', ...args]) },
     processAdapter
   });
-  return { lifecycle, calls, logs, exits, decisions, callbacks, registrations, server, processAdapter,
+  return { lifecycle, calls, logs, diagnostics, exits, decisions, callbacks, registrations, server, processAdapter,
     listening: listening.promise, cleaning: cleaning.promise, ready: error => onListening(error) };
 }
-function safe(h) { assert.doesNotMatch(JSON.stringify(h.logs), /SYNTHETIC_PRIVATE/); }
+function safe(h) { assert.doesNotMatch(JSON.stringify([h.logs,h.diagnostics]), /SYNTHETIC_PRIVATE/); }
 async function running(h) {
   const started = h.lifecycle.run();
   await h.listening;
@@ -80,6 +80,7 @@ test('normal startup preserves probe, binding, signal ordering and logs only aft
   await h.listening;
   assert.equal(settled, false);
   assert.deepEqual(h.logs, []);
+  assert.deepEqual(h.diagnostics,['STARTUP_CHECK=DATABASE_CONNECTION','STARTUP_CHECK=DATABASE_PASSED']);
   h.ready();
   await started;
   assert.deepEqual(h.calls, ['probe', ['listen', 4321, 'synthetic-host']]);

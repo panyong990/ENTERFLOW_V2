@@ -16,6 +16,7 @@ import { QuotationPreviewModal } from "./QuotationPreviewModal";
 import { POViewerModal } from "./OriginalSalesForms";
 import { SalesIssuedInvoice } from "./SalesIssuedInvoice";
 import { canDecidePurchaseOrder, readyForJobOrder } from "./pipelineModel.mjs";
+import type { SalesHistorySnapshot } from "./useSalesHistorySnapshot";
 
 function displayNumber(value: unknown, suffix = "", prefix = "") {
   const raw = typeof value === "number" && Number.isFinite(value) ? String(value) : typeof value === "string" ? value.trim() : "";
@@ -66,10 +67,15 @@ function requestHistory(detail: SalesOrderDetail) {
   return history.sort((a, b) => orderedAt(b) - orderedAt(a));
 }
 
-export function OrderDetail({ detail, loading, error, retry, onClose, readOnly = true }: { readOnly?: boolean; detail: ReturnType<typeof useSalesOrderDetail>["data"]; loading: boolean; error: string; retry: () => void; onClose: () => void }) {
-  const documents = useSalesOrderDocuments(Boolean(detail) && !loading && !error, detail?.id ?? null);
-  const production = useSalesJobOrders(Boolean(detail) && !loading && !error, detail?.id ?? null);
-  const delivery = useSalesDelivery(Boolean(detail) && !loading && !error, detail?.id ?? null);
+export function OrderDetail({ detail, loading, error, retry, onClose, readOnly = true, historySnapshot, backgroundError }: { readOnly?: boolean; historySnapshot?: SalesHistorySnapshot; backgroundError?: string; detail: ReturnType<typeof useSalesOrderDetail>["data"]; loading: boolean; error: string; retry: () => void; onClose: () => void }) {
+  const snapshot = readOnly ? historySnapshot : undefined;
+  const enabled = Boolean(detail) && !loading && !error && !snapshot;
+  const existingDocuments = useSalesOrderDocuments(enabled, detail?.id ?? null);
+  const existingProduction = useSalesJobOrders(enabled, detail?.id ?? null);
+  const existingDelivery = useSalesDelivery(enabled, detail?.id ?? null);
+  const documents = snapshot ? { ...existingDocuments, quotations: snapshot.quotations, purchaseOrder: snapshot.purchaseOrder, quotationsLoading: false, purchaseOrderLoading: false, quotationsError: "", purchaseOrderError: "", refresh: retry } : existingDocuments;
+  const production = snapshot ? { ...existingProduction, jobOrders: snapshot.jobOrders, loading: false, error: "", refresh: retry } : existingProduction;
+  const delivery = snapshot ? { ...existingDelivery, data: snapshot.delivery, loading: false, error: "", refresh: retry } : existingDelivery;
   const stock = useSalesStockAvailability(Boolean(detail) && !loading && !error, detail?.id ?? null);
   const quotations = Array.isArray(documents.quotations) ? documents.quotations.filter(Boolean) : [];
   const items = Array.isArray(detail?.items) ? detail.items.filter(Boolean) : [];
@@ -103,6 +109,7 @@ export function OrderDetail({ detail, loading, error, retry, onClose, readOnly =
         <button type="button" onClick={onClose} aria-label="Close order details" className="rounded p-2 text-slate-500 hover:bg-slate-100"><X size={18} /></button>
       </div>
       {loading && <div role="status" className="m-6 rounded-lg bg-slate-100 p-4 text-sm text-slate-600">Loading order details…</div>}
+      {detail && backgroundError && <div role="alert" className="m-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Refresh unavailable. Last confirmed order history is shown. <button type="button" className="underline" onClick={retry}>Retry history</button></div>}
       {error && !loading && <div role="alert" className="m-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}<button type="button" onClick={retry} className="ml-3 rounded border border-red-300 px-3 py-1.5 font-semibold">Retry</button></div>}
       {detail && !loading && !error && <div key={detail.id} className="space-y-6 p-6">
         <section className="grid grid-cols-2 gap-4 rounded-lg bg-slate-50 p-4">
@@ -334,7 +341,7 @@ function JobOrderSection({ jobOrders, loading, error, retry, purchaseOrder, invo
     {!loading && !error && jobOrders.length === 0 && <p className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-500">No Job Orders are associated with this order.</p>}
     {!loading && !error && purchaseOrder?.status === "validated" && !paymentVerified && jobOrders.length === 0 && <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Awaiting Accounting verification of the required downpayment. Job Order creation remains blocked.</p>}
     {!loading && !error && purchaseOrder?.status === "validated" && !invoiceIssued && jobOrders.length === 0 && <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">An issued invoice is required before Job Order creation. Job Order creation remains blocked.</p>}
-    {eligible && <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4"><p className="text-sm font-semibold text-emerald-900">Purchase order validated. Create the Job Order from the preserved inquiry specifications and accepted quotation quantities.</p><div className="mt-3 flex flex-wrap items-end gap-2"><label className="text-xs font-semibold text-emerald-900">Production due date<input type="date" value={productionDueDate} onChange={event => setProductionDueDate(event.target.value)} className="mt-1 block rounded border border-emerald-300 bg-white px-3 py-2 text-xs" /></label><button type="button" disabled={createLoading} onClick={() => void submit()} className="rounded bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{createLoading ? "Creating…" : "Create Job Order"}</button></div>{(localError || createError) && <p role="alert" className="mt-2 text-xs text-red-700">{localError || createError}</p>}<p className="mt-2 text-xs text-emerald-800">Creation starts the Job Order at its initial status only. Inventory is not deducted and production is not started.</p></div>}
+    {eligible && <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4"><p className="text-sm font-semibold text-emerald-900">Purchase order validated. Create the Job Order from the preserved inquiry specifications and accepted quotation quantities.</p><div className="mt-3 flex flex-wrap items-end gap-2"><label className="text-xs font-semibold text-emerald-900">Production due date<input type="date" value={productionDueDate} onChange={event => setProductionDueDate(event.target.value)} className="mt-1 block rounded border border-emerald-300 bg-white px-3 py-2 text-xs" /></label><button type="button" disabled={createLoading} onClick={() => void submit()} className="rounded bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{createLoading ? "Creating…" : "Create Job Order"}</button></div>{(localError || createError) && <p role="alert" className="mt-2 text-xs text-red-700">{localError || createError}</p>}<p className="mt-2 text-xs text-emerald-800">Creation deducts the required raw materials in the same transaction and forwards the Job Order to Production. Manufacturing does not start automatically.</p></div>}
     {!loading && !error && jobOrders.length > 0 && <div className="space-y-3">{jobOrders.map(jobOrder => <JobOrderCard key={jobOrder.id} jobOrder={jobOrder} />)}</div>}
   </section>;
 }
@@ -533,7 +540,7 @@ function MetadataFiles({ files, label, inlinePreview = false }: { inlinePreview?
       label={file.originalFilename || "Purchase Order"}
     />
   </div>}
-</div> : <a className="mt-2 inline-block font-semibold text-blue-700 underline" href={`/api/documents/sales/purchase-order-files/${encodeURIComponent(file.id)}?purchaseOrderId=${encodeURIComponent(file.purchaseOrderId)}`} target="_blank" rel="noreferrer">Open securely</a>) : <div className="mt-2 italic text-slate-500">Preview is unavailable for this document type.</div>}</div>)}</div>}</div>;
+</div> : <a className="mt-2 inline-block font-semibold text-blue-700 underline" href={`/api/documents/sales/purchase-order-files/${encodeURIComponent(file.id)}?purchaseOrderId=${encodeURIComponent(file.purchaseOrderId!)}`} target="_blank" rel="noreferrer">Open securely</a>) : <div className="mt-2 italic text-slate-500">Preview is unavailable for this document type.</div>}</div>)}</div>}</div>;
 }
 
 const specificationFields = [

@@ -9,6 +9,7 @@ export function formatPhilippineTimestamp(value) {
   }).format(date);
 }
 
+/** @template T @param {T[]} transactions @param {string} query @returns {T[]} */
 export function filterClientOrderHistory(transactions, query) {
   const normalizedQuery = text(query).trim().toLocaleLowerCase();
   if (!normalizedQuery) return transactions;
@@ -18,6 +19,7 @@ export function filterClientOrderHistory(transactions, query) {
   ].some(value => text(value).toLocaleLowerCase().includes(normalizedQuery)));
 }
 
+/** @template T @param {T[]} transactions @param {number} page @param {number} pageSize */
 export function paginateClientOrderHistory(transactions, page, pageSize = 5) {
   const pageCount = Math.max(1, Math.ceil(transactions.length / pageSize));
   const currentPage = Math.min(Math.max(1, page), pageCount);

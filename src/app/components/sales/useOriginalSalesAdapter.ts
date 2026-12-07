@@ -17,7 +17,7 @@ export function originalSalesInquiry(row: SalesOrderRow, detail?: SalesOrderDeta
     products: [], stage: row.stageCode as Inquiry["stage"], submittedDate: row.submittedAt,
     urgent: row.urgent, generalNotes: row.generalNotes || undefined,
   };
-  const requests = (detail?.requests ?? []) as { id: string; kind: string; reason?: string; requestedAt?: string; status: string; resolvedAt?: string }[];
+  const requests = (detail?.requests ?? row.pipelineRequests ?? []) as { id: string; kind: string; reason?: string; requestedAt?: string; status: string; resolvedAt?: string }[];
   const pending = requests.find(request => request.kind === "cancellation" && request.status === "pending");
   const status = row.status ?? String(row.stageCode);
   const statusReason = status === "cancelled" || status === "rejected" ? status : undefined;
@@ -65,7 +65,7 @@ export function useOriginalSalesAdapter() {
   });
   const state={rows:remote.data??undefined,loading:remote.loading,error:remote.error};
   const refresh=remote.refresh;
-  const details=usePipelineDetails(state.rows,Boolean(state.rows));
+  const details=usePipelineDetails(state.rows,Boolean(state.rows),false);
   const refreshOrder=useCallback(async(id:string)=>{
     const result=await details.refreshOrder(id);
     void refresh();

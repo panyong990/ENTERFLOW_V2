@@ -1,8 +1,8 @@
+import {offlineBrowserCss} from '../../../../backend/test/support/offline-browser-css.mjs';
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {build} from 'esbuild';
-import {readFile,readdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 
 let server,browser,base;
@@ -13,7 +13,7 @@ before(async()=>{
       b.onResolve({filter:/\/NotificationBell$/},a=>({path:a.path,namespace:'fixture'}));
       b.onLoad({filter:/.*/,namespace:'fixture'},a=>({loader:'js',contents:a.path.endsWith('/session')?`export const useSession=()=>({mode:location.search==='?demo'?'demo':'real',role:'operations',userId:'9'});`:a.path.endsWith('/orders')?`export const useOrders=()=>({inquiriesByStage:()=>[]});export const poNumberForDisplay=x=>x;`:`export const NotificationBell=()=>null;`}));
     }}]});
-  const assets='.vite/accounting-dashboard-build/assets';let css='';try{const name=(await readdir(assets)).find(n=>n.endsWith('.css'));css=await readFile(`${assets}/${name}`,'utf8');}catch{}
+  const css=await offlineBrowserCss();
   server=createServer((req,res)=>{if(req.url==='/bundle.js'){res.setHeader('Content-Type','text/javascript');res.end(result.outputFiles[0].text);}else if(req.url==='/style.css'){res.setHeader('Content-Type','text/css');res.end(css);}else{res.setHeader('Content-Type','text/html');res.end('<!doctype html><link rel="stylesheet" href="/style.css"><div id="root"></div><script src="/bundle.js"></script>');}});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${server.address().port}`;browser=await chromium.launch({headless:true});
 });
@@ -116,7 +116,7 @@ test('Hidden-tab focus and visibility events do not issue a request',async t=>{
   await page.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});const now=Date.now;Date.now=()=>now()+16000;window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));Date.now=now;});
   await page.waitForTimeout(100);assert.equal(calls,1);assert.equal(await page.getByText('WB-ABC',{exact:true}).count(),1);
 });
-test('Background failure retains the list and open drawer; Retry updates only the list',async t=>{
+test('List failure preserves the drawer while selected metadata refreshes; closed-drawer Retry updates only the list',async t=>{
   let listCalls=0,detailCalls=0;
   const page=await open(t,route=>{
     const path=new URL(route.request().url()).pathname;
@@ -125,17 +125,18 @@ test('Background failure retains the list and open drawer; Retry updates only th
       if(listCalls===2)return send(route,null,503);
       return send(route,{...pageData,counts:{...pageData.counts,ready:listCalls===1?'32':'33'}});
     }
-    if(path.endsWith('/1')){detailCalls++;return send(route,record);}
+    if(path.endsWith('/1')){detailCalls++;return send(route,{...record,processedBy:detailCalls===1?null:'Refreshed processor'});}
     return send(route,pageData);
   });
   await page.getByText('WB-ABC',{exact:true}).waitFor();await page.getByLabel('View JO-100 details').click();
   const drawer=page.getByRole('dialog',{name:'Waybill details'});await drawer.getByRole('button',{name:'View waybill',exact:true}).waitFor();
   await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+16000;window.dispatchEvent(new Event('focus'));Date.now=now;});
   await page.getByRole('alert').waitFor();assert.equal(await page.locator('tbody tr').filter({hasText:'WB-ABC'}).count(),1);assert.equal(await page.getByTestId('ready-count').textContent(),'32');
-  assert.equal(await drawer.isVisible(),true);assert.equal(detailCalls,1);
+  await drawer.getByText('Refreshed processor',{exact:true}).waitFor();
+  assert.equal(await drawer.isVisible(),true);assert.equal(detailCalls,2);
   await page.keyboard.press('Escape');await drawer.waitFor({state:'detached'});
   await page.getByRole('button',{name:'Retry',exact:true}).click();await page.getByTestId('ready-count').filter({hasText:'33'}).waitFor();
-  assert.equal(detailCalls,1);assert.equal(listCalls,3);
+  assert.equal(detailCalls,2);assert.equal(listCalls,3);
 });
 test('Demo Mode preserves original tabs and does not request Real Mode endpoints',async t=>{
   const requests=[];const page=await open(t,route=>{requests.push(route.request().url());return send(route,pageData);},'?demo');await page.getByRole('tab',{name:/Ready for Packing/}).waitFor();

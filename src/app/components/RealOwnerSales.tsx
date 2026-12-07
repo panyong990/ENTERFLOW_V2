@@ -1,3 +1,5 @@
+import {useOwnerReadResource} from "./owner/useOwnerReadResource";
+import { clientStatusTone } from "./client/portalPresentation.mjs";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle, ChevronLeft, ChevronRight,
@@ -49,9 +51,11 @@ type Pipeline = {
 
 type SalesRow = {
   id: string;
+  clientId?: string;
   clientName: string;
   inquiryReference: string;
   currentStatus: string | null;
+  workflowStatus?: { id: string; label: string };
   quotationReference?: string;
   purchaseOrderReference?: string;
   revisionNumber?: number | string | null;
@@ -85,7 +89,8 @@ type Report = {
     unfilteredTotal: number;
     page: number;
     pageSize: number;
-    statusBasis: "current_status";
+    statusBasis: "current_status" | "workflow_status";
+    status?: string;
     items: SalesRow[];
   };
 };
@@ -110,10 +115,99 @@ const metricOptions: {
   { key: "confirmedOrders", label: "Confirmed Orders", color: "#15803D" }
 ];
 
-const sections: { key: Section; label: string }[] = [
-  { key: "inquiries", label: "Inquiries" },
-  { key: "quotations", label: "Quotations" },
-  { key: "purchaseOrders", label: "Purchase Orders" }
+const workflowOptions = [
+  [
+    "awaitingQuotation",
+    "Awaiting Quotation"
+  ],
+  [
+    "quotationSent",
+    "Quotation Received - Awaiting Review"
+  ],
+  [
+    "quotationAccepted",
+    "Quotation Accepted"
+  ],
+  [
+    "quotationRejected",
+    "Quotation Rejected"
+  ],
+  [
+    "quotationExpired",
+    "Quotation Expired"
+  ],
+  [
+    "revisionRequested",
+    "Revision Requested"
+  ],
+  [
+    "revisionPreparing",
+    "Preparing Revised Quotation"
+  ],
+  [
+    "awaitingPOVerification",
+    "Purchase Order Submitted"
+  ],
+  [
+    "poReceived",
+    "PO Approved"
+  ],
+  [
+    "poRejected",
+    "PO Rejected - Resubmission Required"
+  ],
+  [
+    "invoiceSent",
+    "Invoice Issued - Awaiting Downpayment"
+  ],
+  [
+    "awaitingPaymentVerification",
+    "Awaiting Payment Verification"
+  ],
+  [
+    "downpaymentVerified",
+    "Downpayment Verified"
+  ],
+  [
+    "fullPaymentVerified",
+    "Full Payment Verified"
+  ],
+  [
+    "jobOrder",
+    "Job Order Created"
+  ],
+  [
+    "inProduction",
+    "In Production"
+  ],
+  [
+    "readyForDispatch",
+    "Ready for Dispatch"
+  ],
+  [
+    "outForDelivery",
+    "Out for Delivery"
+  ],
+  [
+    "delivered",
+    "Delivered"
+  ],
+  [
+    "balanceDue",
+    "Delivered - Balance Due"
+  ],
+  [
+    "cancellationRequested",
+    "Cancellation Requested"
+  ],
+  [
+    "cancelled",
+    "Cancelled"
+  ],
+  [
+    "unavailable",
+    "Status Unavailable"
+  ]
 ];
 
 function money(value: string | null | undefined): string {
@@ -460,12 +554,313 @@ function SalesPipeline({ pipeline }: { pipeline: Pipeline }) {
   );
 }
 
+
+type InquiryDrawerRecord = {
+  id: string;
+  name?: string | null;
+  quantity?: string | null;
+  reference?: string | null;
+};
+
+type InquiryDrawerResult = {
+  label: string;
+  items: InquiryDrawerRecord[];
+  total: number;
+  unavailable: boolean;
+};
+
+type InquirySummary = {
+  inquiryId: string;
+  status: {
+    id: string;
+    label: string;
+  };
+  value: { label: string; amount: string | null } | null;
+  invoiceUnavailable: boolean;
+  invoices: {
+    id: string;
+    reference: string | null;
+    amount: string | null;
+    verifiedAmount: string | null;
+    outstandingAmount: string | null;
+  }[];
+  groups: InquiryDrawerResult[];
+};
+
+function SalesInquiryDrawer({
+  row, onClose
+}: {
+  row: SalesRow;
+  onClose: () => void;
+}) {
+  const [summary, setSummary] =
+    useState<InquirySummary | null>(null);
+  const [failed, setFailed] = useState(false);
+  const records = summary?.groups ?? null;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setSummary(null);
+    setFailed(false);
+
+    api<InquirySummary>(
+      "/api/owner/analytics/sales/inquiries/" +
+      encodeURIComponent(row.id) + "/summary",
+      { signal: controller.signal }
+    ).then(result => {
+      if (
+        result.inquiryId !== row.id ||
+        !Array.isArray(result.groups) ||
+        !Array.isArray(result.invoices)
+      ) throw new Error("Invalid inquiry summary");
+
+      if (!controller.signal.aborted)
+        setSummary(result);
+    }).catch(() => {
+      if (!controller.signal.aborted)
+        setFailed(true);
+    });
+
+    return () => controller.abort();
+  }, [row.id]);
+
+  const products = records?.find(
+    section => section.label === "Product Summary"
+  );
+
+  const documents = records?.filter(
+    section => section.label !== "Product Summary" &&
+      (section.unavailable || section.items.length > 0)
+  ) ?? [];
+
+  return (
+    <dialog
+      ref={element => {
+        if (element && !element.open) element.showModal();
+      }}
+      onClose={onClose}
+      aria-labelledby="sales-inquiry-drawer-title"
+      className="fixed inset-y-0 left-auto right-0 m-0 h-full max-h-none w-full max-w-[520px] overflow-hidden border-0 bg-slate-100 p-0 text-slate-900 shadow-2xl backdrop:bg-slate-900/35"
+    >
+      <div className="flex h-full min-h-0 flex-col">
+        <header className="flex shrink-0 items-center justify-between gap-4 bg-[#1A2B4A] px-6 py-6 text-white">
+          <div>
+            <div className="font-dm text-xs font-medium uppercase tracking-widest text-slate-300">
+              Inquiry Details
+            </div>
+            <h2 id="sales-inquiry-drawer-title"
+              className="mt-2 font-syne text-2xl font-bold">
+              {row.inquiryReference}
+            </h2>
+          </div>
+          <button type="button"
+            aria-label="Close inquiry details"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/25 hover:bg-white/10"
+            onClick={event => event.currentTarget.closest("dialog")?.close()}>
+            <svg width="18" height="18" viewBox="0 0 24 24"
+              fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="m18 6-12 12M6 6l12 12"/>
+            </svg>
+          </button>
+        </header>
+
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 font-dm">
+
+          <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs text-slate-500">Client</div>
+                <div className="mt-1 break-words font-syne text-lg font-bold">
+                  {row.clientName}
+                </div>
+              </div>
+              <span
+    className="inline-flex rounded-md px-2 py-1 text-xs font-semibold"
+    style={summary?.status ? {
+      backgroundColor: clientStatusTone(summary.status.id).bg,
+      color: clientStatusTone(summary.status.id).fg
+    } : {
+      backgroundColor: "#F1F5F9",
+      color: "#64748B"
+    }}
+  >
+    {summary?.status?.label ??
+      (failed ? "STATUS UNAVAILABLE" : "LOADING STATUS")}
+  </span>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-200 pt-4">
+              <div>
+                <div className="text-xs text-slate-500">Submitted Date</div>
+                <div className="mt-1 text-sm font-semibold">
+                  {dateLabel(row.submittedAt)}
+                </div>
+              </div>
+              {summary?.value && (
+                <div>
+                  <div className="text-xs text-slate-500">
+                    {summary.value.label}
+                  </div>
+                  <div className="mt-1 text-sm font-bold text-[#1A2B4A]">
+                    {summary.value.amount == null
+                      ? "Unavailable" : money(summary.value.amount)}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {failed ? (
+            <p className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-500">
+              Inquiry details could not be loaded.
+            </p>
+          ) : records === null ? (
+            <p role="status" className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-500">
+              Loading inquiry details...
+            </p>
+          ) : (
+            <>
+              {products && (
+                products.unavailable || products.items.length > 0
+              ) && (
+                <section>
+                  <h3 className="mb-3 font-syne text-sm font-bold">
+                    Products
+                  </h3>
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white px-4 shadow-sm">
+                    {products.unavailable ? (
+                      <p className="py-4 text-sm text-slate-500">
+                        Product records unavailable.
+                      </p>
+                    ) : products.items.map((item,index) => (
+                      <div key={item.id}
+                        className="flex items-center gap-3 py-4">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 font-syne text-xs font-bold text-[#1A2B4A]">
+                          #{index + 1}
+                        </div>
+                        <div className="min-w-0 flex-1 break-words text-sm font-semibold">
+                          {item.name || "Unavailable"}
+                        </div>
+                        <div className="shrink-0 text-sm text-slate-600">
+                          Qty: {item.quantity ?? "Unavailable"}
+                        </div>
+                      </div>
+                    ))}
+                    {products.total > products.items.length && (
+                      <p className="py-3 text-xs text-slate-500">
+                        Showing {products.items.length} of {products.total} products.
+                      </p>
+                    )}
+                  </div>
+                </section>
+              )}
+
+              {documents.length > 0 && (
+                <section>
+                  <h3 className="mb-3 font-syne text-sm font-bold">
+                    Related Records
+                  </h3>
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white px-4 shadow-sm">
+                    {documents.map(group => (
+                      <div key={group.label} className="py-3.5">
+                        <div className="flex items-start gap-3">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[#1A2B4A]">
+                            <svg width="17" height="17" viewBox="0 0 24 24"
+                              fill="none" stroke="currentColor" strokeWidth="1.7">
+                              <rect x="5" y="3" width="14" height="18" rx="2"/>
+                              <path d="M8 8h8M8 12h8M8 16h5"/>
+                            </svg>
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-medium text-slate-500">
+                              {group.label}
+                            </div>
+                            {group.unavailable ? (
+                              <p className="mt-1 text-xs text-slate-500">
+                                Records unavailable.
+                              </p>
+                            ) : group.items.map(item => (
+                              <div key={item.id}
+                                className="mt-1 break-words text-sm font-semibold text-[#1A2B4A]">
+                                {item.reference || "Unavailable"}
+                              </div>
+                            ))}
+                            {group.total > group.items.length && (
+                              <p className="mt-2 text-xs text-slate-500">
+                                Showing {group.items.length} of {group.total} records.
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+
+          {summary && (
+            summary.invoiceUnavailable ||
+            summary.invoices.length > 0
+          ) && (
+            <section>
+              <h3 className="mb-3 font-syne text-sm font-bold">
+                Payment Summary
+              </h3>
+              <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white px-4 shadow-sm">
+                {summary.invoiceUnavailable ? (
+                  <p className="py-4 text-sm text-slate-500">
+                    Invoice and payment totals unavailable.
+                  </p>
+                ) : summary.invoices.map(invoice => (
+                  <div key={invoice.id} className="space-y-3 py-4">
+                    <div className="text-xs font-semibold text-slate-500">
+                      {invoice.reference ?? "Invoice"}
+                    </div>
+                    <div className="flex justify-between gap-3 text-sm">
+                      <span className="text-slate-500">Invoice amount</span>
+                      <span className="font-semibold">
+                        {invoice.amount == null ? "Unavailable" : money(invoice.amount)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-3 text-sm">
+                      <span className="text-slate-500">Verified payments</span>
+                      <span className="font-semibold text-emerald-700">
+                        {invoice.verifiedAmount == null ? "Unavailable" : money(invoice.verifiedAmount)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-3 border-t border-slate-200 pt-3 text-sm">
+                      <span className="font-medium">Outstanding balance</span>
+                      <span className="font-bold text-[#1A2B4A]">
+                        {invoice.outstandingAmount == null ? "Unavailable" : money(invoice.outstandingAmount)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
+
 function RecordTable({
   section, items
 }: {
   section: Section;
   items: SalesRow[];
 }) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = section === "inquiries"
+    ? items.find(row => row.id === selectedId)
+    : undefined;
+
+  useEffect(() => setSelectedId(null), [section]);
+
   const columns = section === "inquiries"
     ? ["Inquiry", "Client", "Submitted", "Current Status"]
     : section === "quotations"
@@ -473,6 +868,7 @@ function RecordTable({
       : ["Purchase Order", "Quotation", "Inquiry", "Client", "Received", "Decision Date", "Order Value", "Period Activity", "Current Decision"];
 
   return (
+    <>
     <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200">
       <table className="w-full text-left">
         <thead className="bg-slate-50">
@@ -487,13 +883,36 @@ function RecordTable({
 
         <tbody className="divide-y divide-slate-100">
           {items.map(row => (
-            <tr key={row.id} className="hover:bg-slate-50">
+            <tr key={row.id}
+    className={section === "inquiries"
+      ? "cursor-pointer transition-colors hover:bg-slate-100"
+      : "hover:bg-slate-50"}
+    onClick={section === "inquiries"
+      ? () => setSelectedId(row.id)
+      : undefined}>
               {section === "inquiries" && (
                 <>
-                  <td className={cellClass + " font-semibold"}>{row.inquiryReference}</td>
+                  <td className={cellClass + " font-semibold"}>
+    <button type="button"
+      className="text-left hover:underline focus-visible:outline focus-visible:outline-2"
+      onClick={event => {
+        event.stopPropagation();
+        setSelectedId(row.id);
+      }}>
+      {row.inquiryReference}
+    </button>
+  </td>
                   <td className={cellClass}>{row.clientName}</td>
                   <td className={cellClass}>{dateLabel(row.submittedAt)}</td>
-                  <td className={cellClass}><Status value={row.currentStatus} /></td>
+                  <td className={cellClass}><span
+    className="inline-flex rounded-md px-2 py-1 text-xs font-semibold"
+    style={{
+      backgroundColor: clientStatusTone(row.workflowStatus?.id ?? "unavailable").bg,
+      color: clientStatusTone(row.workflowStatus?.id ?? "unavailable").fg
+    }}
+  >
+    {row.workflowStatus?.label ?? "STATUS UNAVAILABLE"}
+  </span></td>
                 </>
               )}
 
@@ -532,6 +951,14 @@ function RecordTable({
         </tbody>
       </table>
     </div>
+    {selected && (
+      <SalesInquiryDrawer
+        key={selected.id}
+        row={selected}
+        onClose={() => setSelectedId(null)}
+      />
+    )}
+    </>
   );
 }
 
@@ -609,35 +1036,19 @@ function validDailySales(report: DailySalesReport) {
 
 export function RealOwnerSales({ month }: { month: string }) {
   const range = "6";
-  const [section, setSection] = useState<Section>("inquiries");
+  const section: Section = "inquiries";
+  const [status, setStatus] = useState("");
 
   const [searchDraft, setSearchDraft] = useState("");
   const [search, setSearch] = useState("");
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
-  const [revision, setRevision] = useState(0);
-
-  const [result, setResult] = useState<{
-    key: string;
-    scope: string;
-    report: DailySalesReport;
-  } | null>(null);
-
-  const [failure, setFailure] = useState<{
-    key: string;
-    message: string;
-  } | null>(null);
-
   const scope = JSON.stringify([
-    month, range, section, search, page, pageSize
+    month, range, section, search, status, page, pageSize
   ]);
 
-  const requestKey = JSON.stringify([scope, revision]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-
+  const resource=useOwnerReadResource("owner:sales:"+scope,true,async signal=>{
     const query = new URLSearchParams({
       month,
       months: range,
@@ -647,16 +1058,9 @@ export function RealOwnerSales({ month }: { month: string }) {
     });
 
     if (search) query.set("search", search);
+    if (status) query.set("status", status);
 
-    async function load() {
-      try {
-        const report = await api<DailySalesReport>(
-          "/api/owner/analytics/sales/records?" + query.toString(),
-          { signal: controller.signal }
-        );
-
-        if (controller.signal.aborted) return;
-
+    const report=await api<DailySalesReport>("/api/owner/analytics/sales/workflow-records?"+query.toString(),{signal});
         const records = report.records;
 
         if (
@@ -666,7 +1070,8 @@ export function RealOwnerSales({ month }: { month: string }) {
           records.section !== section ||
           records.page !== page ||
           records.pageSize !== pageSize ||
-          records.statusBasis !== "current_status" ||
+          records.statusBasis !== "workflow_status" ||
+          (records.status ?? "") !== status ||
           (records.search ?? "") !== search ||
           !validSummary(report.summary) ||
           !validDailySales(report) ||
@@ -679,79 +1084,28 @@ export function RealOwnerSales({ month }: { month: string }) {
           !report.series.every(validSummary) ||
           !Array.isArray(records.items) ||
           records.items.length > pageSize ||
-          !records.items.every(row => validRow(row, section))
+          !records.items.every(row =>
+            validRow(row, section) &&
+            typeof row.workflowStatus?.label === "string" &&
+            workflowOptions.some(([id]) =>
+              id === row.workflowStatus?.id
+            ) &&
+            (!status || row.workflowStatus?.id === status)
+          )
         ) {
           throw new Error("Sales reporting scope mismatch");
         }
 
-        setResult({ key: requestKey, scope, report });
-        setFailure(null);
-
-      } catch {
-        if (controller.signal.aborted) return;
-
-        setFailure({
-          key: requestKey,
-          message: "Sales records could not be loaded or verified."
-        });
-      }
-    }
-
-    void load();
-
-    return () => controller.abort();
-  }, [month, range, section, search, page, pageSize, scope, requestKey]);
-
-  const error = failure?.key === requestKey
-    ? failure.message
-    : "";
-
-  const report =
-    result?.report.period.month === month &&
-    result.report.months === Number(range)
-      ? result.report
-      : null;
-
-  const current =
-    result?.scope === scope
-      ? result.report.records
-      : null;
-
-  const busy = result?.key !== requestKey && !error;
-
-  useEffect(() => {
-    if (busy) return;
-
-    const refresh = () => {
-      if (document.visibilityState === "visible") {
-        setRevision(value => value + 1);
-      }
-    };
-
-    const timer = window.setInterval(refresh, 30000);
-
-    document.addEventListener("visibilitychange", refresh);
-
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [busy, requestKey]);
+    return report;
+  });
+  const report=resource.data,current=report?.records??null;
+  const busy=resource.loading,error=resource.error;
 
   const [activityMode, setActivityMode] =
     useState<"month" | "year">("month");
 
   const [activityMetrics, setActivityMetrics] =
     useState<Metric[]>(metricOptions.map(item => item.key));
-
-  const [annualResult, setAnnualResult] = useState<{
-    end: string;
-    key: string;
-    series: Bucket[];
-  } | null>(null);
-
-  const [annualFailure, setAnnualFailure] =
-    useState<string | null>(null);
 
   const year = month.slice(0, 4);
 
@@ -765,31 +1119,8 @@ export function RealOwnerSales({ month }: { month: string }) {
     ? latestMonth
     : december;
 
-  const annualKey = yearEnd + ":" + revision;
-
-  useEffect(() => {
-    if (activityMode !== "year") return;
-
-    const controller = new AbortController();
-
-    setAnnualFailure(null);
-
-    const query = new URLSearchParams({
-      month: yearEnd,
-      months: "12"
-    });
-
-    async function loadAnnual() {
-      try {
-        const data = await api<
-          Pick<Report, "period" | "months" | "series">
-        >(
-          "/api/owner/analytics/sales?" + query.toString(),
-          { signal: controller.signal }
-        );
-
-        if (controller.signal.aborted) return;
-
+  const annualResource=useOwnerReadResource(`owner:sales:annual:${yearEnd}:${activityMode}`,activityMode==='year',async signal=>{
+    const data=await api<Pick<Report,"period"|"months"|"series">>("/api/owner/analytics/sales?"+new URLSearchParams({month:yearEnd,months:'12'}),{signal});
         if (
           data.period.month !== yearEnd ||
           data.period.timezone !== "Asia/Manila" ||
@@ -819,35 +1150,9 @@ export function RealOwnerSales({ month }: { month: string }) {
           throw new Error("Incomplete annual activity");
         }
 
-        setAnnualResult({
-          end: yearEnd,
-          key: annualKey,
-          series
-        });
-
-      } catch {
-        if (!controller.signal.aborted) {
-          setAnnualFailure(annualKey);
-        }
-      }
-    }
-
-    void loadAnnual();
-
-    return () => controller.abort();
-
-  }, [activityMode, year, yearEnd, annualKey]);
-
-  const annualSeries = annualResult?.end === yearEnd
-    ? annualResult.series
-    : null;
-
-  const annualError = annualFailure === annualKey;
-
-  const annualBusy =
-    activityMode === "year" &&
-    annualResult?.key !== annualKey &&
-    !annualError;
+    return series;
+  });
+  const annualSeries=annualResource.data,annualError=Boolean(annualResource.error),annualBusy=annualResource.loading;
 
   const activeMetrics = metricOptions.filter(
     item => activityMetrics.includes(item.key)
@@ -973,7 +1278,7 @@ export function RealOwnerSales({ month }: { month: string }) {
             </time>
           )}
 
-          
+
         </div>
       </div>
 
@@ -983,7 +1288,7 @@ export function RealOwnerSales({ month }: { month: string }) {
           <span>
             {error}
             {report && " Showing the last verified totals for this reporting period."}
-            {" Retrying automatically."}
+            {" Showing last available values, if any. "}<button type="button" onClick={()=>void resource.refresh()} className="underline">Retry</button>
           </span>
         </div>
       )}
@@ -1023,7 +1328,7 @@ export function RealOwnerSales({ month }: { month: string }) {
           </section>
 
           <div className="grid grid-cols-1 items-stretch gap-5 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-          
+
 <section
   className={panelClass + " flex flex-col"}
   aria-label="Sales Activity"
@@ -1092,6 +1397,7 @@ export function RealOwnerSales({ month }: { month: string }) {
     <p role="alert" className="mt-4 font-dm text-xs text-red-600">
       Annual activity could not be refreshed.
       {annualSeries ? " Showing the last verified figures." : ""}
+      <button type="button" className="ml-2 underline" onClick={()=>void annualResource.refresh()}>Retry annual activity</button>
     </p>
   )}
 
@@ -1335,29 +1641,10 @@ export function RealOwnerSales({ month }: { month: string }) {
             </h3>
 
             <p className="mt-1 font-dm text-xs text-slate-500">
-              Activity in the reporting period. Status reflects the current record state.
+              Inquiries with activity in the reporting period. Status reflects the current workflow.
             </p>
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap gap-2" aria-label="Record sections">
-              {sections.map(item => (
-                <button
-                  key={item.key}
-                  type="button"
-                  aria-pressed={section === item.key}
-                  onClick={() => {
-                    setSection(item.key);
-                    setPage(1);
-                    setSearch("");
-                    setSearchDraft("");
-                  }}
-                  className={controlClass + (section === item.key ? " !bg-slate-800 !text-white" : "")}
-                >
-                  {item.label}
-                </button>
-              ))}
-              </div>
-
               <div className="ml-auto flex min-w-0 flex-wrap items-center gap-3">
               <form
                 className="flex min-w-0 flex-wrap items-center gap-2"
@@ -1370,7 +1657,7 @@ export function RealOwnerSales({ month }: { month: string }) {
                 <input
                   type="search"
                   aria-label="Search Sales Records"
-                  placeholder="Search client, reference or status..."
+                  placeholder="Search inquiry or client..."
                   value={searchDraft}
                   maxLength={100}
                   onChange={event => setSearchDraft(event.target.value)}
@@ -1395,6 +1682,21 @@ export function RealOwnerSales({ month }: { month: string }) {
                   </button>
                 )}
               </form>
+
+              <select
+                aria-label="Filter workflow status"
+                className={controlClass + " max-w-[280px]"}
+                value={status}
+                onChange={event => {
+                  setStatus(event.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">All Statuses</option>
+                {workflowOptions.map(([id,label]) => (
+                  <option key={id} value={id}>{label}</option>
+                ))}
+              </select>
 
               <label className="flex items-center gap-2 font-dm text-xs text-slate-500">
                 Rows
@@ -1433,7 +1735,7 @@ export function RealOwnerSales({ month }: { month: string }) {
                 <p className="font-dm text-sm text-slate-600">
                   {page > 1
                     ? "No records on this page."
-                    : search
+                    : search || status
                       ? "No matching Sales records."
                       : "No records for this reporting month."}
                 </p>

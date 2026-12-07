@@ -83,11 +83,11 @@ export function useOwnerReadResource<T>(
 
     controllerRef.current = controller;
     const initial = window.setTimeout(
-      () => void controller.request({ force: true }),
+      () => void controller.request({ force: !controller.running }),
       debounceMs,
     );
 
-    const revalidate = () => void controller.request();
+    const revalidate = () => void (controller.pending ? controller.resume() : controller.request());
 
     const onFocus = () => {
       if (document.visibilityState === "visible") revalidate();
@@ -110,7 +110,7 @@ export function useOwnerReadResource<T>(
     };
   }, [scope, enabled, debounceMs]);
 
-  const current = snapshot?.scope === scope ? snapshot.data : null;
+  const current = enabled && snapshot?.scope === scope ? snapshot.data : null;
   const error = failure?.scope === scope ? failure.message : "";
   const loading = enabled && current === null &&
     (status?.scope !== scope || status.loading);

@@ -118,6 +118,27 @@ export function createSalesRouter({
   router.post('/orders/:id/cancellation/:requestId/decline', permission('inquiries','update'), permission('orders','update'),
     createOriginMiddleware(),json({limit:'8kb'}), createSalesOrdersController({ service: ordersService })('declineCancellation'));
   router.get('/clients/:id', permission('clients', 'read'), createSalesClientsController({ service })('detail'));
+  router.patch(
+    '/clients/:id',
+    permission('clients', 'read'),
+    permission('clients', 'update'),
+    createOriginMiddleware(),
+    json({ limit: '8kb' }),
+    createSalesClientsController({ service })('updateProfile'),
+    (error, req, res, next) => {
+      if (res.headersSent) return next(error);
+      const status = error?.type === 'entity.too.large'
+        ? 413
+        : ['charset.unsupported', 'encoding.unsupported'].includes(error?.type)
+          ? 415 : 400;
+
+      return res.status(status).json({
+        success: false,
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid client profile request body.'
+      });
+    }
+  );
   router.post('/orders/:id/quotations', permission('orders', 'read'), permission('orders', 'update'), permission('quotations', 'create'),
     createOriginMiddleware(), json({ limit: '64kb' }), createSalesOrdersController({ service: ordersService })('createQuotation'),
     (error, req, res, next) => {

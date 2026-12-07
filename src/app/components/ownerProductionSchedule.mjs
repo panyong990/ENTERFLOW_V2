@@ -22,6 +22,7 @@ export function scheduleMonths(month, mode) {
   );
 }
 
+/** @returns {import('./RealOwnerProduction').Schedule['buckets'][number]} */
 function makeBucket(key, label, dates) {
   return {
     key,
@@ -38,6 +39,7 @@ function makeBucket(key, label, dates) {
   };
 }
 
+/** @param {import('./useProductionCalendarRecords').CalendarJob[]} jobs */
 export function buildOwnerProductionSchedule(
   jobs, month, mode, today = manilaToday()
 ) {

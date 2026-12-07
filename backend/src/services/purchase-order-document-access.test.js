@@ -21,7 +21,7 @@ test('PO reads attach each file to its own returned submission and expose metada
     assert.deepEqual(output.files, [{ id: po.fileId, purchaseOrderId: po.id, originalFilename: po.originalFilename, mimeType: po.mimeType, sizeBytes: '100', state: 'available', uploadedAt: '2026-11-28T03:00:00Z' }]);
     assert.equal(output.submittedAt, '2026-11-28T03:01:00Z');
     assert.equal(output.submissions[0].submissionNumber, 1);
-    const query = h.calls.find(call => call.sql.includes('FROM purchase_order p JOIN quotation')).sql;
+    const query = h.calls.find(call => call.sql.startsWith('SELECT CAST(p.po_id AS CHAR)')).sql;
     assert.match(query, /p\.created_at[^\n]*submittedAt/);
     assert.match(query, /d\.uploaded_at[^\n]*uploadedAt/);
     assert.match(query, /p\.received_date receivedAt/);

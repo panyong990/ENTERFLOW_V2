@@ -100,7 +100,7 @@ function setup(options = {}) {
 
       if (sql.includes('FROM user_account u JOIN role r') &&
           sql.includes('LOWER(r.role_name)=?')) {
-        return [];
+        return options.logisticsRecipient ? [{id:'9007199254740993'}] : [];
       }
 
       if (sql.includes('FROM signed_delivery_receipt WHERE')) {
@@ -228,13 +228,15 @@ test('Unknown generation commit preserves stored object',async()=>{
 });
 
 test('Explicit handoff records audit without changing delivery status',async()=>{
-  const h=setup({existing:true});
+  const h=setup({existing:true,logisticsRecipient:true});
   const data=result(await h.handoff());
   assert.equal(data.handedOff,true);
   assert.equal(data.alreadyHandedOff,false);
   assert(hasAudit(h,'delivery.handed_off'));
   assert.equal(h.wrote('delivery').length,0);
   assert.equal(h.wrote('delivery_receipt').length,0);
+  assert.equal(h.wrote('notification').length,1);
+  assert.deepEqual(h.wrote('notification')[0].params,['9007199254740993','Delivery handed off','Delivery #41: Ready for Logistics dispatch.','delivery']);
   assert.equal(h.storageCalls.length,0);
 });
 

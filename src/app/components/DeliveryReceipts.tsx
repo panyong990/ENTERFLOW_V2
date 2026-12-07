@@ -214,7 +214,7 @@ function DeliveryReceiptPreview({ inquiry, onClose }: { inquiry: Inquiry; onClos
             <ReceiptField label="PO Number" value={purchaseOrderReference(inquiry) ?? "—"} />
             <ReceiptField label="Customer" value={inquiry.clientName} />
             <ReceiptField label="Delivery Method" value={inquiry.deliveryMethod ?? "—"} />
-            <ReceiptField label="Delivery Date" value={formatDate(inquiry.deliveryDate)} />
+            <ReceiptField label="Delivery Date" value={formatDate(inquiry.deliveredDate)} />
             <ReceiptField label="Waybill / Reference" value={inquiry.waybillNumber ?? inquiry.waybillIdentifier ?? inquiry.trackingRef ?? "—"} />
             <div className="col-span-2">
               <ReceiptField label="Delivery Address" value={inquiry.placeOfDelivery || "Not recorded"} />

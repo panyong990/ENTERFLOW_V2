@@ -36,7 +36,7 @@ test('exact quotation-revision search resolves aliases inside recipient-owned no
     if(sql.startsWith('WITH'))return [[alias]];
     if(sql.startsWith('SELECT quotation_no legacyReference'))return [[{legacyReference:quotation}]];
     if(sql.startsWith('SELECT COUNT(*)'))return [[{total:1,unread:1}]];
-    if(sql.startsWith('SELECT CAST(notification_id'))return [[{id:'91',title:'Quotation sent',message:quotation,type:'quotation',isRead:0}]];
+    if(sql.startsWith('SELECT CAST(n.notification_id'))return [[{id:'91',title:'Quotation sent',message:quotation,type:'quotation',isRead:0}]];
     if(sql.includes('FROM quotation WHERE quotation_no IN'))return [[{id:'31',inquiryId:'19',legacyReference:quotation}]];
     throw new Error('Unexpected SQL');
   }})};
@@ -44,6 +44,6 @@ test('exact quotation-revision search resolves aliases inside recipient-owned no
   assert.equal(result.success,true);assert.equal(result.data.items[0].message,'QT-021-R02');
   assert.ok(result.data.items[0].searchText.includes(quotation));
   const count=calls.find(call=>call.sql.startsWith('SELECT COUNT(*)'));
-  assert.match(count.sql,/WHERE user_id=\? AND \(/);assert.equal(count.p[0],'71');assert.deepEqual(count.p.slice(-2),[quotation,quotation]);
+  assert.match(count.sql,/WHERE (?:n[.])?user_id=\? AND \(/);assert.equal(count.p[0],'71');assert.deepEqual(count.p.slice(-2),[quotation,quotation]);
   for(const call of calls)assert.equal((call.sql.match(/\?/g)??[]).length,call.p.length);
 });

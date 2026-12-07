@@ -81,7 +81,7 @@ const workforceTitleByRole: Record<StaffRole, string> = {
 
 const workforcePageSize = 10;
 
-type DirectoryEmployee = Omit<EmployeeDirectoryEntry, "active"> & { active: boolean | null; email?: string | null; phone?: string };
+type DirectoryEmployee = Omit<EmployeeDirectoryEntry, "active" | "department" | "jobTitle"> & { department?: string | null; jobTitle?: string | null; active: boolean | null; email?: string | null; phone?: string | null };
 
 function accountStatus(active: DirectoryEmployee["active"]) {
   if (active === null) return "Unavailable";
@@ -518,7 +518,7 @@ function AdminUserManagementView() {
       setFormError("Enter a valid email address.");
       return;
     }
-    if (!draft.password.trim()) {
+    if (!draft.password?.trim()) {
       setFormError("Password is required.");
       return;
     }

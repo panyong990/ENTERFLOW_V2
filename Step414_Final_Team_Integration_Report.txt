@@ -1,0 +1,28 @@
+STEP414 FINAL TEAM INTEGRATION REPORT
+2026-12-07 Asia/Singapore
+As of UTC: 2026-12-06T23:54:08.083607+00:00
+Status: verified integrated working tree; no staging, commit, Git merge commit or push performed. Final explicit commit/push approval is required by the user request.
+
+Outcome: the active repository now contains the validated team reconciliation, G performance candidate, restricted SAL-023 implementation, Operations calendar/CSV and necessary compatibility fixes. H8 was resumed rather than rebuilt:36 overlapping candidates,40 original conflict sections and60 non-overlapping incoming paths are preserved;999 H8 source hashes were verified. No later H9 package was located.126 reviewed application paths were applied after checkpoint/hash checks with no concurrent source drift.
+
+FINAL ACTIVE VERIFICATION
+Backend:2746 PASS/211 files; frontend:866 PASS/100 files; mounted browser:262 PASS/35 files; ancillary:34 PASS/6 files; isolation support:8 PASS/1 file; proxy:1 PASS/1 file. Total3917 TAP-reported cases/354 disjoint files,0 failures/skips/cancellations. Reruns, targeted overlaps, old F/G results and benchmark samples are not added to this total. All29 held files remained held.
+Strict TypeScript:269 roots,0 diagnostics. Isolated production build:117 outputs,113 JS assets,176151-byte local entry,0 unexplained security findings. All lazy role chunks and local PDF worker checks passed. Final delivery build has identical asset hashes to the earlier active build. Build output is external; tracked dist was not regenerated.
+Runtime and full npm audit:0 known advisories in the recorded registry responses. No dependencies installed or lockfile changed during this task. Source/security review found0 recognized credential/private-key patterns and0 unresolved code conflict markers in the prospective delivery files. Scoped tracked and new-file whitespace checks use the standard Windows CRLF rule.
+
+PERMANENT REGISTERS
+All192 permanent requirement IDs, original wording/references and forecasting exclusions are retained. Implementation:155 COMPLETE,14 PARTIAL,7 REQUIREMENT UNCONFIRMED,6 NOT APPLICABLE,2 NOT IMPLEMENTED,3 DEFERRED,5 BLOCKED. Verification:168 PARTIALLY VERIFIED,21 NOT VERIFIED,3 OFFLINE VERIFIED. Findings remain88:77 resolved,9 partial,1 open,1 blocked. Integration-only corrections were recorded without inventing new permanent finding IDs; GD-016/GD-017 were not closed from offline performance.
+
+REMAINING LIMITS / BLOCKERS
+GD-016/GD-017 remain PARTIAL: current matched live Client/Sales performance and real multi-user/large-history acceptance are unverified. The F live diagnostic package was not executed. Historical E2 approximately29.1s Client acquisition/29.4s visible and5s Sales median remain dated observations; offline G milliseconds are not new live acceptance.
+GD-078 remains BLOCKED: shared document storage and genuine original-byte/cross-machine acceptance are unresolved; no data-loss conclusion or storage provisioning is implied. GD-030 remains OPEN: original TEST04/05 evidence remains unavailable; no historical success was fabricated or search restarted.
+SAL-023's approved five-field editor is implemented and tested offline. The broader permanent item remains PARTIAL because genuine shared-MySQL persistence is unverified and internal notes are not approved. Operations calendar visibility and operational-summary CSV are implementation-complete only within the explicitly approved scopes; genuine live/consultation UAT remains partial. No broader reporting permissions or protected field editing was added.
+No whole department or all192 requirements are declared complete. Predictive forecasting remains excluded under DEC-B02; unrelated scope decisions and paper reconciliation were not pursued. No shared/live DB, live accounts, genuine document retrieval or business mutation was used in this task.
+Final commit/push approval is the remaining delivery gate. No commit, Git merge commit or push has occurred. If protected changes or new remote commits appear, preserve both developers work and reconcile safely; never force-push.
+
+DATABASE CHANGE REPORT
+Current tables/schema/records inspected: none. Source contracts reviewed for client, user_account, role, audit_event, notification, inquiry/quotation/PO/invoice/payment, job/stage/delivery, raw_material and stock_request. Shared DB connections/SQL/business writes/auth session writes:0; no credentials requested. All test SQL and mutations used isolated doubles, and browser traffic was intercepted; local fixture servers are not shared backend services.
+Schema/data/index changes, imports, migrations created/applied, DB grants/accounts/credentials, pool and infrastructure/storage changes: none proposed or performed. Migration007 and its history/checksum/ledger were excluded and untouched. Closed Task002 and all29 held files were not executed. Pending delivery approval is Git commit/push only; genuine live verification would need separate authorization.
+
+Recovery/source/evidence: C:\Users\amiaz\Downloads\ENTERFLOW_FINAL_RECOVERY\Step414_Final_20261206_230429Z
+Exact intended staging package:313 named files (304 source/support,3 registers,6 reports); no blanket staging.

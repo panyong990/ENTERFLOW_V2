@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 import { useOptionalClientData, useOrderAdapter, useSettings as useRealSettings, useNotificationAdapter, type State } from './data';
 import type { Surface } from './adapters';
+import type { Inquiry } from './model';
 import type { useOrders as useDemoOrders } from '../../store/orders';
 import type { useSettings as useDemoSettings } from '../../store/settings';
 import type { useNotifications as useDemoNotifications } from '../../store/notifications';
@@ -31,16 +32,20 @@ export function useClientData() {
   if (!real && !demo) throw new Error('Client workspace provider required');
   return { ...(real ?? emptyRealData), realMode: real !== null, demo: real ? null : demo };
 }
-export function useOrders(surface: Surface = 'orders') {
+export function useOrders(surface: Surface = 'orders', orderId?: string) {
   const data = useClientData();
-  const real = useOrderAdapter(data as State, surface);
-  return (data.realMode ? real : data.demo!.orders) as ReturnType<typeof useOrderAdapter> & ReturnType<typeof useDemoOrders>;
+  const real = useOrderAdapter(data as State, surface, orderId);
+  const selected = data.realMode ? real : data.demo!.orders;
+  const inquiries: Inquiry[] = selected.inquiries;
+  const completedJOs: Inquiry[] = selected.completedJOs;
+  const byClient = (name: string): Inquiry[] => selected.byClient(name);
+  return { ...selected, inquiries, completedJOs, byClient, real, demo: data.demo?.orders };
 }
 export function useSettings(loadPaymentMethods = false) {
   const { demo, realMode } = useClientData();
   const real = useRealSettings(realMode && loadPaymentMethods);
   return {
-    settings: demo?.settings ?? real.settings,
+    settings: demo?.settings.settings ?? real.settings,
     paymentMethodsLoading: realMode && real.paymentMethodsLoading,
     paymentMethodsError: realMode ? real.paymentMethodsError : '',
     refreshPaymentMethods: real.refreshPaymentMethods,

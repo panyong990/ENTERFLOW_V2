@@ -1,3 +1,4 @@
+import {financialDaysRemaining} from "../../../shared/paymentDates.mjs";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { BOMLine, CostConfig } from "./materials";
 import { createDemoInquiries } from "./demoOrders";
@@ -142,6 +143,7 @@ export interface ProductLine {
   padOd?: string; padId?: string;
   /* Common spec fields */
   media?: string; innerCore?: string; outerCore?: string;
+  endCap?: string; brand?: string; others?: string;
   oring?: string; gasket?: string; oem?: string;
   qty: number;
   notes?: string;
@@ -283,6 +285,7 @@ export interface CancellationRequestHistory {
 }
 
 export interface Inquiry {
+  placeOfDelivery?: string;
   legacyReference?: string;
   id: string;
   code: string;
@@ -448,11 +451,11 @@ export interface POSubmission {
   reviewedBy?: string;
 }
 
-export function latestPOSubmission(inquiry: Inquiry): POSubmission | undefined {
+export function latestPOSubmission(inquiry: Pick<Inquiry, 'poSubmissions'>): POSubmission | undefined {
   return inquiry.poSubmissions?.[inquiry.poSubmissions.length - 1];
 }
 
-export function poReviewStatus(inquiry: Inquiry): POSubmission["status"] | undefined {
+export function poReviewStatus(inquiry: Pick<Inquiry, 'poStatus' | 'poSubmissions' | 'poReceived' | 'poFileName' | 'poUploaded' | 'poFileDataUrl'>): POSubmission["status"] | undefined {
   return inquiry.poStatus
     ?? latestPOSubmission(inquiry)?.status
     ?? (inquiry.poReceived
@@ -480,12 +483,7 @@ export function hasValidSignedDeliveryReceipt(inquiry: Inquiry): boolean {
 }
 
 export function paymentDaysRemaining(invoiceDueDate: string, now = new Date()): number | undefined {
-  const dueDate = new Date(invoiceDueDate);
-  if (Number.isNaN(dueDate.getTime())) return undefined;
-  dueDate.setHours(0, 0, 0, 0);
-  const today = new Date(now);
-  today.setHours(0, 0, 0, 0);
-  return Math.ceil((dueDate.getTime() - today.getTime()) / (24 * 60 * 60 * 1000));
+  return financialDaysRemaining(invoiceDueDate,now);
 }
 
 export function resolveProductBOM(inquiry: Inquiry, productIndex: number): BOMLine[] | undefined {
@@ -812,7 +810,7 @@ const seed: Inquiry[] = import.meta.env.DEV ? [
     joSpecs: { od1: "95", id1: "30", height: "180", media: "Cellulose / Resin Impregnated", oem: "KF-OF.95.30.180" },
     joSketch: "KF-OF.95.30.180_drawing.pdf",
     billOfMaterials: [],
-    costConfig: { laborCost: 250, markupPct: 30, vatType: "Exclusive", includeLabor: true },
+    costConfig: { laborCost: 250, markupPct: 30, vatType: "Exclusive", includeLabor: true, vatRate: 12, applyMarkup: false, applyVAT: false },
     unitPrice: 1001,
     quotedTotal: 25025,
     currentStage: 9,
@@ -838,7 +836,7 @@ const seed: Inquiry[] = import.meta.env.DEV ? [
     joSpecs: { od1: "107", id1: "64.6", height: "252", media: "Microglass Fiber", innerCore: "Expanded Metal Perfo 2mm", oem: "KF-OS.107.65.252" },
     joSketch: "KF-OS.107.65.252_drawing.pdf",
     billOfMaterials: [],
-    costConfig: { laborCost: 400, markupPct: 30, vatType: "Exclusive", includeLabor: true },
+    costConfig: { laborCost: 400, markupPct: 30, vatType: "Exclusive", includeLabor: true, vatRate: 12, applyMarkup: false, applyVAT: false },
     unitPrice: 1560,
     quotedTotal: 62400,
     currentStage: 9,
@@ -865,7 +863,7 @@ const seed: Inquiry[] = import.meta.env.DEV ? [
     joSpecs: { od1: "107", id1: "64.6", height: "252", media: "Microglass Fiber", innerCore: "Expanded Metal Perfo 2mm", oem: "KF-OS.107.65.252" },
     joSketch: "KF-OS.107.65.252_drawing.pdf",
     billOfMaterials: [],
-    costConfig: { laborCost: 400, markupPct: 30, vatType: "Exclusive", includeLabor: true },
+    costConfig: { laborCost: 400, markupPct: 30, vatType: "Exclusive", includeLabor: true, vatRate: 12, applyMarkup: false, applyVAT: false },
     unitPrice: 1560,
     quotedTotal: 7800,
     urgent: true,
@@ -1461,7 +1459,7 @@ export function OrdersProvider({ children, mode = "demo" }: { children: ReactNod
       billOfMaterials: data.boms[0] ?? x.billOfMaterials,
       costConfig: data.configs[0] ?? x.costConfig,
       unitPrice: data.unitPrices[0] ?? x.unitPrice,
-      quotedTotal: data.totals.reduce((s, v) => s + (v ?? 0), 0),
+      quotedTotal: data.totals.reduce<number>((s, v) => s + (v ?? 0), 0),
     } : x)));
   };
 

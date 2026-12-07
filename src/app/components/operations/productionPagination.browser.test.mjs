@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {build} from 'esbuild';
 import {chromium} from 'playwright';
+import {installAccountingClock} from '../accounting/revalidationClock.mjs';
 let server,browser,base;
 const names=['Molding','Cutting of Steel Plate','Spotting of Filter Core','Assembling','Inserting of Filter Media','Trimming','Top/Bottom Cap Sealing (Heating)','Gasket / O-Ring Fitting','Quality / Product Inspection'];
 before(async()=>{
   const bundle=await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import{OperationsProductionFloor}from'./src/app/components/OperationsProductionFloor.tsx';import{enableRealRequests}from'./src/app/api/client.ts';enableRealRequests(location.search!=='?demo');createRoot(document.getElementById('root')).render(<OperationsProductionFloor/>);`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',loader:{'.css':'empty','.png':'dataurl','.svg':'dataurl'},define:{'import.meta.env.DEV':'true'},plugins:[{name:'isolated-contexts',setup(b){
+    b.onResolve({filter:/\?url$/},a=>({path:a.path,namespace:'fixture-url'}));
+    b.onLoad({filter:/.*/,namespace:'fixture-url'},()=>({loader:'js',contents:"export default '/unused-worker.mjs';"}));
     b.onResolve({filter:/\/store\/(session|orders)$/},a=>({path:a.path,namespace:'fixture'}));
     b.onLoad({filter:/.*/,namespace:'fixture'},a=>({loader:'js',contents:a.path.endsWith('/session')?`export const useSession=()=>({mode:location.search==='?demo'?'demo':'real',role:'operations',userId:'9'});`:`export const PRODUCTION_STAGES=${JSON.stringify(names)};export const useOrders=()=>({completedJOs:[{id:'demo',code:'DEMO-JO',joNumber:'DEMO-JO',clientName:'Demo client',stage:'in_production',products:[{type:'Demo product',qty:3}]}]});export const poNumberForDisplay=()=> 'WRONG LEGACY PO';export const stageColor={jo:{bg:'white',fg:'black'},in_production:{bg:'white',fg:'black'}};export const stageLabel={jo:'Active',in_production:'In Production'};`}));
   }}]});
@@ -21,6 +24,7 @@ const overdue=r=>active(r)&&r.productionDueDate<today;
 const send=(route,data,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(status===200?{success:true,data}:{success:false,message:'Production unavailable'})});
 async function open(t,{custom,demo=false}={}){
   const page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(6500);t.after(()=>page.close());
+  await installAccountingClock(page);
   const calls=[],records=Array.from({length:132},(_,index)=>job(index+1));
   await page.route('**/api/**',async route=>{
     const request=route.request(),url=new URL(request.url());calls.push({path:url.pathname,query:Object.fromEntries(url.searchParams),method:request.method()});
@@ -69,10 +73,101 @@ test('status, stage and due-date filters go to the server and reset the relevant
 });
 test('out-of-range pages clamp when eligible data changes and automatic focus revalidation is preserved',async t=>{
   let shrink=false;
-  const {page,calls}=await open(t,{custom:async(route,{records})=>{if(shrink&&new URL(route.request().url()).pathname==='/api/production/job-orders'){
-    await send(route,{items:records.slice(120,126),total:126,page:21,pageSize:6});return true;}return false;}});
-  await page.getByText('Showing 1–6 of 132 job orders.').waitFor();await page.getByRole('button',{name:'Page 22'}).click();await page.getByText('Showing 127–132 of 132 job orders.').waitFor();shrink=true;
-  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.getByText('Showing 121–126 of 126 job orders.').waitFor();assert.equal(await page.getByRole('button',{name:'Next',exact:true}).isDisabled(),true);assert.ok(calls.filter(c=>c.path.endsWith('/summary')).length>=2);
+  const {page,calls}=await open(t,{
+    custom:async(route,{records})=>{
+      const url=new URL(route.request().url());
+      if(shrink&&url.pathname==='/api/production/job-orders'){
+        const remaining=records.slice(0,126);
+        const total=remaining.length;
+        const requested=Number(url.searchParams.get('page'));
+        const current=Math.min(requested,Math.ceil(total/6));
+        await send(route,{
+          items:remaining.slice((current-1)*6,current*6),
+          total,page:current,pageSize:6
+        });
+        return true;
+      }
+      return false;
+    }
+  });
+
+  const listReads=()=>calls.filter(c=>
+    c.path==='/api/production/job-orders'
+  ).length;
+
+  const summaryReads=()=>calls.filter(c=>
+    c.path.endsWith('/summary')
+  ).length;
+
+  await page.getByText('Showing 1\u20136 of 132 job orders.').waitFor();
+
+  await page.getByRole('region',{
+    name:'Production job order metrics'
+  }).getByText('88',{exact:true}).waitFor();
+
+  await page.getByRole('button',{name:'Page 22'}).click();
+  await page.getByText('Showing 127\u2013132 of 132 job orders.').waitFor();
+
+  shrink=true;
+
+  const beforeList=listReads();
+  const beforeSummary=summaryReads();
+
+  // Immediate focus must respect the minimum refresh interval.
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await page.waitForTimeout(100);
+
+  assert.equal(listReads(),beforeList);
+  assert.equal(summaryReads(),beforeSummary);
+
+  // Advance only the synthetic clock, not production configuration.
+  // No manual Retry or forced refresh substitutes for focus.
+  try {
+    const [listResponse,summaryResponse]=await Promise.all([
+      page.waitForResponse(response=>{
+        const url=new URL(response.url());
+        return url.pathname==='/api/production/job-orders' &&
+          url.searchParams.get('page')==='22' &&
+          response.request().method()==='GET';
+      }),
+      page.waitForResponse(response=>
+        new URL(response.url()).pathname.endsWith('/summary') &&
+        response.request().method()==='GET'
+      ),
+      page.evaluate(()=>{
+        window.accountingAdvance(16_000);
+        window.dispatchEvent(new Event('focus'));
+      })
+    ]);
+
+    assert.equal(listResponse.status(),200);
+    assert.equal(summaryResponse.status(),200);
+
+    const confirmed=(await listResponse.json()).data;
+    assert.equal(confirmed.total,126);
+    assert.equal(confirmed.page,21);
+    assert.deepEqual(
+      confirmed.items.map(item=>item.id),
+      ['121','122','123','124','125','126']
+    );
+
+    await page.getByText('Showing 121\u2013126 of 126 job orders.').waitFor();
+
+    await cards(page).nth(5).waitFor();
+    assert.equal(await cards(page).count(),6);
+    assert.equal(await page.getByRole('button',{
+      name:'Next',exact:true
+    }).isDisabled(),true);
+
+    assert.ok(listReads()>beforeList);
+    assert.ok(summaryReads()>beforeSummary);
+    assert.ok(calls.every(call=>call.method==='GET'));
+
+  } catch(error) {
+    console.log('OPERATIONS READ TRACE:',JSON.stringify(calls));
+    console.log('OPERATIONS UI:',(await page.locator('body').innerText()).slice(0,6000));
+    throw error;
+  }
 });
 test('obsolete filter response cannot replace the newer page',async t=>{
   let pending=false;
@@ -85,6 +180,45 @@ test('detail drawer preserves PO correction, specifications, attribution, dates 
   assert.match(await drawer.textContent(),/125.0000/);assert.match(await drawer.textContent(),/AP Cargo/);assert.doesNotMatch(await drawer.textContent(),/WRONG LEGACY PO/);
   assert.equal(await drawer.getByRole('button',{name:/Start|Advance|Complete JO|Revert/}).count(),0);assert.equal(calls.filter(c=>c.path==='/api/production/job-orders/1').length,1);
   await drawer.getByRole('button',{name:'View JO File'}).click();await page.getByRole('dialog',{name:'Job Order Document',exact:true}).waitFor();
+  assert.ok(calls.every(c=>c.method==='GET'));
+});
+
+test('Operations detail connects authorized product sketches with exact selected job identity',async t=>{
+  const {page,calls}=await open(t,{custom:async route=>{
+    if(new URL(route.request().url()).pathname==='/api/production/job-orders/1/sketches'){
+      await send(route,[{itemId:'2001',productName:'Recorded product',status:'available',fileId:'81',originalFilename:'approved-sketch.png',mimeType:'image/png'}]);return true;
+    }
+    return false;
+  }});
+  await page.getByRole('button',{name:'View Details',exact:true}).first().click();
+  const drawer=page.getByRole('dialog',{name:/Job order details/});
+  await drawer.getByText('approved-sketch.png',{exact:true}).waitFor();
+  assert.equal(await drawer.getByRole('link',{name:'View Drawing'}).getAttribute('href'),'/api/production/job-orders/1/items/2001/sketches/81');
+  assert.equal(calls.filter(c=>c.path==='/api/production/job-orders/1/sketches').length,1);
+  await drawer.getByRole('button',{name:'Close job order details'}).click();
+  await page.getByRole('button',{name:'View Details',exact:true}).nth(1).click();
+  await drawer.getByText('No Job Order product lines recorded.',{exact:true}).waitFor();
+  assert.equal(await drawer.getByText('approved-sketch.png',{exact:true}).count(),0);
+  assert.equal(calls.filter(c=>c.path==='/api/production/job-orders/2/sketches').length,1);
+  assert.equal(await drawer.getByRole('button',{name:/Start|Advance|Complete JO|Revert/}).count(),0);
+  assert.ok(calls.every(c=>c.method==='GET'));
+});
+
+test('Operations sketch read failure remains unavailable and Retry uses the same authorized job',async t=>{
+  let denied=true;
+  const {page,calls}=await open(t,{custom:async route=>{
+    if(new URL(route.request().url()).pathname==='/api/production/job-orders/1/sketches'){
+      await send(route,denied?null:[],denied?403:200);return true;
+    }
+    return false;
+  }});
+  await page.getByRole('button',{name:'View Details',exact:true}).first().click();
+  const drawer=page.getByRole('dialog',{name:/Job order details/});
+  const warning=drawer.getByRole('alert').filter({hasText:'Product sketches could not be loaded.'});
+  await warning.waitFor();assert.equal(await drawer.getByRole('link',{name:'View Drawing'}).count(),0);
+  denied=false;await warning.getByRole('button',{name:'Retry',exact:true}).click();
+  await drawer.getByText('No Job Order product lines recorded.',{exact:true}).waitFor();
+  assert.equal(calls.filter(c=>c.path==='/api/production/job-orders/1/sketches').length,2);
   assert.ok(calls.every(c=>c.method==='GET'));
 });
 test('loading/error/Retry and empty states are distinct; Demo does not send Real API requests',async t=>{

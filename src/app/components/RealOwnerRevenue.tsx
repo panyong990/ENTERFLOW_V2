@@ -910,7 +910,7 @@ export function RealOwnerRevenue({
 
                         <span className="flex min-w-0 flex-wrap items-center gap-2 break-words font-syne text-lg font-bold tabular-nums text-slate-900">
                           {money(row.invoicedSales)}
-                          
+
                         </span>
                       </div>
 

@@ -15,6 +15,9 @@ export default function DemoClientDataProvider({ children }: { children: ReactNo
   const notifications = useNotifications();
   return <DemoWorkspaceProvider value={{ orders, settings, notifications,
     getCompanySettings: getClientCompanySettings, saveCompanySettings: saveClientCompanySettings,
-    loadProductSketchAttachment, NotificationBell, NotificationsCenter, InvoicePreviewModal,
+    loadProductSketchAttachment, NotificationBell, NotificationsCenter,
+    InvoicePreviewModal: ({ inquiry, ...props }) => inquiry.stage === 'unavailable'
+      ? <p role="alert">Invoice details unavailable.</p>
+      : <InvoicePreviewModal {...props} inquiry={{ ...inquiry, stage: inquiry.stage }} />,
   }}>{children}</DemoWorkspaceProvider>;
 }

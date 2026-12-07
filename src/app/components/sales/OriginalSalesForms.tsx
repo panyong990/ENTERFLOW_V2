@@ -506,7 +506,7 @@ function ProductCostBlock({ index, product, line, onChange }: { index: number; p
 /* ---- Quotation Detail (read-only management view) ---- */
 function QuotationDetailModal({ inquiry, onClose }: { inquiry: Inquiry; onClose: () => void }) {
   const q = inquiry.quotation!;
-  const total = live ? 0 : quotationTotal(inquiry);
+  const total = quotationTotal(inquiry);
   return (
     <ModalShell title={`Internal Cost Breakdown · ${inquiry.code}`} subtitle={`${inquiry.clientName} · Sent ${q.sentDate} · ${q.leadTimeDays} day lead time`} onClose={onClose} size="lg">
       <div className="rounded-lg border border-slate-200 overflow-hidden">

@@ -90,6 +90,31 @@ test('Final inspection does not notify Warehouse of dispatch readiness',async ()
   assert.ok(h.writes.every(row => row[0] !== roleIds.warehouse));
 });
 
+test('shortage resolution excludes its actor while notifying other Warehouse and Production users',async()=>{
+  const calls=[];const connection={async execute(sql,params){calls.push({sql,params});
+    if(sql.includes('LOWER(r.role_name)=?')) {
+      if(params[0]==='warehouse') {assert.match(sql,/u\.user_id<>\?/);assert.deepEqual(params,['warehouse','81']);return [[{id:'82'}]];}
+      assert.deepEqual(params,['production']);return [[{id:'83'}]];
+    }
+    assert.ok(sql.startsWith('INSERT INTO notification'));
+    return [{affectedRows:1,insertId:calls.length,warningStatus:0}];
+  }};
+  await notifyProductionEvent(connection,'shortages_resolved','JO-2026-0008: resolved',{excludeUserId:'81',excludeRole:'warehouse'});
+  assert.deepEqual(calls.filter(call=>call.sql.startsWith('INSERT INTO notification')).map(call=>call.params[0]),['82','83']);
+});
+
+test('stage progress still reaches other Production users but excludes the initiating account',async()=>{
+  const calls=[];const connection={async execute(sql,params){calls.push({sql,params});
+    if(sql.includes('LOWER(r.role_name)=?')) {
+      if(params[0]==='production') {assert.match(sql,/u\.user_id<>\?/);assert.deepEqual(params,['production','83']);return [[{id:'84'}]];}
+      return [[{id:params[0]==='owner'?'1':'2'}]];
+    }
+    assert.ok(sql.startsWith('INSERT INTO notification'));return [{affectedRows:1,insertId:1,warningStatus:0}];
+  }};
+  await notifyProductionEvent(connection,'stage_completed','JO-2026-0008: Molding completed.',{excludeUserId:'83',excludeRole:'production'});
+  assert.deepEqual(calls.filter(call=>call.sql.startsWith('INSERT INTO notification')).map(call=>call.params[0]),['1','2','84']);
+});
+
 test('No active recipients produces no fabricated notification',async () => {
   const h = harness({empty:true});
 

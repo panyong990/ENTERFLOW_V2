@@ -17,6 +17,8 @@ const overdue=r=>active(r)&&r.productionDueDate!==null&&r.productionDueDate<day;
 function expected(query,records=source){
   let visible=records.filter(r=>!r.archived);
   if(query.q)visible=visible.filter(r=>[r.reference,r.purchaseOrderReference,r.clientName,r.firstItemName].some(v=>v.toLowerCase().includes(query.q.toLowerCase())));
+  if(query.jobStatus==='active')visible=visible.filter(r=>active(r)&&!done(r));
+  if(query.createdFrom)visible=visible.filter(r=>r.createdAt>=query.createdFrom&&r.createdAt<query.createdTo);
   if(query.jobStatus==='inProgress')visible=visible.filter(r=>active(r)&&!done(r)&&!overdue(r));
   if(query.jobStatus==='completed')visible=visible.filter(done);
   if(query.jobStatus==='overdue')visible=visible.filter(overdue);
@@ -25,7 +27,7 @@ function expected(query,records=source){
   if(query.dueDate==='upcoming')visible=visible.filter(r=>r.productionDueDate>day);
   if(query.stage!==undefined&&query.stage!=='all')visible=visible.filter(r=>{
     const cursor=progress(r.stages).currentStageCursor??0;
-    return cursor===Number(query.stage)||done(r)&&cursor===9&&query.stage==='8';
+    return query.stage==='quality'?cursor>=7:cursor===Number(query.stage)||done(r)&&cursor===9&&query.stage==='8';
   });
   const group=r=>active(r)?0:done(r)?1:2;
   return visible.sort((a,b)=>group(a)-group(b)||b.createdAt.localeCompare(a.createdAt)||(BigInt(a.id)<BigInt(b.id)?1:-1));
@@ -85,4 +87,19 @@ test('KPI aggregate remains independent of page, search and list filters',async(
   const records=source.filter(r=>!r.archived),totals={activeJobs:records.filter(active).length,inProgress:records.filter(r=>r.status==='in_production').length,overdue:records.filter(overdue).length,completedJobs:records.filter(done).length};
   const calls=[],db={async getConnection(){return {release(){},async execute(sql,p){calls.push({sql,p});assert.match(sql,/FROM job_order\s+WHERE archived_at IS NULL/);assert.doesNotMatch(sql,/LIMIT|OFFSET|LIKE|monitoring_stages/);return [[totals]];}};}};
   const result=await readOperationsProductionSummary(db);assert.deepEqual(result.data,totals);assert.ok(result.data.activeJobs>6);assert.equal(calls.length,1);
+});
+
+test('Floor bounded navigation traverses mixed stages without omissions, searches the full population and clamps pages',async()=>{
+  for(const query of [{jobStatus:'active'},{jobStatus:'completed'},{jobStatus:'active',stage:'3'},{jobStatus:'completed',stage:'quality'},{jobStatus:'completed',q:'Needle beyond hundred'},{jobStatus:'active',createdFrom:'2026-01-01T00:00:00.000Z',createdTo:'2026-03-01T00:00:00.000Z'}]){
+    const h=harness(query),ids=[];
+    for(let page=1;page<=Math.max(1,Math.ceil(h.eligible.length/12));page++){
+      const r=await h.service.list({view:'floor',pageSize:12,page,...query});assert.equal(r.success,true,JSON.stringify(r));assert.equal(r.data.total,h.eligible.length);assert.ok(r.data.items.length<=12);ids.push(...r.data.items.map(i=>i.id));
+    }
+    assert.deepEqual(ids,h.eligible.map(i=>i.id));assert.equal(new Set(ids).size,ids.length);
+    const last=await h.service.list({view:'floor',pageSize:12,page:999,...query});assert.equal(last.data.page,Math.max(1,Math.ceil(h.eligible.length/12)));
+    const count=h.calls.find(c=>c.sql.includes('SELECT COUNT(DISTINCT j.jo_id)')),paged=h.calls.find(c=>c.sql.includes('LIMIT ? OFFSET ?'));
+    assert.deepEqual(count.p,paged.p.slice(0,-2));
+    if(query.jobStatus==='active')assert.match(count.sql,/j.status IN \('prepared','in_production'\).*AND NOT/);
+    if(query.createdFrom)assert.match(count.sql,/j.created_at>=\? AND j.created_at<\?/);
+  }
 });

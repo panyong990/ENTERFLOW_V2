@@ -1,3 +1,4 @@
+import {useOwnerReadResource} from "./owner/useOwnerReadResource";
 import {useEffect,useRef,useState} from "react";
 import {AlertCircle,X} from "lucide-react";
 import {api} from "../api/client";
@@ -71,59 +72,13 @@ function dateLabel(value:string|null){
 }
 
 export function RealOwnerStagePerformance({month}:{month:string}){
-  const [report,setReport]=useState<Report|null>(null);
-  const [error,setError]=useState(false);
-  const [busy,setBusy]=useState(true);
-  const [revision,setRevision]=useState(0);
   const [selectedId,setSelectedId]=useState<string|null>(null);
   const [page,setPage]=useState(1);
   const [scrollRequest,setScrollRequest]=useState(0);
   const recordsRef=useRef<HTMLDivElement|null>(null);
 
-  useEffect(()=>{
-    if(!selectedId || !recordsRef.current) return;
-
-    recordsRef.current.focus({preventScroll:true});
-    recordsRef.current.scrollIntoView({
-      behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ?"auto":"smooth",
-      block:"start"
-    });
-  },[selectedId,scrollRequest]);
-
-  function closeRecords(){
-    const target=document.getElementById(
-      "stage-performance-"+selectedId
-    );
-
-    setSelectedId(null);
-
-    requestAnimationFrame(()=>{
-      target?.focus({preventScroll:true});
-      target?.scrollIntoView({
-        behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches
-          ?"auto":"smooth",
-        block:"center"
-      });
-    });
-  }
-
-  useEffect(()=>{
-    const controller=new AbortController();
-
-    setBusy(true);
-    setError(false);
-
-    async function load(){
-      try{
-        const data=await api<Report>(
-          "/api/owner/analytics/production/stage-performance?"+
-          new URLSearchParams({month}).toString(),
-          {signal:controller.signal}
-        );
-
-        if(controller.signal.aborted) return;
-
+  const resource=useOwnerReadResource(`owner:stage-performance:${month}`,true,async signal=>{
+    const data=await api<Report>("/api/owner/analytics/production/stage-performance?"+new URLSearchParams({month}),{signal});
         if(data.month!==month ||
            !Array.isArray(data.stages) ||
            data.stages.length!==9 ||
@@ -141,30 +96,9 @@ export function RealOwnerStagePerformance({month}:{month:string}){
           throw new Error("Stage report totals mismatch");
         }
 
-        setReport(data);
-      }catch{
-        if(!controller.signal.aborted) setError(true);
-      }finally{
-        if(!controller.signal.aborted) setBusy(false);
-      }
-    }
-
-    void load();
-    return ()=>controller.abort();
-  },[month,revision]);
-
-  useEffect(()=>{
-    if(busy) return;
-
-    const timer=window.setInterval(()=>{
-      if(document.visibilityState==="visible"){
-        setRevision(n=>n+1);
-      }
-    },30000);
-
-    return ()=>window.clearInterval(timer);
-  },[busy]);
-
+    return data;
+  });
+  const report=resource.data,busy=resource.loading,error=Boolean(resource.error);
   const current=report?.month===month?report:null;
   const selected=current?.stages.find(
     s=>s.stageTypeId===selectedId
@@ -224,7 +158,7 @@ export function RealOwnerStagePerformance({month}:{month:string}){
         </p>
       </div>
 
-      
+
     </div>
 
     {error && (
@@ -232,7 +166,7 @@ export function RealOwnerStagePerformance({month}:{month:string}){
           Stage performance could not be refreshed.
           {current?" Showing the last verified snapshot.":""}
           <button type="button" className="ml-2 underline"
-            onClick={()=>setRevision(n=>n+1)}>Retry</button>
+            onClick={()=>void resource.refresh()}>Retry</button>
         </div>
       )}
 
@@ -242,7 +176,7 @@ export function RealOwnerStagePerformance({month}:{month:string}){
 
       {current && (
         <>
-          
+
 <section
   aria-label="Production stage performance summary"
   className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -305,9 +239,9 @@ export function RealOwnerStagePerformance({month}:{month:string}){
       </span>
     )}
   </h3>
-            
 
-            
+
+
 
             {(current.unavailableStages>0 ||
               current.unassignedCompletionDates>0) && (
@@ -318,7 +252,7 @@ export function RealOwnerStagePerformance({month}:{month:string}){
               </p>
             )}
 
-            
+
 
   <div className="mt-6 overflow-x-auto">
     <div className="min-w-[700px]">
@@ -410,10 +344,10 @@ export function RealOwnerStagePerformance({month}:{month:string}){
     </p>
   )}
 
-            
+
           </div>
 
-              
+
         </>
       )}
     </section>
@@ -436,13 +370,13 @@ export function RealOwnerStagePerformance({month}:{month:string}){
                 <button type="button"
                   className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 font-dm text-sm font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-[#1A2B4A] focus-visible:ring-2"
                   aria-label="Close stage records"
-                  onClick={closeRecords}>
+                  onClick={()=>{setSelectedId(null);setPage(1);}}>
                   <X size={16} aria-hidden="true"/>
                   Close
                 </button>
               </div>
 
-              
+
 
   <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200">
                 <table className="w-full text-left">
@@ -513,7 +447,7 @@ export function RealOwnerStagePerformance({month}:{month:string}){
             </div>
           )}
 
-          
+
         </>
       )}
     </section>

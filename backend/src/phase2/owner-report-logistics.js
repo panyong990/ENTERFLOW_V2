@@ -1,4 +1,4 @@
-import {DELIVERY_METHODS} from "./owner-logistics-calculation.js";
+import {DELIVERY_METHODS,deliveryTimeliness} from "./owner-logistics-calculation.js";
 
 const columns=[
   {label:"JO Reference",weight:1.15},
@@ -34,6 +34,13 @@ function validDate(value){
     date.toISOString().slice(0,10)===value;
 }
 
+function validTimestamp(value){
+  return typeof value==="string" &&
+    /^[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:[.][0-9]{1,3})?Z$/.test(value) &&
+    validDate(value.slice(0,10)) &&
+    Number.isFinite(Date.parse(value));
+}
+
 function dateLabel(value){
   if(value==null)return "N/A";
 
@@ -67,11 +74,17 @@ export function buildOwnerLogisticsDocument(report){
     report &&
     validDate(report.month+"-01") &&
     report.timezone==="Asia/Manila" &&
-    Number.isFinite(Date.parse(report.generatedAt)) &&
+    validTimestamp(report.generatedAt) &&
     report.metrics &&
     report.records &&
     Array.isArray(report.deliveryMethods)
   );
+
+  const today=new Date(
+    Date.parse(report.generatedAt)+28800000
+  ).toISOString().slice(0,10);
+
+  requireValid(report.month<=today.slice(0,7));
 
   const seen=new Set();
 
@@ -121,12 +134,26 @@ export function buildOwnerLogisticsDocument(report){
 
       seen.add(row.id);
 
+      requireValid(
+        [row.estimatedDate,row.dispatchDate,row.completedDate]
+          .every(value=>value===null || validDate(value))
+      );
+
+      requireValid(
+        row.dispatchDate===null || row.dispatchDate<=today
+      );
+
       if(group.key==="completed"){
         requireValid(
           validDate(row.completedDate) &&
-          row.completedDate.startsWith(report.month+"-")
+          row.completedDate.startsWith(report.month+"-") &&
+          row.completedDate<=today
         );
+      }else{
+        requireValid(row.completedDate===null);
       }
+
+      requireValid(row.timeliness===deliveryTimeliness(row));
 
       return [
         row.jobOrderReference,
@@ -167,12 +194,27 @@ export function buildOwnerLogisticsDocument(report){
       item.records.length===expected.length
     );
 
-    const ids=new Set(item.records.map(row=>row.id));
+    const canonical=new Map(expected.map(row=>[row.id,row]));
+    const ids=new Set();
 
-    requireValid(
-      ids.size===expected.length &&
-      expected.every(row=>ids.has(row.id))
-    );
+    const fields=[
+      "id","jobOrderId","jobOrderReference","client",
+      "method","status","estimatedDate","dispatchDate",
+      "completedDate","timeliness"
+    ];
+
+    for(const row of item.records){
+      requireValid(row && !ids.has(row.id));
+
+      const original=canonical.get(row.id);
+
+      requireValid(original &&
+        fields.every(field=>row[field]===original[field]));
+
+      ids.add(row.id);
+    }
+
+    requireValid(ids.size===expected.length);
 
     return [method,item.count];
   });

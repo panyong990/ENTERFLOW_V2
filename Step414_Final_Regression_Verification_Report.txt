@@ -1,0 +1,21 @@
+STEP414 FINAL REGRESSION VERIFICATION REPORT
+2026-12-07 Asia/Singapore
+As of UTC: 2026-12-06T23:54:08.083607+00:00
+Status: verified integrated working tree; no staging, commit, Git merge commit or push performed. Final explicit commit/push approval is required by the user request.
+
+FINAL ACTIVE VERIFICATION
+Backend:2746 PASS/211 files; frontend:866 PASS/100 files; mounted browser:262 PASS/35 files; ancillary:34 PASS/6 files; isolation support:8 PASS/1 file; proxy:1 PASS/1 file. Total3917 TAP-reported cases/354 disjoint files,0 failures/skips/cancellations. Reruns, targeted overlaps, old F/G results and benchmark samples are not added to this total. All29 held files remained held.
+Strict TypeScript:269 roots,0 diagnostics. Isolated production build:117 outputs,113 JS assets,176151-byte local entry,0 unexplained security findings. All lazy role chunks and local PDF worker checks passed. Final delivery build has identical asset hashes to the earlier active build. Build output is external; tracked dist was not regenerated.
+Runtime and full npm audit:0 known advisories in the recorded registry responses. No dependencies installed or lockfile changed during this task. Source/security review found0 recognized credential/private-key patterns and0 unresolved code conflict markers in the prospective delivery files. Scoped tracked and new-file whitespace checks use the standard Windows CRLF rule.
+
+Coverage includes real mounted notification targeting/read-state/bulk synchronization/toast/session behavior, Accounting monetary correctness, Owner workflow/filter scoping, Sales response validation/revalidation, Warehouse stock/replenishment/recovery and external refresh, Operations read-only calendar/CSV, Client completeness/performance contracts, SAL-023 authorization/concurrency/drawer recovery, and lazy Demo/Real separation. All results are offline.
+
+PRESERVED ATTEMPTS
+H8's32 diagnostics and all first-run failures remain in external evidence. Initial failures included omitted source/public-CA/inventory proposal fixtures, stale financial/Demo expectations, stock notification doubles, incomplete strict response fixtures and the old CSS cache dependency. One unchanged client-applications test worker exited with Windows native code3221226505; its exact unchanged retry, the clean full candidate backend run and the final active backend run passed. No assertion was disabled to obtain those passes.
+Automatic review initially rejected restoration of the legacy notice using the completed G task's older notification freeze. Read-only preimage/dispatcher/regression evidence and the current user's explicit necessary-integration authority were supplied; the narrow restoration was then accepted. No review rejection remains unresolved.
+
+Source cutoff, membership, raw TAP/commands, exact hashes, audits and asset manifests are under C:\Users\amiaz\Downloads\ENTERFLOW_FINAL_RECOVERY\Step414_Final_20261206_230429Z\evidence. No current result is replaced by a historical pass; candidate/targeted reruns are not summed into the3917 active total.
+
+DATABASE CHANGE REPORT
+Current tables/schema/records inspected: none. Source contracts reviewed for client, user_account, role, audit_event, notification, inquiry/quotation/PO/invoice/payment, job/stage/delivery, raw_material and stock_request. Shared DB connections/SQL/business writes/auth session writes:0; no credentials requested. All test SQL and mutations used isolated doubles, and browser traffic was intercepted; local fixture servers are not shared backend services.
+Schema/data/index changes, imports, migrations created/applied, DB grants/accounts/credentials, pool and infrastructure/storage changes: none proposed or performed. Migration007 and its history/checksum/ledger were excluded and untouched. Closed Task002 and all29 held files were not executed. Pending delivery approval is Git commit/push only; genuine live verification would need separate authorization.

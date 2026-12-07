@@ -7,7 +7,9 @@ const actor={userId:'9',roleCode:'accounting',accountType:'employee'};
 function fixture(query={},options={}){
   const all=Array.from({length:260},(_,n)=>({id:String(n+1),orderId:String(n+1001),reference:'INV-'+String(n+1).padStart(3,'0'),legacyInvoiceReference:'LEGACY-'+n,companyName:n===124?'Needle beyond hundred':'Client',businessPurchaseOrderReference:'PO-'+(n+1),issuedOn:n%2?'2026-12-05':'2026-11-01',amount:'1000.00',requiredDownpayment:'200.00',verifiedAmount:'100.00',verifiedDownpaymentAmount:'100.00',outstandingAmount:'900.00',status:'partially_paid',paymentTermCode:'NET30',quotationReference:'QT-STORED',section:n<130?'downpayment':'active-cycle',hasPendingProof:n%3===0?1:0,proofStatus:['pending','verified','rejected'][n%3]}));
   all.push({...all[0],id:'901',status:'paid',outstandingAmount:'0.00',hasPendingProof:0,proofStatus:'verified'});
-  let visible=all.filter(r=>r.section===(query.section??'downpayment')&&!(r.status==='paid'&&r.outstandingAmount==='0.00'&&!r.hasPendingProof));
+  if(query.section==='history')for(let n=1;n<=137;n++)all.push({...all[0],id:String(1000+n),reference:'SETTLED-'+n,companyName:n===125?'Old settled needle':'Settled client',issuedOn:n%2?'2026-12-05':'2025-01-01',status:'paid',outstandingAmount:'0.00',hasPendingProof:n>135?1:0,verifiedAmount:'1000.00'});
+  const settled=r=>r.status==='paid'&&r.outstandingAmount==='0.00'&&!r.hasPendingProof;
+  let visible=all.filter(r=>query.section==='history'?settled(r):r.section===(query.section??'downpayment')&&!settled(r));
   if(query.q)visible=visible.filter(r=>[r.reference,r.companyName,r.businessPurchaseOrderReference].some(v=>v.toLowerCase().includes(query.q.toLowerCase())));
   if(query.from)visible=visible.filter(r=>r.issuedOn>=query.from);
   if(query.to)visible=visible.filter(r=>r.issuedOn<=query.to);
@@ -68,4 +70,19 @@ test('incoming fulfillment scope remains physical and includes financially close
   assert.doesNotMatch(filter.sql,/NOT .*status='paid'|paymentType IN/);
   assert.throws(()=>validateLedgerQuery({section:'fulfillment',status:'VERIFIED'}));
   assert.match(ledgerFilter(validateLedgerQuery({section:'downpayment'})).sql,/NOT .*outstandingAmount=0 AND e.hasPendingProof=0/);
+});
+
+test('settled history traverses >100 exact financially closed invoices and excludes pending proofs independently of fulfillment',async()=>{
+  const query={section:'history'},h=fixture(query),ids=[];
+  assert.equal(h.visible.length,136);
+  for(let page=1;page<=14;page++){
+    const r=await h.service.ledgerPage(actor,{...query,page:String(page),pageSize:'10'});
+    assert.equal(r.success,true,JSON.stringify(r));assert.equal(r.data.total,136);assert.equal(r.data.page,page);
+    assert.ok(r.data.items.every(i=>i.status==='paid'&&i.outstandingAmount==='0.00'&&!i.hasPendingProof));ids.push(...r.data.items.map(i=>i.id));
+  }
+  assert.equal(new Set(ids).size,136);assert.deepEqual(ids,h.visible.map(i=>i.id));
+  const filter=ledgerFilter(validateLedgerQuery(query));assert.equal(filter.sql,"(e.status='paid' AND e.outstandingAmount=0 AND e.hasPendingProof=0)");
+  for(const extra of [{q:'Old settled needle'},{from:'2025-01-01',to:'2025-01-01'},{page:'999'}]){
+    const h=fixture({...query,...extra}),r=await h.service.ledgerPage(actor,{...query,...extra,pageSize:'10'});assert.equal(r.success,true);assert.equal(r.data.total,h.visible.length);assert.deepEqual(r.data.items.map(i=>i.id),h.visible.slice((r.data.page-1)*10,r.data.page*10).map(i=>i.id));
+  }
 });

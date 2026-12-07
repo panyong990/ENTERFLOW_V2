@@ -12,7 +12,8 @@ test("Client reads use visible-only scheduled revalidation and preserve successf
   assert.match(provider, /setInterval\(update,\s*60_000\)/);
   assert.match(provider, /isVisible:\s*visible/);
   assert.match(provider, /setLoading\(!hasSnapshot\.current\)/);
-  assert.match(provider, /if \(document\.visibilityState === 'hidden'\) return/);
+  assert.match(provider, /const visible = \(\) => document\.visibilityState === 'visible'/);
+  assert.match(provider, /protection: notificationProtection/);
 });
 
 test("Client automatic list refresh is read-only and leaves local drafts and selected files untouched", () => {

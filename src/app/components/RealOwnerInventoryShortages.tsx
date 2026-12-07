@@ -1,7 +1,7 @@
 import {useEffect,useState,useRef} from "react";
 import {X,ClipboardList,Clock} from "lucide-react";
 import {api} from "../api/client";
-import {startProductionAutoRefresh} from "./productionAutoRefresh.js";
+import {useOwnerReadResource} from "./owner/useOwnerReadResource";
 import {productionMonth} from "./productionCalendarModel.mjs";
 
 type Status="pending"|"supplied"|"resolved";
@@ -155,49 +155,12 @@ function validate(report:Report,month:string){
 export function RealOwnerInventoryShortages({
   month
 }:{month:string}){
-  const [report,setReport]=useState<Report|null>(null);
-  const [error,setError]=useState(false);
-  const [attempt,setAttempt]=useState(0);
+  const resource=useOwnerReadResource(`owner:shortages:${month}`,true,async signal=>validate(await api<Report>("/api/owner/analytics/inventory/shortages?"+new URLSearchParams({month}),{signal}),month));
+  const report=resource.data,error=Boolean(resource.error);
   const [selection,setSelection]=useState<Status|null>(null);
   const recordsRef=useRef<HTMLElement|null>(null);
 
-  useEffect(()=>{
-    const controller=new AbortController();
-    let pending=false;
 
-    async function load(){
-      if(pending || controller.signal.aborted)return;
-      pending=true;
-
-      try{
-        const result=await api<Report>(
-          "/api/owner/analytics/inventory/shortages?"+
-          new URLSearchParams({month}).toString(),
-          {signal:controller.signal}
-        );
-
-        const next=validate(result,month);
-
-        if(!controller.signal.aborted){
-          setReport(next);
-          setError(false);
-        }
-      }catch{
-        if(!controller.signal.aborted)setError(true);
-      }finally{
-        pending=false;
-      }
-    }
-
-    void load();
-
-    const stop=startProductionAutoRefresh(load);
-
-    return ()=>{
-      stop();
-      controller.abort();
-    };
-  },[month,attempt]);
 
   useEffect(()=>{
     if(selection){
@@ -241,7 +204,7 @@ export function RealOwnerInventoryShortages({
 
             <button type="button"
               className="ml-3 font-semibold underline"
-              onClick={()=>setAttempt(v=>v+1)}>
+              onClick={()=>void resource.refresh()}>
               Retry
             </button>
           </div>

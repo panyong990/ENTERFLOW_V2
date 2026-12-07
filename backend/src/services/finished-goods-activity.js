@@ -55,13 +55,26 @@ export function getFinishedGoodOrderActivity(
   };
 }
 
+// Response-local partitioning avoids scanning other companies' histories for
+// every finished good. Keep original order and the existing matching predicate.
+function historyByClient(history) {
+  const groups = new Map();
+  for (const order of history) {
+    if (order.clientId == null) continue;
+    const key = String(order.clientId);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(order);
+  }
+  return groups;
+}
+
 export function getTopClientsByOrders(items, orders) {
-  const history = buildOrderHistory(orders);
+  const history = historyByClient(buildOrderHistory(orders));
   const clients = new Map();
 
   for (const item of items) {
     const activity = getFinishedGoodOrderActivity(
-      item, history
+      item, item.clientId == null ? [] : history.get(String(item.clientId)) ?? []
     );
 
     if (!activity.recurringOrders) continue;
@@ -103,14 +116,14 @@ export function rankFinishedGoods(items, orders, filters = {}) {
     sort = 'orders-desc'
   } = filters;
 
-  const history = buildOrderHistory(orders);
+  const history = historyByClient(buildOrderHistory(orders));
   const query = normalize(q);
   const hasFilters = Boolean(filterType || month || year);
 
   const activity = items.map(item => {
     const result = getFinishedGoodOrderActivity(
       item,
-      history,
+      item.clientId == null ? [] : history.get(String(item.clientId)) ?? [],
       product =>
         !filterType ||
         String(product.filterTypeId) === String(filterType)

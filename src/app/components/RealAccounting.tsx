@@ -4,10 +4,10 @@ import { ApiError } from '../api/client';
 import { getAccountingLedgerSummary, getAccountingInvoice, getAccountingPayment, listAccountingInvoices, listAccountingPayments, type AccountingInvoice, type AccountingPayment } from '../api/accounting';
 import { documentWorkflowApi, type PaymentProofQueueRow } from '../api/documentWorkflows';
 import type { Invoice } from './Accounting';
-import type { SalesOrderDetail } from './useSalesOrders';
+import type { SalesInvoicePreviewDetail } from './sales/SalesIssuedInvoice';
 import { formatWorkflowDate } from '../workflowTimestamps.mjs';
 
-export function accountingInvoicePreview(invoice: AccountingInvoice): SalesOrderDetail {
+export function accountingInvoicePreview(invoice: AccountingInvoice): SalesInvoicePreviewDetail {
   return {
     id: invoice.orderId, reference: invoice.orderReference, companyName: invoice.companyName, contactPerson: invoice.contactPerson,
     items: [], jobOrders: [], payments: [],
@@ -17,7 +17,7 @@ export function accountingInvoicePreview(invoice: AccountingInvoice): SalesOrder
       paymentTermLabel: invoice.paymentTermLabel, totalAmount: invoice.amount, placeOfDelivery: invoice.placeOfDelivery,
       downpaymentPercent: invoice.downpaymentPercent, downpaymentAmount: invoice.requiredDownpayment, lines: invoice.lines,
     }] : [],
-  } as SalesOrderDetail;
+  };
 }
 
 export function accountingMoney(value: string | number | null | undefined) {

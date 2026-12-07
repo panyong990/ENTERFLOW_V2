@@ -12,12 +12,12 @@ test("logistics and delivery receipts expose complete Real Mode structures witho
     assert.match(source, /useSession/);
     assert.match(source, /mode === "real"/);
   }
-  assert.match(receipts, /Real .*records are unavailable/);
-  assert.match(logistics, /useRealLogisticsShipments\(realMode, openId\)/);
-  assert.match(logistics, /remote.rows.map\(toLogisticsRecord\)/);
+  assert.match(receipts, /useDeliveryReceiptNavigation/);
+  assert.match(logistics, /useRealLogisticsShipments\(realMode, openId, /);
+  assert.match(logistics, /remote.rows.map\(toEnrichedLogisticsRecord\)/);
   assert.doesNotMatch(logistics, /<RealLogisticsShipments\b/);
-  assert.match(receipts, /realMode \? "—"/);
-  assert.match(logistics, /realMode \? "—"/);
+  assert.match(receipts, /navigation\.error/);
+  assert.match(logistics, /toEnrichedLogisticsRecord/);
   assert.match(logistics, /no approved Logistics mutation API is connected/);
 });
 
@@ -31,6 +31,7 @@ test("waybill scanner, history, and monitoring retain their UI while excluding D
 
   const scanner = read("WaybillScanner.tsx");
   assert.match(scanner, /if \(realMode\)/);
-  assert.match(scanner, /no scan was started/);
-  assert.match(scanner, /disabled=\{realMode\}/);
+  assert.match(scanner, /Select a shipment in Dispatch Labels below before scanning/);
+  assert.match(scanner, /Camera starts only when requested/);
+  assert.match(scanner, /RealWarehouseWaybillRecords/);
 });

@@ -15,7 +15,7 @@ function database({ orderExists = true, jobRows = [], shipmentRows = [] } = {}) 
       if (sql.includes('FROM job_bom_lines')) return [[{ jobOrderId: '31', bomLineCount: 3 }]];
       if (sql.includes('FROM delivery d JOIN job_order')) return [shipmentRows];
       if (sql.includes('FROM waybill WHERE')) return [[{ id: '51', shipmentId: '41', reference: 'WB-1', printedAt: null }]];
-      if (sql.includes('FROM delivery_receipt WHERE')) return [[{ id: '61', shipmentId: '41', reference: 'DR-1', generatedAt: '2026-01-01T00:00:00.000000Z', sentToLogisticsAt: null, sentToClientAt: null }]];
+      if (sql.includes('FROM delivery_receipt dr')) return [[{ id: '61', shipmentId: '41', reference: 'DR-1', generatedAt: '2026-01-01T00:00:00.000000Z', sentToLogisticsAt: null, sentToClientAt: null }]];
       if (sql.includes('FROM signed_delivery_receipt sr')) return [[{ id: '71', deliveryReceiptId: '61', fileId: '81', uploadedAt: '2026-01-02T00:00:00.000000Z', receivedAt: null, acceptedSlot: null, discardedAt: null, originalFilename: 'signed-dr.pdf', mimeType: 'application/pdf', sizeBytes: '100', fileState: 'available' }]];
       return [[]];
     },

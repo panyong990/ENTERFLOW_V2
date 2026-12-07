@@ -11,3 +11,10 @@ export function listSalesClients(filters, signal) {
 export function getSalesClient(id, signal) {
   return api(`/api/sales/clients/${encodeURIComponent(id)}`, { signal });
 }
+
+export function updateSalesClientProfile(id, revision, changes) {
+  return api(`/api/sales/clients/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: { revision, changes }
+  });
+}

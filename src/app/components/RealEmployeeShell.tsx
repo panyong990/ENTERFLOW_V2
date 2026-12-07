@@ -38,11 +38,14 @@ export function RealEmployeeShell({ identity, onLogout }: { identity: RealIdenti
   const [requestedRoute, setActive] = useState(landingFor[role]);
   const active = resolveWorkspaceRoute(role, requestedRoute);
   const [targetInquiryId, setTargetInquiryId] = useState<string | undefined>();
-  const navigate = (requested: string, inquiryId?: string) => {
-    const route = resolveWorkspaceRoute(role, requested);
-    if (isAllowedWorkspaceRoute(role, route)) { setTargetInquiryId(inquiryId); setActive(route); }
-  };
   const [analyticsView, setAnalyticsView] = useState<ViewKey>("all");
+  const navigate = (requested: string, inquiryId?: string, analyticsSection?: string) => {
+    const route = resolveWorkspaceRoute(role, requested);
+    if (isAllowedWorkspaceRoute(role, route)) {
+      if (role === 'owner' && route === 'analytics' && ['all','revenue','sales','production','inventory','logistics','payments','reports'].includes(analyticsSection ?? '')) setAnalyticsView(analyticsSection as ViewKey);
+      setTargetInquiryId(inquiryId); setActive(route);
+    }
+  };
   const ownerAnalytics: OwnerAnalyticsNavigation | undefined = role === "owner" ? {
     view: analyticsView,
     onSelect: view => {
@@ -60,7 +63,7 @@ export function RealEmployeeShell({ identity, onLogout }: { identity: RealIdenti
     <SessionProvider mode="real" role={role} name={identity.displayName} userId={identity.userId} navigate={navigate}>
       <SettingsProvider mode="real">
       <OrdersProvider mode="real">
-      <MaterialsProvider mode="real" loadInventory={role !== "accounting"}>
+      <MaterialsProvider mode="real" loadInventory={["sales", "warehouse", "production", "operations", "owner"].includes(role)}>
       <NotificationsProvider mode="real">
       <StockRequestsProvider mode="real">
       <div className="flex h-full min-h-0 bg-[#F5F7FB]">

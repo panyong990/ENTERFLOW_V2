@@ -75,18 +75,20 @@ const isLiveQuotationDraft = (inquiry: Inquiry) => {
 
 const peso = (n: number) => `₱${n.toLocaleString("en-PH")}`;
 const hasPORecord = (inquiry: Inquiry) => Boolean(inquiry.poFileDataUrl || (inquiry.poUploaded && inquiry.poFileName));
-const hasPendingRevisionRequest = (inquiry: Inquiry) =>
+const hasPendingRevisionRequest = (inquiry: Pick<Inquiry, 'revisionNote' | 'revisionRequests'>) =>
   Boolean(inquiry.revisionNote || inquiry.revisionRequests?.some((request) => request.status === "pending"));
-type OperationsInquiry = Inquiry & {
+type OperationsInquiry = Omit<Inquiry, 'paymentTerms'> & {
+  paymentTerms?: Inquiry['paymentTerms'];
   operationsRecord: OperationsOrderRow;
 };
 
-const operationsRecordFor = (inquiry: Inquiry) =>
-  (inquiry as Partial<OperationsInquiry>).operationsRecord;
+const isOperationsInquiry = (inquiry: Inquiry | OperationsInquiry): inquiry is OperationsInquiry =>
+  'operationsRecord' in inquiry;
+const operationsRecordFor = (inquiry: Inquiry | OperationsInquiry) =>
+  isOperationsInquiry(inquiry) ? inquiry.operationsRecord : undefined;
 
-const isReadyForJobOrder = (inquiry: Inquiry) => {
-  const operational = operationsRecordFor(inquiry);
-  if (operational) return operational.readyForJobOrder;
+const isReadyForJobOrder = (inquiry: Inquiry | OperationsInquiry) => {
+  if (isOperationsInquiry(inquiry)) return inquiry.operationsRecord.readyForJobOrder;
   if ("salesRecord" in inquiry) return readyForJobOrder((inquiry as LiveInquiry).salesDetail);
   if (inquiry.stage !== "po" || !hasPORecord(inquiry) || !inquiry.poFileName || !inquiry.poReceived || !inquiry.invoiceNo || !inquiry.invoiceSentAt) return false;
   const state = paymentState(inquiry);
@@ -95,7 +97,7 @@ const isReadyForJobOrder = (inquiry: Inquiry) => {
     ? state.downpaymentStatus === "COMPLETE"
     : state.state === "FULLY_PAID";
 };
-const hasCreatedJobOrder = (inquiry: Inquiry, completedJOs: Inquiry[]) =>
+const hasCreatedJobOrder = (inquiry: Pick<Inquiry, 'id' | 'joNumber'>, completedJOs: Inquiry[]) =>
   Boolean(inquiry.joNumber)
   || completedJOs.some((job) => job.id === inquiry.id || job.parentInquiryId === inquiry.id);
 
@@ -157,10 +159,10 @@ function matchesSalesOrdersStatus(inquiry: Inquiry, status: SalesOrdersStatusFil
     case "readyForJobOrder":
       return isReadyForJobOrder(inquiry);
     case "invoiceAwaitingPayment":
-      return inquiry.stage === "po" && inquiry.poReceived && !isReadyForJobOrder(inquiry)
+      return inquiry.stage === "po" && Boolean(inquiry.poReceived) && !isReadyForJobOrder(inquiry)
         && !!inquiry.invoiceNo && !!inquiry.invoiceSentAt;
     case "invoiceDraft":
-      return inquiry.stage === "po" && inquiry.poReceived && !isReadyForJobOrder(inquiry)
+      return inquiry.stage === "po" && Boolean(inquiry.poReceived) && !isReadyForJobOrder(inquiry)
         && hasPORecord(inquiry) && !!inquiry.poFileName && !!inquiry.invoiceNo && !inquiry.invoiceSentAt;
     case "downpaymentPending": {
       if (inquiry.stage !== "po" || !inquiry.poReceived || isReadyForJobOrder(inquiry)) return false;
@@ -270,7 +272,7 @@ function OperationsSalesMonitoring({
       ...quotationSection.rows,
       ...readySection.rows,
       ...jobsSection.rows
-    ].map(row => ({
+    ].map((row): OperationsInquiry => ({
       id: row.id,
       code: row.reference,
       clientName: row.companyName,
@@ -280,7 +282,7 @@ function OperationsSalesMonitoring({
       poNumber: row.purchaseOrderReferences || undefined,
       products: [],
       operationsRecord: row
-    } as OperationsInquiry)),
+    } satisfies OperationsInquiry)),
     [
       inquirySection.rows,
       quotationSection.rows,
@@ -339,8 +341,8 @@ function OperationsSalesMonitoring({
               String(value ?? "").toLowerCase().includes(needle)
             )
           : "salesRecord" in inquiry && isConciseQuotationReference(needle)
-          ? matchesQuotationReference((inquiry as LiveInquiry).salesDetail?.quotations, needle)
-          : !needle || matchesQuotationReference((inquiry as LiveInquiry).salesDetail?.quotations, needle) || [
+          ? matchesQuotationReference((inquiry as LiveInquiry).salesDetail?.quotations ?? (inquiry as LiveInquiry).salesRecord.searchQuotations, needle)
+          : !needle || matchesQuotationReference((inquiry as LiveInquiry).salesDetail?.quotations ?? (inquiry as LiveInquiry).salesRecord.searchQuotations, needle) || [
           inquiry.code,
           inquiry.legacyReference,
         inquiry.poLegacyReference,
@@ -466,7 +468,8 @@ function OperationsSalesMonitoring({
     return withoutJobOrders.filter((inquiry) => inquiry.stage === "inquiry");
   };
 
-  const quoteAmountFor = (inquiry: Inquiry) => {
+  const quoteAmountFor = (inquiry: Inquiry | OperationsInquiry) => {
+    if (isOperationsInquiry(inquiry)) return null;
     if (!inquiry.quotationDoc && !inquiry.quotation) return null;
     const documentTotal = inquiry.quotationDoc?.lineItems.reduce((sum, line) => sum + line.unitPrice * line.qty, 0);
     const total = inquiry.quotationDoc?.total ?? documentTotal ?? quotationTotal(inquiry);
@@ -854,7 +857,7 @@ function OperationsSalesMonitoring({
       readyForJobOrder={operationsRecordFor(selectedInquiry)?.readyForJobOrder === true}
       onClose={() => setSelectedId(null)}
     />
-  : <OperationsDetailDrawer
+  : !isOperationsInquiry(selectedInquiry) && <OperationsDetailDrawer
       inquiry={selectedInquiry}
       onClose={() => setSelectedId(null)}
       completedJOs={completedJOs}
@@ -1333,16 +1336,6 @@ function OperationsDetailDrawer({ inquiry, onClose, completedJOs }: { inquiry: I
           onClose={() => setShowQuotation(false)}
         />
       )}
-      {historicalQuoteToView && (
-        <QuotationPreviewModal
-          inquiry={historicalQuoteToView.inquiry}
-          doc={historicalQuoteToView.doc}
-          vatLabel={quotationVatLabel(historicalQuoteToView.inquiry)}
-          total={historicalQuoteToView.doc.total ?? historicalQuoteToView.doc.lineItems.reduce((sum, line) => sum + line.unitPrice * line.qty, 0)}
-          preparedBy={historicalQuoteToView.doc.preparedBy || "Enter-Fil"}
-          onClose={() => setHistoricalQuoteToView(null)}
-        />
-      )}
       {showPO && <POViewerModal inquiry={inquiry} onClose={() => setShowPO(false)} />}
     </div>
   );
@@ -1362,14 +1355,14 @@ function productDetails(product: ProductLine) {
   return parts.join(" · ") || "Standard specification";
 }
 
-export function SalesOrders({ targetInquiryId }: { targetInquiryId?: string } = {}) {
+export function SalesOrders({ targetInquiryId, targetStockRequestId }: { targetInquiryId?: string; targetStockRequestId?: string } = {}) {
   const session = useSession();
-  if (session.mode === "real" && session.role === "sales") return <ApiSalesOrders targetInquiryId={targetInquiryId} />;
+  if (session.mode === "real" && session.role === "sales") return <ApiSalesOrders targetInquiryId={targetInquiryId} targetStockRequestId={targetStockRequestId} />;
   if (session.mode === "real" && session.role === "operations") {
     return <ApiOperationsSalesMonitoring />;
   }
   if (session.mode === "real") return <OperationsSalesMonitoring inquiries={[]} completedJOs={[]} unavailable="Sales monitoring is unavailable for this role." />;
-  return <DemoSalesOrders targetInquiryId={targetInquiryId} />;
+  return <DemoSalesOrders targetInquiryId={targetInquiryId} targetStockRequestId={targetStockRequestId} />;
 }
 
 
@@ -1812,19 +1805,19 @@ function RestrictedOperationsDetail({
   );
 }
 
-function ApiSalesOrders({ targetInquiryId }: { targetInquiryId?: string }) {
+function ApiSalesOrders({ targetInquiryId, targetStockRequestId }: { targetInquiryId?: string; targetStockRequestId?: string }) {
   const live = useOriginalSalesAdapter();
-  return <OriginalSalesOrders targetInquiryId={targetInquiryId} live={live} />;
+  return <OriginalSalesOrders targetInquiryId={targetInquiryId} targetStockRequestId={targetStockRequestId} live={live} />;
 }
 
-function DemoSalesOrders({ targetInquiryId }: { targetInquiryId?: string }) {
+function DemoSalesOrders({ targetInquiryId, targetStockRequestId }: { targetInquiryId?: string; targetStockRequestId?: string }) {
   const orders = useOrders();
   const materials = useMaterials();
   const stock = useStockRequests();
   const notifications = useNotifications();
   const session = useSession();
   if (session.role === "operations") return <OperationsSalesMonitoring inquiries={orders.inquiries} completedJOs={orders.completedJOs} />;
-  return <OriginalSalesOrders targetInquiryId={targetInquiryId} demo={{ orders, materials, stockRequests: stock.requests, pushNotif: notifications.push }} />;
+  return <OriginalSalesOrders targetInquiryId={targetInquiryId} targetStockRequestId={targetStockRequestId} demo={{ orders, materials, stockRequests: stock.requests, pushNotif: notifications.push }} />;
 }
 
 type DemoSalesAdapter = {
@@ -1834,7 +1827,7 @@ type DemoSalesAdapter = {
   pushNotif: ReturnType<typeof useNotifications>["push"];
 };
 
-export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInquiryId?: string; demo?: DemoSalesAdapter; live?: OriginalSalesAdapter }) {
+export function OriginalSalesOrders({ targetInquiryId, targetStockRequestId, demo, live }: { targetInquiryId?: string; targetStockRequestId?: string; demo?: DemoSalesAdapter; live?: OriginalSalesAdapter }) {
   const inquiries = live?.inquiries ?? demo!.orders.inquiries;
   const archivedInquiries = live?.archivedInquiries ?? demo!.orders.archivedInquiries;
   const completedJOs = live?.completedJOs ?? demo!.orders.completedJOs;
@@ -1870,10 +1863,10 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
     () => inquiries.filter((i) => {
       const needle = query.trim().toLowerCase();
       const matchesSearch = "salesRecord" in i && isConciseQuotationReference(needle)
-        ? matchesQuotationReference((i as LiveInquiry).salesDetail?.quotations, needle)
+        ? matchesQuotationReference((i as LiveInquiry).salesDetail?.quotations ?? (i as LiveInquiry).salesRecord.searchQuotations, needle)
         : !needle
         || i.code.toLowerCase().includes(needle)
-        || matchesQuotationReference((i as LiveInquiry).salesDetail?.quotations, needle)
+        || matchesQuotationReference((i as LiveInquiry).salesDetail?.quotations ?? (i as LiveInquiry).salesRecord.searchQuotations, needle)
         || Boolean(i.legacyReference?.toLowerCase().includes(needle))
         || Boolean(i.poNumber?.toLowerCase().includes(needle))
         || Boolean(i.poLegacyReference?.toLowerCase().includes(needle))
@@ -1896,6 +1889,10 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
     setQuery(target.code);
     setExpandedCards((current) => ({ ...current, quotation: target.id }));
   }, [inquiries, targetInquiryId]);
+
+  useEffect(() => {
+    if (targetStockRequestId) setShowStockRequests(true);
+  }, [targetStockRequestId]);
 
   const salesStockRequestCount = stockRequests.filter((request) => request.status === "responded" || request.status === "updated").length;
   const pendingCancellationRecords = inquiries.filter((inquiry) => Boolean(inquiry.pendingCancellation));
@@ -2158,7 +2155,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
                       onLiveAction={action => setLiveAction({ inquiry: c as LiveInquiry, action })}
                       isReadyForJobOrder={col.id === "readyForJobOrder"}
                       collapsible={isCollapsibleColumn}
-                      expanded={!isCollapsibleColumn || expandedCards[col.id] === c.id}
+                      expanded={!isCollapsibleColumn || ((col.id === "quotation" || col.id === "readyForJobOrder") && expandedCards[col.id] === c.id)}
                       onToggle={() => {
                         if (!isCollapsibleColumn) return;
                         const columnId = col.id === "quotation" ? "quotation" : "readyForJobOrder";
@@ -2315,6 +2312,17 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
         />
       )}
 
+      {historicalQuoteToView && (
+        <QuotationPreviewModal
+          inquiry={historicalQuoteToView.inquiry}
+          doc={historicalQuoteToView.doc}
+          vatLabel={quotationVatLabel(historicalQuoteToView.inquiry)}
+          total={historicalQuoteToView.doc.total ?? historicalQuoteToView.doc.lineItems.reduce((sum, line) => sum + line.unitPrice * line.qty, 0)}
+          preparedBy={historicalQuoteToView.doc.preparedBy || "Enter-Fil"}
+          onClose={() => setHistoricalQuoteToView(null)}
+        />
+      )}
+
       {viewing?.quotationDoc && (
         <QuotationPreviewModal
           inquiry={viewing}
@@ -2379,7 +2387,7 @@ export function OriginalSalesOrders({ targetInquiryId, demo, live }: { targetInq
           onSend={() => sendInvoiceToClient(generating, () => setGenerateId(null))}
         />
       )}
-      {showStockRequests && (live ? <RealSalesStockRequests rows={live.rows ?? []} onClose={() => setShowStockRequests(false)} /> : <StockRequestsModal mode="sales" onClose={() => setShowStockRequests(false)} />)}
+      {showStockRequests && (live ? <RealSalesStockRequests rows={live.rows ?? []} initialRequestId={targetStockRequestId} onClose={() => setShowStockRequests(false)} /> : <StockRequestsModal mode="sales" initialRequestId={targetStockRequestId} onClose={() => setShowStockRequests(false)} />)}
       {liveAction && live && <LiveSalesModal key={`${liveAction.inquiry.id}-${liveAction.action}`} inquiry={liveAction.inquiry} action={liveAction.action} confirmedInvoice={live.invoiceActions[liveAction.inquiry.id]?.invoice} onClose={() => setLiveAction(null)} onSaved={() => void live.refreshOrder(liveAction.inquiry.id)} renderJO={(inquiry, footer, context) => <GenerateJOModal inquiry={inquiry} real={{ footer, ...context }} onClose={() => setLiveAction(null)} onConfirm={() => {}} />} />}
       {generatingJO && (
         <GenerateJOModal
@@ -2476,6 +2484,19 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
   live?: OriginalSalesAdapter; onLiveAction?: (action: string) => void;
   inquiry: Inquiry; isNew: boolean; isReadyForJobOrder: boolean; collapsible: boolean; expanded: boolean; onToggle: () => void; onReview: () => void; onViewQuote: () => void; onViewHistoricalQuote: (doc: QuotationDoc) => void; onViewPO: () => void; onApprovePO: () => void; onRejectPO: () => void; onGenerateJO: () => void; onGenerateInvoice: () => void; onViewInvoice: () => void; onReject: (reason: string) => void; onAcceptCancel: () => void; onDeclineCancel: () => void;
 }) {
+  const cardElement=useRef<HTMLElement|null>(null);
+  const watchOrder=live?.details.watchOrder;
+  const detailScope=live?.details.scope;
+  useEffect(()=>{
+    if(!watchOrder||!cardElement.current)return;
+    let release:(()=>void)|undefined;
+    const observe=new IntersectionObserver(entries=>{
+      if(entries.some(entry=>entry.isIntersecting)){if(!release)release=watchOrder(inquiry.id);}
+      else {release?.();release=undefined;}
+    },{rootMargin:'100px'});
+    observe.observe(cardElement.current);
+    return()=>{observe.disconnect();release?.();};
+  },[watchOrder,inquiry.id,detailScope]);
   const [open, setOpen] = useState(false);
   const [confirmReject, setConfirmReject] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
@@ -2523,6 +2544,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
 
   return (
     <article
+      ref={cardElement}
       onClick={(event) => {
         if (!collapsible || (event.target instanceof Element && event.target.closest("button, a, input, textarea, select"))) return;
         onToggle();
@@ -2585,7 +2607,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
       <div className={`flex flex-col items-start gap-2 ${!collapsible || expanded ? "mb-4" : ""}`}>
         {collapsible && !expanded ? (
           <span className="font-dm px-2.5 py-1 rounded-full flex items-center gap-1" style={{ fontSize: 11, fontWeight: 700, color: "#92400E", backgroundColor: "#FEF3C7" }}>
-            {live && !(inquiry as LiveInquiry).salesDetail ? live.details.errors[inquiry.id] ? "Product details unavailable" : "Loading product details…" : `${inquiry.products.length} ${inquiry.products.length === 1 ? "product" : "products"}`}
+            {live && !(inquiry as LiveInquiry).salesDetail ? live.details.errors[inquiry.id] ? "Product details unavailable" : `${(inquiry as LiveInquiry).salesRecord.itemCount ?? "Unavailable"} product(s)` : `${inquiry.products.length} ${inquiry.products.length === 1 ? "product" : "products"}`}
           </span>
         ) : (
           <button
@@ -2593,7 +2615,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
             className="font-dm px-2.5 py-1 rounded-full flex items-center gap-1"
             style={{ fontSize: 11, fontWeight: 700, color: "#92400E", backgroundColor: "#FEF3C7" }}
           >
-            {live && !(inquiry as LiveInquiry).salesDetail ? live.details.errors[inquiry.id] ? "Product details unavailable" : "Loading product details…" : `${inquiry.products.length} ${inquiry.products.length === 1 ? "product" : "products"}`}
+            {live && !(inquiry as LiveInquiry).salesDetail ? live.details.errors[inquiry.id] ? "Product details unavailable" : `${(inquiry as LiveInquiry).salesRecord.itemCount ?? "Unavailable"} product(s)` : `${inquiry.products.length} ${inquiry.products.length === 1 ? "product" : "products"}`}
             {open ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
           </button>
         )}
@@ -2631,7 +2653,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
       </div>
       <div
         className={`grid transition-[grid-template-rows] duration-200 ease-in-out ${!collapsible || expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}
-        inert={collapsible && !expanded}
+        inert={collapsible && !expanded ? "" : undefined}
       >
         <div className="min-h-0 overflow-hidden">
           <div className={collapsible ? "pt-2" : ""}>

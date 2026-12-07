@@ -7,6 +7,7 @@ import { readyForJobOrder, pipelineColumn } from '../../../src/app/components/sa
 const event = (sequence, action, decidedAt) => ({ sequence, action: `purchase_order.${action}`, decidedAt });
 async function purchaseOrder(records, clientId = null) {
   const h = fixture({ handler(sql, params) {
+    if (/^\s*SELECT\s+COUNT\(\*\) paymentCount/.test(sql)) { assert.match(sql,/FROM payment_transaction t/);return [{paymentCount:0,linkedCount:0,documentCount:0,documentId:null}]; }
     if (sql.includes('FROM inquiry i JOIN client')) {
       assert.deepEqual(params, clientId ? ['19', clientId] : ['19']);
       return [{ id: '19', reference: 'legacy' }];
@@ -52,7 +53,7 @@ test('Phase 2 issuance automatically releases the invoice, with exact invoice-sc
     if (sql.includes('FROM inquiry i JOIN client')) return [{ id: '19', reference: 'legacy' }];
     if (sql.includes('FROM sales_invoice v JOIN purchase_order')) {
       assert.deepEqual(params, ['19']);
-      assert.match(sql, /v.invoice_date issuedOn/);
+      assert.match(sql, /CAST\(v.invoice_date AS CHAR\) issuedOn/);
       assert.match(sql, /e.subject_type='sales_invoice' AND e.subject_id=v.invoice_id AND e.action='invoice.issued' ORDER BY e.audit_event_id ASC LIMIT 1\) issuedAt,NULL sentAt/);
       assert.match(sql, /SUM\(t.amount\).*t.invoice_id=v.invoice_id AND t.transaction_type='DOWNPAYMENT' AND t.approval_status='approved'/s);
       assert.match(sql, /p.po_id=v.po_id JOIN quotation q ON q.quotation_id=p.quotation_id JOIN inquiry i ON i.inquiry_id=q.inquiry_id WHERE i.inquiry_id=\?/);

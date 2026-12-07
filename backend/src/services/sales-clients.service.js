@@ -3,7 +3,20 @@ import {
   validateSalesClientId,
   validateSalesClientListQuery
 } from '../validation/sales.validation.js';
-import {paymentTermLabel} from '../phase2/core.js';
+import {
+  paymentTermLabel, transaction, one,
+  requireThat, changed, audit, ok
+} from '../phase2/core.js';
+
+import {
+  validateSalesClientProfileUpdate
+} from '../validation/sales-client-profile.validation.js';
+
+import {
+  salesProfileRevision,
+  planSalesProfileChanges,
+  profileColumns
+} from './sales-client-profile-revision.js';
 
 export const clientProfileColumns = `
   CAST(c.client_id AS CHAR) id,
@@ -165,10 +178,70 @@ export function createSalesClientsService({ db }) {
       );
 
       return rows.length
-        ? { success: true, data: project(rows[0]) }
+        ? { success: true, data: { ...project(rows[0]), profileRevision: salesProfileRevision(rows[0]) } }
         : { success: false, code: 'NOT_FOUND' };
     });
   }
 
-  return { list, detail };
+  async function updateProfile(actor, id, input) {
+    const idValidation = validateSalesClientId(id);
+    if (!idValidation.success) return idValidation;
+
+    const validation = validateSalesClientProfileUpdate(input);
+    if (!validation.success) return validation;
+
+    return transaction(db, actor, ['sales'], async (c, identity) => {
+      const current = await one(c,
+        `SELECT ${clientProfileColumns}
+         FROM client c
+         WHERE c.client_id=?
+         FOR UPDATE`,
+        [id]
+      );
+
+      requireThat(current, 'NOT_FOUND');
+
+      const plan = planSalesProfileChanges(
+        current, validation.data
+      );
+
+      requireThat(plan !== null, 'CONFLICT');
+
+      if (plan.fields.length) {
+        const assignments = plan.fields
+          .map(field => `${profileColumns[field]}=?`)
+          .join(',');
+
+        await changed(
+          c,
+          `UPDATE client SET ${assignments} WHERE client_id=?`,
+          [...plan.fields.map(field => plan.changes[field]), id]
+        );
+
+        await audit(
+          c, identity,
+          'client.profile.updated',
+          'client', id,
+          { fields: plan.fields },
+          { fields: plan.fields }
+        );
+      }
+
+      const updated = await one(c,
+        `SELECT ${clientColumns}
+         FROM client c
+         WHERE c.client_id=?`,
+        [id]
+      );
+
+      requireThat(updated, 'SERVICE_UNAVAILABLE');
+
+      return ok({
+        ...project(updated),
+        profileRevision: salesProfileRevision(updated)
+      });
+    });
+  }
+
+  return { list, detail, updateProfile };
 }

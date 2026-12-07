@@ -16,8 +16,8 @@ test("Operations production and dashboard use dedicated authenticated reads", ()
   assert.match(read("OperationsProductionFloor.tsx"), /useProductionJobOrders/);
   assert.match(dashboard, /useOperationsDashboard\(realMode && role === 'operations'\)/);
   assert.match(dashboard, /operationsDashboard\.data\?\.metrics/);
-  assert.match(hook, /getOperationsDashboard\(controller\.signal\)/);
-  assert.match(hook, /request\.current\?\.abort\(\)/);
+  assert.match(hook, /getOperationsDashboard\(signal\)/);
+  assert.match(hook, /useWarehouseRevalidation/);
 });
 
 test("Operations dashboard distinguishes unavailable records from actual results and supports Retry", () => {
@@ -31,5 +31,5 @@ test("Operations dashboard distinguishes unavailable records from actual results
   assert.match(dashboard, /operationsDashboard\.data\.issues\.openComplete/);
   assert.match(dashboard, /operationsDashboard\.data\.issues\.resolvedComplete/);
   assert.match(hook, /data: enabled && state\.key === key \? state\.data : null/);
-  assert.match(hook, /if \(!controller\.signal\.aborted\)/);
+  assert.match(hook, /commit\(\(\) => setState/);
 });

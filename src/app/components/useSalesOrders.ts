@@ -18,6 +18,9 @@ export interface SalesOrderFilters {
 }
 
 export interface SalesOrderRow {
+  itemCount?:number;
+  searchQuotations?:{id:string;reference:string;displayReference?:string;revisionDisplayReference?:string}[];
+  pipelineRequests?:{id:string;kind:string;reason?:string;status:string;requestedAt?:string}[];
   legacyReference?: string;
   id: string;
   reference: string;
@@ -113,7 +116,7 @@ export type SalesOrderDetail = SalesOrderRow & {
   revisionRequests?: {id:string;quotationId:string;quotationReference?:string;quotationDisplayReference?:string;revisionNumber:number;reason:string;status:string;requestedAt:string;fulfilled?:boolean}[];
   items: SalesOrderItem[];
   quotations: unknown[];
-  purchaseOrders: unknown[];
+  purchaseOrders: import('./useSalesOrderDocuments').SalesPurchaseOrder[];
   jobOrders: unknown[];
   invoices: unknown[];
   payments: SalesPayment[];

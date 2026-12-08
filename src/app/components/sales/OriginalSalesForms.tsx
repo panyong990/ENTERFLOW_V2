@@ -86,7 +86,7 @@ export function ReviewQuotationModal({ inquiry, onClose, onSubmit }: { inquiry: 
   };
 
   return (
-    <ModalShell title={`Review & Send Quotation · ${inquiry.code}`} subtitle={`${inquiry.clientName} · ${inquiry.contactPerson} · ${inquiry.paymentTerms}`} onClose={onClose} size="lg">
+    <ModalShell title={`Review & Send Quotation · ${inquiry.code}`} subtitle={`${inquiry.clientName} · ${inquiry.contactPerson} · ${inquiry.paymentTerms}`} onClose={onClose} size="lg" closeOnBackdrop={false}>
       <div className="flex gap-1 border-b border-slate-200 mb-5 -mt-2">
         {[
           { id: "inquiry" as const, label: "1 · Inquiry Details" },

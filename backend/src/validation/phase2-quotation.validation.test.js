@@ -22,6 +22,15 @@ test('saved draft contract retains configured units and explicit fractional quan
   assert.equal(Object.hasOwn(result.data, 'intent'), false);
 });
 
+test('destination is resolved by the writer and legacy supplied values still have format limits', () => {
+  const input = draft();
+  delete input.placeOfDelivery;
+  assert.equal(validatePhase2Quotation(input).success, true);
+  for (const placeOfDelivery of [null, 12, ' ', 'a'.repeat(2001)]) {
+    assert.ok(validatePhase2Quotation({...input,placeOfDelivery}).errors.placeOfDelivery);
+  }
+});
+
 test('custom validity requires a supported positive integer and matching end date', () => {
   const custom = draft();
   custom.validityDays = 14;

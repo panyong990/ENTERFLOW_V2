@@ -26,7 +26,11 @@ export function validatePhase2Quotation(input) {
         (Number.isSafeInteger(input.validityDays) && input.validityDays > 0 && quotationValidityDate(input.issuedOn, input.validityDays) === input.validUntil)));
     check('paymentTermCode', 'Use NET15 or NET30.', () => { paymentTerm(input.paymentTermCode); });
     check('timeOfDelivery', 'Delivery time is required and must contain at most 255 characters.', () => { text(input.timeOfDelivery, 255); });
-    check('placeOfDelivery', 'Delivery place is required and must contain at most 2000 characters.', () => { text(input.placeOfDelivery, 2000); });
+    // Older callers may still send the display value. The write service takes
+    // the destination from the saved quotation or the linked client record.
+    check('placeOfDelivery', 'If supplied, the delivery place must contain 1 to 2000 characters.', () => {
+      if (input.placeOfDelivery !== undefined) text(input.placeOfDelivery, 2000);
+    });
     check('note', 'Note must contain at most 4000 valid Unicode characters.', () => { if (input.note != null) text(input.note, 4000, false); });
     check('noteHighlighted', 'Use a boolean highlight flag.', () => { requireThat(input.noteHighlighted === undefined || typeof input.noteHighlighted === 'boolean'); });
     check('downpaymentPercent', 'Select exactly 20% or 50%.', () => { requireThat([20, 50].includes(Number(input.downpaymentPercent))); });

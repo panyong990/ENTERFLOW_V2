@@ -6,7 +6,7 @@ import { createDocumentWorkflowsService } from './documents.js';
 import { configuredDeliveryMethod, quotationDeliveryMethod } from './delivery-method.js';
 import { quotationAddonPerUnit, quotationDownpaymentCents, quotationLineCents, quotationUnitCosts } from '../../../shared/quotationPricing.mjs';
 import { manilaDate, QUOTATION_VALIDITY_DAYS, quotationDaysBetween, quotationValidityDate } from '../../../shared/quotationValidity.mjs';
-import { calculateProductionDeadline } from '../../../shared/productionDeadline.js';
+import { calculateProductionDeadline, WAREHOUSE_PICKUP_DESTINATION } from '../../../shared/productionDeadline.js';
 import { createQuotationDiagnostics } from '../controllers/service-failure-log.js';
 import { currentRequestId } from '../config/request-context.js';
 import { inquiryReference, inquiryReferenceSql } from './inquiry-reference.js';
@@ -20,7 +20,7 @@ import { validateClientProfileUpdate } from '../validation/client-profile.valida
 import { normalizePhilippinePhone, phoneError } from '../../../src/app/lib/registrationPolicy.mjs';
 import { readWithRegistrationProfile, representativeProfileFields, representativeProjection } from '../services/registration-profile-projection.js';
 import { createPhase2Reads, invoiceColumns, invoiceFrom, invoiceDisplay } from './reads.js';
-import { currentCompanyAddressSql, readWithCompanyAddress, structuredAddressColumns, structuredAddressProjection } from '../services/company-address-projection.js';
+import { currentCompanyAddressSql, readRegisteredQuotationAddress, readWithCompanyAddress, structuredAddressColumns, structuredAddressProjection } from '../services/company-address-projection.js';
 import { validateCurrentAddressUpdate } from '../validation/company-address.validation.js';
 export { inquiryRevision } from './core.js';
 
@@ -452,7 +452,7 @@ export function createSalesOrdersService({
   db, logger = console, storage
 }) {
   const r = createPhase2Reads({
-    db
+    db, includeQuotationDestination: true
   });
   const s = {
     list: r.list,
@@ -616,9 +616,20 @@ export function createSalesOrdersService({
       requireThat(decimal(body.shipping.amount, 2) > 0n, 'VALIDATION_ERROR');
     }
     diagnostics.stage('quotation_lookup');
-    const current = await one(c, 'SELECT CAST(quotation_id AS CHAR) id,revision_no revisionNumber,status FROM quotation WHERE inquiry_id=? AND is_current=1 FOR UPDATE', [inquiryId]);
+    const current = await one(c, 'SELECT CAST(quotation_id AS CHAR) id,revision_no revisionNumber,status,place_of_delivery placeOfDelivery FROM quotation WHERE inquiry_id=? AND is_current=1 FOR UPDATE', [inquiryId]);
     requireThat((body.baseQuotationId ?? null) === (current?.id ?? null), 'QUOTATION_STALE');
     requireThat(!current || ['draft', 'sent', 'rejected', 'expired'].includes(current.status), 'INVALID_STATE');
+    const isPickup = delivery?.deliveryMethodLabel === 'Client Pick-up';
+    const savedDestination = current?.placeOfDelivery;
+    if (savedDestination?.trim() && delivery) {
+      const priorDelivery = await quotationDeliveryMethod(c, current.id, false);
+      const priorWasPickup = priorDelivery.deliveryMethodLabel === 'Client Pick-up' || savedDestination === WAREHOUSE_PICKUP_DESTINATION;
+      requireThat((!priorDelivery.deliveryMethodLabel && !priorWasPickup) || priorWasPickup === isPickup,
+        'QUOTATION_DESTINATION_METHOD_CONFLICT');
+    }
+    const placeOfDelivery = savedDestination?.trim() ? savedDestination : isPickup ? WAREHOUSE_PICKUP_DESTINATION
+      : await readRegisteredQuotationAddress(c, i.clientId, { lock: true });
+    requireThat(placeOfDelivery, 'QUOTATION_ADDRESS_REQUIRED');
     // A sent quotation can only be revised against an approved, not-yet-fulfilled
     // client request. The request row is immutable after review, so fulfillment
     // is represented by an audit event on that exact request.
@@ -781,7 +792,7 @@ export function createSalesOrdersService({
     const validityDays = body.validityDays ?? QUOTATION_VALIDITY_DAYS;
     const validUntil = quotationValidityDate(issuedOn, validityDays);
     requireThat(validUntil && validUntil >= issuedOn, 'QUOTATION_NOT_ELIGIBLE');
-    const quote = await insert(c, `INSERT INTO quotation(quotation_no,inquiry_id,revision_no,quotation_date,valid_until,terms_of_payment,time_of_delivery,place_of_delivery,vat_type,highlight_note,downpayment_percent,downpayment_amount,subtotal,addons_total,total_amount,status,prepared_by_user_id,approved_by_user_id,sent_at,highlight_tag) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,IF(?='sent',UTC_TIMESTAMP(3),NULL),?)`, [ref, inquiryId, rev, issuedOn, validUntil, body.paymentTermCode, text(body.timeOfDelivery, 255), text(body.placeOfDelivery), body.vatType, body.note ?? null, body.downpaymentPercent, downpayment, subtotalAmount, addonAmount, amount, body.status, a.userId, body.status === 'sent' ? a.userId : null,body.status,body.noteHighlighted===true?'NOTE':null]);
+    const quote = await insert(c, `INSERT INTO quotation(quotation_no,inquiry_id,revision_no,quotation_date,valid_until,terms_of_payment,time_of_delivery,place_of_delivery,vat_type,highlight_note,downpayment_percent,downpayment_amount,subtotal,addons_total,total_amount,status,prepared_by_user_id,approved_by_user_id,sent_at,highlight_tag) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,IF(?='sent',UTC_TIMESTAMP(3),NULL),?)`, [ref, inquiryId, rev, issuedOn, validUntil, body.paymentTermCode, text(body.timeOfDelivery, 255), placeOfDelivery, body.vatType, body.note ?? null, body.downpaymentPercent, downpayment, subtotalAmount, addonAmount, amount, body.status, a.userId, body.status === 'sent' ? a.userId : null,body.status,body.noteHighlighted===true?'NOTE':null]);
     for (const addon of addonRecords) {
       diagnostics.stage('quotation_addon_insert');
       await insert(c,

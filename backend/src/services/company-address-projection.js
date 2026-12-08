@@ -25,3 +25,16 @@ export async function readWithCompanyAddress(read) {
     return read(false);
   }
 }
+
+// The caller supplies the client ID read from the authorized inquiry. A ZIP or
+// locality alone is not a deliverable address when the primary address is missing.
+export async function readRegisteredQuotationAddress(connection, clientId, { lock = false } = {}) {
+  const [[client]] = await readWithCompanyAddress(structured => connection.execute(
+    `SELECT c.address_line1 addressLine1,${currentCompanyAddressSql('c.', structured)} companyAddress
+     FROM client c WHERE c.client_id=?${lock ? ' FOR SHARE' : ''}`, [clientId]
+  ));
+  const destination = client?.companyAddress;
+  return client?.addressLine1?.trim() && typeof destination === 'string' &&
+    destination.length <= 2000 && destination.isWellFormed() && destination.trim()
+    ? destination.trim() : null;
+}

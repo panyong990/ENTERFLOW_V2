@@ -730,7 +730,6 @@ function DeliveryDetailModal({
                 label="Delivery Status"
                 value={status.label}
               />
-
               {logisticsInvoiceReference(inquiry) && (
                 <ReceiptField
                   label="SI / Invoice No."
@@ -743,6 +742,11 @@ function DeliveryDetailModal({
                   label="Invoice Amount"
                   value={currency(logisticsInvoiceAmount(inquiry)) ?? "\u2014"}
                 />
+              )}
+              {inquiry.shipment && (
+                <div className="sm:col-span-2 lg:col-span-4">
+                  <ReceiptField label="Delivery Address" value={inquiry.shipment.deliveryAddress || "Not recorded"} />
+                </div>
               )}
             </div>
 

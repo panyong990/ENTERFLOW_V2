@@ -36,9 +36,9 @@ const { availableRows } = compile(`import {invoiceAvailable} from 'model';
   ${portal.slice(filter.start, filter.end)} return myInvoiced;}`, { model });
 
 const quotation = { id: '9', reference: 'QT-009', status: 'accepted', downpaymentPercent: 20, totalAmount: '100.00',
-  paymentTermLabel: '15-Day Terms', lines: [{ id: '31', lineNumber: 1, quantity: 2, description: 'Original filter', unitLabel: 'pc', unitPrice: '50.0000' }] };
+  paymentTermLabel: '15-Day Terms', placeOfDelivery: 'Historical quotation destination', lines: [{ id: '31', lineNumber: 1, quantity: 2, description: 'Original filter', unitLabel: 'pc', unitPrice: '50.0000' }] };
 const baseBundle = invoice => ({ order: { id: '19', reference: 'INQ-019', companyName: 'Fixture', contactPerson: 'Client contact', stageLabel: 'Purchase Order', items: [] },
-  quotations: [quotation, { ...quotation, id: '10', reference: 'QT-010', status: 'sent', lines: [{ ...quotation.lines[0], description: 'Unrelated latest revision', unitPrice: '999.0000' }] }],
+  quotations: [quotation, { ...quotation, id: '10', reference: 'QT-010', status: 'sent', placeOfDelivery: 'Later quotation destination', lines: [{ ...quotation.lines[0], description: 'Unrelated latest revision', unitPrice: '999.0000' }] }],
   purchaseOrder: { id: '16', reference: 'PO-016', businessReference: 'PO-015', status: 'validated', files: [] },
   invoices: [invoice], payments: [], jobOrders: [], shipments: [], errors: [] });
 
@@ -69,11 +69,13 @@ test('the actual Client invoices filter includes an issued invoice without a sen
 
 test('Client and Sales use the same existing invoice format and the linked historical quotation', async () => {
   const invoice = await issuedInvoice(); invoice.purchaseOrderReference='PO-015'; const bundle = baseBundle(invoice);
-  const [view] = adapters.project(bundle, { companyName: 'Fixture', contactPerson: 'Client contact' }, 'invoices');
+  const [view] = adapters.project(bundle, { companyName: 'Fixture', contactPerson: 'Client contact', companyAddress: 'Updated company address' }, 'invoices');
   const html = renderToStaticMarkup(React.createElement(preview.InvoicePreviewModal, { inquiry: view, onClose() {}, canSend: true, onSend() { throw Error('No send action'); } }));
   for (const text of ['INVOICE', 'Product', 'Qty', 'Unit price', 'Amount', 'Payment summary', 'Payment instructions', 'Original filter', 'PO-015', 'Print / Save PDF']) assert(html.includes(text), text);
   assert(!html.includes('SEND INVOICE TO CLIENT')); assert(!html.includes('Draft — Sales review')); assert(!html.includes('Unrelated latest revision'));
   assert.match(html, /Quotation<\/b> QT-009/);
+  assert.match(html, /Place of Delivery<\/b> Historical quotation destination/);
+  assert.doesNotMatch(html, /Later quotation destination|Updated company address/);
   assert.doesNotMatch(html, /QT-010/);
   assert.match(html, /Nov 28, 2026/);
   assert(html.includes('max-w-[820px]')); assert(html.includes('invoice-paper'));

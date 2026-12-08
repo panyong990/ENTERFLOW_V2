@@ -738,21 +738,36 @@ function ClientDetailDrawer({
         {/* Content */}
         <div className="flex-1 overflow-auto p-6 flex flex-col gap-5">
           {/* ─── OVERVIEW TAB ─── */}
-          {tab === "overview" && readOnly && role === "sales" &&
-            !ownerReal && !loading && !loadError &&
-            client.salesProfile && onSalesProfileSaved && retry && (
-              <SalesClientProfileEditor
-                profile={client.salesProfile}
-                onSaved={onSalesProfileSaved}
-                onReload={retry}
-                onNavigationLockChange={locked => {
-                  salesEditorLocked.current = locked;
-                }}
-              />
-            )}
+
 
           {tab === "overview" && (
             <>
+              {readOnly && role === "sales" &&
+                !ownerReal && !loading && !loadError &&
+                client.salesProfile && onSalesProfileSaved && retry ? (
+                <SalesClientProfileEditor
+                  profile={client.salesProfile}
+                  onSaved={onSalesProfileSaved}
+                  onReload={retry}
+                  onNavigationLockChange={locked => {
+                    salesEditorLocked.current = locked;
+                  }}
+                  renderInformation={salesEditing => (
+                    <div className="grid grid-cols-2 gap-3">
+                      <ReadOnlyField label="Company Name" value={client.name} />
+                      {!salesEditing && (
+                        <ReadOnlyField label="Industry" value={client.industry} />
+                      )}
+                      <ReadOnlyField label="Contact Person" value={client.contact} />
+                      <ReadOnlyField label="Phone" value={client.phone} />
+                      <ReadOnlyField label="Email" value={client.email} fullWidth />
+                      {!salesEditing && (
+                        <ReadOnlyField label="Address" value={client.address} fullWidth />
+                      )}
+                    </div>
+                  )}
+                />
+              ) : (
               <section>
                 <div className="font-syne mb-3" style={{ fontSize: 13, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Company Information</div>
                 <div className="grid grid-cols-2 gap-3">
@@ -781,6 +796,7 @@ function ClientDetailDrawer({
                   )}
                 </div>
               </section>
+              )}
 
               <section>
                 <div className="font-syne mb-3" style={{ fontSize: 13, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Quick Stats</div>

@@ -1288,7 +1288,7 @@ if (missingSketchIndex !== -1) {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,0.6)" }} onClick={onClose}>
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,0.6)" }}>
       <div className="bg-white rounded-xl w-full max-w-3xl flex flex-col" style={{ boxShadow: "0 24px 48px rgba(0,0,0,0.3)", maxHeight: "92vh" }} onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="px-6 py-5 border-b border-slate-200 flex items-start justify-between" style={{ backgroundColor: "#1A2B4A" }}>
@@ -1298,7 +1298,7 @@ if (missingSketchIndex !== -1) {
               Filter #{activeIdx + 1} of {products.length} · Step {step} of 5 — {STEPS[step - 1].label}
             </p>
           </div>
-          <button onClick={onClose} className="w-8 h-8 rounded-md hover:bg-white/10 flex items-center justify-center" style={{ color: "white" }}><X size={16} /></button>
+          <button type="button" aria-label="Close order inquiry" disabled={isSubmitting} onClick={() => { if (!submissionStarted.current && !isSubmitting) onClose(); }} className="w-8 h-8 rounded-md hover:bg-white/10 flex items-center justify-center" style={{ color: "white" }}><X size={16} /></button>
         </div>
 
         {submissionError && <div role="alert" className="mx-6 mt-3 rounded-md border border-red-200 bg-red-50 p-3 font-dm text-xs text-red-800">{submissionError}</div>}
@@ -1424,7 +1424,7 @@ if (missingSketchIndex !== -1) {
             <div className="flex flex-col gap-4">
               <div>
                 <div className="font-dm mb-3" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>Quantity *</div>
-                <input type="number" min={10} max={realMode ? 1_000_000 : undefined} step={1} value={active.qty} onChange={(e) => updateActive({ qty: Number(e.target.value) })} className="w-full font-syne px-4 py-3 rounded-md border-2 border-slate-300 outline-none focus:border-slate-500 bg-white" style={{ fontSize: 24, fontWeight: 800, color: "#0F172A" }} />
+                <input type="number" min={10} max={realMode ? 1_000_000 : undefined} step={1} value={active.qty === 0 ? "" : active.qty} onChange={(e) => { const input = e.currentTarget; const normalized = input.value.replace(/^0+(?=\d)/, ""); if (normalized !== input.value) input.value = normalized; updateActive({ qty: Number(normalized) }); }} className="w-full font-syne px-4 py-3 rounded-md border-2 border-slate-300 outline-none focus:border-slate-500 bg-white" style={{ fontSize: 24, fontWeight: 800, color: "#0F172A" }} />
                 <div className="font-dm mt-1" style={{ fontSize: 11, color: !Number.isInteger(active.qty) || active.qty < 10 || (realMode && active.qty > 1_000_000) ? "#C8102E" : "#94A3B8" }}>{!Number.isInteger(active.qty) || active.qty < 10 || (realMode && active.qty > 1_000_000) ? "⚠️ Enter a whole number from 10 to 1,000,000 pcs" : "Minimum 10 pcs"}</div>
               </div>
               <div>
@@ -1527,14 +1527,14 @@ if (missingSketchIndex !== -1) {
 
         {/* Footer / nav */}
         <div className="px-6 py-4 border-t border-slate-200 flex items-center justify-between flex-wrap gap-2">
-          <button onClick={() => setStep((s) => Math.max(1, s - 1))} disabled={step === 1} className="font-dm px-4 py-2.5 rounded-md hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed" style={{ fontSize: 13, fontWeight: 600, color: "#475569" }}>← Back</button>
+          <button type="button" onClick={() => setStep((s) => Math.max(1, s - 1))} disabled={step === 1 || isSubmitting} className="font-dm px-4 py-2.5 rounded-md hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed" style={{ fontSize: 13, fontWeight: 600, color: "#475569" }}>← Back</button>
           <div className="flex items-center gap-2">
             {step < 5 ? (
-              <button onClick={() => (canProceed() ? setStep((s) => s + 1) : toast.error("Please complete the required fields"))} disabled={!canProceed()} className="font-dm px-5 py-2.5 rounded-md text-white hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2" style={{ backgroundColor: "#1A2B4A", fontSize: 13, fontWeight: 700, letterSpacing: 0.4 }}>
+              <button key={`next-step-${step}`} type="button" onClick={(event) => { if (event.detail > 1 || submissionStarted.current) return; if (canProceed()) setStep(current => current === step ? Math.min(5, current + 1) : current); else toast.error("Please complete the required fields"); }} disabled={!canProceed()} className="font-dm px-5 py-2.5 rounded-md text-white hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2" style={{ backgroundColor: "#1A2B4A", fontSize: 13, fontWeight: 700, letterSpacing: 0.4 }}>
                 Next: {STEPS[step].label} →
               </button>
             ) : (
-              <button onClick={submit} disabled={isSubmitting || submissionStarted.current} className="font-dm flex items-center gap-2 px-5 py-2.5 rounded-md text-white disabled:cursor-not-allowed disabled:opacity-60" style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700, letterSpacing: 0.5 }}>
+              <button key="submit-inquiry" type="button" onClick={(event) => { if (event.detail > 1 || step !== 5) return; void submit(); }} disabled={isSubmitting || submissionStarted.current} className="font-dm flex items-center gap-2 px-5 py-2.5 rounded-md text-white disabled:cursor-not-allowed disabled:opacity-60" style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700, letterSpacing: 0.5 }}>
                 <ClipboardList size={15} strokeWidth={2.5} /> {isSubmitting ? "Submitting…" : "Submit Inquiry"}
               </button>
             )}
@@ -5574,6 +5574,20 @@ function ClientPortalPages({ onLogout, clientName = "Client" }: { onLogout?: () 
       {data.realMode && tab !== 'orders' && data.loading && <div role="status" className="px-8 py-3 font-dm text-sm">Loading orders…</div>}
       {data.realMode && tab !== 'orders' && data.error && <div role="alert" className="px-8 py-3 font-dm text-sm">{data.error}<button className="ml-3 underline" onClick={data.refresh}>Retry</button></div>}
       {tab === "orders" && <OrdersTab clientName={clientName} targetInquiryId={targetInquiryId} onTargetHandled={() => setTargetInquiryId(undefined)} onSubmitted={() => setTab("status")} onPayInvoice={(id) => { setPaymentInvoiceId(id); setTab("accounting"); }} />}
+      {tab === "status" && orderViewsPending && !data.loading && !data.error && (
+        <div role="status" className="mx-6 my-4 rounded-lg border border-slate-200 bg-white p-4">
+          <p className="text-sm font-medium text-slate-700">
+            Some order details are not yet available.
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            Refresh your orders to retrieve the latest information.
+          </p>
+          <button type="button" onClick={data.refresh}
+            className="mt-3 text-sm font-semibold text-blue-700 underline">
+            Refresh orders
+          </button>
+        </div>
+      )}
       {tab === "status" && !orderViewsPending && <StatusTab clientName={clientName} targetInquiryId={targetInquiryId} onTargetHandled={() => setTargetInquiryId(undefined)} />}
       {tab === "logistics" && !orderViewsPending && <LogisticsTab clientName={clientName} focusOrderId={targetInquiryId} onTargetHandled={() => setTargetInquiryId(undefined)} />}
       {tab === "accounting" && !orderViewsPending && <ClientAccountingTab clientName={clientName} focusInvoiceId={paymentInvoiceId} onFocusHandled={() => setPaymentInvoiceId(null)} />}

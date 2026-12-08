@@ -10,6 +10,7 @@ import { validatePhase2Quotation } from '../validation/phase2-quotation.validati
 function workflow(options = {}) {
   let serial = 100;
   const quotes=[], lines=[], addons=[], requests=[], audits=[], pos=[];
+  const clients = options.clients ?? new Map([['29', { addressLine1: 'Client site', companyAddress: 'Client site' }]]);
   const h=fixture({...options,handler(sql,p,s) {
     if(options.errorAt?.test(sql)) throw Object.assign(new Error('SYNTHETIC_PRIVATE_SQL_PASSWORD'), {code:'ER_NO_DEFAULT_FOR_FIELD'});
     if (sql.includes('FROM user_account u JOIN role r') && sql.includes('FOR SHARE')) return [{...s.user}];
@@ -17,6 +18,15 @@ function workflow(options = {}) {
     if (sql.includes('FROM client_user WHERE client_id=')) return [{id:'39'}];
     if (sql.includes('FROM inquiry i JOIN client')) return [{...s.inquiry}];
     if (sql.includes('FROM inquiry WHERE inquiry_id=')) return [{...s.inquiry}];
+    if (options.shipment && sql.includes('FROM delivery d JOIN job_order') && sql.includes('deliveryAddress')) {
+      assert.match(sql, /q\.place_of_delivery/);
+      assert.match(sql, /JOIN quotation q ON q\.quotation_id=p\.quotation_id/);
+      return quotes.at(-1) ? [{id:'91',deliveryAddress:quotes.at(-1).placeOfDelivery}] : [];
+    }
+    if (sql.includes('FROM client c WHERE c.client_id=?')) {
+      if (options.legacy && sql.includes('c.barangay')) throw Object.assign(new Error("Unknown column 'c.barangay' in 'field list'"), {code:'ER_BAD_FIELD_ERROR'});
+      return clients.has(p[0]) ? [clients.get(p[0])] : [];
+    }
     if (sql.startsWith('WITH family_rows')) {
       if (!p.includes(s.inquiry.id) && !p.includes(s.inquiry.inquiry_id)) return [];
       const root = quotes.find(quote => quote.revisionNumber === 1);
@@ -92,7 +102,8 @@ function workflow(options = {}) {
     if (sql.includes('FROM quotation_revision_request rr') && sql.includes('NOT EXISTS')) return requests.filter(r=>r.status==='approved' && !audits.some(e=>e.subjectId===r.id && e.action==='quotation.revision_fulfilled')).map(r=>({requestId:r.id,quotationId:r.quotationId})).slice(-1);
     if (sql.includes('FROM quotation_revision_request rr')) return requests.map(r=>({...r,revisionNumber:quotes.find(q=>q.id===r.quotationId).revisionNumber}));
     if (sql.includes('FROM document WHERE document_id=')) return [{document_id:p[0]}];
-    if (sql.includes('FROM delivery_method WHERE')) return p[0] === '82' ? [{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}] : [];
+    if (sql.includes('FROM delivery_method WHERE')) return p[0] === '82' ? [{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}]
+      : p[0] === '83' ? [{deliveryMethodId:'83',deliveryMethodLabel:'Client Pick-up'}] : [];
     if (sql.includes('FROM quotation_addon qa LEFT JOIN delivery_method')) return addons.filter(a=>a.quotationId===p[0] && a.kind==='shipping').map(a=>({deliveryMethodId:'82',deliveryMethodLabel:a.label}));
     if (sql.startsWith('INSERT INTO purchase_order')) {const id=String(++serial);pos.push({id,po_id:id,reference:p[0],quotation_id:p[1],acceptedQuotationId:p[1],receivedAt:'2026-11-25',delivery_method_id:p[4],deliveryMethodId:p[4],deliveryMethodLabel:'Lalamove'});return {affectedRows:1,insertId:id};}
     if (sql.includes('FROM purchase_order p JOIN quotation')) return pos.map(po=>{
@@ -108,6 +119,66 @@ function workflow(options = {}) {
   return {...h,sales,client,as,quotes,lines,addons,requests,audits,pos};
 }
 const body={deliveryMethodId:'82',status:'sent',issuedOn:'2026-11-25',validUntil:'2099-12-31',paymentTermCode:'NET15',timeOfDelivery:'14 days',placeOfDelivery:'Client site',note:'Deliver to reception',downpaymentPercent:20,vatType:'Exclusive',vatRate:12,includeLabor:true,applyMarkup:true,applyVat:true,discountPercent:10,packaging:{materialId:'71',quantity:'2',includeInUnitPrice:false},shipping:{label:'Lalamove',amount:'1.00',includeInUnitPrice:true},costing:[{orderItemId:'11',uomId:'1',laborCost:'5',markupPercent:'10',materials:[{rawMaterialId:'61',qtyPerFilter:'2',uomId:'1'}]}]};
+
+test('new shipment draft and direct send use only the registered address of the linked client', async () => {
+  const clientId = '9007199254740993';
+  const address = 'Unit 4, Alicia, Quezon City, Metro Manila 0123';
+  for (const status of ['draft', 'sent']) {
+    const h = workflow({clients: new Map([[clientId, {addressLine1:'Unit 4',companyAddress:address}],
+      ['29',{addressLine1:'Another client',companyAddress:'Another client with the same company name'}]])});
+    h.state.inquiry.clientId = clientId;
+    assert.equal(result(await h.sales.detail('19')).registeredCompanyAddress, address);
+    const input = {...body,status};
+    if (status === 'draft') delete input.placeOfDelivery;
+    else input.placeOfDelivery = 'Untrusted browser address';
+    result(await h.sales.createQuotation('19',input,actor('sales')));
+    assert.equal(h.quotes[0].placeOfDelivery,address);
+    const reads = h.calls.filter(call => call.sql.includes('FROM client c WHERE c.client_id=?'));
+    assert.deepEqual(reads.map(call=>call.params),[[clientId],[clientId]]);
+    assert.match(reads.at(-1).sql,/FOR SHARE$/);
+  }
+});
+
+test('legacy address is accepted by the compatible projection and kept through a profile change', async () => {
+  const original = '100 Legacy Road, Pasig 1600';
+  const clients = new Map([['29',{addressLine1:original,companyAddress:original}]]);
+  const h = workflow({clients,legacy:true,shipment:true});
+  const draft = result(await h.sales.createQuotation('19',{...body,status:'draft'},actor('sales')));
+  const queries = h.calls.filter(call=>call.sql.includes('FROM client c WHERE c.client_id=?'));
+  assert.equal(queries.length,2);
+  assert.match(queries[0].sql,/c\.barangay/);
+  assert.doesNotMatch(queries[1].sql,/c\.barangay/);
+  clients.set('29',{addressLine1:'Updated address',companyAddress:'Updated address'});
+  result(await h.sales.createQuotation('19',{...body,baseQuotationId:draft.id,placeOfDelivery:'Updated address'},actor('sales')));
+  assert.deepEqual(h.quotes.map(row=>row.placeOfDelivery),[original,original]);
+  assert.equal(result(await h.sales.detail('19')).registeredCompanyAddress,'Updated address');
+  assert.equal(result(await h.sales.delivery('19')).shipments[0].deliveryAddress,original);
+  h.as('client');
+  assert.equal(result(await h.client.quotations('29','19'))[0].placeOfDelivery,original);
+  assert.equal(Object.hasOwn(result(await h.client.detailOrder('29','19')),'registeredCompanyAddress'),false);
+});
+
+test('missing registered address rejects shipment writes, but a new pickup needs no client address', async () => {
+  const h = workflow({clients:new Map([['29',{addressLine1:null,companyAddress:'0123'}]])});
+  for (const status of ['draft','sent']) {
+    result(await h.sales.createQuotation('19',{...body,status},actor('sales')),'QUOTATION_ADDRESS_REQUIRED');
+    assert.equal(h.quotes.length,0);
+  }
+  result(await h.sales.createQuotation('19',{...body,deliveryMethodId:'83',shipping:{...body.shipping,label:'Client Pick-up'}},actor('sales')));
+  assert.equal(h.quotes[0].placeOfDelivery,'Pick up from Enter-Fil warehouse');
+});
+
+test('saving and sending an existing quotation preserve its stored destination byte for byte',async()=>{
+  const h=workflow();
+  const old=result(await h.sales.createQuotation('19',{...body,status:'draft'},actor('sales')));
+  const placeOfDelivery='  Confirmed client site\nReceiving Dock  ';
+  h.quotes[0].placeOfDelivery=placeOfDelivery;
+  const draft=result(await h.sales.createQuotation('19',{...body,status:'draft',baseQuotationId:old.id,placeOfDelivery},actor('sales')));
+  result(await h.sales.createQuotation('19',{...body,baseQuotationId:draft.id,placeOfDelivery},actor('sales')));
+  assert.deepEqual(h.quotes.map(row=>row.placeOfDelivery),[placeOfDelivery,placeOfDelivery,placeOfDelivery]);
+  h.as('client');
+  assert.equal(result(await h.client.quotations('29','19'))[0].placeOfDelivery,placeOfDelivery);
+});
 
 test('connected offline quotation draft/send, client revision, revised send, acceptance and PO processing preserve history',async()=>{
   const h=workflow();

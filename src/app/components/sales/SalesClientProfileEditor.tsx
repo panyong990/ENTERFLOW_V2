@@ -1,6 +1,7 @@
 import { IndustryInput } from "../PhilippineLocationFields";
 import { registrationEntryError } from "../../lib/registrationPolicy.mjs";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Pencil } from "lucide-react";
 import { updateSalesClientProfile } from "../../api/salesClients.js";
 import { CompanyAddressFields, changedCompanyAddress, companyAddressDraft, validateCompanyAddressDraft, type CompanyAddress, type CompanyAddressProfile } from "../CompanyAddressFields";
 
@@ -25,10 +26,11 @@ type Props = {
   onSaved: (profile: SalesEditableProfile) => void;
   onReload: () => void;
   onNavigationLockChange?: (busy: boolean) => void;
+  renderInformation: (editing: boolean) => ReactNode;
 };
 
 export function SalesClientProfileEditor({
-  profile, onSaved, onReload, onNavigationLockChange
+  profile, onSaved, onReload, onNavigationLockChange, renderInformation
 }: Props) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(() => profileDraft(profile));
@@ -119,16 +121,36 @@ export function SalesClientProfileEditor({
   return (
     <section
       aria-label="Edit company profile"
-      className="rounded-lg border border-slate-200 p-4 space-y-3"
+      className="space-y-3"
     >
-      <h3 className="text-sm font-semibold text-slate-800">
-        Company Profile
-      </h3>
+      <div className="flex items-center justify-between gap-3">
+        <h3
+          className="font-syne"
+          style={{
+            fontSize: 13,
+            fontWeight: 700,
+            color: "#64748B",
+            letterSpacing: 0.5,
+            textTransform: "uppercase"
+          }}
+        >
+          Company Information
+        </h3>
 
-      <p className="text-xs text-slate-500">
-        Edit industry and company address details.
-        Account identity and registered contacts remain unchanged.
-      </p>
+        {!editing && !reloadRequired && (
+          <button
+            type="button"
+            onClick={startEditing}
+            aria-label="Edit company profile"
+            title="Edit company information"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            <Pencil size={14} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
+      {(!editing || reloadRequired) && renderInformation(false)}
 
       {error && (
         <p role="alert" className="text-sm text-red-700">{error}</p>
@@ -155,15 +177,7 @@ export function SalesClientProfileEditor({
         >
           Reload current profile
         </button>
-      ) : !editing ? (
-        <button
-          type="button"
-          onClick={startEditing}
-          className="rounded border px-3 py-2 text-sm font-semibold"
-        >
-          Edit company profile
-        </button>
-      ) : (
+      ) : !editing ? null : (
         <>
           <div className="block text-sm">
             <label htmlFor="sales-profile-industry" className="block mb-1 text-slate-600">Industry</label>

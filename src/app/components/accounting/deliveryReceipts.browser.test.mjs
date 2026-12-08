@@ -47,7 +47,11 @@ test('search beyond 100 is debounced, resets page and retains global KPIs; filte
   await page.getByRole('button',{name:'GENERATED',exact:true}).click();await page.getByText('Showing 1–6 of 88 records.').waitFor();await page.getByRole('button',{name:'SIGNED DR RECEIVED',exact:true}).click();await page.waitForTimeout(350);assert.equal(calls.at(-1).query.filter,'signed');assert.match(await page.getByRole('region',{name:'Delivery Receipt summaries'}).textContent(),/88/);
 });
 test('details load only on expansion; PO/items and signed document use existing authorized preview',async t=>{
-  const {page,calls}=await open(t);await ready(page);await cards(page).first().getByRole('button').first().click();await page.getByText('PO-1',{exact:true}).waitFor();assert.equal(calls.filter(c=>c.path.endsWith('/delivery-receipts/1')).length,1);assert.match(await cards(page).first().textContent(),/2 pcs/);assert.match(await cards(page).first().textContent(),/FULFILLMENT COMPLETED/);
+  const {page,calls}=await open(t,{custom:async(route,{records,call})=>{
+    if(call.method!=='GET' || !call.path.endsWith('/delivery-receipts/1'))return false;
+    await send(route,{...records[0],placeOfDelivery:'Recorded quotation destination',clientAddress:'Updated company address'});
+    return true;
+  }});await ready(page);await cards(page).first().getByRole('button').first().click();await page.getByText('PO-1',{exact:true}).waitFor();assert.equal(calls.filter(c=>c.path.endsWith('/delivery-receipts/1')).length,1);assert.match(await cards(page).first().textContent(),/2 pcs/);assert.match(await cards(page).first().textContent(),/FULFILLMENT COMPLETED/);
   const signedTrigger=page.getByRole('button',{name:'VIEW SIGNED DR'});
   await signedTrigger.click();
   const signedViewer=page.getByRole('dialog',{name:'Signed Delivery Receipt',exact:true});
@@ -59,6 +63,9 @@ test('details load only on expansion; PO/items and signed document use existing 
   const officialPreview=page.getByRole('dialog',{name:'Delivery Receipt preview',exact:true});
   await officialPreview.waitFor();
   assert.match(await officialPreview.textContent(),/DR-1/);
+  await officialPreview.getByText('Delivery Address',{exact:true}).waitFor();
+  await officialPreview.getByText('Recorded quotation destination',{exact:true}).waitFor();
+  assert.equal(await officialPreview.getByText('Updated company address',{exact:true}).count(),0);
 });
 test('generation and handoff refresh page, details and global counts with existing confirmation actions',async t=>{
   const {page,calls}=await open(t);await ready(page);await cards(page).nth(2).getByRole('button').first().click();await page.getByRole('button',{name:'GENERATE DELIVERY RECEIPT',exact:true}).click();const dialog=page.getByRole('alertdialog');await dialog.getByRole('button',{name:'GENERATE DELIVERY RECEIPT',exact:true}).click();await page.getByText('DR-3',{exact:true}).waitFor();assert.equal(calls.filter(c=>c.method==='POST'&&c.path.endsWith('/generate-receipt')).length,1);assert.ok(calls.filter(c=>c.path.endsWith('/delivery-receipts/3')).length>=2);

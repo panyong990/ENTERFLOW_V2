@@ -51,7 +51,7 @@ export function RealQuotationPreparation({ orderId, detail, onClose, onSaved }: 
     });
     return () => controller.abort();
   }, [orderId, attempt]);
-  if (!history) return <ModalShell title={`Review & Send Quotation · ${detail.reference}`} onClose={onClose} size="lg">
+  if (!history) return <ModalShell title={`Review & Send Quotation · ${detail.reference}`} onClose={onClose} size="lg" closeOnBackdrop={false}>
     {loadError ? <><p role="alert">{loadError}</p><button type="button" onClick={() => setAttempt(value => value + 1)}>Retry quotation history</button></> : <p role="status">Loading saved quotation inputs…</p>}
   </ModalShell>;
   return <QuotationPreparationForm key={orderId} orderId={orderId} detail={detail} onClose={onClose} onSaved={onSaved} history={history} />;
@@ -234,7 +234,7 @@ if (!pcsUomId) {
     const deliveryMethod = deliveryMethods.find(method => method.name === doc.deliveryMethod);
     if (doc.deliveryMethod && !deliveryMethod) { setError("Selected delivery method is unavailable in database reference data. Refresh and try again."); return; }
     if (status === "sent" && !deliveryMethod) { setError("Select a valid delivery method before sending the quotation."); return; }
-    if (!doc.placeOfDelivery.trim()) { setError("Place of delivery is required."); return; }
+    if (!doc.placeOfDelivery.trim()) { setError("Place of delivery is required. Update the registered company address in the client profile, then reopen the inquiry."); return; }
     if (!doc.timeOfDelivery.trim()) { setError("Time of delivery is required."); return; }
     if (![20, 50].includes(doc.downpaymentPercent ?? 0)) { setError("Select the required 20% or 50% downpayment."); return; }
     const issuedOn = manilaDate();
@@ -330,9 +330,13 @@ for (let index = 0; index < detail.items.length; index++) {
         await getSalesOrder(orderId) as SalesOrderDetail
       ) as SalesOrderDetail;
 
-      if (differsFromOriginal(current)) {
+      const addressChanged = !restored.document?.placeOfDelivery.trim() && doc.deliveryMethod !== "Client Pick-up" &&
+        current.registeredCompanyAddress !== detail.registeredCompanyAddress;
+      if (addressChanged || differsFromOriginal(current)) {
         setFreshnessConflict(true);
-        setError("The order or quotation changed. Your edits are retained. Review the latest order before saving or sending.");
+        setError(addressChanged
+          ? "The registered company address changed. Your edits are retained. Reopen the inquiry to review the new address."
+          : "The order or quotation changed. Your edits are retained. Review the latest order before saving or sending.");
         lock.current = false;
         setSaving(false);
         return;
@@ -401,7 +405,7 @@ discountPercent: config.discountPct ?? 0,
     } catch { setError('Quotation history could not be checked. Your edits are retained; do not resubmit until the outcome is confirmed.'); }
     finally { lock.current = false; setCheckingOutcome(false); }
   };
-  return <ModalShell title={`Review & Send Quotation · ${detail.reference}`} subtitle={`${detail.companyName} · ${detail.contactPerson || "Contact unavailable"} · ${detail.paymentTermLabel || detail.paymentTermCode}`} onClose={() => { if (!saving && !checkingOutcome) onClose(); }} size="lg">
+  return <ModalShell title={`Review & Send Quotation · ${detail.reference}`} subtitle={`${detail.companyName} · ${detail.contactPerson || "Contact unavailable"} · ${detail.paymentTermLabel || detail.paymentTermCode}`} onClose={() => { if (!saving && !checkingOutcome) onClose(); }} size="lg" closeOnBackdrop={false}>
     {uncertain && <section role="alert" className="mb-3 rounded border border-amber-300 bg-amber-50 p-3 text-sm">
       <p>The save/send outcome is uncertain. Your edits are retained. Check saved quotation history before starting another submission.</p>
       <button type="button" disabled={checkingOutcome} onClick={() => void checkOutcome()}>{checkingOutcome ? 'Checking…' : 'Check saved quotation state'}</button>
@@ -447,7 +451,7 @@ discountPercent: config.discountPct ?? 0,
 
   setActiveTab("quote");
 }} /></div>
-    <div hidden={activeTab!=="quote"}><QuotationBuilder inquiry={inquiry} manufacturingUnitCost={Number.NaN} productsManufacturingUnitCosts={previewUnitPrices} vatType={costs[0]?.vatType ?? "Exclusive"} onSendToClient={() => {}} serverPreparation={{busy:saving || orderChanged,initialValidityDays:restored.latest && ["draft","approved"].includes(restored.latest.status) ? quotationDaysBetween(restored.latest.issuedOn, restored.latest.validUntil) : undefined,onSaveDraft:doc => void prepare("draft",doc),onSendToClient:doc => void prepare("sent",doc)}} /></div>
+    <div hidden={activeTab!=="quote"}><QuotationBuilder inquiry={inquiry} manufacturingUnitCost={Number.NaN} productsManufacturingUnitCosts={previewUnitPrices} vatType={costs[0]?.vatType ?? "Exclusive"} onSendToClient={() => {}} serverPreparation={{busy:saving || orderChanged,registeredCompanyAddress:detail.registeredCompanyAddress,initialValidityDays:restored.latest && ["draft","approved"].includes(restored.latest.status) ? quotationDaysBetween(restored.latest.issuedOn, restored.latest.validUntil) : undefined,onSaveDraft:doc => void prepare("draft",doc),onSendToClient:doc => void prepare("sent",doc)}} /></div>
     </fieldset>
   </ModalShell>;
 }

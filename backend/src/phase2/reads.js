@@ -11,6 +11,7 @@ import { validateSalesOrderListQuery } from '../validation/sales.validation.js';
 import { manilaDate, quotationDaysBetween } from '../../../shared/quotationValidity.mjs';
 import {createOrderReadContext} from './order-read-context.js';
 import {ledgerActivationColumns,ledgerLifecycleSql} from './accounting-ledger-policy.js';
+import { readRegisteredQuotationAddress } from '../services/company-address-projection.js';
 export function termDisplay(row) {
   return {
     ...row,
@@ -176,6 +177,7 @@ const clientShipment = row => ({
 export function createPhase2Reads({
   db,
   clientId = null,
+  includeQuotationDestination = false,
   logger = console
 }) {
   const read = (database, work, operation) => databaseRead(database, work, error => logServiceFailure({logger, operation: `orders.read.${operation}`, requestId: currentRequestId(), stage: 'related_read', error}));
@@ -281,6 +283,9 @@ export function createPhase2Reads({
       const cancellationHistory = await rows(c, `SELECT CAST(request_id AS CHAR) id,CAST(quotation_id AS CHAR) quotationId,CAST(po_id AS CHAR) purchaseOrderId,reason,'client' requestedBy,status resolution,submitted_at requestedAt,reviewed_at resolvedAt,review_note response FROM cancellation_request WHERE inquiry_id=? ORDER BY request_id`, [inquiryId]);
       const result = {
         ...publicInquiry(inquiry, clientId),
+        ...(includeQuotationDestination && !clientId ? {
+          registeredCompanyAddress: await readRegisteredQuotationAddress(c, inquiry.clientId)
+        } : {}),
         items,
         revisionRequests,
         cancellationHistory,

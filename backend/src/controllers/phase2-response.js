@@ -1,4 +1,7 @@
+import { registeredRepresentativeError } from '../../../src/app/lib/registrationPolicy.mjs';
+
 export const phase2Errors={
+  INQUIRY_CONTACT_REQUIRED:[422,registeredRepresentativeError],
   DELIVERY_METHOD_REQUIRED:[409,'A valid delivery method must be recorded on the accepted quotation and purchase order. Historical records require an approved correction.'],
   PRODUCTION_DEADLINE_INVALID:[400,'The production deadline must match the accepted quotation timeframe and final delivery method. Reload and calculate again.'],
   VALIDATION_ERROR:[400,'Invalid request.'],FORBIDDEN:[403,'This action is not permitted.'],NOT_FOUND:[404,'Record was not found.'],

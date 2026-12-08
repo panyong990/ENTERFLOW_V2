@@ -54,6 +54,21 @@ test('multipart endpoint binds authenticated identities, line numbers and the id
   assert.equal(args.files[0].buffer.toString(), '%PDF-1.7\nsketch');
 });
 
+test('both submission transports return an actionable validation response for a missing registered contact', async t => {
+  const multipart = await harness(t, { failCode: 'INQUIRY_CONTACT_REQUIRED' });
+  const json = await harness(t, { json: true, failCode: 'INQUIRY_CONTACT_REQUIRED' });
+  const results = await Promise.all([
+    multipart.request('/api/documents/client/inquiries', { method: 'POST', body: form() }),
+    json.request('/api/client/orders', { method: 'POST', body: JSON.stringify(input), headers: { 'Content-Type': 'application/json' } })
+  ]);
+  for (const response of results) {
+    assert.equal(response.status, 422);
+    const body = await response.json();
+    assert.equal(body.code, 'INQUIRY_CONTACT_REQUIRED');
+    assert.match(body.message, /Ask your administrator/);
+  }
+});
+
 test('missing, duplicate, malformed, unexpected and mismatched multipart parts are rejected', async t => {
   const h = await harness(t);
   const variants = [form({ lines: [1], parts: [] }), form({ lines: [], parts: [['sketch:1', 'a.pdf', 'x']] }), form({ parts: [['wrong', 'a.pdf', 'x']] }), form({ raw: '{' }), form({ parts: [['sketch:1', 'a.pdf', 'x'], ['sketch:1', 'a.pdf', 'x']] }), form({ extra: ['unexpected', 'value'] }), form({ extra: ['inquiry', '{}'] }), form({ lines: [1, 1] })];

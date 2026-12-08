@@ -71,16 +71,16 @@ test("Real Company Settings preserve read-only identity and support only the app
   const source = await readFile(new URL("../ClientPortal.tsx", import.meta.url), "utf8");
   assert.match(source, /const displayCompanyName = realMode \? profile\?\.companyName/);
   const preference = await readFile(new URL("./DeliveryPreference.tsx", import.meta.url), "utf8");
-  assert.match(source, /realMode \? <DeliveryPreference\/>/);
+  assert.match(source, /realMode \? <DeliveryPreference value=/);
   assert.match(source, /<DeliveryPreference readOnly\/>/);
-  assert.match(preference, /saveProfile\(\{preferredDeliveryMethodId:expected\}\)/);
+  assert.match(source, /preferredDeliveryMethodId: deliveryDraft \|\| null/);
   assert.match(preference, /Existing quotations, purchase orders, invoices and shipments remain unchanged/);
   assert.match(preference, /Pick-up contacts and notification opt-outs remain unavailable/);
   assert.match(source, /Notification preferences are unavailable for this account/);
   assert.match(source, /saveProfile\(\{ addressComponents,/);
   assert.match(source, /Contact Person remains read-only/);
-  assert.match(source, /disabled=\{realMode \? !profileDirty \|\| profileSaving \|\| !profile : false\}/);
-  assert.match(source, /disabled=\{realMode\} onChange=\{\(e\) => setContactName/);
+  assert.match(source, /disabled=\{realMode \? !\(profileDirty \|\| deliveryDirty\) \|\| profileSaving \|\| !profile : false\}/);
+  assert.match(source, /settings-contact-first-name[\s\S]*?readOnly/);
 });
 
 test("authenticated Client data is read from scoped APIs without Demo data adapters", async () => {

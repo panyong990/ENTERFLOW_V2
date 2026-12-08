@@ -2,6 +2,15 @@ export const MAX_INQUIRY_PRODUCTS = 50;
 export const MAX_SKETCH_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_SKETCH_TOTAL_BYTES = 25 * 1024 * 1024;
 
+export function inquirySubmissionValidationMessage(code, errors) {
+  if (code !== "VALIDATION_ERROR" || !errors) return null;
+  if (errors.contactPerson === "Contact person is required.") {
+    return "The inquiry service is running an older version. Ask your administrator to update it, then retry. Your inquiry and sketches are still here.";
+  }
+  const messages = [...new Set(Object.values(errors).filter(value => typeof value === "string" && value.trim()))];
+  return messages.length ? messages.join(" ") : null;
+}
+
 const specificationLimits = {
   media: 255,
   innerCore: 255,
@@ -22,8 +31,6 @@ const sketchMimeTypes = {
 
 export function validateClientInquiryDraft(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return "Inquiry details are invalid.";
-  if (typeof input.contactPerson !== "string" || !input.contactPerson.trim()) return "Contact person is required.";
-  if (input.contactPerson.trim().length > 160) return "Contact person must be 160 characters or fewer.";
   if (!["NET15", "NET30"].includes(input.paymentTermCode)) return "Select a supported payment term.";
   if (input.requestedDeliveryDate != null &&
       (typeof input.requestedDeliveryDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(input.requestedDeliveryDate))) {

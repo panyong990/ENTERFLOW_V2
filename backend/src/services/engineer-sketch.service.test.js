@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createEngineerSketchService } from './engineer-sketch.service.js';
+import { validateClientInquiry } from '../validation/client-inquiry.validation.js';
 
 const key = '11111111-1111-4111-8111-111111111111';
 const input = { contactPerson: 'Client', paymentTermCode: 'NET30', products: [{ type: 'AIRFIL', filterName: 'Filter', quantity: 10, specifications: { media: 'Glass' } }] };
@@ -42,6 +44,10 @@ function harness(options = {}) {
           return [options.denied ? [] : [{ id: owner }]];
         }
         if(sql.includes('FROM user_account u JOIN role r')&&sql.includes('FOR SHARE'))return [options.deniedUser?[]:[{userId:'9',roleCode:params[0]==='11'?'sales':'client',status:'active',clientId:params[0]==='11'?null:params[0]==='10'?'22':owner??'21',clientStatus:'active',mustChangePassword:0}]];
+        if(sql.includes('SELECT contact_person contactPerson')) {
+          assert.equal(params[0], owner);
+          return [[{ contactPerson: options.missingContact ? null : `Registered contact ${owner}` }]];
+        }
         if (sql.startsWith('SELECT after_value new_value')) {
           assert.ok(unlock, 'receipt read requires the client-row mutex');
           assert.match(sql, /FOR UPDATE/);
@@ -58,7 +64,7 @@ function harness(options = {}) {
         }
         if (sql.startsWith('INSERT INTO document_sequences')) return [{ affectedRows: 1 }];
         if (sql.startsWith('SELECT `last_value`')) return [[{ last_value: ++state.next }]];
-        if (sql.startsWith('INSERT INTO inquiry(')) { const id = String(++state.next); save('orders', { id, clientId: params[1] }); return [{ insertId: id, affectedRows: 1 }]; }
+        if (sql.startsWith('INSERT INTO inquiry(')) { const id = String(++state.next); save('orders', { id, clientId: params[1], contactPerson: params[2] }); return [{ insertId: id, affectedRows: 1 }]; }
         if (sql.startsWith('INSERT INTO inquiry_item')) return [{ insertId: String(++state.next), affectedRows: 1 }];
         if (sql.startsWith('INSERT INTO document')) { const id = String(++state.next); save('files', { id, params }); return [{ insertId: id, affectedRows: 1 }]; }
         if (sql.startsWith('UPDATE inquiry_item SET sketch_document_id')) { if (options.linkFails) throw new Error('Link failure'); save('links', params); return [{ affectedRows: 1 }]; }
@@ -98,6 +104,7 @@ test('one sketch commits inquiry, metadata, link and receipt together with no ob
   const result = await h.submit();
   assert.equal(result.success, true);
   assert.equal(h.state.orders.length, 1);
+  assert.equal(h.state.orders[0].contactPerson, 'Registered contact 21');
   assert.equal(h.state.files.length, 1);
   assert.equal(h.state.links.length, 1);
   assert.equal(h.state.receipts.length, 1);
@@ -249,10 +256,39 @@ test('retries and concurrent service instances serialize receipt-check/create un
 test('same client/key with changed content conflicts; different clients have separate key namespaces', async () => {
   const h = harness();
   await h.submit();
-  assert.equal((await h.submit({ input: { ...input, contactPerson: 'Changed' } })).code, 'SUBMISSION_CONFLICT');
+  assert.equal((await h.submit({ input: { ...input, contactPerson: 'Changed' } })).success, true);
+  assert.equal((await h.submit({ input: { ...input, generalNotes: 'Changed' } })).code, 'SUBMISSION_CONFLICT');
   assert.equal((await h.service.status({ clientId: '22', userId: '10', submissionKey: key })).data, null);
   assert.equal((await h.submit({ clientId: '22', userId: '10' })).success, true);
   assert.equal(h.state.orders.length, 2);
+  assert.equal(h.state.orders[1].contactPerson, 'Registered contact 22');
+});
+
+test('missing registered contact rolls back the inquiry and cleans staged sketches', async () => {
+  const h = harness({ missingContact: true });
+  assert.equal((await h.submit()).code, 'INQUIRY_CONTACT_REQUIRED');
+  assert.equal(h.state.orders.length, 0);
+  assert.equal(h.state.receipts.length, 0);
+  assert.equal(h.state.objects.size, 0);
+});
+
+test('a pre-upgrade receipt replays after the registered contact changes', async () => {
+  const options = {};
+  const h = harness(options);
+  const result = await h.submit();
+  assert.equal(result.success, true);
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const sketch = pdf();
+  const oldReceipt = JSON.parse(h.state.receipts[0].new_value);
+  oldReceipt.digest = hash(JSON.stringify({
+    inquiry: { contactPerson: input.contactPerson, ...validateClientInquiry(input).data },
+    sketches: [{ lineNumber: 1, filename: sketch.filename, mimeType: sketch.mimeType, sizeBytes: sketch.buffer.length, sha256: hash(sketch.buffer) }]
+  }));
+  h.state.receipts[0].new_value = JSON.stringify(oldReceipt);
+  options.missingContact = true;
+  assert.deepEqual(await h.submit(), result);
+  assert.equal(h.state.orders.length, 1);
+  assert.equal(h.state.puts, 1);
 });
 
 test('lost COMMIT response preserves objects and status/retry recovers the committed inquiry', async () => {
@@ -295,7 +331,7 @@ test('disconnect during upload rolls back before inquiry creation and cleans con
 
 test('concurrent changed payload cannot create a second inquiry for an existing key', async () => {
   const h = harness();
-  const results = await Promise.all([h.submit(), h.submit({ input: { ...input, contactPerson: 'Other contact' } })]);
+  const results = await Promise.all([h.submit(), h.submit({ input: { ...input, generalNotes: 'Other notes' } })]);
   assert.equal(results.filter(result => result.success).length, 1);
   assert.equal(results.filter(result => result.code === 'SUBMISSION_CONFLICT').length, 1);
   assert.equal(h.state.orders.length, 1);

@@ -30,8 +30,6 @@ export function validateClientInquiry(input) {
   const errors = {};
   if (!input || typeof input !== 'object' || Array.isArray(input)) return { success: false, code: 'VALIDATION_ERROR', errors: { body: 'A JSON object is required.' } };
 
-  const contactError = text(input.contactPerson, 'Contact person', 160, true);
-  if (contactError) errors.contactPerson = contactError;
   if (!['NET15', 'NET30'].includes(input.paymentTermCode)) errors.paymentTermCode = 'A supported payment term is required.';
   if (input.requestedDeliveryDate !== undefined && input.requestedDeliveryDate !== null &&
       (typeof input.requestedDeliveryDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input.requestedDeliveryDate))) {
@@ -69,7 +67,7 @@ export function validateClientInquiry(input) {
   return Object.keys(errors).length ? { success: false, code: 'VALIDATION_ERROR', errors } : {
     success: true,
     data: {
-      contactPerson: input.contactPerson.trim(), paymentTermCode: input.paymentTermCode,
+      paymentTermCode: input.paymentTermCode,
       requestedDeliveryDate: input.requestedDeliveryDate || null, generalNotes: input.generalNotes?.trim() || null,
       products: input.products.map(product => ({
         type: product.type, filterName: product.filterName.trim(), quantity: product.quantity,...(product.filterTypeId?{filterTypeId:product.filterTypeId}:{}),

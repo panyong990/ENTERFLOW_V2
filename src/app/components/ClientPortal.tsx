@@ -1,5 +1,5 @@
 import { IndustryInput } from "./PhilippineLocationFields";
-import { normalizePhilippinePhone, phoneError, registrationEntryError } from "../lib/registrationPolicy.mjs";
+import { normalizePhilippinePhone, phoneError, registeredRepresentativeError, registeredRepresentativeName, registrationEntryError } from "../lib/registrationPolicy.mjs";
 import { CompanyAddressFields, changedCompanyAddress, companyAddressDraft, validateCompanyAddressDraft, type CompanyAddress } from "./CompanyAddressFields";
 import { resolveOrderWorkflow } from '../../../shared/orderWorkflowStatus.mjs';
 import ClientReceiptViewer, { type ClientReceiptPreview } from "./ClientReceiptViewer";
@@ -59,7 +59,7 @@ import { recoveryKey, retainRecoveryKey } from "../api/inquiryRecovery";
 import { EngineerSketchSection } from "./EngineerSketches";
 import { displayNumber, product, type ClientView } from "./client/adapters";
 import { invoiceAvailable } from "./client/model";
-import { MAX_INQUIRY_PRODUCTS, validateClientInquiryDraft, validateInquirySketchFile } from "./client/inquiryValidation.mjs";
+import { MAX_INQUIRY_PRODUCTS, inquirySubmissionValidationMessage, validateClientInquiryDraft, validateInquirySketchFile } from "./client/inquiryValidation.mjs";
 import { JOTemplateModal, type JOTemplateData } from "./JOTemplateModal";
 import { quotationVatLabel, QuotationPreviewModal } from "./client/QuotationPreviewModal";
 import { OfficialReceiptPreviewModal } from "./OfficialReceiptPreviewModal";
@@ -1019,7 +1019,7 @@ function NewOrderWizardModal({ clientName, reorderSource, reorderQuantities, onC
   onClose: () => void;
   onSubmitted: () => void;
 }) {
-  const { realMode } = useClientData();
+  const { realMode, profile } = useClientData();
   const loadProductSketchAttachment = useProductSketchLoader();
   const { real, demo } = useOrders();
   const { addInquiryWithProductSketches } = real;
@@ -1027,6 +1027,7 @@ function NewOrderWizardModal({ clientName, reorderSource, reorderQuantities, onC
 
   const [step, setStep] = useState(1);
   const [contactPerson, setContactPerson] = useState(reorderSource?.contactPerson ?? "");
+  const registeredContact = registeredRepresentativeName(profile);
   const [paymentTerms, setPaymentTerms] = useState<"15-Day Terms" | "30-Day Terms">(reorderSource?.paymentTerms ?? "30-Day Terms");
   const [requestedDeliveryDate, setRequestedDeliveryDate] = useState("");
   const [generalNotes, setGeneralNotes] = useState(reorderSource ? `Reorder of ${reorderSource.joNumber ?? reorderSource.code}` : "");
@@ -1211,7 +1212,6 @@ if (missingSketchIndex !== -1) {
     if (!realMode) { await submitDemo(); return; }
     if (submissionStarted.current) return;
     const input: ClientInquiryInput = {
-        contactPerson: contactPerson.trim(),
         paymentTermCode: paymentTerms === "30-Day Terms" ? "NET30" : "NET15",
         requestedDeliveryDate: requestedDeliveryDate || null,
         generalNotes: generalNotes.trim() || null,
@@ -1234,7 +1234,9 @@ if (missingSketchIndex !== -1) {
           },
         })),
       };
-    const validationError = validateClientInquiryDraft(input);
+    const validationError = profile && !registeredContact && !submissionKey.current
+      ? registeredRepresentativeError
+      : validateClientInquiryDraft(input);
     if (validationError) {
       setSubmissionError(validationError);
       toast.error(validationError);
@@ -1265,8 +1267,13 @@ if (missingSketchIndex !== -1) {
       submissionStarted.current = false;
       const uncertain = !(error instanceof ApiError) || ['NETWORK_ERROR', 'INVALID_RESPONSE', 'SUBMISSION_UNCONFIRMED', 'SUBMISSION_CONFLICT', 'SERVICE_UNAVAILABLE'].includes(error.code ?? '');
       if (!uncertain) pendingInquiry.current = null;
-      const message = error instanceof Error ? error.message : 'The inquiry could not be confirmed.';
-      setSubmissionError(message + (uncertain ? ' Keep this form open. Retry checks the original inquiry and resends the same details and sketches safely.' : ' Review the files and retry.'));
+      const apiError = error instanceof ApiError ? error : null;
+      const validationMessage = inquirySubmissionValidationMessage(apiError?.code, apiError?.errors);
+      const message = validationMessage ?? (error instanceof Error ? error.message : 'The inquiry could not be confirmed.');
+      const retryHint = uncertain
+        ? ' Keep this form open. Retry checks the original inquiry and resends the same details and sketches safely.'
+        : apiError?.code === 'INVALID_DOCUMENT' ? ' Review the files and retry.' : '';
+      setSubmissionError(message + retryHint);
       toast.error(message);
     } finally { setIsSubmitting(false); }
   };
@@ -1361,7 +1368,11 @@ if (missingSketchIndex !== -1) {
           {step === 1 && (
             <div className="rounded-lg p-4 grid grid-cols-2 gap-3" style={{ backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0" }}>
               <Field label="Company"><input value={clientName} disabled className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 bg-slate-100" style={{ fontSize: 13, color: "#475569" }} /></Field>
-              <Field label="Contact Person *"><input value={contactPerson} maxLength={realMode ? 160 : undefined} onChange={(e) => setContactPerson(e.target.value)} placeholder="Full name" className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400 bg-white" style={{ fontSize: 13 }} /></Field>
+              {realMode ? (
+                <Field label="Contact Person"><input aria-label="Contact Person" value={registeredContact} readOnly className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 bg-slate-100" style={{ fontSize: 13, color: "#475569" }} /></Field>
+              ) : (
+                <Field label="Contact Person *"><input value={contactPerson} onChange={(e) => setContactPerson(e.target.value)} placeholder="Full name" className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400 bg-white" style={{ fontSize: 13 }} /></Field>
+              )}
               <Field label="Payment Terms">
                 <select value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value as any)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400 bg-white" style={{ fontSize: 13 }}>
                   <option>15-Day Terms</option><option>30-Day Terms</option>
@@ -1518,7 +1529,7 @@ if (missingSketchIndex !== -1) {
                   </span>
                 </div>
               ))}
-              {!contactPerson.trim() && (
+              {!realMode && !contactPerson.trim() && (
                 <div className="rounded-md p-3 font-dm" style={{ fontSize: 12, color: "#991B1B", backgroundColor: "#FEF2F2", border: "1px solid #FECACA" }}>⚠️ Please add your contact person on Step 1 before submitting.</div>
               )}
             </div>
@@ -5185,7 +5196,7 @@ function SettingsTab({ clientName }: { clientName: string }) {
   const [addressDraft, setAddressDraft] = useState<CompanyAddress | null>(null);
   const [addressErrors, setAddressErrors] = useState<Record<string, string>>({});
   const [profileDraft, setProfileDraft] = useState<{ industry?: string; phone?: string }>({});
-  const [contactName, setContactName] = useState(realMode ? profile?.contactPerson ?? "" : import.meta.env.DEV ? "M. Rivera" : "");
+  const [deliveryDraft, setDeliveryDraft] = useState<string | undefined>();
   const [phone, setPhone] = useState(realMode ? profile?.phone ?? "" : import.meta.env.DEV ? "+63 917 555 1212" : "");
   const [demoEmail] = useState(import.meta.env.DEV ? "procurement@be-aerospace.ph" : "");
   const email = realMode ? profile?.email ?? "" : demoEmail;
@@ -5204,6 +5215,7 @@ function SettingsTab({ clientName }: { clientName: string }) {
   const industryUpdate = profileDraft.industry === (profile?.industry ?? "") ? undefined : profileDraft.industry;
   const phoneUpdate = profileDraft.phone === (profile?.phone ?? "") ? undefined : profileDraft.phone;
   const profileDirty = Boolean(profile && (addressComponents || industryUpdate !== undefined || phoneUpdate !== undefined));
+  const deliveryDirty = Boolean(profile && deliveryDraft !== undefined && deliveryDraft !== (profile.preferredDeliveryMethodId ?? ""));
   const editProfileField = (field: "industry" | "phone", value: string) => {
     setProfileSaveError("");
     setProfileSaveNotice("");
@@ -5252,7 +5264,7 @@ function SettingsTab({ clientName }: { clientName: string }) {
 
   const save = async () => {
     if (realMode) {
-      if (!profileDirty || profileSaveLock.current) return;
+      if ((!profileDirty && !deliveryDirty) || profileSaveLock.current) return;
       const errors = addressComponents ? validateCompanyAddressDraft(addressComponents) : {};
       setAddressErrors(errors);
       if (Object.keys(errors).length) return;
@@ -5268,19 +5280,24 @@ function SettingsTab({ clientName }: { clientName: string }) {
       try {
         const confirmed = await saveProfile({ addressComponents,
           ...(industryUpdate === undefined ? {} : { industry: industryUpdate }),
-          ...(phoneUpdate === undefined ? {} : { phone: phoneUpdate }) });
-        if (addressComponents && changedCompanyAddress(confirmed, addressComponents)) {
-          throw new Error("The saved company address could not be confirmed.");
-        }
-        if ((industryUpdate !== undefined && confirmed.industry !== (industryUpdate.trim() || null)) ||
-            (phoneUpdate !== undefined && confirmed.phone !== normalizedPhone)) {
-          throw new Error("The saved industry or contact number could not be confirmed.");
-        }
-        setAddressDraft(null);
-        setProfileDraft({});
-        setProfileSaveNotice("Company profile saved.");
+          ...(phoneUpdate === undefined ? {} : { phone: phoneUpdate }),
+          ...(deliveryDirty ? { preferredDeliveryMethodId: deliveryDraft || null } : {}) });
+        const addressConfirmed = !addressComponents || !changedCompanyAddress(confirmed, addressComponents);
+        const industryConfirmed = industryUpdate === undefined || confirmed.industry === (industryUpdate.trim() || null);
+        const phoneConfirmed = phoneUpdate === undefined || confirmed.phone === normalizedPhone;
+        const deliveryConfirmed = !deliveryDirty || (confirmed.preferredDeliveryMethodId ?? null) === (deliveryDraft || null);
+        if (addressConfirmed && addressComponents) setAddressDraft(null);
+        setProfileDraft(current => ({ ...current,
+          ...(industryConfirmed && industryUpdate !== undefined ? { industry: undefined } : {}),
+          ...(phoneConfirmed && phoneUpdate !== undefined ? { phone: undefined } : {}) }));
+        if (deliveryConfirmed && deliveryDirty) setDeliveryDraft(undefined);
+        if (!addressConfirmed || !industryConfirmed || !phoneConfirmed || !deliveryConfirmed) {
+          const unconfirmed = [!addressConfirmed && "address", !industryConfirmed && "industry", !phoneConfirmed && "phone", !deliveryConfirmed && "delivery preference"].filter(Boolean).join(", ");
+          const anyConfirmed = Boolean((addressComponents && addressConfirmed) || (industryUpdate !== undefined && industryConfirmed) || (phoneUpdate !== undefined && phoneConfirmed) || (deliveryDirty && deliveryConfirmed));
+          setProfileSaveError(`${anyConfirmed ? "Some changes were confirmed. " : ""}These settings could not be confirmed: ${unconfirmed}. Review the remaining values before retrying.`);
+        } else setProfileSaveNotice("Company profile saved.");
       } catch (cause) {
-        setProfileSaveError(cause instanceof Error ? cause.message : "Company profile could not be saved.");
+        setProfileSaveError(`${cause instanceof Error ? cause.message : "Settings could not be saved."} The save could not be confirmed; refresh or retry to check the latest values.`);
       } finally {
         profileSaveLock.current = false;
         setProfileSaving(false);
@@ -5353,16 +5370,19 @@ function SettingsTab({ clientName }: { clientName: string }) {
         {/* Contact Person */}
         <CompanySettingsSection id="contact" title="Contact Person" description="Primary contact and login email" expanded={openSection === "contact"} onToggle={() => toggleSection("contact")}>
           <div className="flex flex-col gap-4">
-            <SField label="Full Name" htmlFor="settings-contact-name">
-              <input id="settings-contact-name" value={realMode ? profile?.contactPerson ?? "" : contactName} disabled={realMode} onChange={(e) => setContactName(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
-              {realMode && profile?.representativeFirstName && profile.representativeLastName && (
-                <dl className="mt-2 grid grid-cols-1 gap-2 font-dm text-xs text-slate-600 sm:grid-cols-3">
-                  <div><dt>First name</dt><dd>{profile.representativeFirstName}</dd></div>
-                  {profile.representativeMiddleName && <div><dt>Middle name</dt><dd>{profile.representativeMiddleName}</dd></div>}
-                  <div><dt>Last name</dt><dd>{profile.representativeLastName}</dd></div>
-                </dl>
-              )}
-            </SField>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <SField label="First Name" htmlFor="settings-contact-first-name">
+                <input id="settings-contact-first-name" value={realMode ? profile?.representativeFirstName ?? "" : ""} readOnly className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 bg-slate-50" style={{ fontSize: 13 }} />
+              </SField>
+              <SField label="Middle Name (Optional)" htmlFor="settings-contact-middle-name">
+                <input id="settings-contact-middle-name" value={realMode ? profile?.representativeMiddleName ?? "" : ""} readOnly className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 bg-slate-50" style={{ fontSize: 13 }} />
+              </SField>
+              <SField label="Last Name" htmlFor="settings-contact-last-name">
+                <input id="settings-contact-last-name" value={realMode ? profile?.representativeLastName ?? "" : ""} readOnly className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 bg-slate-50" style={{ fontSize: 13 }} />
+              </SField>
+            </div>
+            {realMode && profile?.contactPerson && (!profile.representativeFirstName || !profile.representativeLastName) && <p className="font-dm text-xs text-slate-600">Registered contact: {profile.contactPerson}</p>}
+            {!realMode && import.meta.env.DEV && <p className="font-dm text-xs text-slate-600">Registered contact: M. Rivera</p>}
             <SField label="Phone" htmlFor="settings-contact-phone">
               <input id="settings-contact-phone" type="tel" value={displayPhone} disabled={realMode && (!profile || profileSaving)} onChange={(e) => { if (!registrationEntryError("phone", e.target.value)) realMode ? editProfileField("phone", e.target.value) : setPhone(e.target.value); }} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
             </SField>
@@ -5375,7 +5395,7 @@ function SettingsTab({ clientName }: { clientName: string }) {
 
         {/* Delivery Preferences */}
         <CompanySettingsSection id="delivery" title="Delivery Preferences" description="Preferred delivery method and pick-up details" expanded={openSection === "delivery"} onToggle={() => toggleSection("delivery")}>
-          {realMode ? <DeliveryPreference/> : <>
+          {realMode ? <DeliveryPreference value={deliveryDraft ?? profile?.preferredDeliveryMethodId ?? ""} disabled={profileSaving} onChange={value => { setDeliveryDraft(value); setProfileSaveError(""); setProfileSaveNotice(""); }}/> : <>
           <div className="font-dm mb-3" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>Preferred Delivery Method <span className="text-slate-400 font-normal">(Enter-Fil has final approval)</span></div>
           <div className="flex flex-col gap-2 mb-4">
             {([
@@ -5493,7 +5513,7 @@ function SettingsTab({ clientName }: { clientName: string }) {
 
       <div className="mt-4 flex justify-end">
         <button
-          disabled={realMode ? !profileDirty || profileSaving || !profile : false} onClick={() => void save()}
+          disabled={realMode ? !(profileDirty || deliveryDirty) || profileSaving || !profile : false} onClick={() => void save()}
           aria-busy={profileSaving}
           className="w-full sm:w-auto px-6 py-3 rounded-md text-white font-dm hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700, letterSpacing: 0.5 }}

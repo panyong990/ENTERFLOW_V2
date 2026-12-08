@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { writeFile, unlink, mkdtemp, rm } from 'node:fs/promises';
+import { writeFile, unlink, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { hashPassword } from '../../src/services/password.service.js';
 
-export async function runLiveAuth({runtime,verify,networkOwned,owned,containerId,runId,database,uuid,dbPort,caPem,fingerprint,runtimePassword,browser=false,browserSuite,apiSuite,requireStructured=false,serverEntry='backend/src/server.js',frontendRoot=process.cwd()}) {
+export async function runLiveAuth({runtime,verify,networkOwned,owned,containerId,runId,database,uuid,dbPort,caPem,fingerprint,runtimePassword,browser=false,browserSuite,apiSuite,requireStructured=false,localStorage=false,serverEntry='backend/src/server.js',frontendRoot=process.cwd()}) {
   const password=`Synthetic-${runId}-password`;
   const caPath=path.resolve('.vite', `auth-isolated-ca-${runId}.pem`);
   let child,vite,storageDir;
@@ -31,9 +31,12 @@ export async function runLiveAuth({runtime,verify,networkOwned,owned,containerId
     }
     const [[settings]]=await runtime.query('SELECT @@SESSION.sql_mode AS mode,@@lower_case_table_names AS lowerNames');
     assert.equal(Number(settings.lowerNames),0);
+    await mkdir(path.dirname(caPath),{recursive:true});
     await writeFile(caPath,caPem,{flag:'wx'});
-    if(browser){
+    if(browser || localStorage){
       storageDir=await mkdtemp(path.resolve('.vite',`auth-documents-${runId}-`));
+    }
+    if(browser){
       const {createServer:viteServer}=await import('vite');
       const frontendPort=await new Promise((resolve,reject)=>{const s=createServer();s.on('error',reject);s.listen(0,'127.0.0.1',()=>{const n=s.address().port;s.close(()=>resolve(n));});});
       vite=await viteServer({root:frontendRoot,configFile:path.join(frontendRoot,'vite.config.ts'),configLoader:'runner',server:{host:'127.0.0.1',port:frontendPort,strictPort:true,proxy:{'/api':{target:backendOrigin,changeOrigin:false}}}});
@@ -70,14 +73,17 @@ export async function runLiveAuth({runtime,verify,networkOwned,owned,containerId
       await startApi();
     };
     if(browser){const runBrowserAuth=browserSuite ?? (await import('./auth-disposable-browser.mjs')).runBrowserAuth;try{await runBrowserAuth({origin,runId,password,runtime,storageDir,restartApi});}catch(error){console.log('AUTH_BROWSER_BACKEND_DIAGNOSTICS',JSON.stringify(logs.split('\n').filter(line=>/error|failed|503|AUTH_TLS_OBSERVATION/i.test(line)).slice(-35)));throw error;}finally{if(diagnostic){const entries=logs.split('\n').filter(line=>line.startsWith('AUTH_TLS_OBSERVATION ')).map(line=>JSON.parse(line.slice('AUTH_TLS_OBSERVATION '.length)));const good=entries.filter(x=>x.authorized&&x.matches);const summary={poolSize,total:entries.length,missingRaw:entries.filter(x=>!x.hasRaw).length,resumed:entries.filter(x=>x.reused).length,matchingAuthorizedConnections:new Set(good.map(x=>x.connection)).size};console.log('AUTH_TLS_SUMMARY',JSON.stringify(summary));if(process.env.AUTH_DISABLE_TLS_RESUMPTION==='1'){assert.ok(summary.matchingAuthorizedConnections>=2,'Fewer than two verified physical TLS connections');assert.equal(summary.resumed,0);assert.equal(summary.missingRaw,0);}}}return;}
-    async function request(path,{method='GET',body,cookie,status=200}={}) {
-      const res=await fetch(origin+path,{method,headers:{origin,...(body?{'content-type':'application/json'}:{}),...(cookie?{cookie}:{})},...(body?{body:JSON.stringify(body)}:{})});
-      const data=await res.json();assert.ok((Array.isArray(status)?status:[status]).includes(res.status),`${method} ${path} returned ${res.status}`);return {data,cookie:res.headers.get('set-cookie')?.split(';')[0]};
+    async function request(path,{method='GET',body,cookie,status=200,headers={},binary=false}={}) {
+      const multipart=body instanceof FormData;
+      const res=await fetch(origin+path,{method,headers:{origin,...(body&&!multipart?{'content-type':'application/json'}:{}),...(cookie?{cookie}:{}),...headers},...(body?{body:multipart?body:JSON.stringify(body)}:{})});
+      const data=binary?Buffer.from(await res.arrayBuffer()):await res.json();
+      assert.ok((Array.isArray(status)?status:[status]).includes(res.status),`${method} ${path} returned ${res.status}: ${binary?'binary response':data.code??''}`);
+      return {data,cookie:res.headers.get('set-cookie')?.split(';')[0]};
     }
     const login=async (username,portal)=>request('/api/auth/login',{method:'POST',body:{identifier:username,password,portal}});
     const adm=(await login(`admin_${runId}`, 'staff')).cookie;assert.ok(adm);pass('admin login');
     if (apiSuite) {
-      try { return await apiSuite({request, login, adm, runtime, runId, password, pass, restartApi}); }
+      try { return await apiSuite({request, login, adm, runtime, runId, password, pass, restartApi, storageDir}); }
       catch (error) {
         console.log('AUTH_API_DIAGNOSTICS', logs.split('\n').filter(line=>/http_request_failed|TLS/i.test(line)).slice(-10).join('\n'));
         throw error;

@@ -37,7 +37,7 @@ function acceptedQuotationForJobOrder(detail: SalesOrderDetail) {
       invoice.quotationId === quote.id && invoice.purchaseOrderId === po.id));
 }
 
-export function LiveSalesCardActions({ inquiry, adapter, onAction, onReject }: { inquiry: LiveInquiry; adapter: OriginalSalesAdapter; onAction: (action: string) => void; onReject: (reason: string) => void | Promise<void> }) {
+export function LiveSalesCardActions({ inquiry, adapter, onAction, onReject, showDocumentHistory }: { inquiry: LiveInquiry; adapter: OriginalSalesAdapter; onAction: (action: string) => void; onReject: (reason: string) => void | Promise<void>; showDocumentHistory: boolean }) {
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
     const row = inquiry.salesRecord, detail = inquiry.salesDetail;
@@ -101,7 +101,7 @@ const approvedRevisionAwaitingQuote = Boolean(
   );
   return <div className="flex flex-col gap-3">
     {!detail && (error ? <p role="alert" className="text-xs text-red-700">Product details unavailable. {error} <button onClick={() => void adapter.refreshOrder(inquiry.id)} className="underline">Retry details</button></p> : <p role="status" className="text-xs text-slate-500">Loading product specifications…</p>)}
-    <button onClick={() => onAction("history")} className={`${actionClass} self-start border border-slate-300 text-slate-700`} style={{fontSize:12,fontWeight:600,lineHeight:1.5}}><FileText size={12} /> View Document History</button>
+    {showDocumentHistory && <button onClick={() => onAction("history")} className={`${actionClass} self-start border border-slate-300 text-slate-700`} style={{fontSize:12,fontWeight:600,lineHeight:1.5}}><FileText size={12} /> View Document History</button>}
     {!invoice && latestQuotation && <p className="flex flex-wrap items-center justify-between gap-2 font-dm text-slate-900" title={latestQuotation.reference} style={{fontSize:13,fontWeight:600,lineHeight:"18px"}}><span>Quotation {latestQuotation.revisionDisplayReference || latestQuotation.displayReference || latestQuotation.reference}</span><span>{quotationMoney(latestQuotation.totalAmount)}</span></p>}
     <SalesRevisionRequests inquiry={inquiry} showHistory={showQuotationHistory} onSaved={() => void adapter.refreshOrder(inquiry.id)} />
     {!inquiry.pendingCancellation && effectiveStageCode === 'inquiry' && !approvedRevisionAwaitingQuote && <button disabled={!canQuote} onClick={() => onAction("quotation")} className={`${actionClass} bg-[#1A2B4A] text-white`}><Calculator size={13} />REVIEW &amp; SEND QUOTATION<ArrowRight size={14} /></button>}

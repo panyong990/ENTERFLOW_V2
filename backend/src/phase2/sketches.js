@@ -167,26 +167,24 @@ const objects = storage ?? (
       });
     }
     sketches.sort((a, b) => a.lineNumber - b.lineNumber);
-    const digest = sha(JSON.stringify({
-      inquiry: validated.data,
-      sketches: sketches.map(({
-        lineNumber,
-        filename,
-        mimeType,
-        sizeBytes,
-        sha256
-      }) => ({
-        lineNumber,
-        filename,
-        mimeType,
-        sizeBytes,
-        sha256
-      }))
+    const sketchManifest = sketches.map(({ lineNumber, filename, mimeType, sizeBytes, sha256 }) => ({
+      lineNumber, filename, mimeType, sizeBytes, sha256
     }));
+    const digest = sha(JSON.stringify({ inquiry: validated.data, sketches: sketchManifest }));
+    // Receipts created before server-side contact resolution included the
+    // requested name. Accept that digest for replay only.
+    const legacyContact = typeof input.contactPerson === 'string' ? input.contactPerson.trim() : '';
+    const matchesReceipt = found => found.digest === digest || (
+      legacyContact && legacyContact.length <= 160 &&
+      found.digest === sha(JSON.stringify({
+        inquiry: { contactPerson: legacyContact, ...validated.data },
+        sketches: sketchManifest
+      }))
+    );
     const subject = sha(`${clientId}:${submissionKey.toLowerCase()}`);
     const existing = await checkReceipt(clientId, userId, subject);
     if (!existing.success) return existing;
-    if (existing.data) return existing.data.digest === digest ? {
+    if (existing.data) return matchesReceipt(existing.data) ? {
       success: true,
       data: existing.data.result
     } : fail('SUBMISSION_CONFLICT');
@@ -247,7 +245,7 @@ if (storageDriver === 'gcs' && sketches.length && !bucketName) {
         const found = await receipt(connection, subject);
         if (found) {
           replay = true;
-          outcome = found.digest === digest ? {
+          outcome = matchesReceipt(found) ? {
             success: true,
             data: found.result
           } : fail('SUBMISSION_CONFLICT');
@@ -296,7 +294,8 @@ if (storageDriver === 'gcs' && sketches.length && !bucketName) {
         committed = true;
       }
         } catch (error) {
-      console.error('[ENGINEER SKETCH SUBMISSION ERROR]', {
+      const missingContact = error?.business && error.code === 'INQUIRY_CONTACT_REQUIRED';
+      if (!missingContact) console.error('[ENGINEER SKETCH SUBMISSION ERROR]', {
         code: error?.code,
         message: error?.message,
         stack: error?.stack
@@ -312,7 +311,7 @@ if (storageDriver === 'gcs' && sketches.length && !bucketName) {
       }
       // A failed COMMIT response can mean committed. Never delete its objects.
       if (commitAttempted) connection?.destroy?.();
-      outcome = fail(commitAttempted ? 'SUBMISSION_UNCONFIRMED' : 'SUBMISSION_FAILED');
+      outcome = fail(missingContact ? error.code : commitAttempted ? 'SUBMISSION_UNCONFIRMED' : 'SUBMISSION_FAILED');
     } finally {
       connection?.release();
     }

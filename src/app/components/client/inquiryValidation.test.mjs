@@ -4,6 +4,7 @@ import {
   MAX_INQUIRY_PRODUCTS,
   MAX_SKETCH_FILE_BYTES,
   MAX_SKETCH_TOTAL_BYTES,
+  inquirySubmissionValidationMessage,
   validateClientInquiryDraft,
   validateInquirySketchFile,
 } from "./inquiryValidation.mjs";
@@ -17,7 +18,6 @@ const product = (overrides = {}) => ({
 });
 
 const inquiry = (overrides = {}) => ({
-  contactPerson: "Synthetic Contact",
   paymentTermCode: "NET30",
   requestedDeliveryDate: null,
   generalNotes: null,
@@ -27,13 +27,17 @@ const inquiry = (overrides = {}) => ({
 
 test("Client inquiry validation accepts the established contract limits", () => {
   assert.equal(validateClientInquiryDraft(inquiry({
-    contactPerson: "C".repeat(160),
     products: [product({ filterName: "F".repeat(200), quantity: 1_000_000 })],
   })), null);
 });
 
+test("an old service requiring the removed contact field is identified separately from invalid files", () => {
+  assert.match(inquirySubmissionValidationMessage("VALIDATION_ERROR", { contactPerson: "Contact person is required." }), /older version/);
+  assert.equal(inquirySubmissionValidationMessage("INVALID_DOCUMENT", {}), null);
+  assert.equal(inquirySubmissionValidationMessage("VALIDATION_ERROR", { "products[0].type": "Unsupported filter type." }), "Unsupported filter type.");
+});
+
 test("Client inquiry validation rejects oversized fields, quantities, and product lists before submission", () => {
-  assert.match(validateClientInquiryDraft(inquiry({ contactPerson: "C".repeat(161) })), /160 characters/);
   assert.match(validateClientInquiryDraft(inquiry({ generalNotes: "N".repeat(5001) })), /5,000 characters/);
   assert.match(validateClientInquiryDraft(inquiry({ products: [product({ filterName: "F".repeat(201) })] })), /3–200 characters/);
   assert.match(validateClientInquiryDraft(inquiry({ products: [product({ quantity: 1_000_001 })] })), /10 to 1,000,000/);

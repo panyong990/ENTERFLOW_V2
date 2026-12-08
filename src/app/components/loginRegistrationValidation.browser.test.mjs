@@ -65,7 +65,7 @@ async function open(t, respond = route => route.abort(), adminClient = null, ava
   });
   await page.goto(origin + (adminClient ? '/admin' : ''));
   if (adminClient) await page.getByRole('button', { name: `Edit ${adminClient.companyName}`, exact: true }).click();
-  else await page.getByRole('button', { name: 'New client? Apply for portal access' }).click();
+  else await page.getByRole('button', { name: 'Register here' }).click();
   return { page, requests, submit: page.getByRole('button', { name: adminClient ? 'Save changes' : 'Submit registration' }) };
 }
 
@@ -113,6 +113,36 @@ async function paste(page, input, text) {
   await expect(input).toHaveAttribute('data-pasted-test-text',text);
   await expect(input).toHaveAttribute('data-pasted-test-selection',String(length));
 }
+
+test('address fields keep ZIP suggestions and validation without source or multiple ZIP notices', async t => {
+  const { page, submit } = await open(t);
+  const region = page.getByLabel(/^Region(?:\s*\*)?$/u);
+  const province = page.locator('#registration-province');
+  const city = page.locator('#registration-city');
+  const barangay = page.locator('#registration-barangay');
+  const zip = page.locator('#registration-zip');
+  await expect(region).toBeEnabled();
+  await region.fill('Region III (Central Luzon)');
+  await province.fill('Bulacan');
+  await city.fill('Marilao');
+  await expect(zip).toHaveValue('3019');
+  await barangay.fill('Abangan Norte');
+  await expect(barangay).toHaveValue('Abangan Norte');
+  await region.fill('National Capital Region (NCR)');
+  await province.fill('Metro Manila');
+  await city.fill('Quezon City');
+  await expect(zip).toHaveValue('');
+  await zip.click();
+  await expect(page.getByRole('option', { name: '1100', exact: true })).toBeVisible();
+  await page.getByRole('option', { name: '1100', exact: true }).click();
+  await expect(zip).toHaveValue('1100');
+  await zip.fill('0123');
+  await expect(zip).toHaveValue('0123');
+  await expect(page.getByText('Data Sources', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Multiple ZIP codes are available.', { exact: false })).toHaveCount(0);
+  await submit.click();
+  await expect(page.locator('#registration-company-error')).toBeVisible();
+});
 
 test('Registration representative names enforce Unicode typing and paste boundaries in all three fields', async t => {
   const { page } = await open(t);

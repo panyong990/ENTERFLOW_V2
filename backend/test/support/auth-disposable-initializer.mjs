@@ -20,7 +20,8 @@ const restore010 = mode === '--010-online-backup-restore';
 const salesShipment = mode === '--auth-sales-shipment-and-cleanup';
 const locationEditors = mode === '--auth-location-editors-and-cleanup';
 const crossModule = mode === '--auth-cross-module-bootstrap-and-cleanup';
-const registrationPolicy = mode === '--auth-registration-policy-and-cleanup' || locationEditors || crossModule;
+const inquiryMultipart = mode === '--auth-inquiry-multipart-and-cleanup';
+const registrationPolicy = mode === '--auth-registration-policy-and-cleanup' || locationEditors || crossModule || inquiryMultipart;
 const candidateModes=['--009-candidate-preflight','--009-candidate-success','--009-candidate-partial'];
 const emptyModes=['--create-empty-and-cleanup','--socket-transport-test','--009-expression-normalization-test','--009-backup-restore','--010-online-backup-restore','--010-binlog-anchor-and-cleanup'];
 if (!registrationPolicy && ![...emptyModes,'--load-reviewed-and-cleanup','--auth-acceptance-and-cleanup','--auth-browser-and-cleanup','--auth-address010-and-cleanup','--auth-industry010-and-cleanup','--auth-online010-and-cleanup','--auth-sales-shipment-and-cleanup',...candidateModes].includes(mode)) throw Error('Explicit disposable mode required');
@@ -166,7 +167,15 @@ try {
       'phase2-extensions/003_username_support.sql',
     ];
     for (const source of sources) {
-      const sql = await readFile(new URL(`../../../database/${source}`, import.meta.url));
+      let sql = await readFile(new URL(`../../../database/${source}`, import.meta.url), 'utf8');
+      if (inquiryMultipart) {
+        // Build the inquiry fixture at CREATE time without running a migration.
+        const representative = 'representative_first_name VARCHAR(160), representative_middle_name VARCHAR(160), representative_last_name VARCHAR(160),';
+        sql = sql.replace('CREATE TABLE client (', `CREATE TABLE client (${representative}
+          province VARCHAR(255), city_municipality VARCHAR(255), barangay VARCHAR(255),`);
+        sql = sql.replace('CREATE TABLE client_applications (', `CREATE TABLE client_applications (${representative}
+          company_address VARCHAR(255), address_components JSON, industry VARCHAR(120),`);
+      }
       const result = spawnSync(cli,['--context','desktop-linux','exec','-i','-e','MYSQL_PWD',containerId,
         'mysql','--protocol=socket','-uroot',database], { input:sql, encoding:'utf8', timeout:30000,
         env:{ ...process.env, MYSQL_PWD:rootPassword } });
@@ -181,15 +190,18 @@ try {
         for (const statement of splitPart1Sql(sql)) await admin.query(statement);
       }
     }
-    await admin.query('ALTER TABLE client_applications ADD company_address VARCHAR(255), ADD representative_first_name VARCHAR(160), ADD representative_middle_name VARCHAR(160), ADD representative_last_name VARCHAR(160)');
-    await admin.query('ALTER TABLE client ADD representative_first_name VARCHAR(160), ADD representative_middle_name VARCHAR(160), ADD representative_last_name VARCHAR(160)');
-    for (const statement of await instant010Statements()) await admin.query(statement);
+    if (!inquiryMultipart) {
+      await admin.query('ALTER TABLE client_applications ADD company_address VARCHAR(255), ADD representative_first_name VARCHAR(160), ADD representative_middle_name VARCHAR(160), ADD representative_last_name VARCHAR(160)');
+      await admin.query('ALTER TABLE client ADD representative_first_name VARCHAR(160), ADD representative_middle_name VARCHAR(160), ADD representative_last_name VARCHAR(160)');
+      for (const statement of await instant010Statements()) await admin.query(statement);
+    }
     const {runLiveAuth} = await import('./auth-disposable-live.mjs');
-    const {runRegistrationPolicy} = await import('./auth-registration-policy.mjs');
+    const apiSuite = inquiryMultipart ? (await import('./auth-inquiry-multipart.mjs')).runInquiryMultipart
+      : (await import('./auth-registration-policy.mjs')).runRegistrationPolicy;
     const browserSuite = locationEditors ? (await import('./auth-location-editors-browser.mjs')).verifyLocationEditors : undefined;
     await runLiveAuth({runtime,verify,networkOwned,owned,containerId,runId,database,uuid,dbPort:port,caPem,
-      fingerprint,runtimePassword,apiSuite:runRegistrationPolicy,browser:locationEditors || crossModule,browserSuite,requireStructured:true});
-    console.log('AUTH_REGISTRATION_POLICY_PASS disposable MySQL schema, API and SQL read-back');
+      fingerprint,runtimePassword,apiSuite,browser:locationEditors || crossModule,browserSuite,requireStructured:true,localStorage:inquiryMultipart});
+    console.log(`${inquiryMultipart?'INQUIRY_MULTIPART':'AUTH_REGISTRATION_POLICY'}_PASS disposable MySQL schema, API and SQL read-back`);
   }
   if(schema) {
     networkOwned([containerId]); owned(); await verify(admin,null); await verify(runtime,database);

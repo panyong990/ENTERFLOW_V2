@@ -2031,6 +2031,7 @@ export function OriginalSalesOrders({ targetInquiryId, targetStockRequestId, dem
                       isNew={isNewClient(c.clientName)}
                       live={live}
                       onLiveAction={action => setLiveAction({ inquiry: c as LiveInquiry, action })}
+                      showDocumentHistory={col.id === "quotation"}
                       isReadyForJobOrder={col.id === "readyForJobOrder"}
                       collapsible={isCollapsibleColumn}
                       expanded={!isCollapsibleColumn || ((col.id === "quotation" || col.id === "readyForJobOrder") && expandedCards[col.id] === c.id)}
@@ -2377,8 +2378,8 @@ export function OriginalSalesOrders({ targetInquiryId, targetStockRequestId, dem
 }
 
 /* ---- Inquiry Card with collapsible product list ---- */
-function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded, onToggle, onReview, onViewQuote, onViewHistoricalQuote, onViewPO, onApprovePO, onRejectPO, onGenerateJO, onGenerateInvoice, onViewInvoice, onReject, onAcceptCancel, onDeclineCancel, live, onLiveAction }: {
-  live?: OriginalSalesAdapter; onLiveAction?: (action: string) => void;
+function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded, onToggle, onReview, onViewQuote, onViewHistoricalQuote, onViewPO, onApprovePO, onRejectPO, onGenerateJO, onGenerateInvoice, onViewInvoice, onReject, onAcceptCancel, onDeclineCancel, live, onLiveAction, showDocumentHistory }: {
+  live?: OriginalSalesAdapter; onLiveAction?: (action: string) => void; showDocumentHistory: boolean;
   inquiry: Inquiry; isNew: boolean; isReadyForJobOrder: boolean; collapsible: boolean; expanded: boolean; onToggle: () => void; onReview: () => void; onViewQuote: () => void; onViewHistoricalQuote: (doc: QuotationDoc) => void; onViewPO: () => void; onApprovePO: () => void; onRejectPO: () => void; onGenerateJO: () => void; onGenerateInvoice: () => void; onViewInvoice: () => void; onReject: (reason: string) => void; onAcceptCancel: () => void; onDeclineCancel: () => void;
 }) {
   const cardElement=useRef<HTMLElement|null>(null);
@@ -2590,7 +2591,7 @@ function InquiryCard({ inquiry, isNew, isReadyForJobOrder, collapsible, expanded
         </div>
       )}
 
-      {live ? <LiveSalesCardActions inquiry={inquiry as LiveInquiry} adapter={live} onAction={onLiveAction!} onReject={onReject} /> : <>
+      {live ? <LiveSalesCardActions inquiry={inquiry as LiveInquiry} adapter={live} onAction={onLiveAction!} onReject={onReject} showDocumentHistory={showDocumentHistory} /> : <>
       {(inquiry.stage === "inquiry" || inquiry.stage === "quotation")
         && ((inquiry.revisionRequests?.length ?? 0) > 0 || inquiry.revisionNote || (inquiry.quotationHistory?.length ?? 0) > 0) && (
         <div className="mb-4"><QuotationHistoryPanel>

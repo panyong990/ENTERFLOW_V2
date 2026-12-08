@@ -286,7 +286,7 @@ test('clicking the actual outlined button opens the read-only history modal and 
   buttons.length = 0;
   const cardHTML = renderToStaticMarkup(React.createElement(actions.LiveSalesCardActions, {
     inquiry: { id: '19', salesDetail: quotationStage, salesRecord: quotationStage, revisionRequests: [{ id: '5', note: 'Keep revision note', status: 'processed' }] },
-    adapter: { details: { errors: {} }, invoiceActions: {} }, onAction: value => { action = value; }, onReject: noWrites,
+    adapter: { details: { errors: {} }, invoiceActions: {} }, onAction: value => { action = value; }, onReject: noWrites, showDocumentHistory: true,
   }));
   const button = buttons.find(props => React.Children.toArray(props.children).filter(child => typeof child === 'string').join('').includes('View Document History'));
   assert(button); button.onClick(); assert.equal(action, 'history');

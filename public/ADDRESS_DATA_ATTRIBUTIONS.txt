@@ -1,0 +1,16 @@
+Philippine address data attribution
+
+Location names are from the Philippine Statistics Authority's Philippine
+Standard Geographic Code (2026 Q2), via the tagged PSGC export:
+https://psa.gov.ph/classification/psgc
+https://github.com/Tenasia/ph-psgc/tree/2026-Q2
+
+ZIP suggestions are adapted from GeoNames and PlaceCheck data under the
+Creative Commons Attribution 4.0 International license. The data was filtered
+to the bundled PSGC cities and ZIP codes were deduplicated.
+https://www.geonames.org/export/
+https://placecheck.bettergov.ph/sources/
+https://placecheck.bettergov.ph/data/postal/zip.json
+https://creativecommons.org/licenses/by/4.0/
+
+Official ZIP code locator: https://phlpost.gov.ph/zip-code-locator/

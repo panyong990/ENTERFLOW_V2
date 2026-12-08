@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClientInquiryService } from './client-inquiry.service.js';
 
-function harness() {
+function harness(profile = { representativeFirstName: ' Ana ', representativeMiddleName: ' Santos ', representativeLastName: ' Cruz ', contactPerson: 'Old Name' }) {
   const calls = [];
   const connection = {
     async beginTransaction() { calls.push('begin'); },
@@ -12,6 +12,10 @@ function harness() {
       calls.push({ sql, params });
       if(sql.includes('FROM user_account u JOIN role r')&&sql.includes('FOR SHARE'))return [[{userId:'9',roleCode:'client',status:'active',mustChangePassword:0,clientId:'21',clientStatus:'active'}]];
       if(sql.includes('FROM user_account u JOIN role r'))return [[]];
+      if(sql.includes('SELECT contact_person contactPerson')) {
+        assert.deepEqual(params, ['21']);
+        return [[profile]];
+      }
       if(sql.includes('FROM filter_type'))return [[{id:'1'}]];
       if(sql.startsWith('SELECT DATE_FORMAT(created_at'))return [[{submittedAt:'2026-11-22T00:00:00.000Z'}]];
       if(sql.startsWith('INSERT INTO audit_event'))return [{affectedRows:1,insertId:'1'}];
@@ -41,6 +45,7 @@ test('creates a client-owned inquiry and specification/item rows in one transact
   assert.equal(result.data.reference,'INQ-091');
   assert.match(result.data.legacyReference,/^INQ-[a-f0-9-]{36}$/);
   assert.equal(h.calls.find(call=>call.sql?.includes('INSERT INTO inquiry(')).params[0],result.data.legacyReference);
+  assert.deepEqual(h.calls.find(call=>call.sql?.includes('INSERT INTO inquiry(')).params.slice(1,3), ['21', 'Ana Santos Cruz']);
   assert.equal(result.data.stageCode, 'inquiry');
   assert.equal(result.data.itemCount, 1);
   assert.equal(h.calls[0], 'begin');
@@ -48,6 +53,38 @@ test('creates a client-owned inquiry and specification/item rows in one transact
   assert.deepEqual(h.calls[1].params, ['9']);
   assert.equal(h.calls.at(-2), 'commit');
   assert.equal(h.calls.at(-1), 'release');
+});
+
+test('reorder snapshots the current representative and leaves the previous inquiry contact intact', async () => {
+  const profile = { representativeFirstName: 'Ana', representativeMiddleName: null, representativeLastName: 'Cruz' };
+  const h = harness(profile);
+  const { contactPerson, ...draft } = input;
+  assert.equal((await h.service.createInquiry('21', '9', draft)).success, true);
+  profile.representativeFirstName = 'María';
+  const reordered = await h.service.createInquiry('21', '9', {
+    ...draft, contactPerson: 'Ana Cruz', generalNotes: 'Reorder of JO-091',
+    products: [...draft.products, { ...draft.products[0], filterName: 'Second Filter' }]
+  });
+  assert.equal(reordered.data.itemCount, 2);
+  const writes = h.calls.filter(call=>call.sql?.includes('INSERT INTO inquiry('));
+  assert.deepEqual(writes.map(call=>call.params[2]), ['Ana Cruz', 'María Cruz']);
+  assert.equal(h.calls.some(call=>/^UPDATE inquiry\b/.test(call.sql ?? '')), false);
+});
+
+test('legacy contacts are preserved and invalid or missing contacts prevent inquiry writes', async () => {
+  const legacy = harness({ contactPerson: 'Dela Cruz, Maria' });
+  assert.equal((await legacy.service.createInquiry('21', '9', input)).success, true);
+  assert.equal(legacy.calls.find(call=>call.sql?.includes('INSERT INTO inquiry(')).params[2], 'Dela Cruz, Maria');
+  const missing = harness({ contactPerson: '   ' });
+  assert.equal((await missing.service.createInquiry('21', '9', input)).code, 'INQUIRY_CONTACT_REQUIRED');
+  assert.equal(missing.calls.some(call=>call.sql?.includes('INSERT INTO inquiry(')), false);
+  assert.ok(missing.calls.includes('rollback'));
+});
+
+test('a different client ID cannot select a company profile or write an inquiry', async () => {
+  const h = harness();
+  assert.equal((await h.service.createInquiry('22', '9', { ...input, clientId: '22' })).code, 'FORBIDDEN');
+  assert.equal(h.calls.some(call=>call.sql?.includes('SELECT contact_person contactPerson')), false);
 });
 
 test('rejects invalid inquiry data before opening a database connection', async () => {

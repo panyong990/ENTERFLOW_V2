@@ -80,7 +80,7 @@ export interface ClientInquiryProductInput {
   specifications: Record<string, string | null | undefined>;
 }
 export interface ClientInquiryInput {
-  contactPerson: string; paymentTermCode: "NET15" | "NET30";
+  paymentTermCode: "NET15" | "NET30";
   requestedDeliveryDate?: string | null; generalNotes?: string | null;
   products: ClientInquiryProductInput[];
 }

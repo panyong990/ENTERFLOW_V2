@@ -60,7 +60,7 @@ function liveProps(status = 'received') {
       quotations: [{ id: '70', status: 'accepted', isCurrent: true, reference: 'QT-original', displayReference: 'QT-015', totalAmount: '100.00' }],
       revisionRequests: [{ id: '5', quotationReference: 'QT-015', revisionNumber: 2, status: 'approved' }],
     },
-  }, adapter: { details: { errors: {} }, invoiceActions: {}, refresh() {}, refreshOrder() {} }, onAction() {}, onReject() {} };
+  }, adapter: { details: { errors: {} }, invoiceActions: {}, refresh() {}, refreshOrder() {} }, onAction() {}, onReject() {}, showDocumentHistory: true };
 }
 const html = props => renderToStaticMarkup(LiveSalesCardActions(props));
 function nodes(tree) {
@@ -92,13 +92,17 @@ test('history starts collapsed, expands and collapses without losing its existin
   assert.equal(nodes(tree).find(node => node.props.id === 'history-content').props.hidden, true);
 });
 
-test('PO and later Sales cards keep quotation and drawer access without duplicate card history or instructions', () => {
+test('PO and later Sales cards show the drawer action only in the quotation column', () => {
   const props = liveProps();
-  for (const [rowStage, detailStage] of [['po', 'po'], ['po', 'quotation'], ['quotation', 'po'], ['invoiced', 'invoiced'], ['jo', 'jo']]) {
+  for (const [rowStage, detailStage, inQuotationColumn] of [
+    ['po', 'po', true], ['po', 'quotation', true], ['quotation', 'po', true],
+    ['po', 'po', false], ['invoiced', 'invoiced', false], ['jo', 'jo', false],
+  ]) {
     props.inquiry.salesRecord.stageCode = rowStage;
     props.inquiry.salesDetail.stageCode = detailStage;
+    props.showDocumentHistory = inQuotationColumn;
     const rendered = html(props);
-    assert.match(rendered, /View Document History/);
+    assert.equal(rendered.includes('View Document History'), inQuotationColumn);
     assert.match(rendered, /Quotation QT-015/);
     assert.ok(rendered.includes(pricing.quotationMoney("100.00")));
     assert.doesNotMatch(rendered, /Quotation Revision &amp; Document History|Revision details retained|PO: PO-015|Open the PO to review|A received and validated PO/);
@@ -236,6 +240,19 @@ test('demo card also collapses its complete history and has no JO generation but
   }
 });
 
+test('Demo retains its existing inquiry actions and sent quotation preview', () => {
+  const inquiry = {id:'14',code:'INQ-015',stage:'inquiry',products:[]};
+  const render = () => renderToStaticMarkup(React.createElement(InquiryCard,{inquiry,showDocumentHistory:inquiry.stage === 'quotation'}));
+  const initial = render();
+  assert.match(initial,/REVIEW &amp; SEND QUOTATION/);
+  assert.match(initial,/REJECT INQUIRY/);
+  assert.doesNotMatch(initial,/View Quotation/);
+  Object.assign(inquiry,{stage:'quotation',quotationDoc:{quotationNo:'QT-015',lineItems:[]}});
+  const sent = render();
+  assert.match(sent,/View Quotation<\/button>/);
+  assert.doesNotMatch(sent,/REVIEW &amp; SEND QUOTATION|REJECT INQUIRY|View Document History/);
+});
+
 test('pipeline headings preserve the original main wording', () => {
   const source = readFileSync(new URL('../SalesOrders.tsx', import.meta.url), 'utf8');
   const declaration = parse(source, { sourceType: 'module', plugins: ['typescript', 'jsx'] }).program.body
@@ -255,6 +272,7 @@ function statusProps(stage = 'quotation', status = 'sent') {
 function cardHTML(props, expanded) {
   return renderToStaticMarkup(React.createElement(InquiryCard, { inquiry: props.inquiry,
     live: props.adapter, onLiveAction: props.onAction, onReject: props.onReject,
+    showDocumentHistory: props.showDocumentHistory,
     collapsible: true, expanded, isReadyForJobOrder: pipeline.readyForJobOrder(props.inquiry.salesDetail) }));
 }
 function setCurrentPO(props, status = 'validated') {
@@ -314,6 +332,7 @@ test('pending, approved, rejected and corrected current submissions get the matc
 });
 test('Ready for Job Order uses existing verified-payment rules and shows its compact main label once', () => {
   const props = statusProps('quotation', 'accepted'); setCurrentPO(props);
+  props.showDocumentHistory = false;
   const detail = props.inquiry.salesDetail;
   detail.invoices = [{ id: '1', orderId: '14', purchaseOrderId: '16', status: 'issued', issuedAt: '2026-11-28', amount: '100.00', requiredDownpayment: '20.00', verifiedAmount: '20.00', verifiedDownpaymentAmount: '20.00' }];
   detail.payments = [{ invoiceId: '1', verificationStatus: 'verified', verifiedAmount: '20.00' }];
@@ -324,6 +343,7 @@ test('Ready for Job Order uses existing verified-payment rules and shows its com
     assert.equal(rendered.split('PAYMENT VERIFIED').length - 1, 1);
     assert(!rendered.includes('REQUIRED DOWNPAYMENT PENDING'));
     assert(/GENERATE (JOB ORDER|JO)/.test(rendered));
+    assert.doesNotMatch(rendered,/View Document History/);
   }
   detail.payments[0].verificationStatus = 'pending';
   detail.invoices[0].verifiedAmount = detail.invoices[0].verifiedDownpaymentAmount = '0.00';

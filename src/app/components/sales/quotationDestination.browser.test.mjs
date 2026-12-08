@@ -28,7 +28,7 @@ before(async () => {
       window.mount = ({saved, demo, registeredCompanyAddress}) => {
         const record = (action, doc) => window.actions.push({action, doc});
         const inquiry = { id:'19', code:'INQ-019', clientName:'Maynilad', companyAddress:'Company office only',
-          paymentTerms:'15-Day Terms', products:[{type:'Filter',qty:3}], quotationDoc:saved };
+          contactPerson:'Saved inquiry representative', paymentTerms:'15-Day Terms', products:[{type:'Filter',qty:3}], quotationDoc:saved };
         root.render(<ModalShell title="Quotation" closeOnBackdrop={false} onClose={() => root.render(null)}>
           <QuotationBuilder inquiry={inquiry} manufacturingUnitCost={12.50} vatType="Exclusive"
             onSendToClient={doc => record('demo', doc)} serverPreparation={demo ? undefined : {
@@ -194,6 +194,10 @@ test('the saved destination survives preview, draft and send without following t
   assert.deepEqual((await actions(page)).map(({action,doc})=>[action,doc.placeOfDelivery]), [['draft',placeOfDelivery],['sent',placeOfDelivery]]);
   await page.getByRole('button',{name:'Preview Quotation'}).click();
   await expect(preview(page).getByText('Record-specific site Gate 2').first()).toBeVisible();
+  await expect(preview(page).getByText('Saved inquiry representative',{exact:true})).toBeVisible();
+  await page.emulateMedia({media:'print'});
+  await expect(preview(page).getByText('Saved inquiry representative',{exact:true})).toBeVisible();
+  await page.emulateMedia({media:'screen'});
   await preview(page).getByRole('button',{name:'Close'}).click();
   await method(page).selectOption('Client Pick-up');
   await draft(page).click();

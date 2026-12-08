@@ -34,16 +34,6 @@ function Choice({ id, label, value, options, onChange, disabled, required, class
   </div>;
 }
 
-function DataSources() {
-  return <details className="sm:col-span-2 text-xs text-slate-600">
-    <summary className="w-fit cursor-pointer rounded-sm underline focus-visible:outline-2 focus-visible:outline-offset-2">Data Sources</summary>
-    <div className="mt-2 space-y-1">
-      <p>Locations from the <a href="https://psa.gov.ph/classification/psgc" target="_blank" rel="noreferrer" className="underline">Philippine Statistics Authority, PSGC (2026 Q2)</a> via the <a href="https://github.com/Tenasia/ph-psgc/tree/2026-Q2" target="_blank" rel="noreferrer" className="underline">tagged PSGC export</a>.</p>
-      <p>ZIP suggestions adapted from <a href="https://www.geonames.org/export/" target="_blank" rel="noreferrer" className="underline">GeoNames</a> and <a href="https://placecheck.bettergov.ph/sources/" target="_blank" rel="noreferrer" className="underline">PlaceCheck</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer" className="underline">CC BY 4.0</a>). Confirm with the <a href="https://phlpost.gov.ph/zip-code-locator/" target="_blank" rel="noreferrer" className="underline">PHLPost locator</a>.</p>
-    </div>
-  </details>;
-}
-
 export function PhilippineLocationFields({ value, onChange, ids, errors = {}, disabled, required = true, allowManual = false, className, describedBy, renderPostalCode }: {
   value: Location; onChange: (v: Location, suggestedZip?: string) => void; renderPostalCode: (options: readonly string[]) => ReactNode;
   ids: Record<Key, string>; errors?: Partial<Record<Key, string>>;
@@ -60,17 +50,18 @@ export function PhilippineLocationFields({ value, onChange, ids, errors = {}, di
     return () => { active = false; };
   }, []);
   const matches = regions.filter(r => r.areas.some(a => equal(provinceName(r,a),value.province) && (!value.cityMunicipality || a.cities.some(c => equal(c.name,value.cityMunicipality)))));
-  const region = matches.find(r => r.code === chosenRegion) || (matches.length === 1 ? matches[0] : regions.find(r => r.code === chosenRegion));
+  const region = chosenRegion ? regions.find(r => r.code === chosenRegion) : (matches.length === 1 ? matches[0] : undefined);
   const provinces = region ? unique(region.areas.map(a => provinceName(region,a))) : [];
   const cities = region ? region.areas.filter(a => equal(provinceName(region,a),value.province)).flatMap(a => a.cities) : [];
   const city = cities.find(c => equal(c.name,value.cityMunicipality));
   const uniqueZip = (code?: string) => code && zipByCity[code]?.length === 1 ? zipByCity[code][0] : undefined;
   const unmatched = Boolean(regions.length && ((value.province && !provinces.some(p => equal(p,value.province))) || (value.cityMunicipality && !city) || (value.barangay && !city?.barangays.some(b => equal(b,value.barangay)))));
-  const manualMode = allowManual && (manual || unmatched || failed);
+  const manualMode = allowManual && (manual || (unmatched && !chosenRegion) || failed);
   if (manualMode) return <>
-    <div className="sm:col-span-2 text-xs text-slate-600">Existing or manually entered location. Values are preserved until you change them.
-      {!failed && <button type="button" disabled={disabled} className="ml-2 underline" onClick={() => { setManual(false); setChosenRegion(""); onChange({...empty}); }}>Choose a PSGC location instead</button>}
-    </div>
+    {!failed && <div className="sm:col-span-2"><Choice id={regionId} label="Region" value="" options={regions.map(r => r.name)} className={className} disabled={disabled || !regions.length} onChange={name => {
+      const selected = regions.find(r => equal(r.name, name));
+      if (selected) { setChosenRegion(selected.code); setManual(false); }
+    }}/></div>}
     {([['province','Province'],['cityMunicipality','City / Municipality'],['barangay','Barangay']] as const).map(([key,label]) => <div key={key} className="flex min-w-0 flex-col gap-1.5">
       <label htmlFor={ids[key]} className="font-dm text-xs font-semibold text-slate-600">{label}</label>
       <input id={ids[key]} value={value[key]} disabled={disabled} required={required} className={className} aria-invalid={Boolean(errors[key])} aria-describedby={errors[key] ? `${ids[key]}-error` : describedBy} onChange={e => {
@@ -81,21 +72,17 @@ export function PhilippineLocationFields({ value, onChange, ids, errors = {}, di
       }}/>
       {errors[key] && <p id={`${ids[key]}-error`} className="text-xs text-red-700">{errors[key]}</p>}
     </div>)}
-    <DataSources />
     {renderPostalCode([])}
   </>;
   const regionName = region?.name || "";
   return <>
     <div className="sm:col-span-2">
-      <Choice id={regionId} label="Region" value={regionName} options={regions.map(r => r.name)} className={className} required={required} error={!region && regions.length ? errors.province : undefined} disabled={disabled || !regions.length} onChange={name => { setChosenRegion(regions.find(r => equal(r.name,name))?.code || ""); onChange({...empty}); }}/>
+      <Choice id={regionId} label="Region" value={regionName} options={regions.map(r => r.name)} className={className} required={required} error={!region && regions.length ? errors.province : undefined} disabled={disabled || !regions.length} onChange={name => { setChosenRegion(regions.find(r => equal(r.name,name))?.code || ""); if (!allowManual) onChange({...empty}); }}/>
       {!regions.length && <p role={failed ? "alert" : "status"} className="mt-1 text-xs text-slate-600">{failed ? "Location data could not load. Reload the page before registering." : "Loading Philippine locations..."}</p>}
     </div>
     <Choice key={`province-${region?.code || ''}`} id={ids.province} label="Province" value={value.province} options={provinces} className={className} required={required} disabled={disabled || !region} error={region ? errors.province : undefined} describedBy={describedBy} onChange={province => { setChosenRegion(region?.code || ""); onChange({province,cityMunicipality:"",barangay:""}); }}/>
     <Choice key={`city-${region?.code || ''}-${value.province}`} id={ids.cityMunicipality} label="City / Municipality" value={value.cityMunicipality} options={unique(cities.map(c=>c.name))} className={className} required={required} disabled={disabled || !value.province || !region} error={errors.cityMunicipality} describedBy={describedBy} onChange={cityMunicipality => onChange({...value,cityMunicipality,barangay:""}, uniqueZip(cities.find(c => equal(c.name,cityMunicipality))?.code))}/>
     <Choice key={`barangay-${city?.code || ''}`} id={ids.barangay} label="Barangay" value={value.barangay} options={unique(city?.barangays || [])} className={className} required={required} disabled={disabled || !city} error={errors.barangay} describedBy={describedBy} onChange={barangay=>onChange({...value,barangay}, uniqueZip(city?.code))}/>
-    {city && (zipByCity[city.code]?.length || 0) > 1 && <p className="sm:col-span-2 text-xs text-slate-600">Multiple ZIP codes are available. Choose or enter the correct one for your address.</p>}
-    <DataSources />
-    {allowManual && <div className="sm:col-span-2"><button type="button" disabled={disabled} className="text-xs underline text-slate-600" onClick={()=>setManual(true)}>Enter existing location manually</button></div>}
     {renderPostalCode(city ? (zipByCity[city.code] ?? []) : [])}
   </>;
 }

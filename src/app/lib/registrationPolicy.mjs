@@ -63,6 +63,16 @@ export function composeRepresentativeName({ representativeFirstName, representat
     .join(' ');
 }
 
+export const registeredRepresentativeError = 'Ask your administrator to update the registered Contact Person for your company before submitting an inquiry.';
+
+export function registeredRepresentativeName(profile) {
+  if (!profile) return '';
+  if (profile.representativeFirstName?.trim() && profile.representativeLastName?.trim()) {
+    return composeRepresentativeName(profile);
+  }
+  return profile.contactPerson?.trim() ?? '';
+}
+
 export function representativeNameEntryError(value) {
   if (typeof value !== 'string' || !value.isWellFormed()) return 'Enter valid name text.';
   if ([...value].length > representativeNameLimit) return `Use ${representativeNameLimit} characters or fewer.`;

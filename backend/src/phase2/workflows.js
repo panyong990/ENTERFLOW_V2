@@ -17,7 +17,7 @@ import { ok, read, rows, one, id, text, object, requireThat, paymentTerm, paymen
 import { validateInquiryRejection, validateQuotationDecision, validateQuotationRevisionRequest, validatePurchaseOrderSubmission, validateCancellationRequest, validateSalesOrderListQuery } from '../validation/sales.validation.js';
 import { validateClientInquiry } from '../validation/client-inquiry.validation.js';
 import { validateClientProfileUpdate } from '../validation/client-profile.validation.js';
-import { normalizePhilippinePhone, phoneError } from '../../../src/app/lib/registrationPolicy.mjs';
+import { completeRepresentativeNameLimit, isSingleLine, normalizePhilippinePhone, phoneError, registeredRepresentativeName } from '../../../src/app/lib/registrationPolicy.mjs';
 import { readWithRegistrationProfile, representativeProfileFields, representativeProjection } from '../services/registration-profile-projection.js';
 import { createPhase2Reads, invoiceColumns, invoiceFrom, invoiceDisplay } from './reads.js';
 import { currentCompanyAddressSql, readRegisteredQuotationAddress, readWithCompanyAddress, structuredAddressColumns, structuredAddressProjection } from '../services/company-address-projection.js';
@@ -73,6 +73,12 @@ const FILTER_TYPE_NAME_BY_CODE = {
 };
 
 export async function insertInquiry(c, clientId, userId, data) {
+  const [[profile]] = await readWithRegistrationProfile(c, enhanced =>
+    `SELECT contact_person contactPerson${enhanced ? representativeProjection() : ''}
+      FROM client WHERE client_id=? FOR SHARE`, [clientId]);
+  const contactPerson = registeredRepresentativeName(profile);
+  requireThat(contactPerson && isSingleLine(contactPerson) && [...contactPerson].length <= completeRepresentativeNameLimit,
+    'INQUIRY_CONTACT_REQUIRED');
   const legacyReference = reference('INQ');
 
   const inquiryId = await insert(
@@ -91,7 +97,7 @@ export async function insertInquiry(c, clientId, userId, data) {
     [
       legacyReference,
       clientId,
-      data.contactPerson,
+      contactPerson,
       paymentTerm(data.paymentTermCode),
       userId,
       data.generalNotes,

@@ -26,6 +26,7 @@ test('overlapping creations use each database-assigned identity without an appli
   const saved=[];
   const values=await Promise.all(ids.map(async id=>{
     const connection={async execute(sql,params){
+      if(sql.includes('SELECT contact_person contactPerson'))return [[{contactPerson:'Client'}]];
       if(sql.includes('INSERT INTO inquiry(')){
         saved.push({id,legacyReference:params[0]});
         await Promise.resolve();
@@ -46,16 +47,21 @@ test('overlapping creations use each database-assigned identity without an appli
   }
 });
 
-test('Client and Sales API reads expose the same short reference while retaining the legacy identity',async()=>{
+test('Client and Sales API reads expose the same reference and use the inquiry contact snapshot',async()=>{
   const legacy='INQ-c84fd8f6-9789-48a8-b735-876094446799';
   for(const clientId of [undefined,'29']){
     const h=fixture({handler(sql,params){
       if(sql.startsWith('SELECT CAST(inquiry_id AS CHAR) orderId,CAST(quotation_id AS CHAR)')){assert.deepEqual(params,['19']);return [];}
       if(sql.includes('FROM cancellation_request WHERE inquiry_id IN')){assert.deepEqual(params,['19','19']);return [];}
-      return sql.startsWith('SELECT COUNT')?[{total:1}]:sql.includes('FROM inquiry i JOIN client')?[{id:'19',reference:legacy,status:'inquiry',paymentTermCode:'NET15'}]:undefined;
+      if(sql.startsWith('SELECT COUNT'))return [{total:1}];
+      if(sql.includes('FROM inquiry i JOIN client')){
+        assert.match(sql,/i\.contact_person contactPerson/);
+        return [{id:'19',reference:legacy,status:'inquiry',paymentTermCode:'NET15',contactPerson:'Historical contact'}];
+      }
     }});
     const value=result(await createPhase2Reads({...h,clientId}).list({q:'INQ-019'})).items[0];
     assert.equal(value.id,'19');assert.equal(value.reference,'INQ-019');assert.equal(value.legacyReference,legacy);
+    assert.equal(value.contactPerson,'Historical contact');
     const searchCalls=h.calls.filter(call=>call.params&&call.sql.includes('FROM inquiry i JOIN client'));
     assert.equal(searchCalls.length,2,'Both list and count retain the same search/ownership predicate');
     for(const call of searchCalls){

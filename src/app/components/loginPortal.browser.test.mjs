@@ -45,15 +45,31 @@ for (const portal of ['client', 'staff']) test(`mounted ${portal} login sends po
   await expect(page.getByText(heading, { exact: true })).toBeVisible();
   await expect(page.getByText(portal === 'client' ? 'Access your orders, quotations, and account.' : 'Access your ERP workspace.', { exact: true })).toBeVisible();
   const identifier = page.getByLabel('Email or username');
-  const password = page.locator('input[type="password"]');
+  const password = page.getByLabel('Password', { exact: true });
+  await expect(password).toHaveAttribute('type', 'password');
   await identifier.fill('  synthetic@example.invalid  ');
   await password.fill(' unchanged password ');
+  await page.getByRole('button', { name: 'Show password' }).click();
+  await expect(password).toHaveAttribute('type', 'text');
+  await expect(password).toHaveValue(' unchanged password ');
+  assert.equal(calls.length, 0);
+  await page.getByRole('button', { name: 'Hide password' }).click();
+  await expect(password).toHaveAttribute('type', 'password');
+  if (portal === 'client') {
+    await expect(page.getByText("Don't have an account?", { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Register here', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Register here' }).click();
+    await expect(page.getByText('Client Registration', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Already have an account? Sign in' }).click();
+    await identifier.fill('  synthetic@example.invalid  ');
+    await password.fill(' unchanged password ');
+  }
   await page.getByRole('button', { name: 'Sign In', exact: true }).click();
   await expect.poll(() => calls.length).toBe(1);
   assert.deepEqual(calls[0], { identifier: 'synthetic@example.invalid', password: ' unchanged password ', portal });
   const navigation = page.getByRole('button', { name: portal === 'client' ? 'Employee? Access staff sign in' : /Client\? Access your portal/ });
   await expect(navigation).toBeDisabled();
-  if (portal === 'client') await expect(page.getByRole('button', { name: 'New client? Apply for portal access' })).toBeDisabled();
+  if (portal === 'client') await expect(page.getByRole('button', { name: 'Register here' })).toBeDisabled();
   await navigation.evaluate(button => button.click());
   await expect(page.getByText(heading, { exact: true })).toBeVisible();
   release();

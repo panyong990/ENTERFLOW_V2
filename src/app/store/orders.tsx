@@ -166,6 +166,7 @@ export interface Quotation {
 }
 
 export interface JOSpecs {
+  filtrationRating?: string; bondingAdhesive?: string; notes?: string;
   od1?: string; od2?: string; id1?: string; id2?: string;
   height?: string; overallHeight?: string;
   length?: string; width?: string; thickness?: string; depth?: string; pocketCount?: string;

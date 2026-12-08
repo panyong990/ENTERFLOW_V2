@@ -48,6 +48,7 @@ const sections = compile(read('./SalesDocumentSections.tsx')+'\nexport { JobOrde
   './pipelineModel.mjs': pipeline,
 });
 const actions = compile(read('./LiveSalesActions.tsx'), {
+  './drafts': compile(read('./drafts.ts'), {'sonner': {toast:{info:noWrites}}}),
   '../../../../shared/quotationPricing.mjs': pricing,
   'react/jsx-runtime': { ...runtime, jsx: track(runtime.jsx), jsxs: track(runtime.jsxs) },
   '../useSalesOrders': { useSalesOrderDetail: () => remote },
@@ -342,26 +343,28 @@ test('PO processing status comes from an explicit status independently of receip
   assert.doesNotMatch(html, /Pending Sales Review|>Approved</);
 });
 
-test('drawer groups unique quotation revisions and reverse-ordered PO submissions under independent closed controls', () => {
+test('drawer groups unique quotation revisions and reverse-ordered PO submissions under independent controls with the current PO visible', () => {
   const detail = fixture();
   const original = documents.quotations[0];
   const latest = { ...original, id: '10', reference: 'QT-010', revisionNumber: 2, isLatestRevision: true, totalAmount: '1200.5000' };
   documents.quotations = [original, latest, latest];
   const html = render(detail);
   const summaries = [...html.matchAll(/<details([^>]*)>\s*<summary[^>]*>(.*?)<\/summary>/g)].map(([, attributes, contents]) => {
-    assert.doesNotMatch(attributes, /(?:^|\s)(?:open|name)=/);
+    assert.doesNotMatch(attributes, /(?:^|\s)name=/);
+    if (/Purchase Order &amp; Submission History/.test(contents)) assert.match(attributes, /(?:^|\s)open=/);
+    else assert.doesNotMatch(attributes, /(?:^|\s)open=/);
     return contents;
   });
-  assert.equal(summaries.length, 8);
+  assert.equal(summaries.length, 6);
   assert.match(summaries[0], /Quotation History.*2 revisions/);
-  assert.match(summaries[1], /Quotation Versions.*2/);
-  assert.match(summaries[2], /QT-010.*Revision 2.*Current.*Latest.*1200\.5/);
-  assert.match(summaries[3], /QT-009.*Revision 1/);
-  assert.match(summaries[4], /Quotation Revision Requests.*0/);
-  assert.match(summaries[5], /Purchase Order &amp; Submission History.*PO-015.*2 submissions/);
-  assert.match(summaries[6], /Submission 2.*Latest/);
-  assert.match(summaries[7], /Submission 1.*Rejected/);
-  assert.doesNotMatch(summaries[7], /Latest/);
+  assert.ok(!summaries.some(summary => /Quotation Versions/.test(summary)));
+  assert.match(summaries[1], /QT-010.*Revision 2.*Current.*Latest.*1200\.5/);
+  assert.match(summaries[2], /QT-009.*Revision 1/);
+  assert.ok(!summaries.some(summary => /Quotation Revision Requests/.test(summary)));
+  assert.match(summaries[3], /Purchase Order &amp; Submission History.*PO-015.*2 submissions/);
+  assert.match(summaries[4], /Submission 2.*Latest/);
+  assert.match(summaries[5], /Submission 1.*Rejected/);
+  assert.doesNotMatch(summaries[5], /Latest/);
   assert.doesNotMatch(html, /Invoice History|No invoices are available for this order/);
   assert.doesNotMatch(html, /All returned PO records/);
 });

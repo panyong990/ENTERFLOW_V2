@@ -1,4 +1,5 @@
 import {useAccountingLedgerNavigation,type LedgerNavigation} from './accounting/useAccountingLedgerNavigation';
+import {paymentReviewReasonError} from './accounting/ledgerPresentation.mjs';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../api/client';
 import { getAccountingLedgerSummary, getAccountingInvoice, getAccountingPayment, listAccountingInvoices, listAccountingPayments, type AccountingInvoice, type AccountingPayment } from '../api/accounting';
@@ -49,7 +50,7 @@ export function accountingInvoiceRow(invoice: AccountingInvoice, payments: Accou
     payment: invoice.paymentTermLabel ?? 'Unavailable',
     paymentType: invoice.ledgerSection === 'active-cycle' ? 'BALANCE PAYMENT'
       : invoice.ledgerSection === 'downpayment' && downpaymentDue && ['issued', 'partially_paid'].includes(invoice.status ?? '') ? 'DOWNPAYMENT'
-      : invoice.ledgerSection ? '—'
+      : invoice.ledgerSection === 'history' ? 'Payment history' : invoice.ledgerSection ? 'Not applicable'
       : types.length === 1 ? types[0].replaceAll('_', ' ') : types.length > 1 ? 'Payment history'
       : normalizedInvoice.hasPendingProof ? 'Payment proof submitted' : invoice.latestProofStatus === null ? 'No payment proof submitted'
         : invoice.latestProofStatus ? 'Payment history' : 'Proof status unavailable',
@@ -177,7 +178,7 @@ export function useRealAccounting(enabled: boolean, navigation?:LedgerNavigation
     if(!navigation)return;
     readInFlight.current=pages.loading||pages.refreshing;
     const source=reviewRead.current;
-    if(uncertain&&!busy&&source&&version>=source.version&&pages.sections[source.section].ready){
+    if(uncertain&&!busy&&source&&version>=source.version&&pages.sections[source.section].ready&&pages.snapshot.payments.some(p=>p.id===source.proofId&&p.invoiceId===source.invoiceId&&['verified','rejected'].includes(p.verificationStatus))){
       reviewRead.current=null;
       setUncertain(false);
       actionLock.current=false;
@@ -187,7 +188,7 @@ export function useRealAccounting(enabled: boolean, navigation?:LedgerNavigation
   useEffect(() => {
     const source=reviewRead.current;
     if(!enabled||!navigation||!uncertain||busy||!source||version<source.version||
-      navigation.section===source.section||navigation.section==='overview')return;
+      (!pages.sections[source.section].ready))return;
     const controller=new AbortController();
     // Navigation can leave the section that supplied the proof during a write.
     // Recover through the same Accounting-only proof read in that case.
@@ -195,7 +196,13 @@ export function useRealAccounting(enabled: boolean, navigation?:LedgerNavigation
       if(controller.signal.aborted||reviewRead.current!==source)return;
       if(proof.id!==source.proofId||proof.invoiceId!==source.invoiceId||
         source.acknowledged&&proof.verificationStatus==='pending'||
-        !['pending','verified','rejected'].includes(proof.verificationStatus))throw new Error('Invalid payment review record.');
+        !['verified','rejected'].includes(proof.verificationStatus))throw new Error('Invalid payment review record.');
+      // A terminal proof detail cannot reconcile a contradictory page snapshot.
+      // Keep its financial actions locked until the invoice page catches up.
+      if(latestSnapshot.current?.payments.some(row=>row.id===source.proofId && row.verificationStatus==='pending')){
+        setReviewError('Payment review is confirmed; refresh records to reconcile invoice totals.');
+        return;
+      }
       reviewRead.current=null;
       setUncertain(false);
       actionLock.current=false;
@@ -203,7 +210,7 @@ export function useRealAccounting(enabled: boolean, navigation?:LedgerNavigation
       if(!controller.signal.aborted)setReviewError(`${failureMessage(cause)} Refresh records before another review.`);
     });
     return ()=>controller.abort();
-  },[enabled,navigation?.section,version,uncertain,busy]);
+  },[enabled,navigation?.section,version,uncertain,busy,pages.loading,pages.refreshing]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -239,9 +246,11 @@ export function useRealAccounting(enabled: boolean, navigation?:LedgerNavigation
   }, [enabled, busy, uncertain, error, loading, refresh,readProtected]);
 
   const pendingProof = (id:string) => snapshot?.proofs.find(row => row.id === id && row.verificationStatus === 'pending');
-  const canReview = (id: string) => {
+  const canReview = (id: string, decision: 'verify' | 'reject' = 'verify') => {
     const proof=pendingProof(id);
     if(latestSnapshot.current!==snapshot||!enabled||actionLock.current||refreshQueued.current||busy||uncertain||!proof)return false;
+    const evidence=(proof as {evidenceComplete?: boolean | number | string}).evidenceComplete;
+    if(decision==='verify' && (evidence===false || evidence===0 || evidence==='0'))return false;
     if(!navigation)return !loading&&!error;
     const section=pages.owners.get(proof.invoiceId);
     return !!section&&pages.sections[section].ready;
@@ -250,7 +259,8 @@ export function useRealAccounting(enabled: boolean, navigation?:LedgerNavigation
   const reviewPayment = async (id: string, decision: 'verify' | 'reject', reason = '') => {
     const proof = pendingProof(id);
     const controller = lifecycle.current;
-    if (!controller || controller.signal.aborted || !proof || !canReview(id) || (decision === 'reject' && !reason.trim())) return false;
+    if (!controller || controller.signal.aborted || !proof || !canReview(id,decision)) return false;
+    if(decision==='reject' && paymentReviewReasonError(reason)){setReviewError(paymentReviewReasonError(reason));return false;}
     const section=pages.owners.get(proof.invoiceId);
     reviewRead.current=section?{section,version:version+1,invoiceId:proof.invoiceId,proofId:id,acknowledged:false}:null;
     actionLock.current = true; setBusy(true); setReviewError('');

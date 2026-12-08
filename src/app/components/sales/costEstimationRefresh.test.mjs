@@ -5,6 +5,7 @@ import { createRequire, Module } from "node:module";
 import { transformSync } from "esbuild";
 import React from "react";
 import * as pricing from "../../../../shared/quotationPricing.mjs";
+import * as materialQuantity from './materialQuantity.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -118,6 +119,8 @@ function harness(initialBoms = {}, serverCosting = true) {
   const module = new Module("cost-refresh.fixture.cjs");
 
   const stubs = {
+    './sales/materialQuantity.mjs': materialQuantity,
+    './sales/MaterialQuantityInput': { MaterialQuantityInput: function MaterialQuantityInput() {} },
     react: hooks,
     "../../../shared/quotationPricing.mjs": pricing,
     "../real-sales-quotation.css": {},
@@ -211,12 +214,8 @@ function harness(initialBoms = {}, serverCosting = true) {
 
   return {
     editQuantity(value) {
-      const input = find(n =>
-        n.type === "input" && n.props.step === "0.001"
-      );
-      input.props.onChange({
-        currentTarget: { value: String(value) }
-      });
+      const input = find(n => typeof n.type === 'function' && n.type.name === 'MaterialQuantityInput');
+      input.props.onChange(String(value));
       render();
     },
 
@@ -363,4 +362,25 @@ test("demo mode retains its existing draft callback behavior", () => {
   h.editConfig("Labor cost per unit", 500);
   assert.equal(h.snapshot().costConfig.laborCost, 500);
   assert.deepEqual(h.changes, []);
+});
+
+test('invalid restored consumption cannot reach Apply and is not repaired into a positive requirement', () => {
+  for (const value of [-0.008, Number.NaN, Infinity, '1e5']) {
+    const h = harness({ 0: [line(value)] });
+    assert.equal(h.snapshot(), undefined);
+  }
+});
+
+test('incomplete quantity text survives refresh and cannot apply until completed', () => {
+  const h = harness({ 0: [line()] });
+  h.editQuantity('.');
+  h.refresh();
+  assert.equal(h.snapshot(), undefined);
+  h.editQuantity('0.008');
+  assert.equal(h.snapshot().bom[0].qtyConsumed, 0.008);
+});
+
+test('a restored zero remains a valid draft placeholder without inventing positive consumption', () => {
+  const h = harness({ 0: [line(0)] });
+  assert.equal(h.snapshot().bom[0].qtyConsumed, 0);
 });

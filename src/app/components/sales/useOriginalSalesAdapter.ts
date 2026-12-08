@@ -100,9 +100,10 @@ export function useOriginalSalesAdapter() {
     const result = await rejectSalesInquiry(inquiry.id, reason.trim(), detail.revision);
     if (result.notification?.clientRecipientAvailable === false) setActionError("Rejection saved. No eligible Client portal notification recipient was available.");
   });
-  const cancel = (inquiry: Inquiry, decision: "approved" | "declined", reason = "") => write(inquiry, async detail => {
+  const cancel = (inquiry: Inquiry, decision: "approved" | "declined", reason = "", expectedRequestId?: string) => write(inquiry, async detail => {
     const request = (detail.requests as { id?: string; kind?: string; status?: string }[]).find(row => row.kind === "cancellation" && row.status === "pending");
     if (!request?.id) throw new Error("No pending cancellation request is available for review.");
+    if (expectedRequestId && request.id !== expectedRequestId) throw new Error("The pending cancellation request changed. Reopen the current request before deciding.");
     if (decision === "declined" && (!reason.trim() || !reason.isWellFormed() || [...reason.trim()].length > 5000)) throw new Error("Enter a decision reason of 1 to 5000 Unicode characters.");
     await reviewSalesCancellation(inquiry.id, String(request.id), decision, reason.trim());
   });

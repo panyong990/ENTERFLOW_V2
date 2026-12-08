@@ -1,3 +1,4 @@
+import {specificationObject,compactDimension,dimensions} from '../../../shared/job-order-specifications.mjs';
 import { X } from "lucide-react";
 import { useState } from "react";
 import type { ProductionJobOrder, ProductionJobOrderItem } from "./useProductionJobOrders";
@@ -25,14 +26,15 @@ const detailLabels: Record<string, string> = {
   springPlateCenterToCenter: "Spring plate center to center", springPlateWidth: "Spring plate width", springPlateLength: "Spring plate length",
   padOd: "Pad outer diameter", padId: "Pad inner diameter", media: "Filter media", innerCore: "Inner core", outerCore: "Outer core",
   oring: "O-ring", gasket: "Gasket", endCap: "End cap", oemPartNumber: "OEM part number", brand: "Brand",
-  filtrationRating: "Filtration rating", others: "Other specifications", notes: "Notes",
+  bondingAdhesive: "Bonding / Adhesive", filtrationRating: "Filtration rating", others: "Other specifications", notes: "Notes",
 };
 
 function specificationLines(record: Record<string, unknown>): string[] {
+  record={...specificationObject(record.templateSpecifications),...record};
   return Object.entries(detailLabels).flatMap(([key, label]) =>
     record[key] == null || record[key] === ""
       ? []
-      : [`${label}: ${record[key]}`]
+      : [`${label}: ${dimensions.includes(key)?compactDimension(record[key]):record[key]}`]
   );
 }
 
@@ -96,13 +98,14 @@ export function productionDocumentData(
 
   // Product specifications come only from the selected product.
   // Never combine different product lines.
-  const source = item ?? record;
+  const base = item ?? record;
+  const source = {...specificationObject(base.templateSpecifications),...base};
   const specs: JOTemplateData["specs"] = {};
 
   for (const key of Object.keys(detailLabels)) {
     if (source[key] != null && source[key] !== "") {
       const specKey = (key === "oemPartNumber" ? "oem" : key) as keyof JOTemplateData["specs"];
-      specs[specKey] = String(source[key]);
+      specs[specKey] = dimensions.includes(key)?compactDimension(source[key]):String(source[key]);
     }
   }
 

@@ -397,7 +397,7 @@ test('original Accounting rows and expanded details render Real records without 
         'Missing ledger summary: ' + amount);
     }
 
-    assert.ok(!markup.includes('Refresh records'));
+    assert.ok(markup.includes('Payment history does not reconcile with the recorded invoice totals'));
 
     const accountingSource = read('Accounting.tsx');
 
@@ -408,9 +408,9 @@ test('original Accounting rows and expanded details render Real records without 
       'handleRejectClientPayment(r, p)',
       'remote.reviewPayment(payment.id, "verify")',
       'remote.reviewPayment(paymentToReject.payment.id, "reject", rejectionReason)',
-      'disabled={realMode && !remote.canReview(p.id)}',
+      'disabled={realMode && !remote.canReview(p.id,"reject")}',
       'disabled={realMode ? !remote.canReview(p.id)',
-      'disabled={!rejectionReason.trim() || (realMode && !remote.canReview(paymentToReject.payment.id))}'
+      'realMode && Boolean(paymentReviewReasonError(rejectionReason))'
     ]) {
       assert.ok(accountingSource.includes(marker),
         'Missing payment review safeguard: ' + marker);
@@ -447,7 +447,7 @@ test('original Accounting rows and expanded details render Real records without 
       'PO-001',
       'Backend Client',
       '154831.04',
-      'DOWNPAYMENT',
+      'Unavailable',
       'Awaiting Downpayment',
       'View Invoice'
     ]) {

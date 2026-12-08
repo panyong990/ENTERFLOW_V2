@@ -10,7 +10,7 @@ async function harness(t,{role='accounting',accountType='employee',invoiceRead=t
     calls.push({sql,p});
     if(sql.includes('SELECT COUNT(DISTINCT e.id)'))return [[{total:String(invoices.length)}]];
     if(sql.includes('SELECT e.*'))return [invoices];
-    if(invoices.length&&/^SELECT CAST\((?:r\.receipt_id|t\.invoice_id) AS CHAR\)/.test(sql))return [[]];
+    if(invoices.length&&/^SELECT CAST\((?:r\.receipt_id|t\.invoice_id|t\.payment_id) AS CHAR\)/.test(sql))return [[]];
     throw Error('Unexpected isolated SQL');
   }};}};
   const app=express();app.use('/api/accounting',createAccountingRouter({service:createAccountingService({db}),validateSessionService:async()=>({active:1,userId:'9',sessionId:'19',roleCode:role,accountType}),updateSessionActivityService:async()=>true,permissionChecker:(r,resource,action)=>r==='accounting'&&action==='read'&&(resource==='invoices'?invoiceRead:resource==='payments'&&paymentRead)}));

@@ -361,7 +361,7 @@ for (const addon of q.addons) {
         q.pricingSummary = summary && typeof summary === 'object' ? pick(summary, ['discountPercent','discountAmount','vatType','vatRate','applyVat','vatAmount']) : null;
         if (!clientId) {
           q.costing = await rows(c, 'SELECT CAST(ce.estimate_id AS CHAR) id,CAST(ce.quotation_item_id AS CHAR) quotationItemId,CAST(qi.inquiry_item_id AS CHAR) orderItemId,ce.labor_cost_per_unit laborCost,ce.include_labor includeLabor,ce.markup_percent markupPercent,ce.apply_markup applyMarkup,ce.vat_type vatType,ce.vat_rate vatRate,ce.apply_vat applyVat,ce.material_cost_per_unit materialCostPerUnit,ce.unit_cost_with_vat unitPrice,ce.is_locked isLocked FROM cost_estimate ce JOIN quotation_item qi ON qi.quotation_item_id=ce.quotation_item_id WHERE qi.quotation_id=? ORDER BY qi.line_no,ce.estimate_id', [q.id]);
-          for (const estimate of q.costing) estimate.materials = await rows(c, 'SELECT CAST(raw_material_id AS CHAR) rawMaterialId,qty_per_filter qtyPerFilter,CAST(uom_id AS CHAR) uomId,unit_price_snapshot unitPriceSnapshot FROM cost_estimate_material WHERE estimate_id=? ORDER BY estimate_material_id', [estimate.id]);
+          for (const estimate of q.costing) estimate.materials = await rows(c, 'SELECT CAST(cm.raw_material_id AS CHAR) rawMaterialId,cm.qty_per_filter qtyPerFilter,CAST(cm.uom_id AS CHAR) uomId,cm.unit_price_snapshot unitPriceSnapshot,m.material_name materialName,mc.category_name category FROM cost_estimate_material cm JOIN raw_material m ON m.material_id=cm.raw_material_id LEFT JOIN material_category mc ON mc.material_category_id=m.material_category_id WHERE cm.estimate_id=? ORDER BY cm.estimate_material_id', [estimate.id]);
         }
       }
       return ok(quotes);

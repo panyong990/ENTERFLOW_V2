@@ -1,3 +1,4 @@
+import { SalesCancellationReview } from "./sales/SalesCancellationReview";
 import { SalesWorkspaceRecords, type CancellationCollection } from "./sales/SalesWorkspaceRecords";
 import { useOperationsOrderSection } from "./operations/useOperationsOrderSection";
 import { useWarehouseRevalidation } from "./useWarehouseRevalidation";
@@ -1720,10 +1721,6 @@ export function OriginalSalesOrders({ targetInquiryId, targetStockRequestId, dem
   const [statusFilter, setStatusFilter] = useState<SalesOrdersStatusFilter>("all");
   const [cancellationCollection, setCancellationCollection] = useState<CancellationCollection>("pending");
   const [cancellationDecision, setCancellationDecision] = useState<{ inquiry: Inquiry; decision: "approved" | "declined" } | null>(null);
-  const [cancellationReason, setCancellationReason] = useState("");
-  const [cancellationError, setCancellationError] = useState("");
-  const cancellationLock = useRef(false);
-  const [cancellationSaving, setCancellationSaving] = useState(false);
   const [workspaceSection, setWorkspaceSection] = useState<SalesWorkspaceSection>("pipeline");
   const [expandedCards, setExpandedCards] = useState<{ quotation: string | null; readyForJobOrder: string | null }>({
     quotation: null,
@@ -1772,7 +1769,6 @@ export function OriginalSalesOrders({ targetInquiryId, targetStockRequestId, dem
   const salesStockRequestCount = stockRequests.filter((request) => request.status === "responded" || request.status === "updated").length;
   const pendingCancellationRecords = [...inquiries, ...completedJOs].filter((inquiry) => !inquiry.archived && Boolean(inquiry.pendingCancellation));
   const cancelledRecords = archivedInquiries.filter((inquiry) => inquiry.archiveReason === "cancelled");
-  const rejectedRecords = archivedInquiries.filter((inquiry) => inquiry.archiveReason === "rejected");
 
   const historyWatchIds = workspaceSection === "pipeline" ? [] : (workspaceSection === "completed" ? completedJOs : cancellationCollection === "pending" ? pendingCancellationRecords : cancelledRecords).map(row => row.id);
   const watchIds = [...new Set([...historyWatchIds, ...(targetInquiryId ? [targetInquiryId] : [])])].join(",");
@@ -1936,55 +1932,10 @@ export function OriginalSalesOrders({ targetInquiryId, targetStockRequestId, dem
           pending={pendingCancellationRecords}
           cancelled={cancelledRecords}
           completed={completedJOs}
-          onApprove={(inquiry) => {
-            if (live) { setCancellationDecision({ inquiry: inquiry, decision: "approved" }); setCancellationReason(""); setCancellationError(""); return; }
-            demo!.orders.approveCancellation(inquiry.id);
-            demo!.pushNotif({ dept: "sales", title: `Cancellation accepted: ${inquiry.code}`, body: `${inquiry.clientName} · order archived as cancelled`, link: "orders", clientName: inquiry.clientName, recipients: ["client"] });
-            toast.success("Cancellation accepted", { description: `${inquiry.code} archived as cancelled` });
-          }}
-          onDecline={(inquiry) => {
-            if (live) { setCancellationDecision({ inquiry: inquiry, decision: "declined" }); setCancellationReason(""); setCancellationError(""); return; }
-            demo!.orders.declineCancellation(inquiry.id);
-            demo!.pushNotif({ dept: "sales", title: `Cancellation declined: ${inquiry.code}`, body: `${inquiry.clientName} · cancellation request declined`, link: "orders", clientName: inquiry.clientName, recipients: ["client"] });
-            toast.info("Cancellation declined", { description: `${inquiry.code} returned to the active pipeline` });
-          }}
+          onReview={inquiry => setCancellationDecision({ inquiry, decision: "approved" })}
         />
       )}
 
-      {workspaceSection === "pipeline" && <div className="px-8 pt-4 pb-0">
-        {rejectedRecords.length > 0 && (
-          <details className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-            <summary className="px-5 py-3 flex items-center gap-2 cursor-pointer font-dm select-none" style={{ fontSize: 13, fontWeight: 600, color: "#64748B" }}>
-              🚫 Rejected Inquiries ({rejectedRecords.length})
-            </summary>
-            <div className="border-t border-slate-200 p-4 grid grid-cols-3 gap-3">
-              {rejectedRecords.map(i => (
-                <div key={i.id} className="rounded-lg border border-slate-200 p-3 flex flex-col gap-1" style={{ backgroundColor: "#FAFBFC" }}>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono-jb" style={{ fontSize: 11, color: "#1A2B4A", fontWeight: 600 }}>{i.code}</span>
-                    <span className="font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 10, fontWeight: 700, backgroundColor: i.archiveReason === "rejected" ? "#FEE2E2" : "#E2E8F0", color: i.archiveReason === "rejected" ? "#C8102E" : "#64748B" }}>
-                      {i.archiveReason === "rejected" ? "Rejected" : "Cancelled"} · {i.archiveDate}
-                    </span>
-                  </div>
-                  <div className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#0F172A" }}>{i.clientName}</div>
-                  <div className="font-dm" style={{ fontSize: 11, color: "#94A3B8" }}>{i.submittedDate} · {i.paymentTerms}</div>
-                  {i.archiveReason==='rejected'&&i.archiveNote&&<p className="whitespace-pre-wrap">Rejection reason: {i.archiveNote}</p>}
-                  {i.cancellationHistory?.map((request, index) => (
-                    <div key={`${request.requestedAt}-${index}`} className="font-dm mt-1" style={{ fontSize: 11, color: "#64748B" }}>
-                      Cancellation {request.resolution} · requested {request.requestedAt}
-                      {request.resolvedAt ? ` · resolved ${request.resolvedAt}` : ""}
-                      <div style={{ color: "#475569" }}>Reason: {request.reason}</div>
-                    </div>
-                  ))}
-                  {i.archiveReason === "cancelled" && !i.cancellationHistory?.length && i.archiveNote && (
-                    <div className="font-dm mt-1" style={{ fontSize: 11, color: "#64748B" }}>Cancellation reason: {i.archiveNote}</div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </details>
-        )}
-      </div>}
 
       {workspaceSection === "pipeline" && <div className="px-8 py-6">
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
@@ -2080,7 +2031,7 @@ export function OriginalSalesOrders({ targetInquiryId, targetStockRequestId, dem
                         toast.info("Inquiry rejected", { description: `${c.code} archived · client notified with reason` });
                       }}
                       onAcceptCancel={() => {
-                        if (live) { setCancellationDecision({ inquiry: c, decision: "approved" }); setCancellationReason(""); setCancellationError(""); return; }
+                        if (live) { setCancellationDecision({ inquiry: c, decision: "approved" }); return; }
                         demo!.orders.approveCancellation(c.id);
                         demo!.pushNotif({
                           dept: "sales",
@@ -2093,7 +2044,7 @@ export function OriginalSalesOrders({ targetInquiryId, targetStockRequestId, dem
                         toast.success("Cancellation accepted", { description: `${c.code} archived · client notified` });
                       }}
                       onDeclineCancel={() => {
-                        if (live) { setCancellationDecision({ inquiry: c, decision: "declined" }); setCancellationReason(""); setCancellationError(""); return; }
+                        if (live) { setCancellationDecision({ inquiry: c, decision: "declined" }); return; }
                         demo!.orders.declineCancellation(c.id);
                         demo!.pushNotif({
                           dept: "sales",
@@ -2267,25 +2218,15 @@ export function OriginalSalesOrders({ targetInquiryId, targetStockRequestId, dem
         />
       )}
       {showStockRequests && (live ? <RealSalesStockRequests rows={live.rows ?? []} initialRequestId={targetStockRequestId} onClose={() => setShowStockRequests(false)} /> : <StockRequestsModal mode="sales" initialRequestId={targetStockRequestId} onClose={() => setShowStockRequests(false)} />)}
-      {cancellationDecision && live && <div className="sales-cancellation-decision"><style>{`
-        .sales-cancellation-decision * {font-family:Inter,"Segoe UI",sans-serif!important;font-size:13px!important;font-weight:400;line-height:18px;}
-        .sales-cancellation-decision h3 {font-size:14px!important;font-weight:700!important;}
-        .sales-cancellation-decision button {font-size:12px!important;font-weight:600!important;line-height:18px!important;}
-      `}</style><ModalShell title={cancellationDecision.decision === "approved" ? "Approve Cancellation" : "Reject Request"} subtitle={cancellationDecision.inquiry.code} onClose={() => { if (!cancellationLock.current) setCancellationDecision(null); }} footer={<div className="flex justify-end gap-2">
-        <button type="button" disabled={cancellationSaving} className="rounded border px-3 py-1.5" style={{ fontFamily: "Inter, sans-serif", fontSize: 12, fontWeight: 600, lineHeight: "18px" }} onClick={() => setCancellationDecision(null)}>Cancel</button>
-        <button type="button" disabled={cancellationSaving || cancellationDecision.decision === "declined" && !cancellationReason.trim()} className="rounded bg-[#1A2B4A] px-3 py-1.5 text-white" style={{ fontFamily: "Inter, sans-serif", fontSize: 12, fontWeight: 600, lineHeight: "18px" }} onClick={async () => {
-          if (cancellationLock.current) return;
-          cancellationLock.current = true; setCancellationSaving(true); setCancellationError("");
-          try {
-            if (await live.cancel(cancellationDecision.inquiry, cancellationDecision.decision, cancellationReason)) setCancellationDecision(null);
-            else setCancellationError("The decision could not be confirmed. Review the error and latest order history before retrying.");
-          } finally { cancellationLock.current = false; setCancellationSaving(false); }
-        }}>{cancellationSaving ? "Saving..." : "Confirm decision"}</button>
-      </div>}>
-        <p className="text-sm">{cancellationDecision.decision === "approved" ? "Approve this recorded cancellation request? Eligibility will be checked again before saving." : "Reject this cancellation request and retain the order's current workflow status."}</p>
-        {cancellationDecision.decision === "declined" && <label className="mt-3 block text-sm">Decision reason<textarea aria-label="Cancellation decision reason" value={cancellationReason} onChange={event => setCancellationReason(event.target.value)} disabled={cancellationSaving} className="form-input mt-1" /></label>}
-        {(cancellationError || live.actionError) && <p role="alert" className="mt-3 text-sm text-red-700">{live.actionError || cancellationError}</p>}
-      </ModalShell></div>}
+      {cancellationDecision && <SalesCancellationReview key={cancellationDecision.inquiry.id} inquiry={cancellationDecision.inquiry} actionError={live?.actionError} onClose={() => setCancellationDecision(null)} onDecision={async (decision, reason, requestId) => {
+        if (live) return live.cancel(cancellationDecision.inquiry, decision, reason, requestId);
+        const inquiry = cancellationDecision.inquiry;
+        if (decision === "approved") demo!.orders.approveCancellation(inquiry.id); else demo!.orders.declineCancellation(inquiry.id);
+        demo!.pushNotif({ dept: "sales", title: `Cancellation ${decision === "approved" ? "accepted" : "declined"}: ${inquiry.code}`, body: `${inquiry.clientName} · ${decision === "approved" ? "order archived as cancelled" : "cancellation request declined"}`, link: "orders", clientName: inquiry.clientName, recipients: ["client"] });
+        if (decision === "approved") toast.success("Cancellation accepted", { description: `${inquiry.code} archived as cancelled` });
+        else toast.info("Cancellation declined", { description: `${inquiry.code} returned to the active pipeline` });
+        return true;
+      }} />}
       {liveAction && live && <LiveSalesModal key={`${liveAction.inquiry.id}-${liveAction.action}`} inquiry={liveAction.inquiry} action={liveAction.action} confirmedInvoice={live.invoiceActions[liveAction.inquiry.id]?.invoice} onClose={() => setLiveAction(null)} onSaved={() => void live.refreshOrder(liveAction.inquiry.id)} renderJO={(inquiry, footer, context) => <GenerateJOModal inquiry={inquiry} real={{ footer, ...context }} onClose={() => setLiveAction(null)} onConfirm={() => {}} />} />}
       {generatingJO && (
         <GenerateJOModal

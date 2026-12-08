@@ -1,7 +1,9 @@
 import { api,queryString } from './client';
 import type {PaymentProofQueueRow} from './documentWorkflows';
 
+export interface AccountingVerifiedTransaction { id:string; invoiceId:string; proofId:string|null; paymentType:string|null; verifiedAmount:string|null; paidOn:string|null; method:string|null; referenceNumber:string|null }
 export interface AccountingInvoice {
+  verifiedTransactions?: AccountingVerifiedTransaction[];
   id: string;
   orderId: string;
   orderReference: string;
@@ -49,6 +51,7 @@ export interface AccountingInvoice {
 }
 
 export interface AccountingPayment {
+  evidenceComplete?: boolean | number | string;
   id: string;
   orderId: string;
   invoiceId: string;
@@ -74,7 +77,7 @@ export async function getAccountingLedgerPage(query:AccountingLedgerQuery,signal
   if(!result||!Array.isArray(result.items)||!Array.isArray(result.payments)||!Array.isArray(result.proofs)||
     !Number.isSafeInteger(result.total)||result.total<0||!Number.isInteger(result.page)||result.page<1||result.pageSize!==query.pageSize||
     result.page>Math.max(1,Math.ceil(result.total/result.pageSize))||result.items.length!==Math.min(result.pageSize,Math.max(0,result.total-(result.page-1)*result.pageSize))||
-    result.items.some(r=>!validId(r.id))||new Set(result.items.map(r=>r.id)).size!==result.items.length)throw Error('Invalid payment section response.');
+    result.items.some(r=>!validId(r.id)||r.verifiedTransactions!==undefined&&(!Array.isArray(r.verifiedTransactions)||r.verifiedTransactions.some(t=>!validId(t.id)||t.invoiceId!==r.id)||new Set(r.verifiedTransactions.map(t=>t.id)).size!==r.verifiedTransactions.length))||new Set(result.items.map(r=>r.id)).size!==result.items.length)throw Error('Invalid payment section response.');
   const invoices=new Map(result.items.map(r=>[r.id,r.orderId]));
   if(result.payments.some(r=>!validId(r.id)||invoices.get(r.invoiceId)!==r.orderId)||result.proofs.some(r=>!validId(r.id)||invoices.get(r.invoiceId)!==r.orderId)||
     new Set(result.payments.map(r=>r.id)).size!==result.payments.length||new Set(result.proofs.map(r=>r.id)).size!==result.proofs.length)throw Error('Invalid payment section relationships.');

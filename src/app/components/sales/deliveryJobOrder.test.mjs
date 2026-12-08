@@ -31,6 +31,8 @@ function render({method='AP Cargo',recorded=true,changedPaymentTerm}={}) {
   }};
   const module=new Module('delivery-jo.fixture.cjs');
   module.require=name=>{
+    if(name==='../../../../shared/job-order-specifications.mjs')return {hydrateComponents:products=>products};
+    if(name==='./drafts')return {inquiryDraft:()=>({products:[{id:'11'}]})};
     if(name==='react')return hooks;
     if(name==='../useSalesOrders')return {useSalesOrderDetail:()=>({data:detail})};
     if(name==='./useSalesHistorySnapshot')return {useSalesHistorySnapshot:(enabled,id)=>{assert.equal(enabled,false,'JO uses the editable detail resource, not history');assert.equal(id,'15');return {data:null,loading:false,error:'',refresh(){}};}};

@@ -47,7 +47,7 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
         <div className="px-6 py-3 border-b border-slate-200 flex items-center justify-between shrink-0 print:hidden">
           <div>
             <h3 className="font-syne" style={{ fontSize: 15, fontWeight: 700, color: "#0F172A" }}>Quotation Preview</h3>
-            <p className="font-dm" style={{ fontSize: 11, color: "#64748B" }}>{doc.revisionDisplayReference || doc.quotationNo} · {serverRecord ? "Sales record preview · Original file unavailable" : "Unsaved estimate"}</p>
+            <p className="font-dm" style={{ fontSize: 11, color: "#64748B" }}>{doc.revisionDisplayReference || doc.quotationNo} · {serverRecord ? "Record preview" : "Unsaved estimate"}</p>
           </div>
           <div className="flex items-center gap-2">
             <button onClick={handlePrint} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md font-dm hover:bg-slate-100" style={{ fontSize: 12, fontWeight: 700, color: "#1A2B4A", border: "1px solid #CBD5E1" }}>
@@ -63,7 +63,7 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
         {/* Document */}
         <div className="quotation-preview-document overflow-auto p-8 print:p-0" style={{ backgroundColor: "#F4F6F9" }}>
           <div className="quotation-preview-paper bg-white mx-auto print:shadow-none" style={{ maxWidth: 820, padding: 40, boxShadow: "0 4px 16px rgba(15,23,42,0.08)", border: "1px solid #E2E8F0" }}>
-            <p className="mb-4 border border-amber-300 p-3 text-sm font-bold">{serverRecord ? "SALES RECORD PREVIEW · Values returned by the server · Original file unavailable" : "UNSAVED DRAFT · Not issued or sent · Inventory availability unverified"}</p>
+            {!serverRecord && <p className="mb-4 border border-amber-300 p-3 text-sm font-bold">UNSAVED DRAFT · Not issued or sent · Inventory availability unverified</p>}
             {/* ── Letterhead ── */}
             <div className="flex items-start justify-between pb-5 border-b-2" style={{ borderColor: "#0F172A" }}>
               <div className="flex items-start gap-4">

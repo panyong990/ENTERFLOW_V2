@@ -5,9 +5,9 @@ import { formatWorkflowTimestamp as timestamp } from "../../workflowTimestamps.m
 import type { LiveInquiry } from "./useOriginalSalesAdapter";
 
 export type CancellationCollection = "pending" | "cancelled";
-export function SalesWorkspaceRecords({ section, pending, cancelled, completed, onApprove, onDecline, unavailable, busy, onView, collection, onCollectionChange, query, onQueryChange, targetId }: {
+export function SalesWorkspaceRecords({ section, pending, cancelled, completed, onReview, unavailable, busy, onView, collection, onCollectionChange, query, onQueryChange, targetId }: {
   section: "cancellations" | "completed"; pending: Inquiry[]; cancelled: Inquiry[]; completed: Inquiry[];
-  onApprove: (inquiry: Inquiry) => void; onDecline: (inquiry: Inquiry) => void;
+  onReview: (inquiry: Inquiry) => void;
   unavailable?: string; busy?: boolean; onView?: (inquiry: Inquiry) => void;
   collection: CancellationCollection; onCollectionChange: (value: CancellationCollection) => void;
   query: string; onQueryChange: (value: string) => void; targetId?: string;
@@ -68,9 +68,9 @@ export function SalesWorkspaceRecords({ section, pending, cancelled, completed, 
             {inquiry.joNumber && <p>JO: {inquiry.joNumber}</p>}
             {inquiry.deliveredDate && <p>Delivered {timestamp(inquiry.deliveredDate)}</p>}
             {history.map((request, index) => <div key={index} className="mt-2"><p>Cancellation {request.resolution} · {timestamp(request.resolvedAt || request.requestedAt)}</p><p className="record-reason">{request.reason}</p>{request.response && <p className="record-reason">Decision: {request.response}</p>}</div>)}
-            {onView && <button type="button" className="mt-2 text-red-700 underline" onClick={() => onView(inquiry)}>View documents &amp; history</button>}
+            {!isPending && onView && <button type="button" className="mt-2 text-red-700 underline" onClick={() => onView(inquiry)}>View documents &amp; history</button>}
           </div>}
-          {isPending && <div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={() => onApprove(inquiry)} className="rounded-md bg-emerald-600 px-3 py-1.5 text-white">Approve Cancellation</button><button type="button" disabled={busy} onClick={() => onDecline(inquiry)} className="rounded-md border border-red-200 px-3 py-1.5 text-red-700">Reject Request</button></div>}
+          {isPending && <button type="button" disabled={busy} onClick={() => onReview(inquiry)} className="mt-3 rounded-md bg-[#1A2B4A] px-3 py-1.5 text-white">Review Request</button>}
         </article>;
       })}
     </div>}

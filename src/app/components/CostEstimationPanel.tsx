@@ -1,4 +1,6 @@
 import { quotationDecimal, quotationLineCents, quotationUnitCosts, quotationVatLabel, rounded } from '../../../shared/quotationPricing.mjs';
+import { MaterialQuantityInput } from './sales/MaterialQuantityInput';
+import { isCompleteMaterialQuantity, materialQuantityText, validMaterialConsumption } from './sales/materialQuantity.mjs';
 import { useState, useMemo, useEffect, useRef } from "react";
 import "../real-sales-quotation.css";
 import { Pencil, Plus, Sparkles, Trash2, Info } from "lucide-react";
@@ -93,6 +95,9 @@ export function CostEstimationPanel({ inquiry, qty, onApply, serverCosting = fal
   }, [activeProductIndex, filterType, size, inquiry, findBOMTemplate, product, rawMaterials, serverCosting, initialBoms]);
 
   const [bom, setBom] = useState<BOMLine[]>(initial);
+  const [quantityDrafts, setQuantityDrafts] = useState<Record<number, Record<number, string>>>({});
+  const quantityText = (line: BOMLine, index: number) => quantityDrafts[activeProductIndex]?.[index] ?? materialQuantityText(line.qtyConsumed);
+  const quantitiesValid = bom.every((line, index) => validMaterialConsumption(line.qtyConsumed) && isCompleteMaterialQuantity(quantityText(line, index)));
   const [cfg, setCfg] = useState<CostConfig>(
     inquiry.productsCostConfig?.[activeProductIndex] ?? inquiry.costConfig ?? {
       laborCost: 380,
@@ -132,6 +137,7 @@ export function CostEstimationPanel({ inquiry, qty, onApply, serverCosting = fal
 
   const matchingTemplate = findBOMTemplate(filterType, size);
   const pricingReady =
+    quantitiesValid &&
     bom.some((line) => Number.isFinite(line.qtyConsumed) && line.qtyConsumed > 0) &&
     bom.every((line) =>
       Number.isFinite(line.qtyConsumed) &&
@@ -143,7 +149,7 @@ export function CostEstimationPanel({ inquiry, qty, onApply, serverCosting = fal
           material.unitPrice >= 0
         ))
     );
-const demoCosts = computeUnitPrice(bom, cfg, rawMaterials);
+const demoCosts = quantitiesValid ? computeUnitPrice(bom, cfg, rawMaterials) : { material: Number.NaN, total: Number.NaN, withMarkup: Number.NaN, afterDiscount: Number.NaN, withVat: Number.NaN };
 const selectedQty = product?.qty ?? qty;
 let computed = demoCosts;
 if (serverCosting && pricingReady) {
@@ -185,6 +191,7 @@ const orderTotal = serverCosting && scaledUnitPrice !== undefined && Number.isSa
       return;
     }
 
+    if (!serverCosting) setQuantityDrafts(previous => Object.keys(previous[activeProductIndex] ?? {}).length ? { ...previous, [activeProductIndex]: {} } : previous);
     setBom(initial);
     setCfg((serverCosting ? costingDrafts.current[activeProductIndex] : undefined) ?? inquiry.productsCostConfig?.[activeProductIndex] ?? inquiry.costConfig ?? {
       laborCost: 380,
@@ -226,6 +233,7 @@ const orderTotal = serverCosting && scaledUnitPrice !== undefined && Number.isSa
 
   const removeLine = (idx: number) => {
     setBom((prev) => prev.filter((_, i) => i !== idx));
+    setQuantityDrafts(previous => ({ ...previous, [activeProductIndex]: Object.fromEntries(Object.entries(previous[activeProductIndex] ?? {}).filter(([index]) => Number(index) !== idx).map(([index, value]) => [Number(index) > idx ? Number(index) - 1 : Number(index), value])) }));
     if (serverCosting) markProductEdited(activeProductIndex);
   };
 
@@ -242,6 +250,7 @@ const orderTotal = serverCosting && scaledUnitPrice !== undefined && Number.isSa
   const handleApplyTemplate = (templateId: string) => {
     const tpl = templates.find((t) => t.id === templateId);
     if (!tpl) return;
+    setQuantityDrafts(previous => ({ ...previous, [activeProductIndex]: {} }));
     setBom(tpl.bom);
     changeCfg(tpl.costConfig);
     toast.success(`Loaded template: ${tpl.name}`);
@@ -250,6 +259,7 @@ const orderTotal = serverCosting && scaledUnitPrice !== undefined && Number.isSa
   /* Section I — handleSaveTemplate removed (Save Configuration as Template feature deprecated) */
 
   const handleApply = () => {
+    if (!quantitiesValid) { toast.error("Enter complete, finite, non-negative material quantities before applying."); return; }
     if (![cfg.laborCost, cfg.markupPct, cfg.vatRate, cfg.discountPct ?? 0].every(value => Number.isFinite(value) && value >= 0) || cfg.markupPct > 1000 || cfg.vatRate > 100 || (cfg.discountPct ?? 0) > 100) { toast.error("Enter valid non-negative costing inputs."); return; }
     onApply({
       bom,
@@ -263,7 +273,6 @@ total: orderTotal,
 
   return (
     <div className={`flex flex-col gap-4 ${serverCosting ? "real-sales-quotation-typography" : ""}`}>
-      {serverCosting && <p className="font-dm text-xs text-slate-500">Material estimates use reference unit prices from Warehouse Inventory. These are draft estimates only; official quotation prices and BOM requirements still require backend approval.</p>}
 
       {inquiry.products.length > 1 && (
         <div className="rounded-lg p-3 flex flex-wrap items-center gap-2" style={{ backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0" }}>
@@ -318,7 +327,7 @@ total: orderTotal,
             {bom.map((line, idx) => {
               const m = rawMaterials.find((mm) => mm.id === line.materialId);
               if (!m) return null;
-              const cost = m.unitPrice * line.qtyConsumed;
+              const cost = validMaterialConsumption(line.qtyConsumed) && isCompleteMaterialQuantity(quantityText(line, idx)) ? m.unitPrice * line.qtyConsumed : Number.NaN;
               const cat = partCategoryMeta[line.partCategory];
               const inEdit = editingPriceId === m.id;
               const refNote = REFERENCE_NOTES[line.partCategory];
@@ -360,24 +369,13 @@ total: orderTotal,
                   <div className="flex items-center gap-2 flex-wrap">
                     <div className="flex items-center gap-1">
                       <span className="font-dm" style={{ fontSize: 10, color: "#94A3B8", textTransform: "uppercase", letterSpacing: 0.4, fontWeight: 700 }}>Qty</span>
-                      <input
-                          type="number"
-                          step="0.001"
-                          value={line.qtyConsumed}
-                          onChange={(e) => {
-                          const input = e.currentTarget;
-                          const normalized = input.value.replace(/^0+(?=\d)/, "");
-                          if (normalized !== input.value) input.value = normalized;
-                          updateLine(idx, { qtyConsumed: Number(normalized) });
-                        }}
-                          onFocus={(e) => {
-                            if (Number(e.currentTarget.value) === 0) {
-                              e.currentTarget.select();
-                            }
-                          }}
-                          className="font-mono-jb px-2 py-1 rounded border border-slate-200 outline-none focus:border-slate-400 bg-white w-20"
-                          style={{ fontSize: 12 }}
-                        />
+                      <MaterialQuantityInput key={`${activeProductIndex}:${idx}:${line.materialId}`}
+                        label={`${cat.label} quantity per filter ${idx + 1}`} value={quantityText(line, idx)}
+                        onChange={value => {
+                          setQuantityDrafts(previous => ({ ...previous, [activeProductIndex]: { ...previous[activeProductIndex], [idx]: value } }));
+                          // Incomplete text remains editable; only a safe zero placeholder reaches calculations.
+                          updateLine(idx, { qtyConsumed: isCompleteMaterialQuantity(value) ? Number(value) : 0 });
+                        }} />
                       <span className="font-dm" style={{ fontSize: 11, color: "#475569" }}>{m.unit}/filter</span>
                     </div>
                     <div className="flex items-center gap-1">

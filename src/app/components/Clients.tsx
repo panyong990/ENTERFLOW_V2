@@ -380,7 +380,7 @@ export function Clients() {
             </label>
             <label className="font-dm text-xs text-slate-600">Sort
               <select value={sort} onChange={(event) => { setSort(event.target.value as typeof sort); setPage(1); }} className="ml-2 rounded-md border border-slate-200 bg-white px-2 py-1.5">
-                <option value="name-asc">Name A–Z</option><option value="name-desc">Name Z–A</option><option value="id-asc">ID ascending</option><option value="id-desc">ID descending</option>
+                <option value="name-asc">Name A–Z</option><option value="name-desc">Name Z–A</option>
               </select>
             </label>
           </div>

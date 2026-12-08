@@ -1,3 +1,5 @@
+import { MeasurementInput } from './client/MeasurementInput';
+import { isCompleteMeasurement, invalidMeasurementField, normalizeProductMeasurements } from './client/measurementValidation.mjs';
 import { IndustryInput } from "./PhilippineLocationFields";
 import { normalizePhilippinePhone, phoneError, registeredRepresentativeError, registeredRepresentativeName, registrationEntryError } from "../lib/registrationPolicy.mjs";
 import { CompanyAddressFields, changedCompanyAddress, companyAddressDraft, validateCompanyAddressDraft, type CompanyAddress } from "./CompanyAddressFields";
@@ -297,6 +299,11 @@ const FILTRATION_RATINGS = [
   { value: "custom",     label: "Custom / Other", desc: "Specify in notes" },
 ];
 
+const isCancelledClientOrder = (row: { status?: string | null; stageLabel?: string | null; archiveReason?: string | null }) =>
+  row.status != null
+    ? row.status.trim().toLowerCase() === "cancelled"
+    : row.archiveReason === "cancelled" || row.stageLabel?.trim().toLowerCase() === "cancelled";
+
 function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onTargetHandled }: { clientName: string; onSubmitted: () => void; onPayInvoice: (inquiryId: string) => void; targetInquiryId?: string; onTargetHandled?: () => void }) {
   const { realMode, loading, error, refresh, refreshOrder, orderSummaries, bundles } = useClientData();
   const loadProductSketchAttachment = useProductSketchLoader();
@@ -304,13 +311,15 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
   const [reorderQuantities, setReorderQuantities] = useState<Record<string, number>>();
   const { real, demo, uploadPO, byClient } = useOrders();
   const { submitPurchaseOrder, requestCancellation } = real;
-  const projectedOrders = byClient(clientName).filter(inquiry => !realMode || !(inquiry as ClientView).source.specificationsUnavailable);
+  const projectedOrders = byClient(clientName).filter(inquiry =>
+    !isCancelledClientOrder(realMode ? (inquiry as ClientView).source.order : inquiry) &&
+    (!realMode || !(inquiry as ClientView).source.specificationsUnavailable)
+  );
   const rejectedOrders=projectedOrders.filter(inquiry=>inquiry.archived&&inquiry.archiveReason==='rejected');
   const { push: pushNotif } = useNotifications();
   /* Keep released invoices available here after their order advances beyond the active stages. */
   const myOrders = projectedOrders.filter((i) =>
     (realMode && !(i.archived && i.archiveReason === "rejected"))
-    || (i.archived && i.archiveReason === "cancelled")
     || (!i.archived && (
       i.stage === "inquiry"
       || i.stage === "quotation"
@@ -326,12 +335,19 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
   const [orderSortOrder, setOrderSortOrder] = useState<"newest" | "oldest">("newest");
   const normalizedOrderSearch = orderSearch.trim().toLowerCase();
   const hydratedIds = new Set(bundles.filter(bundle => !bundle.specificationsUnavailable).map(bundle => bundle.order.id));
-  const pendingOrders = realMode ? (orderSummaries ?? []).filter(row => !hydratedIds.has(row.id)) : [];
+  const pendingOrders = realMode ? (orderSummaries ?? []).filter(row => !hydratedIds.has(row.id) && !isCancelledClientOrder(row)) : [];
   const pendingActiveOrders = pendingOrders.filter(row => !(row.archivedAt && row.archiveReason === 'rejected'));
   const hasOrderRows = myOrders.length > 0 || pendingActiveOrders.length > 0;
   const detailsPending = realMode && (loading || pendingOrders.length > 0 || (!bundles.length && Boolean(error)));
   useEffect(() => {
     if (!targetInquiryId) return;
+    if (realMode && (
+      (orderSummaries ?? []).some(row => row.id === targetInquiryId && isCancelledClientOrder(row)) ||
+      bundles.some(bundle => bundle.order.id === targetInquiryId && isCancelledClientOrder(bundle.order))
+    )) {
+      onTargetHandled?.();
+      return;
+    }
     const target = myOrders.find((inquiry) => inquiry.id === targetInquiryId);
     if (!target) {
       if (loading) return;
@@ -1135,12 +1151,17 @@ function NewOrderWizardModal({ clientName, reorderSource, reorderQuantities, onC
       const required = dims[0]; // first listed dim is the primary required field per group
       const primaryDimension = ((active as any)[required] ?? "").toString().trim();
       const mediaLength = (active.media ?? "").trim().length;
-      return primaryDimension.length > 0 && (!realMode || primaryDimension.length <= 100) && mediaLength > 0 && (!realMode || mediaLength <= 255);
+      return isCompleteMeasurement((active as any)[required]) && !invalidMeasurementField(active, realMode ? 100 : Infinity) && primaryDimension.length > 0 && (!realMode || primaryDimension.length <= 100) && mediaLength > 0 && (!realMode || mediaLength <= 255);
     }
     if (step === 3) return !!(active.filtrationRating ?? "10-micron");
     if (step === 4) return Number.isInteger(active.qty) && active.qty >= 10 && (!realMode || active.qty <= 1_000_000);
     return true;
   };
+
+  const measurementError = () => products.some(product => {
+    const required = GROUP_TEMPLATES[groupForType(product.type)].dimensions[0];
+    return !isCompleteMeasurement((product as any)[required]) || Boolean(invalidMeasurementField(product, realMode ? 100 : Infinity));
+  });
 
   const submitDemo = async () => {
     if (submissionStarted.current) return;
@@ -1148,7 +1169,7 @@ function NewOrderWizardModal({ clientName, reorderSource, reorderQuantities, onC
     if (products.some((p) => !Number.isInteger(p.qty) || p.qty < 10)) { toast.error("Each product must have a whole-number quantity of at least 10"); return; }
 
     /* Stamp per-product filtrationRating and sketchFileName, then build the finalProducts array. */
-    const finalProducts: ProductLine[] = products.map((p) => {
+    const finalProducts: ProductLine[] = products.map(normalizeProductMeasurements).map((p) => {
       const rating = p.filtrationRating ?? "10-micron";
       const sketchFileObj = sketchFiles[p.id] ?? null;
       return {
@@ -1209,13 +1230,14 @@ if (missingSketchIndex !== -1) {
   };
 
   const submit = async () => {
-    if (!realMode) { await submitDemo(); return; }
     if (submissionStarted.current) return;
+    if (measurementError()) { setSubmissionError('Enter complete decimal measurements for every filter.'); toast.error('Enter complete decimal measurements for every filter.'); return; }
+    if (!realMode) { await submitDemo(); return; }
     const input: ClientInquiryInput = {
         paymentTermCode: paymentTerms === "30-Day Terms" ? "NET30" : "NET15",
         requestedDeliveryDate: requestedDeliveryDate || null,
         generalNotes: generalNotes.trim() || null,
-        products: products.map((product) => ({
+        products: products.map(normalizeProductMeasurements).map((product) => ({
           type: product.type,
           filterName: product.filterName?.trim() ?? "",
           quantity: product.qty,
@@ -1541,7 +1563,7 @@ if (missingSketchIndex !== -1) {
           <button type="button" onClick={() => setStep((s) => Math.max(1, s - 1))} disabled={step === 1 || isSubmitting} className="font-dm px-4 py-2.5 rounded-md hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed" style={{ fontSize: 13, fontWeight: 600, color: "#475569" }}>← Back</button>
           <div className="flex items-center gap-2">
             {step < 5 ? (
-              <button key={`next-step-${step}`} type="button" onClick={(event) => { if (event.detail > 1 || submissionStarted.current) return; if (canProceed()) setStep(current => current === step ? Math.min(5, current + 1) : current); else toast.error("Please complete the required fields"); }} disabled={!canProceed()} className="font-dm px-5 py-2.5 rounded-md text-white hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2" style={{ backgroundColor: "#1A2B4A", fontSize: 13, fontWeight: 700, letterSpacing: 0.4 }}>
+              <button key={`next-step-${step}`} type="button" onClick={(event) => { if (event.detail > 1 || submissionStarted.current) return; if (canProceed()) { if (step === 2) setProducts(previous => previous.map(normalizeProductMeasurements)); setStep(current => current === step ? Math.min(5, current + 1) : current); } else toast.error("Please complete the required fields"); }} disabled={!canProceed()} className="font-dm px-5 py-2.5 rounded-md text-white hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2" style={{ backgroundColor: "#1A2B4A", fontSize: 13, fontWeight: 700, letterSpacing: 0.4 }}>
                 Next: {STEPS[step].label} →
               </button>
             ) : (
@@ -1601,13 +1623,8 @@ function DynamicDimensionFields({ product, onChange }: { product: ProductLine; o
         <div className="grid grid-cols-3 gap-3">
           {dims.map((dim, i) => (
             <Field key={dim} label={`${DIMENSION_LABELS[dim]}${i === 0 ? " *" : ""}`}>
-              <input
-                type="number"
-                value={(product as any)[dim] ?? ""}
-                onChange={(e) => setDim(dim, e.target.value)}
-                className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400 bg-white"
-                style={{ fontSize: 13 }}
-              />
+              <MeasurementInput key={`${product.id}:${dim}`} label={DIMENSION_LABELS[dim]} required={i === 0}
+                value={(product as any)[dim] ?? ""} onChange={value => setDim(dim, value)} />
             </Field>
           ))}
         </div>
@@ -2936,7 +2953,13 @@ function StatusTab({ clientName, targetInquiryId, onTargetHandled }: { clientNam
   const [statusFilter, setStatusFilter] = useState<ClientOrderStatusId | "all">("all");
 
   /* DERIVED: pull this client's inquiries, exclude paid + cancelled, map to ActiveOrder timelines */
-  const myInquiries = byClient(clientName).filter(i => !i.archived && i.stage !== "paid" && clientOrderStatus(i).id !== "fullPaymentVerified" && clientOrderStatus(i).id !== "quotationExpired");
+  const myInquiries = byClient(clientName).filter(i =>
+    !i.archived &&
+    !isCancelledClientOrder((i as ClientView).source?.order ?? i) &&
+    i.stage !== "paid" &&
+    clientOrderStatus(i).id !== "fullPaymentVerified" &&
+    clientOrderStatus(i).id !== "quotationExpired"
+  );
   const activeOrders = myInquiries.map((inquiry) => ({ inquiry, order: inquiryToActiveOrder(inquiry) }));
   const [expandedPO, setExpandedPO] = useState<string | null>(null);
   const requestedTargetReads = useRef(new Set<string>());

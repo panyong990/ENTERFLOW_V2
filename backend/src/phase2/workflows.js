@@ -1,3 +1,4 @@
+import { finalSnapshot } from '../../../shared/job-order-specifications.mjs';
 import { planJobOrderInventory, applyJobOrderInventory } from './job-order-inventory.js';
 import {createClientOrderVersionService} from './client-order-versions.js';
 import { validateProductionStageCatalog } from './production-stage-policy.js';
@@ -1067,7 +1068,8 @@ export function createSalesOrdersService({
         object(item, [
           'inquiryItemId',
           ...Object.keys(dimensionFields),
-          ...Object.keys(textFields)
+          ...Object.keys(textFields),
+          "length","width","thickness","depth","pocketCount","diameter","clothCuttingWidth","clothCuttingLength","springPlateCenterToCenter","springPlateWidth","springPlateLength","padOd","padId","filtrationRating","bondingAdhesive","notes"
         ]);
 
         const itemId = String(item.inquiryItemId);
@@ -1121,6 +1123,7 @@ export function createSalesOrdersService({
 
         requireThat(Boolean(final.enterfil_pn));
 
+        try { final.snapshot=finalSnapshot(lines.find(line=>String(line.inquiry_item_id)===itemId).template_specifications,item); } catch { requireThat(false); }
         finalItems.set(itemId, final);
       }
     }
@@ -1216,9 +1219,7 @@ export function createSalesOrdersService({
           value("brand"),
           value("other_specs"),
           final.enterfil_pn ?? null,
-          typeof line.template_specifications === "string"
-            ? line.template_specifications
-            : JSON.stringify(line.template_specifications),
+          JSON.stringify(final.snapshot ?? finalSnapshot(line.template_specifications, {})),
           await saveSketch(
             uploadedSketches.get(String(line.inquiry_item_id)),
             jo

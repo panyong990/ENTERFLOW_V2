@@ -51,12 +51,12 @@ function proofProjectionHarness(paymentRows) {
     async execute(sql, params) {
       calls.push({ sql, params });
       // Source contract + relational fixture, not execution of SQL against MySQL.
-      assert.match(sql, /SELECT CAST\(MIN\(document_id\) AS CHAR\) FROM proof_of_payment_file f WHERE f.receipt_id=r.receipt_id/);
+      assert.match(sql, /SELECT CAST\(MIN\(f\.document_id\) AS CHAR\) FROM proof_of_payment_file f JOIN document d ON d.document_id=f.document_id AND d.storage_status='available' WHERE f.receipt_id=r.receipt_id/);
       assert.doesNotMatch(sql, /JOIN\s+proof_of_payment_file|SUM\(DISTINCT/i);
       assert.match(sql, /CASE WHEN r.review_status='verified' THEN \(SELECT SUM\(t.amount\) FROM payment_transaction/);
       const rows = sql.includes('WHERE 1=1 AND r.receipt_id=?') ? paymentRows.filter(row => row.id === params[0]) : paymentRows.slice(0, params.at(-1));
       return [rows.map(({ attachments, ...payment }) => {
-        const proofs = attachments.filter(file => file.purpose === 'proof_of_payment')
+        const proofs = attachments.filter(file => file.purpose === 'proof_of_payment' && file.state !== 'unavailable')
           .toSorted((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : BigInt(a.id) > BigInt(b.id) ? 1 : 0);
         return { ...payment, verifiedAmount: payment.verificationStatus === 'verified' ? payment.verifiedAmount : null, proofFileId: proofs[0]?.id ?? null };
       })];
@@ -64,6 +64,16 @@ function proofProjectionHarness(paymentRows) {
   }; } };
   return { service: createAccountingService({ db }), calls };
 }
+
+test('ledger proof projection retains an available attachment instead of an unavailable lower ID', async () => {
+  const h = proofProjectionHarness([{ id:'601', verificationStatus:'pending', attachments:[
+    {id:'1',purpose:'proof_of_payment',state:'unavailable'},
+    {id:'2',purpose:'proof_of_payment',state:'available'}
+  ] }]);
+  const result = await h.service.getPayment(actor,'601');
+  assert.equal(result.success,true);assert.equal(result.data.proofFileId,'2');
+  assert.match(h.calls[0].sql,/d.storage_status='available'/);
+});
 
 for (const attachments of [
   [],

@@ -21,3 +21,11 @@ test('ledger adapter rejects duplicate invoices, inconsistent totals and out-of-
 test('ledger adapter rejects cross-invoice/order proofs, duplicate proofs and oversized identities',async()=>{
   for(const bad of [{...page,proofs:[{...page.proofs[0],orderId:'12'}]},{...page,payments:[{...page.payments[0],invoiceId:'12'}]},{...page,proofs:[...page.proofs,...page.proofs]},{...page,items:[{...page.items[0],id:'18446744073709551616'}]}])await assert.rejects(fixture(bad).adapter.getAccountingLedgerPage(query),/Invalid payment section/);
 });
+test('ledger adapter preserves exact transaction identities and rejects foreign or duplicate transactions',async()=>{
+  const transaction={id:'9007199254740995',invoiceId:page.items[0].id,proofId:null,verifiedAmount:'9007199254740993.25'};
+  const valid={...page,items:[{...page.items[0],verifiedTransactions:[transaction]}]};
+  assert.deepEqual((await fixture(valid).adapter.getAccountingLedgerPage(query)).items[0].verifiedTransactions,[transaction]);
+  for(const transactions of [[{...transaction,invoiceId:'12'}],[transaction,transaction],[{...transaction,id:'18446744073709551616'}]]){
+    await assert.rejects(fixture({...page,items:[{...page.items[0],verifiedTransactions:transactions}]}).adapter.getAccountingLedgerPage(query),/Invalid payment section/);
+  }
+});

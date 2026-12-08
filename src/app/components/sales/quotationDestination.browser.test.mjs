@@ -3,12 +3,11 @@ import { after, before, test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { chromium, expect } from '@playwright/test';
-import { compile } from 'tailwindcss';
+import { offlineBrowserCss } from '../../../../backend/test/support/offline-browser-css.mjs';
 
 let browser, bundle, css;
 before(async () => {
-  const theme = await readFile(new URL(import.meta.resolve('tailwindcss/theme.css')), 'utf8');
-  css = (await compile(theme + '\n@tailwind utilities;')).build(['w-14','w-full','whitespace-pre-wrap','[overflow-wrap:anywhere]']);
+  css = await offlineBrowserCss();
   const stubs = {
     materials: 'export const useMaterials = () => ({rawMaterials: []})',
     orders: 'export const useOrders = () => ({generateQuotationNumber: () => "DEMO-FIXTURE"})',
@@ -68,6 +67,13 @@ const send = page => page.getByRole('button',{name:/Send to Client/});
 const preview = page => page.locator('.quotation-preview-print-root');
 const freight = page => page.locator('input[step="0.01"]:not([readonly])');
 const destination = page => page.getByLabel('Place of Delivery', {exact:true});
+
+test('delivery and validity field values use the surrounding compact typography', async t => {
+  const page = await pageFor(t,{registeredCompanyAddress:'100 Registered Street'});
+  const values = await Promise.all([destination(page),page.getByLabel('Validity duration'),page.getByLabel('Valid Until',{exact:true})].map(field=>field.evaluate(el=>{const s=getComputedStyle(el);return {font:s.fontSize,family:s.fontFamily,weight:s.fontWeight,line:s.lineHeight}})));
+  console.log('QUOTATION_FIELD_TYPOGRAPHY',JSON.stringify(values));
+  for(const value of values){assert.equal(value.font,'12px');assert.equal(value.weight,'400');assert.equal(value.line,'18px');assert.match(value.family,/Inter/);}
+});
 
 test('both modes show the five terms in order with a read-only, wrapping destination', async t => {
   const address = 'Building 3, Unit 2, Lot 14, SyntheticallyLongStreetNameThatStillNeedsToWrapWithoutTruncation, Alicia, Quezon City, Metro Manila 0123';

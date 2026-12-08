@@ -31,9 +31,36 @@ export function inquiryDraft(order: SalesOrderDetail): Inquiry {
     deliveryMethod: order.deliveryMethodLabel as Inquiry["deliveryMethod"] || undefined,
     products: order.items.map(item => {
       const template = templateFields(item.templateSpecifications);
-      return { ...item, id: String(item.id), type: item.filterTypeCode || "Unspecified filter type",
+      const primary: Record<string, unknown> = { ...item };
+
+      const readSpec = (value: unknown): string | undefined => {
+        if (typeof value === "string" && value.trim()) return value;
+        if (typeof value === "number" && Number.isFinite(value)) return String(value);
+        return undefined;
+      };
+
+      const specificationKeys = [
+        "od1", "od2", "id1", "id2", "height", "overallHeight",
+        "length", "width", "thickness", "depth", "pocketCount",
+        "diameter", "clothCuttingWidth", "clothCuttingLength",
+        "springPlateCenterToCenter", "springPlateWidth", "springPlateLength",
+        "padOd", "padId", "endCap", "media", "innerCore", "outerCore",
+        "oring", "gasket", "brand", "others", "filtrationRating"
+      ];
+
+      const specifications = Object.fromEntries(
+        specificationKeys.map(key => [
+          key, readSpec(primary[key]) ?? readSpec(template[key])
+        ])
+      );
+
+      return {
+        ...item, ...specifications,
+        id: String(item.id), type: item.filterTypeCode || "Unspecified filter type",
         filterName: item.filterName || undefined, qty: Number(item.quantity),
-        oem: item.oemPartNumber || template.oem, notes: item.notes || template.notes };
+        oem: readSpec(item.oemPartNumber) ?? readSpec(primary.oem) ?? readSpec(template.oem),
+        notes: readSpec(item.notes) ?? readSpec(template.notes)
+      };
     }) as Inquiry["products"],
   };
 }

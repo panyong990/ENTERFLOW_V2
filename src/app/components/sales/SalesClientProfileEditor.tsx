@@ -150,6 +150,26 @@ export function SalesClientProfileEditor({
         )}
       </div>
 
+      {editing && !reloadRequired && (
+        <style id="sales-client-profile-typography">{`
+          [aria-label="Edit company profile"] label {
+            font-family: Inter, "Segoe UI", sans-serif;
+            font-size: 12px;
+            font-weight: 600;
+            line-height: 16px;
+          }
+
+          [aria-label="Edit company profile"] input,
+          [aria-label="Edit company profile"] select,
+          [aria-label="Edit company profile"] textarea {
+            font-family: Inter, "Segoe UI", sans-serif;
+            font-size: 14px;
+            font-weight: 400;
+            line-height: 20px;
+          }
+        `}</style>
+      )}
+
       {(!editing || reloadRequired) && renderInformation(false)}
 
       {error && (

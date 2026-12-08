@@ -1,3 +1,4 @@
+import { invalidMeasurementField } from './measurementValidation.mjs';
 export const MAX_INQUIRY_PRODUCTS = 50;
 export const MAX_SKETCH_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_SKETCH_TOTAL_BYTES = 25 * 1024 * 1024;
@@ -59,6 +60,8 @@ export function validateClientInquiryDraft(input) {
       const max = specificationLimits[field] ?? 100;
       if (value.length > max) return `Product ${number} ${field} must be ${max} characters or fewer.`;
     }
+    const invalidDimension = invalidMeasurementField(product.specifications, 100);
+    if (invalidDimension) return `Product ${number} ${invalidDimension} must be a complete decimal measurement.`;
   }
   return null;
 }

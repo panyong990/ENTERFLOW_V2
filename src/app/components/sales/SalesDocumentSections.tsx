@@ -67,7 +67,7 @@ function requestHistory(detail: SalesOrderDetail) {
   return history.sort((a, b) => orderedAt(b) - orderedAt(a));
 }
 
-export function OrderDetail({ detail, loading, error, retry, onClose, readOnly = true, historySnapshot, backgroundError }: { readOnly?: boolean; historySnapshot?: SalesHistorySnapshot; backgroundError?: string; detail: ReturnType<typeof useSalesOrderDetail>["data"]; loading: boolean; error: string; retry: () => void; onClose: () => void }) {
+export function OrderDetail({ detail, loading, error, retry, onClose, readOnly = true, historySnapshot, backgroundError, embedded = false }: { embedded?: boolean; readOnly?: boolean; historySnapshot?: SalesHistorySnapshot; backgroundError?: string; detail: ReturnType<typeof useSalesOrderDetail>["data"]; loading: boolean; error: string; retry: () => void; onClose: () => void }) {
   const snapshot = readOnly ? historySnapshot : undefined;
   const enabled = Boolean(detail) && !loading && !error && !snapshot;
   const existingDocuments = useSalesOrderDocuments(enabled, detail?.id ?? null);
@@ -92,26 +92,21 @@ export function OrderDetail({ detail, loading, error, retry, onClose, readOnly =
   const quotationBomExpected = purchaseOrderStage || quotations.some(quotation => ["accepted", "approved"].includes(quotation.status));
   const hasDeliveryRecords = Boolean(delivery.data && (delivery.data.shipments.length || delivery.data.waybills.length || delivery.data.deliveryReceipts.length));
   const deliveryJobExists = production.jobOrders.some(job => ["ready_for_dispatch", "dispatched", "delivered"].includes(job.status));
-  const showQuotationHistory = quotations.length > 0 || quotationRequests.length > 0 || quotationStage;
-  const showPurchaseOrderHistory = Boolean(documents.purchaseOrder) || purchaseOrderStage;
-  const showInvoiceHistory = hasInvoice || purchaseOrderValidated || ["jo", "in_production", "quality_inspection", "ready_for_dispatch", "dispatched", "delivered", "paid", "overdue"].includes(detail?.stageCode ?? "");
-  const showProduction = production.jobOrders.length > 0 || hasInvoice || productionStage;
-  const showDelivery = hasDeliveryRecords || deliveryJobExists || deliveryStage;
-  const showPaymentHistory = paymentRecords.length > 0 || hasInvoice || ["paid", "overdue"].includes(detail?.stageCode ?? "");
+  const showQuotationHistory = quotations.length > 0 || quotationRequests.length > 0 || (!embedded && quotationStage);
+  const showPurchaseOrderHistory = Boolean(documents.purchaseOrder) || (Boolean(documents.purchaseOrder) || (!embedded && (quotationStage || Boolean(detail?.purchaseOrderId) || Boolean(detail?.purchaseOrders?.length))));
+  const showInvoiceHistory = hasInvoice || !embedded && (purchaseOrderValidated || ["jo", "in_production", "quality_inspection", "ready_for_dispatch", "dispatched", "delivered", "paid", "overdue"].includes(detail?.stageCode ?? ""));
+  const showProduction = production.jobOrders.length > 0 || !embedded && (hasInvoice || productionStage);
+  const showDelivery = hasDeliveryRecords || !embedded && (deliveryJobExists || deliveryStage);
+  const showPaymentHistory = paymentRecords.length > 0 || !embedded && (hasInvoice || ["paid", "overdue"].includes(detail?.stageCode ?? ""));
   const showInvoiceIssuance = !readOnly && (hasInvoice || purchaseOrderValidated || documents.invoiceActionLoading || Boolean(documents.invoiceActionError));
   const readinessDataComplete = detail && [detail.purchaseOrders, detail.quotations, detail.invoices, detail.payments]
     .every(records => Array.isArray(records) && records.every(record => record && typeof record === 'object'));
   const downpaymentVerified = Boolean(readinessDataComplete && readyForJobOrder(detail));
-  return <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/50" onClick={onClose}>
-    <aside className="h-full w-full max-w-2xl overflow-auto bg-white shadow-2xl" onClick={event => event.stopPropagation()} role="dialog" aria-modal="true" aria-label="Order details">
-      <div className="sticky top-0 z-10 flex items-start justify-between border-b border-slate-200 bg-white px-6 py-5">
-        <div><p className="font-dm text-xs font-bold uppercase tracking-widest text-red-700">Sales order detail</p><h2 className="mt-1 font-syne text-xl font-bold text-slate-900">{detail?.reference || "Order details"}</h2></div>
-        <button type="button" onClick={onClose} aria-label="Close order details" className="rounded p-2 text-slate-500 hover:bg-slate-100"><X size={18} /></button>
-      </div>
+  const content = <>
       {loading && <div role="status" className="m-6 rounded-lg bg-slate-100 p-4 text-sm text-slate-600">Loading order details…</div>}
       {detail && backgroundError && <div role="alert" className="m-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">Refresh unavailable. Last confirmed order history is shown. <button type="button" className="underline" onClick={retry}>Retry history</button></div>}
       {error && !loading && <div role="alert" className="m-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}<button type="button" onClick={retry} className="ml-3 rounded border border-red-300 px-3 py-1.5 font-semibold">Retry</button></div>}
-      {detail && !loading && !error && <div key={detail.id} className="space-y-6 p-6">
+      {detail && !loading && !error && <div key={detail.id} className={embedded ? "mt-4 space-y-6" : "space-y-6 p-6"}>
         <section className="grid grid-cols-2 gap-4 rounded-lg bg-slate-50 p-4">
           <DetailField label="Client" value={detail.companyName} />
           {detail.archiveReason === "rejected" && <section aria-label="Inquiry rejection" className="col-span-2">
@@ -126,9 +121,9 @@ export function OrderDetail({ detail, loading, error, retry, onClose, readOnly =
         </section>
         {detail.generalNotes && <section><h3 className="mb-2 font-dm text-xs font-bold uppercase tracking-wide text-slate-500">Order notes</h3><p className="whitespace-pre-wrap text-sm text-slate-700">{detail.generalNotes}</p></section>}
         <section><h3 className="mb-3 font-dm text-xs font-bold uppercase tracking-wide text-slate-500">Product specifications</h3>{items.length ? <div className="space-y-3">{items.map(item => <ItemCard key={item.id} item={item} orderId={detail.id} />)}</div> : <p className="text-sm text-slate-500">No product specifications are available for this order.</p>}</section>
-        <StockAvailabilitySection availability={stock.data} loading={stock.loading} error={stock.error} retry={stock.refresh} bomExpected={quotationBomExpected} />
+        {detail.archiveReason !== "cancelled" && !["inquiry", "new inquiry", "cancelled"].includes(detail.stageLabel?.trim().toLowerCase() ?? "") && (<StockAvailabilitySection availability={stock.data} loading={stock.loading} error={stock.error} retry={stock.refresh} bomExpected={quotationBomExpected} />)}
         {showQuotationHistory && <QuotationHistory quotations={quotations} requests={quotationRequests} loading={documents.quotationsLoading} error={documents.quotationsError} retry={documents.refresh} client={{ clientName: detail.companyName, contactPerson: detail.contactPerson || "Unavailable" }} />}
-        {showPurchaseOrderHistory && <PurchaseOrderSection compact purchaseOrder={documents.purchaseOrder} quotations={quotations} loading={documents.purchaseOrderLoading} error={documents.purchaseOrderError} retry={documents.refresh} client={{ clientName: detail.companyName, contactPerson: detail.contactPerson || "Unavailable" }} readOnly={readOnly} processPurchaseOrder={documents.processPurchaseOrder} actionLoading={documents.purchaseOrderActionLoading} actionError={documents.purchaseOrderActionError} />}
+        {showPurchaseOrderHistory && <PurchaseOrderSection compact initiallyOpen purchaseOrder={documents.purchaseOrder} quotations={quotations} loading={documents.purchaseOrderLoading} error={documents.purchaseOrderError} retry={documents.refresh} client={{ clientName: detail.companyName, contactPerson: detail.contactPerson || "Unavailable" }} readOnly={readOnly} processPurchaseOrder={documents.processPurchaseOrder} actionLoading={documents.purchaseOrderActionLoading} actionError={documents.purchaseOrderActionError} />}
         {showInvoiceIssuance && <InvoiceIssuanceSection purchaseOrder={documents.purchaseOrder} existingInvoices={detail.invoices} issuedInvoice={documents.issuedInvoice} loading={documents.invoiceActionLoading} error={documents.invoiceActionError} issueInvoice={documents.issueInvoice} />}
         {showInvoiceHistory && <InvoiceHistory detail={detail} />}
         <OtherOrderRequests requests={requests.filter(request => request.kind !== "quotation_revision")} quotations={quotations} purchaseOrder={documents.purchaseOrder} />
@@ -136,6 +131,15 @@ export function OrderDetail({ detail, loading, error, retry, onClose, readOnly =
         {showDelivery && <DeliverySection delivery={delivery.data} loading={delivery.loading} error={delivery.error} retry={delivery.refresh} />}
         {showPaymentHistory && <PaymentSection payments={paymentRecords} invoices={invoiceRecords} />}
       </div>}
+  </>;
+  if (embedded) return <div aria-label="Associated order information">{content}</div>;
+  return <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/50" onClick={onClose}>
+    <aside className="h-full w-full max-w-2xl overflow-auto bg-white shadow-2xl" onClick={event => event.stopPropagation()} role="dialog" aria-modal="true" aria-label="Order details">
+      <div className="sticky top-0 z-10 flex items-start justify-between border-b border-slate-200 bg-white px-6 py-5">
+        <div><p className="font-dm text-xs font-bold uppercase tracking-widest text-red-700">Sales order detail</p><h2 className="mt-1 font-syne text-xl font-bold text-slate-900">{detail?.reference || "Order details"}</h2></div>
+        <button type="button" onClick={onClose} aria-label="Close order details" className="rounded p-2 text-slate-500 hover:bg-slate-100"><X size={18} /></button>
+      </div>
+      {content}
     </aside>
   </div>;
 }
@@ -381,10 +385,9 @@ export function QuotationHistory({ quotations, requests = [], loading, error, re
     <div className="mt-3">
     {loading && <div role="status" className="rounded-lg bg-slate-100 p-4 text-sm text-slate-600">Loading quotation history…</div>}
     {error && !loading && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}<button type="button" onClick={retry} className="ml-3 rounded border border-red-300 px-3 py-1.5 font-semibold">Retry</button></div>}
-    {!loading && !error && <details className="rounded-md border border-slate-200 p-3">
-      <summary className="cursor-pointer text-sm font-semibold text-slate-800">Quotation Versions <span className="ml-2 text-xs font-normal">{versions.length}</span></summary>
+    {!loading && !error && <>
       {versions.length === 0 && <p className="mt-2 text-sm text-slate-500">No quotations are associated with this order.</p>}
-      <div className="mt-2 space-y-2">{versions.map((quotation, index) => {
+      <div className="space-y-2">{versions.map((quotation, index) => {
       const total = displayNumber(quotation.totalAmount, "", "₱");
       return <details key={quotation.id || `${quotation.reference}-${quotation.revisionNumber}`} className="rounded-md border border-slate-200 p-3">
         <summary className="cursor-pointer text-sm text-slate-800">
@@ -400,13 +403,12 @@ export function QuotationHistory({ quotations, requests = [], loading, error, re
         <div className="mt-3"><QuotationCard quotation={quotation} client={client} /></div>
       </details>;
       })}</div>
-    </details>}
-    <details className="mt-2 rounded-md border border-slate-200 p-3">
+    </>}
+    {requests.length > 0 && <details className="mt-2 rounded-md border border-slate-200 p-3">
       <summary className="cursor-pointer text-sm font-semibold text-slate-800">Quotation Revision Requests <span className="ml-2 text-xs font-normal">{requests.length}</span></summary>
-      {requests.length === 0 && <p className="mt-2 text-sm text-slate-500">No quotation revision requests are available.</p>}
       <div className="mt-2 space-y-2">{requests.map((request, index) =>
         <RequestEntry key={text(request.id) ?? index} request={request} quotations={versions} />)}</div>
-    </details>
+    </details>}
     </div>
   </details>;
 }
@@ -460,7 +462,7 @@ function QuotationLines({ quotation }: { quotation: SalesQuotation }) {
   return <div className="mt-4"><div className="mb-2 font-dm text-[10px] font-semibold uppercase tracking-wide text-slate-500">Line items</div><div className="space-y-2">{quotation.lines.map(line => <div key={line.id} className="rounded-md bg-slate-50 p-3 text-xs"><div className="flex justify-between gap-3"><span className="font-semibold text-slate-800">{line.description}</span><span className="text-slate-600">Qty {line.quantity}</span></div>{line.subDescription && <div className="mt-1 text-slate-500">{line.subDescription}</div>}<div className="mt-1 text-slate-500">Unit price: {displayNumber(line.unitPrice, line.unitLabel ? ` ${line.unitLabel}` : "")}</div></div>)}</div></div>;
 }
 
-export function PurchaseOrderSection({ purchaseOrder, loading, error, retry, client, processPurchaseOrder, actionLoading, actionError, readOnly = false, compact = false, collapseHistory = false, inlinePreview = false, quotations = [] }: { inlinePreview?: boolean; compact?: boolean; collapseHistory?: boolean; quotations?: SalesQuotation[]; readOnly?: boolean; purchaseOrder: SalesPurchaseOrder | null; loading: boolean; error: string; retry: () => void; client: { clientName: string; contactPerson: string }; processPurchaseOrder: (purchaseOrderId: string, decision: "validated" | "rejected", reason?: string) => Promise<void>; actionLoading: boolean; actionError: string }) {
+export function PurchaseOrderSection({ purchaseOrder, loading, error, retry, client, processPurchaseOrder, actionLoading, actionError, readOnly = false, compact = false, collapseHistory = false, inlinePreview = false, quotations = [], initiallyOpen = false }: { initiallyOpen?: boolean; inlinePreview?: boolean; compact?: boolean; collapseHistory?: boolean; quotations?: SalesQuotation[]; readOnly?: boolean; purchaseOrder: SalesPurchaseOrder | null; loading: boolean; error: string; retry: () => void; client: { clientName: string; contactPerson: string }; processPurchaseOrder: (purchaseOrderId: string, decision: "validated" | "rejected", reason?: string) => Promise<void>; actionLoading: boolean; actionError: string }) {
   const [preview, setPreview] = useState(false);
   const [historyPreview, setHistoryPreview] = useState<{ submission: POHistoryRecord; file: NonNullable<POHistoryRecord["files"]>[number] } | null>(null);
   const [rejectionReason, setRejectionReason] = useState("");
@@ -487,17 +489,18 @@ export function PurchaseOrderSection({ purchaseOrder, loading, error, retry, cli
       // The hook exposes the authenticated API error beside the controls.
     }
   };
+  const showTopPOView = Boolean(!inlinePreview && purchaseOrder && !loading && !error);
   const details = <>
-    {!inlinePreview && purchaseOrder && !loading && !error && <button type="button" onClick={() => setPreview(true)} className="mb-3 rounded border border-green-200 px-3 py-1.5 text-xs font-semibold text-green-700">View PO</button>}
+    {showTopPOView && <button type="button" onClick={() => setPreview(true)} className="mb-3 rounded border border-green-200 px-3 py-1.5 text-xs font-semibold text-green-700">View PO</button>}
     {loading && <div role="status" className="rounded-lg bg-slate-100 p-4 text-sm text-slate-600">Loading purchase-order information…</div>}
     {error && !loading && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}<button type="button" onClick={retry} className="ml-3 rounded border border-red-300 px-3 py-1.5 font-semibold">Retry</button></div>}
     {!loading && !error && !purchaseOrder && <p className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-500">No purchase order is associated with this order.</p>}
-    {!loading && !error && purchaseOrder && <div className="rounded-lg border border-slate-200 p-4"><div className="grid grid-cols-2 gap-3"><DetailField label="Reference" value={poReference} /><DetailField label="Client reference" value={purchaseOrder.clientReference} /><DetailField label="Accepted quotation" value={acceptedReference} /><DetailField label="Uploaded" value={timestamp(uploadedAt)} /><DetailField label="Submitted" value={timestamp(purchaseOrder.submittedAt)} /><DetailField label="Received" value={purchaseOrder.receivedAt ? formatDate(purchaseOrder.receivedAt) : "Not received"} /><DetailField label="Cleared" value={purchaseOrder.clearedAt ? timestamp(purchaseOrder.clearedAt) : "Not cleared"} /><DetailField label="Processing status" value={purchaseOrderStatusLabel(purchaseOrder.status)} /></div><div className="mt-4 flex flex-wrap gap-2 text-xs font-semibold"><span className={`rounded-full px-2 py-1 ${purchaseOrder.received ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>{purchaseOrder.received ? "Received" : "Not received"}</span><span className={`rounded-full px-2 py-1 ${purchaseOrder.cleared ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>{purchaseOrder.cleared ? "Cleared" : "Not cleared"}</span></div>{canProcess && <div className="mt-4 border-t border-slate-100 pt-4"><p className="text-xs text-slate-500">Review the received purchase-order reference against the accepted quotation. No inventory or Job Order is created by this action.</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={actionLoading} onClick={() => void submitDecision("validated")} className="rounded bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{actionLoading ? "Saving…" : "Validate purchase order"}</button><input value={rejectionReason} onChange={event => setRejectionReason(event.target.value)} placeholder="Rejection reason" aria-label="Purchase order rejection reason" className="min-w-[220px] flex-1 rounded border border-slate-200 px-3 py-2 text-xs" /><button type="button" disabled={actionLoading} onClick={() => void submitDecision("rejected")} className="rounded border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-50">Reject purchase order</button></div>{(localActionError || actionError) && <p role="alert" className="mt-2 text-xs text-red-700">{localActionError || actionError}</p>}</div>}<MetadataFiles files={files} label="Purchase-order files" inlinePreview={inlinePreview} /></div>}
+    {!loading && !error && purchaseOrder && <div className="rounded-lg border border-slate-200 p-4"><div className="grid grid-cols-2 gap-3"><DetailField label="Reference" value={poReference} /><DetailField label="Client reference" value={purchaseOrder.clientReference} /><DetailField label="Accepted quotation" value={acceptedReference} /><DetailField label="Uploaded" value={timestamp(uploadedAt)} /><DetailField label="Submitted" value={timestamp(purchaseOrder.submittedAt)} /><DetailField label="Received" value={purchaseOrder.receivedAt ? formatDate(purchaseOrder.receivedAt) : "Not received"} /><DetailField label="Cleared" value={purchaseOrder.clearedAt ? timestamp(purchaseOrder.clearedAt) : "Not cleared"} /><DetailField label="Processing status" value={purchaseOrderStatusLabel(purchaseOrder.status)} /></div><div className="mt-4 flex flex-wrap gap-2 text-xs font-semibold"><span className={`rounded-full px-2 py-1 ${purchaseOrder.received ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>{purchaseOrder.received ? "Received" : "Not received"}</span><span className={`rounded-full px-2 py-1 ${purchaseOrder.cleared ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>{purchaseOrder.cleared ? "Cleared" : "Not cleared"}</span></div>{canProcess && <div className="mt-4 border-t border-slate-100 pt-4"><p className="text-xs text-slate-500">Review the received purchase-order reference against the accepted quotation. No inventory or Job Order is created by this action.</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={actionLoading} onClick={() => void submitDecision("validated")} className="rounded bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{actionLoading ? "Saving…" : "Validate purchase order"}</button><input value={rejectionReason} onChange={event => setRejectionReason(event.target.value)} placeholder="Rejection reason" aria-label="Purchase order rejection reason" className="min-w-[220px] flex-1 rounded border border-slate-200 px-3 py-2 text-xs" /><button type="button" disabled={actionLoading} onClick={() => void submitDecision("rejected")} className="rounded border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-50">Reject purchase order</button></div>{(localActionError || actionError) && <p role="alert" className="mt-2 text-xs text-red-700">{localActionError || actionError}</p>}</div>}<MetadataFiles files={files} label="Purchase-order files" inlinePreview={inlinePreview} hidePreviewFileId={showTopPOView ? previewFile?.id : undefined} /></div>}
     {!loading && !error && <PurchaseOrderHistory purchaseOrder={purchaseOrder} scope="sales" compact={compact} collapsible={collapseHistory} onPreview={compact ? (submission, file) => setHistoryPreview({ submission, file }) : undefined} />}
   </>;
   const submissionCount = purchaseOrder?.submissions?.filter(Boolean).length;
   return <section>
-    {compact ? <details className="rounded-lg border border-slate-200 p-4">
+    {compact ? <details open={Boolean(purchaseOrder) && !loading && !error} className="rounded-lg border border-slate-200 p-4">
       <summary className="cursor-pointer text-sm font-semibold text-slate-900">Purchase Order &amp; Submission History
         {purchaseOrder && !loading && !error && <span className="mt-1 block text-xs font-normal text-slate-600">
           {[poReference, purchaseOrderStatusLabel(purchaseOrder.status),
@@ -523,13 +526,13 @@ export function PurchaseOrderSection({ purchaseOrder, loading, error, retry, cli
   </section>;
 }
 
-function MetadataFiles({ files, label, inlinePreview = false }: { inlinePreview?: boolean; files: { id: string; purchaseOrderId?: string | null; originalFilename?: string | null; mimeType?: string | null; sizeBytes?: string | number | null; state?: string | null; uploadedAt?: string | null }[]; label: string }) {
+function MetadataFiles({ files, label, inlinePreview = false, hidePreviewFileId }: { hidePreviewFileId?: string; inlinePreview?: boolean; files: { id: string; purchaseOrderId?: string | null; originalFilename?: string | null; mimeType?: string | null; sizeBytes?: string | number | null; state?: string | null; uploadedAt?: string | null }[]; label: string }) {
   files = Array.isArray(files) ? files.filter(Boolean) : [];
-  return <div className="mt-4"><div className="mb-2 font-dm text-[10px] font-semibold uppercase tracking-wide text-slate-500">{label}</div>{files.length === 0 ? <p className="text-xs text-slate-500">No file metadata available.</p> : <div className="space-y-2">{files.map((file, index) => <div key={file.id ?? index} className="rounded-md bg-slate-50 p-3 text-xs text-slate-700"><div className="font-semibold">{file.originalFilename || "Unnamed file"}</div><div className="mt-1 text-slate-500">{file.mimeType || "Type unavailable"} · {file.sizeBytes == null ? "Size unavailable" : `${file.sizeBytes} bytes`} · {file.state || "State unavailable"}</div><div className="mt-1 text-slate-500">Uploaded {timestamp(file.uploadedAt)}</div>{validDocumentId(file.id) && validDocumentId(file.purchaseOrderId) && (!file.state || file.state === "available") ? <DocumentPreviewButton
+  return <div className="mt-4"><div className="mb-2 font-dm text-[10px] font-semibold uppercase tracking-wide text-slate-500">{label}</div>{files.length === 0 ? <p className="text-xs text-slate-500">No file metadata available.</p> : <div className="space-y-2">{files.map((file, index) => <div key={file.id ?? index} className="rounded-md bg-slate-50 p-3 text-xs text-slate-700"><div className="font-semibold">{file.originalFilename || "Unnamed file"}</div><div className="mt-1 text-slate-500">{file.mimeType || "Type unavailable"} · {file.sizeBytes == null ? "Size unavailable" : `${file.sizeBytes} bytes`} · {file.state || "State unavailable"}</div><div className="mt-1 text-slate-500">Uploaded {timestamp(file.uploadedAt)}</div>{(!hidePreviewFileId || file.id !== hidePreviewFileId) && (validDocumentId(file.id) && validDocumentId(file.purchaseOrderId) && (!file.state || file.state === "available") ? <DocumentPreviewButton
     className={inlinePreview ? "mt-3 rounded border border-green-200 bg-white px-3 py-1.5 text-xs font-semibold text-green-700 hover:bg-green-50" : "mt-2 inline-block font-semibold text-blue-700 underline"}
     file={{ source: `/api/documents/sales/purchase-order-files/${encodeURIComponent(file.id)}?purchaseOrderId=${encodeURIComponent(file.purchaseOrderId)}`, filename: file.originalFilename ?? undefined, title: "Purchase Order" }}>
     {inlinePreview ? "View PO" : "View upload"}
-  </DocumentPreviewButton> : <div className="mt-2 italic text-slate-500">Preview is unavailable for this document type.</div>}</div>)}</div>}</div>;
+  </DocumentPreviewButton> : <div className="mt-2 italic text-slate-500">Preview is unavailable for this document type.</div>)}</div>)}</div>}</div>;
 }
 
 const specificationFields = [

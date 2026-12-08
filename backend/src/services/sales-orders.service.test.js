@@ -861,3 +861,12 @@ for(const [name,options] of [
     assert.equal(h.calls.some(c=>c.sql==='ROLLBACK'),true);
   });
 }
+
+test('final JO dimensions and supplemental specifications persist in the correct snapshot without inquiry writes',async()=>{
+ const h=jobOrderDatabase();
+ const result=await createSalesOrdersService(h).createJobOrders('91',{userId:'8',roleCode:'sales',accountType:'employee'},{productionDueDate:currentProductionDueDate(),deliveryMethodId:'82',poVerified:true,specsVerified:true,termsVerified:true,finalItems:[{inquiryItemId:'11',enterFilPN:'FINAL-PN',od1:'100.0001',length:'64.6000',pocketCount:'0',filtrationRating:'F8',media:'Explicit media',notes:'Manufacturing note'}]},mockJOSketchContext());
+ assert.equal(result.success,true,JSON.stringify(result));
+ const saved=h.calls.find(c=>c.sql.startsWith('INSERT INTO job_order_item('));assert.ok(saved);
+ const params=saved.p??saved.params;assert.equal(params[5],'100.0001');assert.equal(params[11],'Explicit media');
+ const snapshot=JSON.parse(params[21]);assert.equal(snapshot.length,'64.6000');assert.equal(snapshot.pocketCount,'0');assert.equal(snapshot.filtrationRating,'F8');assert.equal(snapshot.notes,'Manufacturing note');assert(h.calls.some(c=>c.sql==='COMMIT'));assert(!h.calls.some(c=>c.sql.startsWith('UPDATE inquiry_item')));
+});

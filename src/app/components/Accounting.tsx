@@ -1,3 +1,5 @@
+import { verifiedLedger, paymentReviewReasonError } from './accounting/ledgerPresentation.mjs';
+import { formatWorkflowDate, formatWorkflowTimestamp } from '../workflowTimestamps.mjs';
 import {RecordPagination} from './RecordPagination';
 import { DocumentPreviewButton, DocumentViewer } from "./DocumentViewer";
 import { Fragment, useState, useEffect, useMemo, useRef } from "react";
@@ -14,6 +16,11 @@ import { SalesIssuedInvoice } from "./sales/SalesIssuedInvoice";
 import { ModalShell } from "./sales/QuotationModalShell";
 import type { AccountingInvoice, AccountingPayment } from "../api/accounting";
 import { Toaster, toast } from "sonner";
+
+function ledgerMoney(value: string | number | null | undefined) {
+  const formatted = accountingMoney(value);
+  return formatted === "\u2014" ? "Amount not recorded" : formatted;
+}
 
 type Status = "paid" | "pending" | "unavailable";
 type LedgerPayment = Omit<PaymentRecord, "paymentType"> & { paymentType: string };
@@ -785,7 +792,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
   };
 
   const handleRejectClientPayment = (invoice: Invoice, payment: LedgerPayment) => {
-    if (realMode && !remote.canReview(payment.id)) return;
+    if (realMode && !remote.canReview(payment.id,"reject")) return;
     if (payment.verificationStatus !== "pending") return;
     setRejectionReason("");
     setPaymentToReject({ invoice, payment });
@@ -862,7 +869,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
     const amount = reminderAmount(invoice);
     const due = invoice.backend?.invoice.paymentCycleStartedAt && invoice.backend.invoice.dueOn
       ? ` Due ${invoice.backend.invoice.dueOn}.` : ' This is for the required downpayment; no invoice due date is recorded yet.';
-    if (realMode && !window.confirm(`Send a payment reminder for ${invoice.inv} requesting PHP ${accountingMoney(amount)}?${due}`)) return;
+    if (realMode && !window.confirm(`Send a payment reminder for ${invoice.inv} requesting PHP ${ledgerMoney(amount)}?${due}`)) return;
     sendingReminderIdsRef.current.add(invoice.id);
     setSendingReminderIds(new Set(sendingReminderIdsRef.current));
     if (realMode) {
@@ -1150,7 +1157,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                 className="flex items-center gap-2 px-4 py-2.5 rounded-lg font-dm hover:opacity-90"
                 style={{ backgroundColor: "#FEF3C7", color: "#B45309", fontSize: 12, fontWeight: 700, border: "1px solid #FDE68A" }}
               >
-                <FileText size={14} /> {realMode ? (remote.summary?.pendingInvoices ?? "—") : rows.filter(r => r.status === "pending").length} Pending Invoices
+                <FileText size={14} /> {realMode ? (remote.summary?.pendingInvoices ?? "Unavailable") : rows.filter(r => r.status === "pending").length} Pending Invoices
               </button>
               <button
                 onClick={() => setShowOverdueModal(true)}
@@ -1168,10 +1175,10 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
 
       <div className="px-8 py-8 flex flex-col gap-6">
         {paymentPage==='overview'&&<div className="grid grid-cols-4 gap-6">
-          <KPI label="Total Invoices" value={realMode ? String(remote.summary?.totalInvoices ?? "—") : String(rows.length)} />
-          <KPI label="Total Billed" value={realMode ? accountingMoney(remote.summary?.totalBilled) : `₱${formatMoney(fromMoneyCents(rows.reduce((sum, row) => sum + toMoneyCents(row.amount), 0)))}`} accent="#1A2B4A" />
-          <KPI label="Pending Collection" value={realMode ? accountingMoney(remote.summary?.pendingCollection) : `₱${formatMoney(fromMoneyCents(rows.filter((row) => row.status === "pending").reduce((sum, row) => sum + toMoneyCents(row.amount), 0)))}`} accent="#D97706" />
-          <KPI label="Paid & Closed" value={realMode ? accountingMoney(remote.summary?.paidAndClosed) : `₱${formatMoney(fromMoneyCents(rows.filter((row) => row.status === "paid").reduce((sum, row) => sum + toMoneyCents(row.amount), 0)))}`} accent="#16A34A" />
+          <KPI label="Total Invoices" value={realMode ? String(remote.summary?.totalInvoices ?? "Unavailable") : String(rows.length)} />
+          <KPI label="Total Billed" value={realMode ? ledgerMoney(remote.summary?.totalBilled) : `₱${formatMoney(fromMoneyCents(rows.reduce((sum, row) => sum + toMoneyCents(row.amount), 0)))}`} accent="#1A2B4A" />
+          <KPI label="Pending Collection" value={realMode ? ledgerMoney(remote.summary?.pendingCollection) : `₱${formatMoney(fromMoneyCents(rows.filter((row) => row.status === "pending").reduce((sum, row) => sum + toMoneyCents(row.amount), 0)))}`} accent="#D97706" />
+          <KPI label="Paid & Closed" value={realMode ? ledgerMoney(remote.summary?.paidAndClosed) : `₱${formatMoney(fromMoneyCents(rows.filter((row) => row.status === "paid").reduce((sum, row) => sum + toMoneyCents(row.amount), 0)))}`} accent="#16A34A" />
         </div>}
 
         <div className="flex items-center gap-3 flex-wrap">
@@ -1328,7 +1335,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
 </colgroup>
             <thead style={{ backgroundColor: "#F4F6F9" }}>
               <tr>
-                {["Date", "Invoice No.", "Source PO No.", "Client", ...(!realMode ? ["Item"] : []), "Amount", "Payment", "Status", ...(realMode ? ["Action"] : [])].map((h) => (
+                {["Date", "Invoice No.", "Source PO No.", "Client", ...(!realMode ? ["Item"] : []), "Amount", "Payment Terms", "Status", ...(realMode ? ["Action"] : [])].map((h) => (
                   <th key={h} className="font-dm text-left px-4 py-3" style={{ fontSize: 11, fontWeight: 600, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>{h}</th>
                 ))}
               </tr>
@@ -1366,9 +1373,8 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                       <td className="px-4 py-3 font-mono-jb" style={{ fontSize: 12, color: "#475569" }}>{r.po}</td>
                       <td className="px-4 py-3 font-dm break-words" style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{r.client}</td>
                       {!realMode && <td className="px-4 py-3 font-dm break-words" style={{ fontSize: 13, color: "#475569" }}>{r.item}</td>}
-                      <td className="px-4 py-3 font-dm" style={{ fontSize: 13, color: "#475569" }}>{r.backend ? accountingMoney(r.backend.invoice.amount) : `₱${formatMoney(r.amount)}`}</td>
+                      <td className="px-4 py-3 font-dm" style={{ fontSize: 13, color: "#475569" }}>{r.backend ? ledgerMoney(r.backend.invoice.amount) : `₱${formatMoney(r.amount)}`}</td>
                       <td className="px-4 py-3 font-dm" style={{ fontSize: 12, color: "#475569" }}>
-                        <div style={{ fontWeight: 700, color: "#1A2B4A" }}>{r.paymentType}</div>
                         <div style={{ fontSize: 11, color: "#64748B" }}>{r.payment}</div>
                       </td>
                       <td className="px-3 py-3 align-middle">
@@ -1488,26 +1494,26 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                               <div>
                                 <div className="font-syne" style={{ fontSize: 15, fontWeight: 700, color: "#0F172A" }}>{r.client} — {r.inv}</div>
                                 <div className="font-dm mt-0.5" style={{ fontSize: 12, color: "#64748B" }}>
-                                  {r.backend && <>Order: {r.backend.invoice.orderReference} · </>}{r.backend?.invoice.quotationDisplayReference && <span title={r.backend.invoice.quotationReference}>Quotation {r.backend.invoice.quotationDisplayReference} · </span>}{r.payment} · Delivered: {r.deliveredDate ?? (realMode ? "Unavailable" : r.date)} · Due: <span style={{ fontWeight: 600, color: paymentCycleOverdue ? "#C8102E" : "#0F172A" }}>{r.dueDate ?? "—"}</span>
-                                  {paymentCycleOverdue && <span className="ml-2 font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 10, fontWeight: 700, backgroundColor: "#FEE2E2", color: "#C8102E" }}>⚠️ {Math.abs(cycleDaysRemaining ?? 0)} DAYS OVERDUE</span>}
+                                  {r.backend && <>Order: {r.backend.invoice.orderReference} · </>}{r.backend?.invoice.quotationDisplayReference && <span title={r.backend.invoice.quotationReference}>Quotation {r.backend.invoice.quotationDisplayReference} · </span>}{r.payment}{section.key !== "downpayment" && <> · {realMode ? "Cycle started" : "Delivered"}: {r.deliveredDate ?? (realMode ? "Not started" : r.date)} · Due: <span style={{ fontWeight: 600, color: paymentCycleOverdue ? "#C8102E" : "#0F172A" }}>{r.dueDate ?? "Not yet active"}</span>
+                                  {paymentCycleOverdue && <span className="ml-2 font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 10, fontWeight: 700, backgroundColor: "#FEE2E2", color: "#C8102E" }}>⚠️ {Math.abs(cycleDaysRemaining ?? 0)} DAYS OVERDUE</span>}</>}
                                 </div>
                               </div>
                               <div className="flex gap-6 text-right">
                                 <div>
                                   <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Invoice Total</div>
-                                  <div className="font-syne" style={{ fontSize: 18, fontWeight: 800, color: "#0F172A" }}>{r.backend ? accountingMoney(r.backend.invoice.amount) : `₱${formatMoney(r.amount)}`}</div>
+                                  <div className="font-syne" style={{ fontSize: 18, fontWeight: 800, color: "#0F172A" }}>{r.backend ? ledgerMoney(r.backend.invoice.amount) : `₱${formatMoney(r.amount)}`}</div>
                                 </div>
                                 {r.backend && <div>
                                   <div className="font-dm text-[10px] font-bold uppercase text-slate-500">Required downpayment</div>
-                                  <div className="font-syne text-lg font-bold">{accountingMoney(r.backend.invoice.requiredDownpayment)}</div>
+                                  <div className="font-syne text-lg font-bold">{ledgerMoney(r.backend.invoice.requiredDownpayment)}</div>
                                 </div>}
                                 <div>
                                   <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>{realMode ? "Verified" : "Paid"}</div>
-                                  <div className="font-syne" style={{ fontSize: 18, fontWeight: 800, color: "#16A34A" }}>{r.backend ? accountingMoney(r.backend.invoice.verifiedAmount) : `₱${formatMoney(totalPaid)}`}</div>
+                                  <div className="font-syne" style={{ fontSize: 18, fontWeight: 800, color: r.backend && r.backend.invoice.verifiedAmount == null ? "#64748B" : "#16A34A" }}>{r.backend ? ledgerMoney(r.backend.invoice.verifiedAmount) : `₱${formatMoney(totalPaid)}`}</div>
                                 </div>
                                 <div>
                                   <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Balance Due</div>
-                                  <div className="font-syne" style={{ fontSize: 18, fontWeight: 800, color: remaining > 0 ? "#C8102E" : "#475569" }}>{r.backend ? accountingMoney(r.backend.invoice.outstandingAmount) : `₱${formatMoney(remaining)}`}</div>
+                                  <div className="font-syne" style={{ fontSize: 18, fontWeight: 800, color: remaining > 0 ? "#C8102E" : "#475569" }}>{r.backend ? ledgerMoney(r.backend.invoice.outstandingAmount) : `₱${formatMoney(remaining)}`}</div>
                                 </div>
                               </div>
                             </div>
@@ -1522,7 +1528,13 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
     </div>
   </div>
 )}
-{(realMode || view !== "history") && (<div className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
+                            {r.backend && view !== "history" && section.key === "downpayment" && (
+                              <div className="mb-4">
+                                <div className="font-dm text-[10px] font-bold uppercase text-slate-500">Downpayment Shortfall</div>
+                                <div className="mt-1 text-xs">{ledgerMoney(downpaymentShortfall(r.backend.invoice))}</div>
+                              </div>
+                            )}
+{section.key !== "downpayment" && (realMode || view !== "history") && (<div className="mb-4 rounded-lg border border-slate-200 bg-white p-4">
                               <div className="font-syne mb-3" style={{ fontSize: 13, fontWeight: 800, color: "#0F172A" }}>DELIVERY &amp; PAYMENT CYCLE</div>
                               <div className="mb-3 flex flex-wrap items-center gap-2">
                                 {realMode && <>
@@ -1546,20 +1558,16 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                                   {paymentStatus}
                                 </span>
                               </div>
-                              {r.backend && view !== "history" && section.key === "downpayment" &&
-                                r.backend.invoice.paymentCycleStartedAt && (
-                                  <p className="mb-3 text-xs text-slate-600">Activation evidence for the recorded payment dates is unavailable.</p>
-                                )}
                               {realMode || signedDRReceived ? (
                                 <>
                                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                                     <div>
                                       <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Signed DR Received</div>
-                                      <div className="font-dm mt-1" style={{ fontSize: 12, color: "#0F172A" }}>{r.signedDeliveryReceiptReceivedAt ? new Date(r.signedDeliveryReceiptReceivedAt).toLocaleString() : "?"}</div>
+                                      <div className="font-dm mt-1" style={{ fontSize: 12, color: "#0F172A" }}>{r.signedDeliveryReceiptReceivedAt ? formatWorkflowTimestamp(r.signedDeliveryReceiptReceivedAt) : r.signedDeliveryReceiptStatus === "received" ? "Not recorded" : "Not yet received"}</div>
                                     </div>
                                     <div>
                                       <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Submitted By</div>
-                                      <div className="font-dm mt-1" style={{ fontSize: 12, color: "#0F172A" }}>{r.signedDeliveryReceiptSubmittedBy ?? "—"}</div>
+                                      <div className="font-dm mt-1" style={{ fontSize: 12, color: "#0F172A" }}>{r.signedDeliveryReceiptSubmittedBy ?? (r.signedDeliveryReceiptStatus === "received" ? "Not recorded" : "Not applicable")}</div>
                                     </div>
                                     <div>
                                       <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Payment Terms</div>
@@ -1567,25 +1575,19 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                                     </div>
                                     <div>
                                       <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Payment Cycle Started</div>
-                                      <div className="font-dm mt-1" style={{ fontSize: 12, color: "#0F172A" }}>{r.paymentCycleStartedAt ?? "?"}</div>
+                                      <div className="font-dm mt-1" style={{ fontSize: 12, color: "#0F172A" }}>{r.paymentCycleStartedAt ?? "Not started"}</div>
                                     </div>
                                     <div>
                                       <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Payment Due</div>
-                                      <div className="font-dm mt-1" style={{ fontSize: 12, color: "#0F172A" }}>{r.dueDate ?? "—"}</div>
+                                      <div className="font-dm mt-1" style={{ fontSize: 12, color: "#0F172A" }}>{r.dueDate ?? "Not yet active"}</div>
                                     </div>
                                     <div>
                                       <div className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase" }}>Remaining Balance</div>
-                                      <div className="font-dm mt-1" style={{ fontSize: 12, fontWeight: 700, color: r.paymentState.remainingInvoiceBalance > 0 ? "#C8102E" : "#15803D" }}>
-                                        {r.backend ? accountingMoney(r.backend.invoice.outstandingAmount) : `₱${r.paymentState.remainingInvoiceBalance.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                                      <div className="font-dm mt-1" style={{ fontSize: 12, fontWeight: 700, color: !Number.isFinite(r.paymentState.remainingInvoiceBalance) ? "#64748B" : r.paymentState.remainingInvoiceBalance > 0 ? "#C8102E" : "#15803D" }}>
+                                        {r.backend ? ledgerMoney(r.backend.invoice.outstandingAmount) : `₱${r.paymentState.remainingInvoiceBalance.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                                       </div>
                                     </div>
                                   </div>
-                                  {r.backend && view !== "history" && section.key === "downpayment" && (
-                                    <div className="mt-3">
-                                      <div className="font-dm text-[10px] font-bold uppercase text-slate-500">Downpayment Shortfall</div>
-                                      <div className="mt-1 text-xs">{accountingMoney(downpaymentShortfall(r.backend.invoice))}</div>
-                                    </div>
-                                  )}
                                   {r.signedDeliveryReceiptDataUrl && (
                                     <button
                                       onClick={() => setProofToView({
@@ -1611,12 +1613,12 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                                 <div className="font-dm mb-3" style={{ fontSize: 11, fontWeight: 800, color: "#1E40AF", letterSpacing: 0.5, textTransform: "uppercase" }}>Client Payment Submissions</div>
                                 {clientPayments.map((p) => {
                                   const backendPayment = r.backend?.payments.find(payment => payment.id === p.id);
-                                  const paymentType = p.paymentType === "PAYMENT_PROOF" ? "Unavailable" : p.paymentType === "DOWNPAYMENT" ? "DOWNPAYMENT"
+                                  const paymentType = p.paymentType === "PAYMENT_PROOF" ? "Not recorded" : p.paymentType === "DOWNPAYMENT" ? "DOWNPAYMENT"
                                     : p.paymentType === "BALANCE_PAYMENT" ? "BALANCE PAYMENT" : p.paymentType.replaceAll("_", " ");
                                   const statusLabel = p.verificationStatus === "pending" ? "AWAITING VERIFICATION"
-                                    : p.verificationStatus === "verified" ? "VERIFIED" : "REJECTED";
+                                    : p.verificationStatus === "verified" ? "VERIFIED" : p.verificationStatus === "rejected" ? "REJECTED" : "UNAVAILABLE";
                                   const statusColor = p.verificationStatus === "pending" ? "#B45309"
-                                    : p.verificationStatus === "verified" ? "#15803D" : "#C8102E";
+                                    : p.verificationStatus === "verified" ? "#15803D" : p.verificationStatus === "rejected" ? "#C8102E" : "#64748B";
                                   const dpPercent = r.downpaymentPercent;
                                   const paymentBalanceCents = realMode ? Number.NaN : p.paymentType === "DOWNPAYMENT"
                                     ? toMoneyCents(r.paymentState.remainingDownpayment)
@@ -1657,24 +1659,24 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                                       <span>Invoice</span><strong>{p.invoiceNo ?? r.inv}</strong>
                                       <span>PO</span><strong>{r.po}</strong>
                                       <span>PAYMENT TYPE</span><strong>{paymentType}</strong>
-                                      <span>Invoice Total</span><strong>{r.backend ? accountingMoney(r.backend.invoice.amount) : `₱${formatMoney(r.paymentState.invoiceTotal)}`}</strong>
+                                      <span>Invoice Total</span><strong>{r.backend ? ledgerMoney(r.backend.invoice.amount) : `₱${formatMoney(r.paymentState.invoiceTotal)}`}</strong>
                                       {p.paymentType === "DOWNPAYMENT" ? <>
                                         <span>DOWNPAYMENT REQUIRED</span><strong>{Number.isFinite(dpPercent) ? `${dpPercent}%` : "Percentage unavailable"}</strong>
-                                        <span>Required Amount</span><strong>{r.backend ? accountingMoney(r.backend.invoice.requiredDownpayment) : `₱${formatMoney(r.paymentState.requiredDownpaymentAmount)}`}</strong>
+                                        <span>Required Amount</span><strong>{r.backend ? ledgerMoney(r.backend.invoice.requiredDownpayment) : `₱${formatMoney(r.paymentState.requiredDownpaymentAmount)}`}</strong>
                                       </> : p.paymentType === "BALANCE_PAYMENT" ? <>
-                                        <span>{realMode ? "Verified Amount" : "Previously Verified"}</span><strong>{r.backend ? accountingMoney(r.backend.invoice.verifiedAmount) : `₱${formatMoney(r.paymentState.totalVerifiedPayments)}`}</strong>
-                                        <span>Balance Due</span><strong>{r.backend ? accountingMoney(r.backend.invoice.outstandingAmount) : `₱${formatMoney(r.paymentState.remainingInvoiceBalance)}`}</strong>
+                                        <span>{realMode ? "Verified Amount" : "Previously Verified"}</span><strong>{r.backend ? ledgerMoney(r.backend.invoice.verifiedAmount) : `₱${formatMoney(r.paymentState.totalVerifiedPayments)}`}</strong>
+                                        <span>Balance Due</span><strong>{r.backend ? ledgerMoney(r.backend.invoice.outstandingAmount) : `₱${formatMoney(r.paymentState.remainingInvoiceBalance)}`}</strong>
                                       </> : <>
-                                        <span>OUTSTANDING BALANCE</span><strong>{r.backend ? accountingMoney(r.backend.invoice.outstandingAmount) : `₱${formatMoney(r.paymentState.remainingInvoiceBalance)}`}</strong>
+                                        <span>OUTSTANDING BALANCE</span><strong>{r.backend ? ledgerMoney(r.backend.invoice.outstandingAmount) : `₱${formatMoney(r.paymentState.remainingInvoiceBalance)}`}</strong>
                                       </>}
-                                      <span>Submitted Amount</span><strong>{backendPayment ? accountingMoney(backendPayment.submittedAmount) : `₱${formatMoney(p.submittedAmount)}`}</strong>
-                                      <span>Remaining Balance</span><strong>{r.backend ? accountingMoney(r.backend.invoice.outstandingAmount) : `₱${formatMoney(remainingAfter)}`}</strong>
-                                      <span>Date Submitted</span><strong>{backendPayment ? backendPayment.submittedAt ?? "—" : p.paymentDate}</strong>
-                                      {backendPayment && <><span>Date Paid</span><strong>{backendPayment.paidOn ?? "—"}</strong><span>Verified Amount</span><strong>{accountingMoney(backendPayment.verifiedAmount)}</strong></>}
-                                      <span>Payment Method</span><strong>{p.method ?? "Not specified"}</strong>
-                                      <span>Reference Number</span><strong>{p.referenceNumber ?? "—"}</strong>
-                                      {p.verifiedAt && <><span>Date Verified</span><strong>{new Date(p.verifiedAt).toLocaleString()}</strong></>}
-                                      {p.rejectedAt && <><span>Date Rejected</span><strong>{new Date(p.rejectedAt).toLocaleString()}</strong></>}
+                                      <span>Submitted Amount</span><strong>{backendPayment ? ledgerMoney(backendPayment.submittedAmount) : `₱${formatMoney(p.submittedAmount)}`}</strong>
+                                      <span>Remaining Balance</span><strong>{r.backend ? ledgerMoney(r.backend.invoice.outstandingAmount) : `₱${formatMoney(remainingAfter)}`}</strong>
+                                      <span>Date Submitted</span><strong>{backendPayment ? formatWorkflowTimestamp(backendPayment.submittedAt, "Not recorded") : p.paymentDate}</strong>
+                                      {backendPayment && <><span>Date Paid</span><strong>{formatWorkflowDate(backendPayment.paidOn, "Not recorded")}</strong><span>Verified Amount</span><strong>{(backendPayment.verificationStatus === "pending" ? "Pending verification" : backendPayment.verificationStatus === "rejected" ? "Not applicable" : backendPayment.verifiedAmount == null ? "Amount not recorded" : ledgerMoney(backendPayment.verifiedAmount))}</strong></>}
+                                      <span>Payment Method</span><strong>{p.method || "Not recorded"}</strong>
+                                      <span>Reference Number</span><strong>{p.referenceNumber || "Not recorded"}</strong>
+                                      {p.verifiedAt && <><span>Date Verified</span><strong>{formatWorkflowTimestamp(p.verifiedAt)}</strong></>}
+                                      {p.rejectedAt && <><span>Date Rejected</span><strong>{formatWorkflowTimestamp(p.rejectedAt)}</strong></>}
                                     </div>
                                     {p.rejectionReason && <p className="mt-2 font-dm text-xs text-red-700">Reason for Rejection: {p.rejectionReason}</p>}
                                     <div className="flex flex-wrap items-center gap-2 mt-2 pt-2 border-t border-blue-100">
@@ -1687,7 +1689,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
   ><Eye size={11} /> VIEW PROOF OF PAYMENT</DocumentPreviewButton>
 </>
                                       {p.verificationStatus === "pending" && <>
-                                        <button onClick={() => handleRejectClientPayment(r, p)} disabled={realMode && !remote.canReview(p.id)} title={realMode && !remote.canReview(p.id) ? "Refresh records; only pending backend proof submissions can be reviewed." : undefined} className="font-dm flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-red-200 hover:bg-red-50 disabled:opacity-40" style={{ fontSize: 11, fontWeight: 700, color: "#C8102E" }}><X size={11} /> Reject Payment</button>
+                                        <button onClick={() => handleRejectClientPayment(r, p)} disabled={realMode && !remote.canReview(p.id,"reject")} title={realMode && !remote.canReview(p.id,"reject") ? "Refresh records; only pending backend proof submissions can be reviewed." : undefined} className="font-dm flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-red-200 hover:bg-red-50 disabled:opacity-40" style={{ fontSize: 11, fontWeight: 700, color: "#C8102E" }}><X size={11} /> Reject Payment</button>
                                         <button onClick={() => handleVerifyClientPayment(r, p)} disabled={realMode ? !remote.canReview(p.id) : !p.receiptDataUrl || p.submittedAmount <= 0} className="font-dm flex items-center gap-1 px-2.5 py-1.5 rounded-md text-white hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed" style={{ fontSize: 11, fontWeight: 700, backgroundColor: "#15803D" }}><CheckCircle2 size={11} /> VERIFY PAYMENT</button>
                                       </>}
                                     </div>
@@ -1701,12 +1703,12 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                               {/* Running balance ledger */}
                               <div>
                                 <div className="font-dm mb-2" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Payment Ledger</div>
-                                <div className="rounded-lg overflow-hidden border border-slate-200">
-                                  <table className="w-full">
+                                <div className="rounded-lg overflow-x-auto border border-slate-200">
+                                  <table aria-label="Payment transactions" className="w-full" style={{fontSize:12}}>
                                     <thead style={{ backgroundColor: "#1A2B4A" }}>
                                       <tr>
                                         {["Date", "Transaction", "Charge", "Credit", "Balance"].map(h => (
-                                          <th key={h} className="font-dm text-left px-3 py-2.5 text-white/70" style={{ fontSize: 10, fontWeight: 700, letterSpacing: 0.4, textTransform: "uppercase" }}>{h}</th>
+                                          <th key={h} className={`font-dm ${["Charge", "Credit", "Balance"].includes(h) ? "text-right" : "text-left"} px-3 py-2.5 text-white/70`} style={{ fontSize: 10, fontWeight: 700, letterSpacing: 0.4, textTransform: "uppercase" }}>{h}</th>
                                         ))}
                                       </tr>
                                     </thead>
@@ -1714,53 +1716,18 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                                       <tr className="bg-white border-b border-slate-100">
                                         <td className="px-3 py-2.5 font-dm" style={{ fontSize: 12, color: "#475569" }}>{r.date || "—"}</td>
                                         <td className="px-3 py-2.5 font-mono-jb" style={{ fontSize: 11, color: "#1A2B4A", fontWeight: 600 }}>{r.inv} · Invoice Raised</td>
-                                        <td className="px-3 py-2.5 font-dm" style={{ fontSize: 12, color: "#C8102E", fontWeight: 600 }}>{r.backend ? accountingMoney(r.backend.invoice.amount) : `₱${formatMoney(r.amount)}`}</td>
-                                        <td className="px-3 py-2.5 font-dm" style={{ fontSize: 12, color: "#94A3B8" }}>—</td>
-                                        <td className="px-3 py-2.5 font-syne" style={{ fontSize: 12, fontWeight: 700, color: "#C8102E" }}>{r.backend ? accountingMoney(r.backend.invoice.amount) : `₱${formatMoney(r.amount)}`}</td>
+                                        <td className="px-3 py-2.5 text-right font-dm" style={{ fontSize: 12, color: "#C8102E", fontWeight: 600 }}>{r.backend ? ledgerMoney(r.backend.invoice.amount) : `₱${formatMoney(r.amount)}`}</td>
+                                        <td className="px-3 py-2.5 text-right font-dm" style={{ fontSize: 12, color: "#94A3B8" }}>—</td>
+                                        <td className="px-3 py-2.5 text-right font-syne" style={{ fontSize: 12, fontWeight: 700, color: "#C8102E" }}>{r.backend ? ledgerMoney(r.backend.invoice.amount) : `₱${formatMoney(r.amount)}`}</td>
                                       </tr>
-                                      {r.backend?.payments
-  .filter(payment => payment.verificationStatus === "verified")
-  .sort((a, b) =>
-    (a.paidOn ?? "").localeCompare(b.paidOn ?? "") ||
-    a.id.localeCompare(b.id, undefined, { numeric: true })
-  )
-  .map((payment, index, verifiedPayments) => (
-                                        <tr key={payment.id} className="bg-white border-b border-slate-100">
-                                          <td className="px-3 py-2.5 font-dm text-xs text-slate-600">{payment.paidOn ? new Date(payment.paidOn).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Manila" }) : "—"}</td>
-                                          <td className="px-3 py-2.5 font-dm text-xs text-slate-900">{payment.paymentType?.replaceAll("_", " ") ?? "Unavailable"} · {payment.method ?? "—"} {payment.referenceNumber ?? ""}
-                                            <button disabled title="Receipt updates are unavailable." className="ml-2 text-slate-400" aria-label="Edit receipt"><Pencil size={11} /></button>
-                                          </td>
-                                          <td className="px-3 py-2.5 text-xs text-slate-400">—</td>
-                                          <td className="px-3 py-2.5 text-xs text-green-700">{accountingMoney(payment.verifiedAmount)}</td>
-                                          <td className="px-3 py-2.5 text-xs font-semibold text-slate-900">
-  {(() => {
-    const cents = (value: unknown): bigint | null => {
-      const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value ?? ""));
-      if (!match) return null;
-      return BigInt(match[1]) * BigInt(100) +
-        BigInt((match[2] ?? "").padEnd(2, "0"));
-    };
-
-    const total = cents(r.backend?.invoice.amount);
-    if (total === null) return "Unavailable";
-
-    let balance = total;
-
-    for (const entry of verifiedPayments.slice(0, index + 1)) {
-      const credit = cents(entry.verifiedAmount);
-      if (credit === null) return "Unavailable";
-      balance -= credit;
-    }
-
-    if (balance < BigInt(0)) return "Unavailable";
-
-    const amount = `${balance / BigInt(100)}.${String(balance % BigInt(100)).padStart(2, "0")}`;
-
-    return accountingMoney(amount);
-  })()}
-</td>
-                                        </tr>
-                                      ))}
+                                      {r.backend && verifiedLedger(r.backend.invoice, r.backend.payments).entries.map(({payment,balance}) => <tr key={payment.id} className="border-b border-slate-100">
+                                        <td className="px-3 py-2.5 font-dm" style={{fontSize:12}}>{formatWorkflowDate(payment.paidOn, "Not recorded")}</td>
+                                        <td className="px-3 py-2.5 font-dm" style={{fontSize:12}}>{payment.paymentType?.replaceAll("_", " ") || "Type not recorded"} · {payment.method || "Method not recorded"}{payment.referenceNumber ? ` \u00b7 ${payment.referenceNumber}` : ""}</td>
+                                        <td className="px-3 py-2.5 text-right text-slate-400" aria-label="No new charge">—</td>
+                                        <td className="px-3 py-2.5 text-right text-green-700" style={{fontSize:12}}>{payment.verifiedAmount == null ? "Amount not recorded" : ledgerMoney(payment.verifiedAmount)}</td>
+                                        <td className="px-3 py-2.5 text-right font-semibold" style={{fontSize:12}}>{balance === null ? "Unavailable" : ledgerMoney(balance)}</td>
+                                      </tr>)}
+                                      {r.backend && !verifiedLedger(r.backend.invoice, r.backend.payments).reconciled && <tr><td colSpan={5} role="alert" className="px-3 py-2 text-amber-900" style={{fontSize:12}}>Payment history does not reconcile with the recorded invoice totals. Refresh records before relying on this breakdown.</td></tr>}
                                       {!realMode && pmts.reduce((acc, p) => {
                                         const newBalanceCents = Math.max(0, acc.balanceCents - toMoneyCents(p.amount));
                                         const newBal = fromMoneyCents(newBalanceCents);
@@ -1930,7 +1897,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                 <span>Client</span><strong>{paymentToReject.invoice.client}</strong>
                 <span>Invoice</span><strong>{paymentToReject.payment.invoiceNo ?? paymentToReject.invoice.inv}</strong>
                 <span>Payment Type</span><strong>{paymentToReject.payment.paymentType.replace("_", " ")}</strong>
-                <span>Submitted Amount</span><strong>{realMode ? accountingMoney(paymentToReject.invoice.backend?.payments.find(payment => payment.id === paymentToReject.payment.id)?.submittedAmount) : `₱${formatMoney(paymentToReject.payment.submittedAmount)}`}</strong>
+                <span>Submitted Amount</span><strong>{realMode ? ledgerMoney(paymentToReject.invoice.backend?.payments.find(payment => payment.id === paymentToReject.payment.id)?.submittedAmount) : `₱${formatMoney(paymentToReject.payment.submittedAmount)}`}</strong>
               </div>
               <label htmlFor="payment-rejection-reason" className="font-dm block mt-5 mb-1.5" style={{ fontSize: 12, fontWeight: 700, color: "#475569" }}>
                 Reason for Rejection <span style={{ color: "#C8102E" }}>*</span>
@@ -1941,15 +1908,18 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                 onChange={(event) => setRejectionReason(event.target.value)}
                 placeholder="Explain why this payment is being rejected..."
                 rows={4}
+                disabled={realMode && remote.busy}
                 required
                 className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400 bg-white resize-y"
                 style={{ fontSize: 13 }}
               />
+              {realMode && rejectionReason && paymentReviewReasonError(rejectionReason) && <p role="alert" className="mt-2 text-xs text-red-700">{paymentReviewReasonError(rejectionReason)}</p>}
               {realMode && remote.reviewError && <p role="alert" className="mt-3 font-dm text-xs text-red-700">{remote.reviewError} Close this dialog to refresh records.</p>}
             </div>
             <footer className="px-6 py-4 border-t border-slate-200 flex justify-end gap-2">
               <button
-                onClick={() => { setPaymentToReject(null); setRejectionReason(""); }}
+                disabled={realMode && remote.busy}
+                onClick={() => { if (!realMode || !remote.busy) { setPaymentToReject(null); setRejectionReason(""); } }}
                 className="font-dm px-4 py-2 rounded-md border border-slate-200 hover:bg-slate-50"
                 style={{ fontSize: 13, fontWeight: 600, color: "#475569" }}
               >
@@ -1957,7 +1927,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
               </button>
               <button
                 onClick={confirmRejectClientPayment}
-                disabled={!rejectionReason.trim() || (realMode && !remote.canReview(paymentToReject.payment.id))}
+                disabled={!rejectionReason.trim() || (realMode && !remote.canReview(paymentToReject.payment.id,"reject") || realMode && Boolean(paymentReviewReasonError(rejectionReason)))}
                 className="font-dm px-4 py-2 rounded-md text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                 style={{ fontSize: 13, fontWeight: 700, backgroundColor: "#C8102E" }}
               >
@@ -2096,7 +2066,7 @@ function AccountingLedger({ targetInvoiceId }: { targetInvoiceId?: string }) {
                       </div>
                       <div>
                         <div className="font-dm uppercase" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", letterSpacing: 0.35 }}>Due Date</div>
-                        <div className="font-dm mt-0.5" style={{ fontSize: 12, color: "#475569" }}>{r.dueDate ?? "—"}</div>
+                        <div className="font-dm mt-0.5" style={{ fontSize: 12, color: "#475569" }}>{r.dueDate ?? "Not yet active"}</div>
                       </div>
                       <div>
                         <div className="font-dm uppercase" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", letterSpacing: 0.35 }}>Payment Terms</div>
@@ -2235,15 +2205,15 @@ function OfficialReceiptModal({ invoice, suggestedNumber, issuingStaff, onCancel
           <button onClick={onCancel} className="w-8 h-8 rounded-md hover:bg-slate-100 flex items-center justify-center"><X size={16} /></button>
         </div>
         <div className="p-6 overflow-auto grid grid-cols-2 gap-4 font-dm" style={{ fontSize: 12, color: "#475569" }}>
-          <label className="flex flex-col gap-1"><span className="font-semibold">OR Number</span><input readOnly={liveMode} value={orNumber} onChange={(event) => setOrNumber(event.target.value)} className="px-3 py-2 rounded-md border border-slate-200 outline-none focus:border-slate-400 bg-white" /></label>
-          <div><div className="font-semibold">Issue Date</div><div className="mt-2 px-3 py-2 rounded-md bg-slate-50">{new Date().toLocaleDateString("en-US")}</div></div>
+          <label className="flex flex-col gap-1"><span className="font-semibold">OR Number</span><input readOnly={liveMode} value={orNumber} onChange={(event) => setOrNumber(event.target.value)} className="px-3 py-2 rounded-md border border-slate-200 outline-none focus:border-slate-400 bg-white" style={{fontSize:13,lineHeight:"18px"}} /></label>
+          <div><div className="font-semibold">Issue Date</div><div className="mt-2 px-3 py-2 rounded-md bg-slate-50">{formatWorkflowDate(new Date().toISOString())}</div></div>
           <div><div className="font-semibold">Client / Company</div><div className="mt-2 px-3 py-2 rounded-md bg-slate-50">{invoice.client}</div></div>
           <div><div className="font-semibold">Related Invoice</div><div className="mt-2 px-3 py-2 rounded-md bg-slate-50">{invoice.inv}</div></div>
-          <div><div className="font-semibold">Original Invoice Amount</div><div className="mt-2 px-3 py-2 rounded-md bg-slate-50">₱{invoice.paymentState.invoiceTotal.toLocaleString("en-PH", { minimumFractionDigits: 2 })}</div></div>
-          <div><div className="font-semibold">Amount Covered by OR</div><div className="mt-2 px-3 py-2 rounded-md bg-green-50 text-green-800">₱{invoice.paymentState.totalVerifiedPayments.toLocaleString("en-PH", { minimumFractionDigits: 2 })}</div></div>
+          <div><div className="font-semibold">Original Invoice Amount</div><div className="mt-2 px-3 py-2 rounded-md bg-slate-50">{liveMode && invoice.backend ? ledgerMoney(invoice.backend.invoice.amount) : `\u20b1${invoice.paymentState.invoiceTotal.toLocaleString("en-PH", { minimumFractionDigits: 2 })}`}</div></div>
+          <div><div className="font-semibold">Amount Covered by OR</div><div className="mt-2 px-3 py-2 rounded-md bg-green-50 text-green-800">{liveMode && invoice.backend ? ledgerMoney(invoice.backend.invoice.verifiedAmount) : `\u20b1${invoice.paymentState.totalVerifiedPayments.toLocaleString("en-PH", { minimumFractionDigits: 2 })}`}</div></div>
           <div><div className="font-semibold">Issuing Staff</div><div className="mt-2 px-3 py-2 rounded-md bg-slate-50">{issuingStaff}</div></div>
-          <div><div className="font-semibold">Outstanding Balance</div><div className="mt-2 px-3 py-2 rounded-md bg-green-50 text-green-800">₱{invoice.paymentState.remainingInvoiceBalance.toLocaleString("en-PH", { minimumFractionDigits: 2 })}</div></div>
-          <div className="col-span-2 rounded-md border border-slate-200 p-3"><div className="font-semibold mb-2">Verified Payments</div>{invoice.paymentRecords.filter((payment) => payment.verificationStatus === "verified").map((payment) => <div key={payment.id} className="flex justify-between py-1"><span>{payment.paymentDate} · {payment.paymentType}</span><strong>₱{(payment.verifiedAmount ?? payment.submittedAmount).toLocaleString("en-PH", { minimumFractionDigits: 2 })}</strong></div>)}</div>
+          <div><div className="font-semibold">Outstanding Balance</div><div className="mt-2 px-3 py-2 rounded-md bg-green-50 text-green-800">{liveMode && invoice.backend ? ledgerMoney(invoice.backend.invoice.outstandingAmount) : `\u20b1${invoice.paymentState.remainingInvoiceBalance.toLocaleString("en-PH", { minimumFractionDigits: 2 })}`}</div></div>
+          <div className="col-span-2 rounded-md border border-slate-200 p-3"><div className="font-semibold mb-2">Verified Payments</div>{liveMode && invoice.backend ? verifiedLedger(invoice.backend.invoice, invoice.backend.payments).entries.map(({payment}) => <div key={payment.id} className="flex justify-between py-1"><span>{formatWorkflowDate(payment.paidOn, "Not recorded")} - {payment.paymentType?.replaceAll("_", " ") || "Type not recorded"}</span><strong>{ledgerMoney(payment.verifiedAmount)}</strong></div>) : invoice.paymentRecords.filter((payment) => payment.verificationStatus === "verified").map((payment) => <div key={payment.id} className="flex justify-between py-1"><span>{payment.paymentDate} · {payment.paymentType}</span><strong>₱{(payment.verifiedAmount ?? payment.submittedAmount).toLocaleString("en-PH", { minimumFractionDigits: 2 })}</strong></div>)}</div>
         </div>
         <div className="px-6 py-4 border-t border-slate-200 flex justify-end gap-2"><button onClick={onCancel} className="font-dm px-4 py-2 rounded-md hover:bg-slate-100" style={{ fontSize: 13, fontWeight: 600, color: "#475569" }}>Cancel</button><button onClick={issue} disabled={submitting || busy} className="font-dm px-4 py-2 rounded-md text-white hover:opacity-90 disabled:opacity-50" style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700 }}>Issue Official Receipt</button></div>
       </div>

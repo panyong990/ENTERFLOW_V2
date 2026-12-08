@@ -46,7 +46,13 @@ export const GROUP_DISPLAY: { group: FilterGroup; label: string }[] = [
 
 /* Resolve the group from a stored type code. Falls back to cylindrical for legacy seed entries. */
 export function groupForType(typeCode: string): FilterGroup {
-  return FILTER_TYPES[typeCode]?.group ?? "cylindrical";
+  if (typeof typeCode !== "string") return "cylindrical";
+  const normalized = typeCode.trim().replace(/\s+/g, " ").toLowerCase();
+  const match = Object.values(FILTER_TYPES).find(type =>
+    type.code.toLowerCase() === normalized ||
+    type.label.toLowerCase() === normalized
+  );
+  return match?.group ?? "cylindrical";
 }
 
 /* Friendly label lookup for display */

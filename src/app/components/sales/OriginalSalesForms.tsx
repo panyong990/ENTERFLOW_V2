@@ -1,3 +1,4 @@
+import {dimensions, extras} from '../../../../shared/job-order-specifications.mjs';
 import { DocumentPreviewButton, DocumentViewer } from "../DocumentViewer";
 import { formatWorkflowDate } from '../../workflowTimestamps.mjs';
 import { formatWorkflowTimestamp } from "../../workflowTimestamps.mjs";
@@ -596,7 +597,7 @@ export interface RealJobOrderFormOptions {
 
 export function GenerateJOModal(props: { inquiry: Inquiry; onClose: () => void; onConfirm: (data: FinalizeJOData | FinalizeJOData[]) => void; real?: RealJobOrderFormOptions }) {
   const session = useSession();
-  if (session.mode === "real") return <GenerateJOForm {...props} generateJONumber={() => "Assigned by server"} />;
+  if (session.mode === "real") return <GenerateJOForm key={props.inquiry.id} {...props} generateJONumber={() => "Assigned by server"} />;
   return <DemoGenerateJOModal {...props} />;
 }
 function DemoGenerateJOModal(props: { inquiry: Inquiry; onClose: () => void; onConfirm: (data: FinalizeJOData | FinalizeJOData[]) => void }) {
@@ -610,6 +611,8 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
   onClose: () => void;
   onConfirm: (data: FinalizeJOData | FinalizeJOData[]) => void;
 }) {
+  const [sourceInquiry] = useState(inquiry);
+  inquiry = sourceInquiry;
   const [otherDocs, setOtherDocs] =
     useState<(UploadedDoc & { file?: File })[]>([]);
   const [otherDocError, setOtherDocError] = useState("");
@@ -663,26 +666,38 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
   };
   const [joNumbers, setJoNumbers] = useState<string[]>(initJoNumbers);
 
+  const formatInitialDimension = (value: string | number | null | undefined): string => {
+    if (value == null) return "";
+    const raw = String(value);
+    const match = /^(\d+)\.(\d+)$/.exec(raw);
+    if (!match) return raw;
+    const fraction = match[2].replace(/0+$/, "");
+    return fraction ? `${match[1]}.${fraction}` : match[1];
+  };
+
   const initProductSpecs = (): JOSpecs[] =>
     inquiry.products.map((p) => ({
-      od1: p.od1 ?? "", od2: p.od2 ?? "",
-      id1: p.id1 ?? "", id2: p.id2 ?? "",
-      height: p.height ?? "", overallHeight: p.overallHeight ?? "",
+      od1: formatInitialDimension(p.od1), od2: formatInitialDimension(p.od2),
+      id1: formatInitialDimension(p.id1), id2: formatInitialDimension(p.id2),
+      filtrationRating: (p as any).filtrationRating ?? "", bondingAdhesive: (p as any).bondingAdhesive ?? "", notes: p.notes ?? "",
+      height: formatInitialDimension(p.height), overallHeight: formatInitialDimension(p.overallHeight),
       endCap: p.endCap ?? "", media: p.media ?? "",
       innerCore: p.innerCore ?? "", outerCore: p.outerCore ?? "",
       oring: p.oring ?? "", gasket: p.gasket ?? "",
       oem: p.oem ?? "", brand: p.brand ?? "", others: p.others ?? "",
-      length: p.length ?? "", width: p.width ?? "", thickness: p.thickness ?? "",
-      depth: p.depth ?? "", pocketCount: p.pocketCount ?? "",
-      diameter: p.diameter ?? "",
-      clothCuttingWidth: p.clothCuttingWidth ?? "", clothCuttingLength: p.clothCuttingLength ?? "",
-      springPlateCenterToCenter: p.springPlateCenterToCenter ?? "",
-      springPlateWidth: p.springPlateWidth ?? "", springPlateLength: p.springPlateLength ?? "",
-      padOd: p.padOd ?? "", padId: p.padId ?? "",
+      length: formatInitialDimension(p.length), width: formatInitialDimension(p.width), thickness: formatInitialDimension(p.thickness),
+      depth: formatInitialDimension(p.depth), pocketCount: formatInitialDimension(p.pocketCount),
+      diameter: formatInitialDimension(p.diameter),
+      clothCuttingWidth: formatInitialDimension(p.clothCuttingWidth), clothCuttingLength: formatInitialDimension(p.clothCuttingLength),
+      springPlateCenterToCenter: formatInitialDimension(p.springPlateCenterToCenter),
+      springPlateWidth: formatInitialDimension(p.springPlateWidth), springPlateLength: formatInitialDimension(p.springPlateLength),
+      padOd: formatInitialDimension(p.padOd), padId: formatInitialDimension(p.padId),
     }));
   const [productSpecs, setProductSpecs] = useState<JOSpecs[]>(initProductSpecs);
-  const setSpecForProduct = (pIdx: number, k: keyof JOSpecs, v: string) =>
+  const setSpecForProduct = (pIdx: number, k: keyof JOSpecs, v: string) => {
+    if (real && dimensions.includes(k) && v !== "" && !/^\d{0,11}(?:\.\d{0,4})?$/.test(v)) return;
     setProductSpecs((prev) => prev.map((s, i) => i === pIdx ? { ...s, [k]: v } : s));
+  };
 
   /* Per-product sketch docs */
   const [productSketches, setProductSketches] = useState<(UploadedDoc & { file?: File })[][]>(() => inquiry.products.map(() => []));
@@ -752,8 +767,8 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
       "height", "overallHeight",
       "endCap", "media", "innerCore",
       "outerCore", "oring", "gasket",
-      "oem", "brand", "others"
-    ] as const;
+      "oem", "brand", "others", ...dimensions, ...extras
+    ];
 
     publishFinalItems(ids.map((id, index) => {
       const item: Record<string, string> = {
@@ -762,7 +777,7 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
       };
 
       for (const key of keys) {
-        item[key] = String(productSpecs[index]?.[key] ?? "");
+        item[key] = String(productSpecs[index]?.[key as keyof JOSpecs] ?? "");
       }
 
       return item;
@@ -870,7 +885,6 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
   return (
     <ModalShell title="Generate Job Order" subtitle={`${inquiry.code} · ${inquiry.clientName}`} onClose={onClose} size="lg">
 
-      {real && <p role="status" className="mb-4 rounded border border-amber-200 bg-amber-50 p-3 text-sm">Final technical specifications and Enter-Fil PN can now be edited. Sketch selection is enabled, but server storage is pending. Other document uploads, additional template dimensions, negotiated payment terms and manual JO numbering remain unavailable.</p>}
       <fieldset disabled={Boolean(real?.busy)}>
 
       {/* ─── PO Document Preview ─── */}
@@ -1012,20 +1026,21 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
               <div>
                 {/* Group-specific dimension fields */}
                 {(() => {
-                  const group = groupForType(product.type ?? "AIRFIL");
-                  const dimKeys = GROUP_TEMPLATES[group]?.dimensions ?? GROUP_TEMPLATES.cylindrical.dimensions;
+                  const known = Object.values(FILTER_TYPES_CATALOG).some(t => [t.code,t.label].some(v=>v.toLowerCase() === product.type?.trim().replace(/\s+/g," ").toLowerCase()));
+                  const group = real && !known ? undefined : groupForType(product.type ?? "AIRFIL");
+                  const dimKeys = group ? GROUP_TEMPLATES[group].dimensions : dimensions.filter(k=>(productSpecs[pIdx] as any)?.[k] !== "");
                   const curSpecs = productSpecs[pIdx] ?? {};
                   return (
                     <>
                       <div className="font-dm mb-1 flex items-center gap-2" style={{ fontSize: 11, fontWeight: 700, color: "#475569", letterSpacing: 0.5, textTransform: "uppercase" }}>
                         Dimensions
-                        <span className="font-dm px-1.5 py-0.5 rounded-full" style={{ fontSize: 9, fontWeight: 700, backgroundColor: "#EDE9FE", color: "#7C3AED" }}>{group}</span>
+                        <span className="font-dm px-1.5 py-0.5 rounded-full" style={{ fontSize: 9, fontWeight: 700, backgroundColor: "#EDE9FE", color: "#7C3AED" }}>{group ?? "Unspecified"}</span>
                       </div>
                       <div className="grid grid-cols-3 gap-3 mb-4">
                         {dimKeys.map((k) => (
                           <div key={k} className="flex flex-col gap-1">
-                            <label className="font-dm" style={{ fontSize: 11, fontWeight: 600, color: "#64748B" }}>{DIMENSION_LABELS_CATALOG[k] ?? k}</label>
-                            <input disabled={Boolean(real) && !["od1","od2","id1","id2","height","overallHeight"].includes(k)} value={(curSpecs as any)[k] ?? ""} onChange={(e) => setSpecForProduct(pIdx, k as keyof JOSpecs, e.target.value)} className="form-input-sm" placeholder="—" />
+                            <label className="font-dm" style={{ fontSize: 11, fontWeight: 600, color: "#64748B" }}>{DIMENSION_LABELS_CATALOG[k as keyof typeof DIMENSION_LABELS_CATALOG] ?? k}</label>
+                            <input inputMode="decimal" value={(curSpecs as any)[k] ?? ""} onChange={(e) => setSpecForProduct(pIdx, k as keyof JOSpecs, e.target.value)} className="form-input-sm" placeholder="—" />
                           </div>
                         ))}
                       </div>
@@ -1034,7 +1049,7 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
                 })()}
                 <div className="font-dm mb-2" style={{ fontSize: 11, fontWeight: 700, color: "#475569", letterSpacing: 0.5, textTransform: "uppercase" }}>Components</div>
                 <div className="grid grid-cols-2 gap-3 mb-4">
-                  {([["End Cap", "endCap"], ["Filter Media", "media"], ["Inner Core", "innerCore"], ["Outer Core", "outerCore"], ["O-Ring", "oring"], ["Gasket", "gasket"]] as [string, keyof JOSpecs][]).map(([lbl, k]) => (
+                  {([["End Cap", "endCap"], ["Filter Media", "media"], ["Inner Core", "innerCore"], ["Outer Core", "outerCore"], ["O-Ring", "oring"], ["Gasket", "gasket"]] as [string, keyof JOSpecs][]).filter(([,k]) => { const g=groupForType(product.type ?? ""); const parts=GROUP_TEMPLATES[g].parts; const aliases={endCap:"endcap",media:"filter_media",innerCore:"inner_core",outerCore:"outer_core",oring:"oring",gasket:"gasket"}; return (productSpecs[pIdx] as any)?.[k] || [...parts.always,...parts.optional].includes((aliases as any)[k]); }).map(([lbl, k]) => (
                     <div key={k} className="flex flex-col gap-1">
                       <label className="font-dm" style={{ fontSize: 11, fontWeight: 600, color: "#64748B" }}>{lbl}</label>
                       <input value={(productSpecs[pIdx] as any)?.[k] ?? ""} onChange={(e) => setSpecForProduct(pIdx, k, e.target.value)} className="form-input-sm" placeholder="—" />
@@ -1043,7 +1058,7 @@ function GenerateJOForm({ inquiry, onClose, onConfirm, generateJONumber, real }:
                 </div>
                 <div className="font-dm mb-2" style={{ fontSize: 11, fontWeight: 700, color: "#475569", letterSpacing: 0.5, textTransform: "uppercase" }}>Other Technical Specs</div>
                 <div className="grid grid-cols-3 gap-3">
-                  {([["OEM PN", "oem"], ["Brand", "brand"], ["Others", "others"]] as [string, keyof JOSpecs][]).map(([lbl, k]) => (
+                  {([["OEM PN", "oem"], ["Brand", "brand"], ["Others", "others"], ["Filtration Rating", "filtrationRating"], ["Bonding / Adhesive", "bondingAdhesive"], ["Manufacturing Notes", "notes"]] as [string, keyof JOSpecs][]).map(([lbl, k]) => (
                     <div key={k} className="flex flex-col gap-1">
                       <label className="font-dm" style={{ fontSize: 11, fontWeight: 600, color: "#64748B" }}>{lbl}</label>
                       <input value={(productSpecs[pIdx] as any)?.[k] ?? ""} onChange={(e) => setSpecForProduct(pIdx, k, e.target.value)} className="form-input-sm" placeholder="—" />

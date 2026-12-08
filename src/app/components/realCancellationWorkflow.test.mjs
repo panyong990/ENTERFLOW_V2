@@ -34,7 +34,7 @@ test("Real Sales workspace centralizes cancellation outcomes without inventing a
   assert.match(sales, /pendingCancellationRecords/);
   assert.match(sales, /decision: "approved"/);
   assert.match(sales, /decision: "declined"/);
-  assert.match(sales, /live\.cancel\(cancellationDecision.inquiry, cancellationDecision.decision, cancellationReason\)/);
+  assert.match(sales, /live\.cancel\(cancellationDecision.inquiry, decision, reason, requestId\)/);
   assert.match(salesAdapter, /reviewSalesCancellation/);
   assert.match(salesAdapter, /request\.kind === "cancellation" && request\.status === "pending"/);
   assert.match(salesAdapter, /uncertain\.current\.add\(inquiry\.id\)/);

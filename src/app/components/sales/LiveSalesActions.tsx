@@ -1,3 +1,5 @@
+import {hydrateComponents} from '../../../../shared/job-order-specifications.mjs';
+import {inquiryDraft} from './drafts';
 import { SalesRevisionRequests } from "./SalesRevisionRequests";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Calculator, FileText, CheckCircle2, X, AlertTriangle } from "lucide-react";
@@ -248,6 +250,7 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
 
   const joInquiry: Inquiry = {
     ...inquiry,
+    products: hydrateComponents(inquiryDraft(detail).products, joQuote),
     deliveryMethod: inquiry.deliveryMethod,
     quotationDoc: inquiry.quotationDoc
       ? {
@@ -266,10 +269,10 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
     ) <= 25 * 1024 * 1024;
 
   const sketchesReady =
-    sketchFiles.length === inquiry.products.length &&
+    sketchFiles.length === joInquiry.products.length &&
     sketchFiles.length <= 5 &&
     sketchFiles.reduce((total, entry) => total + entry.file.size, 0) <= 25 * 1024 * 1024 &&
-    inquiry.products.every(product =>
+    joInquiry.products.every(product =>
       sketchFiles.filter(entry =>
         entry.inquiryItemId === String(product.id)
       ).length === 1
@@ -283,7 +286,7 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
     !quotationPaymentTerms && "Recorded payment terms on the accepted quotation",
     !finalMethod && "Configured final delivery method",
     !joDeadline && "Valid production deadline",
-    (finalItems.length !== inquiry.products.length ||
+    (finalItems.length !== joInquiry.products.length ||
       !finalItems.every(item => item.enterFilPN?.trim())) &&
       "Enter-Fil PN for every filter",
     !sketchesReady && "Required sketch for every filter",
@@ -303,7 +306,7 @@ export function LiveSalesModal({ inquiry, action, confirmedInvoice, onClose, onS
         </ul>
       </div>
     )}
-    <button disabled={saving || uncertain || !readyForJobOrder(detail) || !quotationPaymentTerms || !finalMethod || !joDeadline || finalItems.length !== inquiry.products.length || !finalItems.every(item => item.enterFilPN?.trim()) || !sketchesReady || !attachmentsReady || !Object.values(joChecks).every(Boolean)} onClick={() => void write(async latest => {
+    <button disabled={saving || uncertain || !readyForJobOrder(detail) || !quotationPaymentTerms || !finalMethod || !joDeadline || finalItems.length !== joInquiry.products.length || !finalItems.every(item => item.enterFilPN?.trim()) || !sketchesReady || !attachmentsReady || !Object.values(joChecks).every(Boolean)} onClick={() => void write(async latest => {
     if (!readyForJobOrder(latest)) throw new Error("Job Order prerequisites are no longer satisfied. Refresh the order before continuing.");
     const latestQuote = acceptedQuotationForJobOrder(latest);
     if (!joQuote || !latestQuote || latestQuote.id !== joQuote.id || latestQuote.paymentTermCode !== joQuote.paymentTermCode) {

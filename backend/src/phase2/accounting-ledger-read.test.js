@@ -25,11 +25,18 @@ function fixture(query={},options={}){
     if(sql.includes('SELECT e.*')){assert.match(sql,/ORDER BY e.issuedOn DESC,CAST\(e.id AS UNSIGNED\) DESC LIMIT \? OFFSET \?/);return [visible.slice(Number(p.at(-1)),Number(p.at(-1))+Number(p.at(-2))).map(r=>({...r}))];}
     if(sql.startsWith('SELECT CAST(r.receipt_id')&&sql.includes(' paymentType'))return [all.filter(r=>p.includes(r.id)).map(r=>({id:String(10000+Number(r.id)),invoiceId:r.id,orderId:r.orderId,paymentType:r.section==='downpayment'?'DOWNPAYMENT':'BALANCE_PAYMENT',verificationStatus:r.proofStatus,submittedAmount:'100.00',verifiedAmount:r.proofStatus==='verified'?'100.00':null,proofFileId:'55'}))];
     if(sql.startsWith('SELECT CAST(r.receipt_id'))return [all.filter(r=>p.includes(r.id)).map(r=>({id:String(10000+Number(r.id)),invoiceId:r.id,orderId:r.orderId,verificationStatus:r.proofStatus,fileId:'55'}))];
+    if(sql.startsWith('SELECT CAST(t.payment_id'))return [(options.transactions??[]).filter(t=>p.includes(t.invoiceId))];
     if(sql.startsWith('SELECT CAST(t.invoice_id'))return [options.receipts??[]];
     throw Error('Unexpected isolated SQL');
   }};}};
   return {all,visible,calls,controls,service:createAccountingService({db})};
 }
+test('approved transaction history includes independent credits, retains decimal strings and scopes to the invoice',async()=>{
+ const h=fixture({q:'PO-1'}, {transactions:[{id:'9007199254740993',invoiceId:'1',proofId:null,paymentType:'BALANCE',verifiedAmount:'0.08',paidOn:'2026-12-08'},{id:'2',invoiceId:'1',proofId:'10001',paymentType:'DOWNPAYMENT',verifiedAmount:'99.92'},{id:'3',invoiceId:'999',verifiedAmount:'100'}]});
+ const result=await h.service.ledgerPage(actor,{section:'downpayment',q:'PO-1',pageSize:'100'});assert.equal(result.success,true);
+ const target=result.data.items.find(i=>i.id==='1');assert.equal(target.verifiedTransactions.length,2);assert.equal(target.verifiedTransactions[0].id,'9007199254740993');assert.equal(target.verifiedTransactions[0].paymentType,'BALANCE_PAYMENT');assert.equal(target.verifiedTransactions[0].verifiedAmount,'0.08');
+ const read=h.calls.find(c=>c.sql.startsWith('SELECT CAST(t.payment_id'));assert.match(read.sql,/t.approval_status='approved'/);assert.match(read.sql,/r.invoice_id=t.invoice_id/);assert.ok(!read.p.includes('999'));
+});
 for(const section of ['downpayment','active-cycle'])test(`${section}: five previews, ten per page, >100 records and accurate distinct totals`,async()=>{
   const h=fixture({section}),preview=await h.service.ledgerPage(actor,{section,pageSize:'5'});assert.equal(preview.success,true,JSON.stringify(preview));assert.equal(preview.data.items.length,5);assert.equal(preview.data.total,130);
   const ids=[];
@@ -61,7 +68,7 @@ test('unauthorized identities, unsupported financial filters, extra fields and i
   assert.equal(h.calls.length,0);assert.equal(h.controls.length,0);
 });
 test('page reads have a fixed bulk-query count and receipt metadata is not fabricated',async()=>{
-  const h=fixture(),r=await h.service.ledgerPage(actor,{section:'downpayment',pageSize:'10'});assert.equal(h.calls.length,5);assert.ok(r.data.items.every(r=>r.officialReceiptStatus==='not_issued'));assert.ok(h.calls.slice(2).every(c=>c.p.length===10));
+  const h=fixture(),r=await h.service.ledgerPage(actor,{section:'downpayment',pageSize:'10'});assert.equal(h.calls.length,6);assert.ok(r.data.items.every(r=>r.officialReceiptStatus==='not_issued'));assert.ok(h.calls.slice(2).every(c=>c.p.length===10));
   const id=h.visible[0].id,receipt={invoiceId:id,paymentCount:2,linkedCount:1,documentCount:1,documentId:'55'};
   const conflict=fixture({}, {receipts:[receipt]}),c=await conflict.service.ledgerPage(actor,{section:'downpayment'});assert.equal(c.data.items[0].officialReceiptStatus,'conflict');
 });

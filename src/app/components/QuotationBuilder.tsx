@@ -12,6 +12,8 @@ import { QuotationPreviewModal } from "./QuotationPreviewModal";
 import { useSession } from "../store/session";
 import { DELIVERY_TRANSIT_ESTIMATE_NOTICE, formatDeliveryTransitEstimate, getDeliveryTransitEstimate } from "../store/productionDeadline";
 
+const quotationFieldValueStyle = { fontFamily: 'Inter, "Segoe UI", sans-serif', fontSize: 12, fontWeight: 400, lineHeight: "18px" };
+
 export type ServerQuotationPreparation = { busy: boolean; registeredCompanyAddress?: string | null; initialValidityDays?: number; onSaveDraft: (doc: QuotationDoc) => void; onSendToClient: (doc: QuotationDoc) => void };
 
 interface Props {
@@ -88,7 +90,11 @@ export function QuotationBuilder({ inquiry, productBoms, manufacturingUnitCost, 
   );
   const [packagingOpen, setPackagingOpen] = useState(!!inquiry.quotationDoc?.packaging);
   const [packagingId, setPackagingId] = useState<string>(inquiry.quotationDoc?.packaging?.materialId ?? packagingOptions[0]?.databaseId ?? packagingOptions[0]?.id ?? "");
-  const [packagingQty, setPackagingQty] = useState(inquiry.quotationDoc?.packaging?.qty ?? 1);
+  const [packagingQtyInput, setPackagingQtyInput] = useState(() => {
+    const value = inquiry.quotationDoc?.packaging?.qty ?? 1;
+    return value === 0 ? "" : String(value);
+  });
+  const packagingQty = Number(packagingQtyInput);
   const [packagingInUnit, setPackagingInUnit] = useState(inquiry.quotationDoc?.packaging?.includeInUnit ?? true);
 
   /* Shipping */
@@ -96,7 +102,11 @@ export function QuotationBuilder({ inquiry, productBoms, manufacturingUnitCost, 
   const savedShippingMethod = SHIPPING_METHODS.find((method) => method.id === savedShippingLabel)?.id ?? "";
   const [shippingOpen, setShippingOpen] = useState(!!inquiry.quotationDoc?.shipping);
   const [shippingMethod, setShippingMethod] = useState<ShippingMethod | "">(savedShippingMethod);
-  const [shippingAmount, setShippingAmount] = useState(inquiry.quotationDoc?.shipping?.amount ?? 0);
+  const [shippingAmountInput, setShippingAmountInput] = useState(() => {
+    const value = inquiry.quotationDoc?.shipping?.amount ?? 0;
+    return value === 0 ? "" : String(value);
+  });
+  const shippingAmount = Number(shippingAmountInput);
   const [shippingInUnit, setShippingInUnit] = useState(inquiry.quotationDoc?.shipping?.includeInUnit ?? false);
 
   /* Terms */
@@ -343,7 +353,6 @@ const handlePreview = () => {
 
   return (
     <div className="flex flex-col gap-4">
-      {serverPreparation && <p className="font-dm text-xs text-slate-500">Order lines are read-only. Prices before saving are Step 2 estimates, including configured VAT. The server recalculates official prices when saving.</p>}
       {/* ── Quotation builder ── */}
       <div className="rounded-xl border border-slate-200 overflow-hidden" style={{ backgroundColor: "white" }}>
         <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between" style={{ backgroundColor: "#F8FAFC" }}>
@@ -444,7 +453,7 @@ const handlePreview = () => {
                 </select>
               </Field>
               <Field label="Qty (boxes)">
-                <input type="number" min={1} value={packagingQty} onChange={(e) => setPackagingQty(Number(e.target.value))} className="font-mono-jb w-full px-2 py-1.5 rounded border border-slate-200 bg-white outline-none focus:border-slate-400" style={{ fontSize: 12 }} />
+                <input type="number" min={1} placeholder="0" value={packagingQtyInput} onChange={(e) => setPackagingQtyInput(e.target.value.replace(/^0+(?=\d)/, ""))} className="font-mono-jb w-full px-2 py-1.5 rounded border border-slate-200 bg-white outline-none focus:border-slate-400" style={{ fontSize: 12 }} />
               </Field>
               <div className="flex flex-col items-end">
                 <span className="font-dm" style={{ fontSize: 10, fontWeight: 700, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>Cost</span>
@@ -480,7 +489,7 @@ const handlePreview = () => {
                 </select>
                 </Field>
               <Field label="Amount (₱) (required)">
-                <input type="number" min="0" step="0.01" value={shippingAmount} onChange={(e) => setShippingAmount(Number(e.target.value))} className="font-mono-jb w-full px-2 py-1.5 rounded border border-slate-200 bg-white outline-none focus:border-slate-400" style={{ fontSize: 12 }} />
+                <input type="number" min="0" step="0.01" placeholder="0" value={shippingAmountInput} onChange={(e) => setShippingAmountInput(e.target.value.replace(/^0+(?=\d)/, ""))} className="font-mono-jb w-full px-2 py-1.5 rounded border border-slate-200 bg-white outline-none focus:border-slate-400" style={{ fontSize: 12 }} />
               </Field>
             </div>
             <IncludeToggle on={shippingInUnit} onChange={setShippingInUnit} />
@@ -507,15 +516,15 @@ const handlePreview = () => {
                 </select>
               </Field>
               <Field label="Place of Delivery">
-                <output aria-label="Place of Delivery" aria-description={destinationHelp} className="block w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded border border-slate-200 bg-slate-50 px-2 py-1.5">{placeOfDelivery || "Unavailable"}</output>
+                <output style={quotationFieldValueStyle} aria-label="Place of Delivery" aria-description={destinationHelp} className="block w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded border border-slate-200 bg-slate-50 px-2 py-1.5">{placeOfDelivery || "Unavailable"}</output>
                 <span className="font-dm text-[11px] text-slate-500">{destinationHelp}</span>
               </Field>
               <Field label="Validity Duration">
-                <div className="flex items-center gap-2"><input aria-label="Validity duration" type="number" min="1" step="1" inputMode="numeric" value={validityDaysInput} onChange={(event) => setValidityDaysInput(event.target.value)} className="font-dm w-14 rounded border border-slate-200 bg-white px-2 py-1.5 outline-none focus:border-slate-400" /><span className="font-dm text-xs text-slate-600">calendar days</span></div>
+                <div className="flex items-center gap-2"><input style={quotationFieldValueStyle} aria-label="Validity duration" type="number" min="1" step="1" inputMode="numeric" value={validityDaysInput} onChange={(event) => setValidityDaysInput(event.target.value)} className="font-dm w-14 rounded border border-slate-200 bg-white px-2 py-1.5 outline-none focus:border-slate-400" /><span className="font-dm text-xs text-slate-600">calendar days</span></div>
                 {validUntil === "" && <span role="alert" className="font-dm text-[11px] text-red-700">Enter a supported positive whole number of days.</span>}
               </Field>
               <Field label="Estimated Valid Until">
-                <output aria-label="Valid Until" className="block w-full rounded border border-slate-200 bg-slate-50 px-2 py-1.5">{formatWorkflowDate(validUntil)}</output>
+                <output style={quotationFieldValueStyle} aria-label="Valid Until" className="block w-full rounded border border-slate-200 bg-slate-50 px-2 py-1.5">{formatWorkflowDate(validUntil)}</output>
               </Field>
 
             </div>

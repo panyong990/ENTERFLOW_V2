@@ -12,6 +12,7 @@ export interface JOTemplateData {
   itemCode: string;
   enterFilPN: string;
   specs: {
+    filtrationRating?: string; bondingAdhesive?: string; notes?: string;
     od1?: string;
     od2?: string;
     id1?: string;
@@ -199,6 +200,9 @@ export function JOTemplateModal({
 
                   <SpecRow label="END CAP" value={val(data.specs.endCap)} bold />
                   <SpecRow label="FILTER MEDIA" value={val(data.specs.media)} bold />
+                  <SpecRow label="FILTRATION RATING" value={val(data.specs.filtrationRating)} />
+                  <SpecRow label="BONDING / ADHESIVE" value={val(data.specs.bondingAdhesive)} />
+                  <SpecRow label="NOTES" value={val(data.specs.notes)} />
                   <SpecRow label="INNER CORE" value={val(data.specs.innerCore)} bold />
                   <SpecRow label="OUTER CORE" value={val(data.specs.outerCore)} bold />
                   <SpecRow label="O RING" value={val(data.specs.oring)} bold />

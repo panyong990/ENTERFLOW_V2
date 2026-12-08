@@ -373,3 +373,8 @@ test("View Full Details defaults to the existing Overview and exposes Stage Acti
   assert.match(activity, /Stored rework reason/);
   assert.equal((activity.match(/User ID: 8/g) ?? []).length,4);
 });
+
+test('snapshot-only final specs reach Production details and the existing document; dedicated columns win',()=>{
+ const item={id:'77',itemName:'Pocket',quantity:'20',length:null,media:'Final media',templateSpecifications:JSON.stringify({length:'99',width:'64.6000',filtrationRating:'F8',media:'Stale media',notes:'Saved manufacturing note'})};
+ const record={...job,items:[item]};const specs=components.productionSpecifications(record);assert(specs.includes('Width: 64.6'));assert(!specs.includes('Length: 99'));assert(specs.includes('Filter media: Final media'));const doc=components.productionDocumentData(record,item);assert.equal(doc.specs.width,'64.6');assert.equal(doc.specs.media,'Final media');assert.equal(doc.specs.filtrationRating,'F8');
+});

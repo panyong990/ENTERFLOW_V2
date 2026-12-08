@@ -102,7 +102,7 @@ export function createAccountingLedgerRead({db,now=()=>new Date()}) {
             paidOn: previous.paidOn === payment.paidOn ? previous.paidOn : null
           } : payment);
         }
-        const proofs=await rows(c,`SELECT CAST(r.receipt_id AS CHAR) id,CAST(r.invoice_id AS CHAR) invoiceId,CAST(q.inquiry_id AS CHAR) orderId,r.amount_declared submittedAmount,r.review_status verificationStatus,r.review_note rejectionReason,r.sent_at submittedAt,q.downpayment_amount requiredDownpayment,(SELECT CAST(MIN(f.document_id) AS CHAR) FROM proof_of_payment_file f JOIN document d ON d.document_id=f.document_id AND d.storage_status='available' WHERE f.receipt_id=r.receipt_id) fileId FROM proof_of_payment r JOIN sales_invoice v ON v.invoice_id=r.invoice_id JOIN purchase_order p ON p.po_id=v.po_id JOIN quotation q ON q.quotation_id=p.quotation_id WHERE r.invoice_id IN (${marks}) ORDER BY r.sent_at DESC,r.receipt_id DESC`,ids);
+        const proofs=await rows(c,`SELECT CAST(r.receipt_id AS CHAR) id,CAST(r.invoice_id AS CHAR) invoiceId,CAST(q.inquiry_id AS CHAR) orderId,r.amount_declared submittedAmount,r.review_status verificationStatus,r.review_note rejectionReason,r.sent_at submittedAt,q.downpayment_amount requiredDownpayment,(SELECT CAST(MIN(f.document_id) AS CHAR) FROM proof_of_payment_file f JOIN document d ON d.document_id=f.document_id AND d.storage_status='available' WHERE f.receipt_id=r.receipt_id) fileId,(SELECT COUNT(*)>0 AND SUM(d.storage_status='available')=COUNT(*) FROM proof_of_payment_file f JOIN document d ON d.document_id=f.document_id WHERE f.receipt_id=r.receipt_id) evidenceComplete FROM proof_of_payment r JOIN sales_invoice v ON v.invoice_id=r.invoice_id JOIN purchase_order p ON p.po_id=v.po_id JOIN quotation q ON q.quotation_id=p.quotation_id WHERE r.invoice_id IN (${marks}) ORDER BY r.sent_at DESC,r.receipt_id DESC`,ids);
         const receipts=await rows(c,`SELECT CAST(t.invoice_id AS CHAR) invoiceId,COUNT(*) paymentCount,COUNT(t.official_receipt_document_id) linkedCount,COUNT(DISTINCT t.official_receipt_document_id) documentCount,CAST(MIN(t.official_receipt_document_id) AS CHAR) documentId,MIN(d.file_name) filename,MIN(d.uploaded_at) issuedAt,MIN(d.storage_status) storageStatus,MIN(d.mime_type) mimeType FROM payment_transaction t LEFT JOIN document d ON d.document_id=t.official_receipt_document_id WHERE t.invoice_id IN (${marks}) AND t.approval_status='approved' GROUP BY t.invoice_id`,ids);
         for(const invoice of invoices){
           invoice.officialReceiptDocumentId=null;invoice.officialReceiptReference=null;invoice.officialReceiptIssuedAt=null;invoice.officialReceiptStatus='not_issued';
@@ -112,6 +112,16 @@ export function createAccountingLedgerRead({db,now=()=>new Date()}) {
           if(r.storageStatus!=='available'||r.mimeType!=='application/pdf'||!/^OR-[0-9]{4}-[0-9]+[.]pdf$/.test(r.filename??'')||!r.filename.endsWith('-'+invoice.id.padStart(4,'0')+'.pdf')){invoice.officialReceiptStatus='unavailable';continue;}
           invoice.officialReceiptDocumentId=r.documentId;invoice.officialReceiptReference=r.filename.slice(0,-4);invoice.officialReceiptIssuedAt=r.issuedAt;invoice.officialReceiptStatus='issued';
         }
+        // Invoice balances count every approved transaction, including records without a proof.
+        const transactions=await rows(c,`SELECT CAST(t.payment_id AS CHAR) id,CAST(t.invoice_id AS CHAR) invoiceId,
+          CAST(t.client_receipt_id AS CHAR) proofId,t.transaction_type paymentType,t.amount verifiedAmount,
+          DATE_FORMAT(t.date_paid,'%Y-%m-%d') paidOn,m.method_name method,r.note referenceNumber
+          FROM payment_transaction t LEFT JOIN payment_method m ON m.payment_method_id=t.payment_method_id
+          LEFT JOIN proof_of_payment r ON r.receipt_id=t.client_receipt_id AND r.invoice_id=t.invoice_id
+          WHERE t.invoice_id IN (${marks}) AND t.approval_status='approved'
+          ORDER BY t.date_paid,t.payment_id`,ids);
+        for(const invoice of invoices) invoice.verifiedTransactions=transactions.filter(t=>t.invoiceId===invoice.id)
+          .map(t=>({...t,paymentType:t.paymentType==='BALANCE'?'BALANCE_PAYMENT':t.paymentType}));
         const items=await presentInvoiceQuotationReferences(c,invoices);
         return ok({items:items.map(({ledgerMatchingReceiptThrough,ledgerLatestProofAt,ledgerLatestProofStatus,ledgerToday,...invoice})=>({
           ...termDisplay(invoice), isOverdue:invoice.ledgerSection==='active-cycle'&&invoice.dueOn<manilaDate(cutoff)

@@ -91,10 +91,10 @@ export function InvoicePreviewModal({ inquiry, onClose }: { inquiry: Inquiry; on
             </dl>
           </section>
           <section className="mt-4 rounded border border-slate-200 p-3 text-sm" aria-label="Payment instructions">
-            <h5 className="mb-2 font-semibold">Payment instructions</h5>
+            <h5 className="mb-2 font-semibold">Payment instructions{settings.paymentMethods.length > 0 && settings.paymentMethods.every(method => /^TEST ONLY\s*-\s*/i.test(method.details)) && <span className="ml-2 text-xs font-normal text-slate-500">Sample details - do not use for payment</span>}</h5>
             {settings.paymentMethods.length > 0
               ? settings.paymentMethods.map(method => <div key={method.id} className="mb-2">
-                <b>{method.label}</b><p className="whitespace-pre-line break-words">{method.details}</p>
+                <b>{method.label}</b>{/^TEST ONLY\s*-\s*/i.test(method.details) && !settings.paymentMethods.every(item => /^TEST ONLY\s*-\s*/i.test(item.details)) && <span className="ml-2 text-xs text-slate-500">Sample - do not use for payment</span>}<p className="whitespace-pre-line break-words">{method.details.replace(/^TEST ONLY\s*-\s*/i, "")}</p>
               </div>)
               : <p>Confirmed payment instructions are unavailable. Contact Accounting.</p>}
           </section>

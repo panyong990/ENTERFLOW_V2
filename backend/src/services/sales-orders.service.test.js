@@ -210,7 +210,9 @@ function quotationDatabase({missingPrice=false,unitPrice='10',existingQuotes=[],
   if(sql.includes('FROM client_user'))return [[]];
   if(sql.startsWith('INSERT'))return [{affectedRows:1,insertId:String(serial++)}];
   if(sql.startsWith('UPDATE'))return [{affectedRows:1}];
-  throw new Error('Unhandled offline quote SQL: '+sql);
+  if(sql==="SELECT request_id FROM cancellation_request WHERE inquiry_id=? AND status='pending' LIMIT 1 FOR UPDATE"){assert.deepEqual(params,['91']);return [[]];}
+   if(sql==="SELECT p.po_id FROM purchase_order p JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=? LIMIT 1 FOR UPDATE"){assert.deepEqual(params,['91']);return [[]];}
+   throw new Error('Unhandled offline quote SQL: '+sql);
  }};return {calls,savedQuotes,db:{getConnection:async()=>connection}};
 }
 

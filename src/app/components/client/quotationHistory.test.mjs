@@ -52,8 +52,8 @@ test('resolved cancellation history is closed by default and leaves pending requ
   const markup = renderToStaticMarkup(React.createElement(CancellationHistory, { inquiry }));
   assert.match(markup, /^<details[^>]*><summary[^>]*>.*Cancellation Request History.*2 requests.*group-open:rotate-180/);
   assert.doesNotMatch(markup, /^<details[^>]*\bopen(?:=|\s|>)|Pending request/);
-  assert.match(markup, /Cancellation approved · Nov 28.*Requested Nov 27 · Reason: Approved reason/);
-  assert.match(markup, /Cancellation declined · Nov 26.*Requested Nov 25 · Reason: Declined reason/);
+  assert.match(markup, /data-client-history-entry="cancellation"(?:(?!data-client-history-entry="cancellation")[\s\S])*?Cancellation approved(?:(?!data-client-history-entry="cancellation")[\s\S])*?Requested Nov 27(?:(?!data-client-history-entry="cancellation")[\s\S])*?Resolved Nov 28(?:(?!data-client-history-entry="cancellation")[\s\S])*?Reason:(?:(?!data-client-history-entry="cancellation")[\s\S])*?Approved reason/);
+  assert.match(markup, /data-client-history-entry="cancellation"(?:(?!data-client-history-entry="cancellation")[\s\S])*?Cancellation declined(?:(?!data-client-history-entry="cancellation")[\s\S])*?Requested Nov 25(?:(?!data-client-history-entry="cancellation")[\s\S])*?Resolved Nov 26(?:(?!data-client-history-entry="cancellation")[\s\S])*?Reason:(?:(?!data-client-history-entry="cancellation")[\s\S])*?Declined reason/);
 });
 
 const document = { quotationNo: 'QT-official', revisionDisplayReference: 'QT-001-R04', revisionNumber: 4 };
@@ -70,9 +70,9 @@ test('each order renders a separate native keyboard disclosure, closed by defaul
   assert.equal(disclosures.length, 2);
   for (const [, attrs, summaryAttrs, summary] of disclosures) {
     assert.doesNotMatch(attrs, /\b(?:open|name)=/);
-    assert.match(attrs, /#FFFBEB/);
+    assert.match(attrs, /transparent/);
     assert.match(summaryAttrs, /focus-visible:outline/);
-    assert.match(summary, /Quotation Revision &amp; Document History/);
+    assert.match(summary, /Quotation Revision History/);
     assert.match(summary, /group-open:rotate-180/);
   }
   assert.match(disclosures[0][3], /3 entries/);

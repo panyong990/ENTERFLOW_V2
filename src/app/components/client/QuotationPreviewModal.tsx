@@ -1,6 +1,7 @@
 import { formatWorkflowDate } from "../../workflowTimestamps.mjs";
 import { quotationDecimal, quotationMoney, quotationVatLabel as pricingVatLabel } from "../../../../shared/quotationPricing.mjs";
 import { displayNumber } from "./adapters";
+import type { ReactNode } from "react";
 import { X, Printer, Download } from "lucide-react";
 import type { Inquiry, QuotationDoc } from "./model";
 import { DELIVERY_TRANSIT_ESTIMATE_NOTICE, formatTransitTimeEstimate, getDeliveryTransitEstimate } from "./productionDeadline";
@@ -12,6 +13,7 @@ interface Props {
   total: number;
   preparedBy: string;
   onClose: () => void;
+  overviewMetadata?: ReactNode;
 }
 
 /**
@@ -22,7 +24,7 @@ interface Props {
  * Print/Download uses the browser's native print dialog (Save as PDF works
  * on all major browsers).
  */
-export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedBy, onClose }: Props) {
+export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedBy, onClose, overviewMetadata }: Props) {
   const handlePrint = () => window.print();
   const downpaymentPercent = doc.downpaymentPercent ?? inquiry.downpaymentPercent;
   const downpaymentAmount = doc.downpaymentAmount ?? inquiry.downpaymentAmount;
@@ -59,6 +61,12 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
             <button onClick={onClose} className="w-8 h-8 rounded-md hover:bg-slate-100 flex items-center justify-center" aria-label="Close"><X size={16} /></button>
           </div>
         </div>
+
+        {overviewMetadata && (
+          <div className="shrink-0 border-b border-slate-200 bg-slate-50 px-6 py-2 print:hidden">
+            {overviewMetadata}
+          </div>
+        )}
 
         {/* Document */}
         <div className="quotation-preview-document overflow-auto p-8 print:p-0" style={{ backgroundColor: "#F4F6F9" }}>
@@ -147,7 +155,7 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                       <div style={{ fontWeight: 700, textTransform: "uppercase" }}>{li.description}</div>
                       {li.subDescription && (
                         <div className="font-dm" style={{ fontSize: 11, color: "#475569", marginTop: 2, paddingLeft: 16 }}>
-                          {li.subDescription}
+                          {li.subDescription.replace(/\u00c2\u00b7/g, "\u00b7")}
                         </div>
                       )}
                     </td>
@@ -160,7 +168,7 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                     <td colSpan={3} />
                     <td className="font-dm py-3 px-3" style={{ fontSize: 12, color: "#475569" }}>Packaging — {doc.packaging.materialName} × {doc.packaging.qty}</td>
                     <td className="font-mono-jb py-3 px-3" style={{ fontSize: 12, color: "#0F172A", textAlign: "right" }}>₱{displayNumber(doc.packaging.unitPrice)}</td>
-                    <td className="font-mono-jb py-3 px-3" style={{ fontSize: 12, color: "#0F172A", textAlign: "right" }}>₱{displayNumber(doc.packaging.unitPrice * doc.packaging.qty, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                    <td className="font-mono-jb py-3 px-3" style={{ fontSize: 12, color: "#0F172A", textAlign: "right" }}>{quotationMoney(doc.packaging.recordedTotal ?? (doc.packaging.unitPrice * doc.packaging.qty).toFixed(2))}</td>
                   </tr>
                 )}
                 {doc.shipping && !doc.shipping.includeInUnit && (
@@ -168,7 +176,7 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                     <td colSpan={3} />
                     <td className="font-dm py-3 px-3" style={{ fontSize: 12, color: "#475569" }}>{doc.shipping.label && doc.shipping.label !== "Shipping" ? `Shipping — ${doc.shipping.label}` : "Shipping"}</td>
                     <td />
-                    <td className="font-mono-jb py-3 px-3" style={{ fontSize: 12, color: "#0F172A", textAlign: "right" }}>₱{displayNumber(doc.shipping.amount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                    <td className="font-mono-jb py-3 px-3" style={{ fontSize: 12, color: "#0F172A", textAlign: "right" }}>{quotationMoney(doc.shipping.recordedTotal ?? doc.shipping.amount)}</td>
                   </tr>
                 )}
               </tbody>

@@ -461,12 +461,15 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
 
   return (
     <div className="px-8 py-8 flex flex-col gap-4"><section aria-label="Rejected inquiries">{rejectedOrders.map(inquiry=><article key={inquiry.id} className="rounded border p-4"><b>{inquiry.code} ? Rejected ? {inquiry.archiveDate}</b><p className="whitespace-pre-wrap">{inquiry.archiveNote}</p></article>)}{pendingOrders.filter(row => row.archivedAt && row.archiveReason === 'rejected').map(row => <article key={row.id} className="rounded border p-4"><b>{row.reference} ? Rejected ? {formatWorkflowTimestamp(row.archivedAt)}</b><p className="whitespace-pre-wrap">{row.archiveNote}</p><p role="status">{error ? 'Order details unavailable. Retry to load them.' : 'Loading order details?'}</p></article>)}</section>
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-syne" style={{ fontSize: 26, fontWeight: 800, color: "#0F172A" }}>My Orders</h2>
           <p className="font-dm mt-0.5" style={{ fontSize: 13, color: "#64748B" }}>Inquiries, quotations, POs, and issued invoices · create a new inquiry or reorder a previous Job Order.</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+        <button disabled={detailsPending} onClick={() => setShowTransactions(true)} className="font-dm flex items-center gap-2 px-4 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50" style={{ fontSize: 12, fontWeight: 700, color: "#1A2B4A" }}>
+          <ClipboardList size={14} /> View Transaction History
+        </button>
           <button
             onClick={() => setShowCreateOptions(true)}
             className="font-dm flex items-center gap-2 px-5 py-3 rounded-md text-white hover:opacity-90 shadow-sm"
@@ -477,11 +480,7 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <button disabled={detailsPending} onClick={() => setShowTransactions(true)} className="font-dm flex items-center gap-2 px-4 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50" style={{ fontSize: 12, fontWeight: 700, color: "#1A2B4A" }}>
-          <ClipboardList size={14} /> View Transaction History
-        </button>
-      </div>
+
 
       {realMode && loading && <div role="status">Loading authenticated orders…</div>}
       {realMode && error && <div role="alert">{error} <button onClick={refresh}>Retry</button></div>}
@@ -552,9 +551,9 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
         </div>
       )}
       {visibleOrderRows.map(({ inquiry: inq, summary }) => summary ? (
-        <article key={summary.id} aria-label={`Order overview ${summary.reference}`} className="rounded-2xl border border-slate-300 bg-slate-50 px-6 py-5 shadow-sm" style={{ borderTop: '4px solid #1A2B4A' }}>
+        <article key={summary.id} aria-label={`Order overview ${summary.reference}`} className="rounded-xl border border-slate-200/70 bg-white px-5 py-3 shadow-sm">
           <b className="font-dm text-sm text-slate-900">{summary.reference}</b>
-          <p className="font-dm text-xs text-slate-600">{summary.itemCount == null ? 'Product count unavailable' : `${summary.itemCount} product${summary.itemCount === 1 ? '' : 's'}`}</p>
+          <p className="inline-block ml-3 font-dm text-xs text-slate-600">{summary.itemCount == null ? 'Product count unavailable' : `${summary.itemCount} product${summary.itemCount === 1 ? '' : 's'}`}</p>
           <p className="font-dm text-xs text-slate-500">{formatWorkflowTimestamp(summary.submittedAt)}</p>
           <p role="status" className="mt-2 font-dm text-xs text-slate-600">{error ? 'Order details unavailable. Retry to load them.' : 'Loading order details…'}</p>
         </article>
@@ -1734,6 +1733,10 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
   /* View terms & conditions */
   const [showTerms, setShowTerms] = useState(false);
   const total = inquiry.quotationDoc?.total ?? (realMode ? NaN : quotationTotal(inquiry));
+  const quotedTotalCents = quotationDecimal(inquiry.quotationDoc?.recordedTotal ?? total, 2);
+  const quotedDownpaymentCents = quotationDecimal(inquiry.quotationDoc?.recordedDownpayment ?? inquiry.quotationDoc?.downpaymentAmount, 2);
+  const quotedBalanceCents = quotedTotalCents !== undefined && quotedDownpaymentCents !== undefined && quotedTotalCents >= quotedDownpaymentCents
+    ? quotedTotalCents - quotedDownpaymentCents : undefined;
   const invoicePayment = paymentState(inquiry);
   const hasRecordedDownpayment = realMode
     ? invoiceViews.some(invoice => paymentState(invoice).verifiedDownpaymentAmount > 0)
@@ -1838,21 +1841,146 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
       return action.showPaymentAction && ["MAKE PAYMENT", "RESUBMIT PAYMENT"].includes(action.paymentActionLabel);
     });
 
+  const quotationRevisionHistory = poReviewStatus(inquiry) !== "Approved" && quotationHistoryCount > 0 && (
+            <details className="group border-t border-slate-200 pt-2 font-dm" style={{ fontSize: 12, color: "#475569", backgroundColor: "transparent" }}>
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-700 [&::-webkit-details-marker]:hidden">
+                <span><span style={{ fontSize: 12, fontWeight: 600 }}>Quotation Revision History</span>
+                  <span className="ml-2 whitespace-nowrap">{quotationHistoryCount} {quotationHistoryCount === 1 ? "entry" : "entries"}</span>
+                </span>
+                <ChevronDown size={16} aria-hidden="true" className="shrink-0 group-open:rotate-180" />
+              </summary>
+
+    <div className="mt-2 flex flex-col gap-2">
+
+      {revisionHistory.map(request => (
+        <div
+          key={request.id}
+          data-client-history-entry="quotation-request"
+          className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-dm text-xs text-slate-600"
+          style={{fontSize:12,lineHeight:1.5}}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+
+            <b className="font-mono-jb text-[#1A2B4A]">
+              {request.quotationNo ?? "Quotation"}
+            </b>
+
+            <span>Revision request</span>
+
+            <span
+              className="rounded-full px-2 py-0.5 font-semibold"
+              style={{
+                fontSize:11,
+                backgroundColor:
+                  request.status === "pending" ? "#FEF3C7" : "#DCFCE7",
+                color:
+                  request.status === "pending" ? "#92400E" : "#166534"
+              }}
+            >
+              {request.status === "pending"
+                ? "Awaiting Sales review"
+                : "Processed"}
+            </span>
+
+            <span className="text-slate-500">
+              {formatWorkflowTimestamp(request.requestedAt)}
+            </span>
+
+          </div>
+
+          <div className="mt-1.5 whitespace-pre-wrap break-words border-l-2 border-slate-200 pl-2">
+            <strong>Request: </strong><em>{request.note}</em>
+          </div>
+
+        </div>
+      ))}
+
+      {!!inquiry.quotationHistory?.length && (
+        <div className="flex flex-col gap-2">
+
+          <div className="font-dm text-[11px] font-semibold text-slate-500">
+            Previous Quotation Documents
+          </div>
+
+          {inquiry.quotationHistory.map(doc => (
+            <div
+              key={doc.quotationNo}
+              data-client-history-entry="quotation-document"
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-dm text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2"
+              style={{fontSize:12}}
+            >
+
+              <div className="flex flex-wrap items-center gap-2">
+                <b className="font-mono-jb text-[#1A2B4A]">
+                  {doc.revisionDisplayReference || doc.quotationNo}
+                </b>
+
+                {doc.revisionNumber != null && (
+                  <span>Revision {doc.revisionNumber}</span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={()=>{
+                  setShowQuotationDoc(false);
+                  setHistoricalQuotationDoc(doc);
+                }}
+                aria-label={
+                  "View " +
+                  (doc.revisionDisplayReference || doc.quotationNo) +
+                  (doc.revisionNumber != null
+                    ? " \u00b7 Revision " + doc.revisionNumber
+                    : "")
+                }
+                className="inline-flex min-h-8 shrink-0 items-center justify-center rounded-md border border-slate-300 bg-white px-2.5 py-1 font-dm text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2"
+                style={{
+                  fontSize:12,
+                  fontWeight:600,
+                  lineHeight:"18px"
+                }}
+              >
+                View
+              </button>
+
+            </div>
+          ))}
+
+        </div>
+      )}
+
+    </div>
+            </details>
+  );
+
+  const resubmitPOAction =
+      inquiry.stage === "po" &&
+      poReviewStatus(inquiry) === "Rejected" && (
+        <button
+          type="button"
+          onClick={onUploadPO}
+          className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md bg-[#1A2B4A] px-3 py-2 font-dm text-xs font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2"
+        >
+          <Upload size={14} aria-hidden="true" />
+          Resubmit PO
+        </button>
+      );
+
   const invoicePanel = (invoiceAvailable(inquiry) || invoiceViews.length > 0) && (
-    <section className="mt-4 flex flex-col gap-3">
-      <h3 className="font-syne text-base font-bold text-slate-900">Invoice &amp; Payment</h3>
+    <section className="mt-3 flex flex-col gap-2">
+      <h3 className="font-syne text-[14px] font-bold text-slate-900">Invoice &amp; Payment</h3>
       {invoiceAvailable(inquiry) && (
-            <section className="rounded-xl border border-slate-200 bg-white p-4 flex flex-wrap items-start gap-4" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
+            <section className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-emerald-200 bg-white px-4 py-3" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
               <div className="min-w-0 flex-1 basis-[180px]">
                 <div className="font-dm" style={{ fontSize: 10, fontWeight: 800, color: "#64748B", letterSpacing: 0.6, textTransform: "uppercase" }}>Issued Invoice</div>
                 <div className="font-dm mt-1" style={{ fontSize: 11, fontWeight: 800, color: status.fg, letterSpacing: 0.4 }}>{status.label}</div>
                 <div className="font-mono-jb mt-1" style={{ fontSize: 13, fontWeight: 700, color: "#1A2B4A" }}>{inquiry.invoiceNo}</div>
                 <div className="font-dm mt-1" style={{ fontSize: 12, color: "#475569" }}>{poNumberForDisplay(inquiry) ?? inquiry.code} · {inquiry.paymentTerms}</div>
               </div>
-              <div className="flex flex-col items-end gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <div className="text-right">
                   <div className="font-dm text-xs text-slate-500">Invoice Amount</div>
-                  <div className="font-syne text-lg font-bold tabular-nums text-slate-900">{peso(invoicePayment.invoiceTotal)}</div>
+                  <div className="font-syne text-base font-bold tabular-nums text-slate-900">{peso(invoicePayment.invoiceTotal)}</div>
                 </div>
                 <div className="flex flex-wrap justify-end gap-2">
                 <button onClick={() => setShowInvoice(inquiry)} className="rounded-md px-3 py-2 font-dm" style={{ backgroundColor: "#FFFFFF", border: "1px solid #CBD5E1", color: "#1A2B4A", fontSize: 11, fontWeight: 800 }}>VIEW INVOICE</button>
@@ -1860,23 +1988,24 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
               </div>
             </section>
           )}
-      {invoiceViews.map(invoice => <section key={invoice.id} className="rounded-xl border border-slate-200 bg-white p-4">
+      {invoiceViews.map(invoice => <section key={invoice.id} className="rounded-lg border border-emerald-200 bg-white px-4 py-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex w-full flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-2">
                 <div className="min-w-0">
                   <div className="font-dm text-xs text-slate-500">Issued Invoice</div>
-                  <div className="mt-1 font-syne text-base font-bold text-slate-900">{invoice.invoiceNo}</div>
+                  <div className="mt-1 font-mono-jb text-sm font-bold text-[#1A2B4A]">{invoice.invoiceNo}</div>
+                  <div className="mt-1 font-dm text-xs text-slate-600">{poNumberForDisplay(invoice) ?? inquiry.code} · {invoice.paymentTerms}</div>
                 </div>
                 <div className="text-right">
                   <div className="font-dm text-xs text-slate-500">Invoice Amount</div>
-                  <div className="mt-1 font-syne text-lg font-bold tabular-nums text-slate-900">{quotationMoney(invoice.sourceInvoice?.amount)}</div>
+                  <div className="mt-1 font-syne text-base font-bold tabular-nums text-slate-900">{quotationMoney(invoice.sourceInvoice?.amount)}</div>
                 </div>
-                <div className="w-full border-t border-slate-200 pt-3 font-dm">
+                <div className="font-dm">
                   <div className="text-xs text-slate-500">Payment Due Date</div>
                   <div className="mt-1 text-sm font-medium text-slate-700">{invoice.sourceInvoice?.paymentCycleStartedAt ? `Due ${formatWorkflowDate(invoice.sourceInvoice.dueOn)}` : 'Due date pending signed delivery receipt'}</div>
                 </div>
               </div>
-              <div className="flex w-full flex-wrap justify-end gap-2"><button className="rounded-lg border border-slate-300 bg-white px-3 py-2.5 font-dm text-xs font-semibold text-slate-700 hover:bg-slate-50" onClick={() => setShowInvoice(invoice)}>VIEW INVOICE</button>{invoiceActionsFor(inquiry, invoice).showPaymentAction && <button className="rounded-md bg-[#1A2B4A] px-3 py-2 text-xs font-bold text-white" onClick={() => onPayInvoice(invoice.id)}>{invoiceActionsFor(inquiry, invoice).paymentActionLabel}</button>}</div>
+              <div className="flex flex-wrap justify-end gap-2"><button className="rounded-lg border border-slate-300 bg-white px-3 py-2.5 font-dm text-xs font-semibold text-slate-700 hover:bg-slate-50" onClick={() => setShowInvoice(invoice)}>VIEW INVOICE</button>{invoiceActionsFor(inquiry, invoice).showPaymentAction && <button className="rounded-md bg-[#1A2B4A] px-3 py-2 text-xs font-bold text-white" onClick={() => onPayInvoice(invoice.id)}>{invoiceActionsFor(inquiry, invoice).paymentActionLabel}</button>}</div>
             </div>
           </section>)}
     </section>
@@ -1884,45 +2013,28 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
 
 
   return (
-    <article className="mb-3 overflow-hidden rounded-xl border border-slate-400 border-t-4 border-t-[#1A2B4A] bg-slate-100" style={{ boxShadow: "0 3px 8px rgba(15,23,42,0.09)" }}>
-      <button aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex w-full flex-col items-start justify-between gap-4 bg-slate-100 px-5 py-5 text-left transition-colors hover:bg-slate-200 sm:flex-row sm:items-start sm:px-6">
-        <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5 text-left">
+    <article className="overflow-hidden rounded-xl border border-slate-200/70 bg-white font-dm text-xs" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
+      <button aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex w-full flex-wrap items-center justify-between gap-x-5 gap-y-2 px-5 py-3 text-left transition-colors hover:bg-slate-50">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-left">
           <OrderReferenceHeading reference={primaryOrderReference(inquiry)} documentReference={currentOrderDocumentReference(inquiry)} />
-          <span className="font-dm text-sm font-medium text-slate-700">{orderProductSummary(inquiry)}</span>
+          <span className="font-dm text-xs text-slate-600">{orderProductSummary(inquiry)}</span>
           <span className="font-dm" style={{ fontSize: 12, color: "#64748B" }}>{inquiry.submittedDate}</span>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-3 sm:justify-end"><div className="flex flex-col items-start gap-2 sm:items-end">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-3 sm:w-auto sm:justify-end"><div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 sm:flex-none sm:gap-3">
           {inquiry.urgent && <span className="font-dm px-2 py-0.5 rounded-full" style={{ fontSize: 10, fontWeight: 800, backgroundColor: "#FEE2E2", color: "#C8102E", letterSpacing: 0.3 }}>🚨 RUSH</span>}
-          <span className="font-dm px-2.5 py-1 rounded-full" style={{ fontSize: 11, fontWeight: 600, backgroundColor: status.bg, color: status.fg }}>{status.label}</span>
-          {total > 0 && <span className="font-syne text-lg font-bold tabular-nums text-slate-900">{peso(total)}</span>}</div>
+          <span className="font-dm max-w-full px-2.5 py-1 rounded-full" style={{ fontSize: 11, fontWeight: 600, backgroundColor: status.bg, color: status.fg }}>{status.label}</span>
+          {total > 0 && (!open || !(realMode ? inquiry.quotationDoc : inquiry.quotation)) && <span className="font-syne whitespace-nowrap text-sm font-bold tabular-nums text-slate-900">{realMode ? quotationMoney(inquiry.quotationDoc?.recordedTotal ?? total) : peso(total)}</span>}</div>
           {open ? <ChevronUp size={16} style={{ color: "#64748B" }} /> : <ChevronDown size={16} style={{ color: "#64748B" }} />}
         </div>
       </button>
 
       {open && (
-        <div className="border-t border-slate-300 px-5 pb-5" style={{ backgroundColor: "#E2E8F0" }}>
-          <div className="mt-4 flex items-center gap-3 border-b border-slate-300 pb-4 font-dm">
-            <div
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-300"
-              style={{ color: status.fg }}
-              aria-hidden="true"
-            >
-              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="9" />
-                <path d="M12 11v5" />
-                <path d="M12 8h.01" />
-              </svg>
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="mb-1 text-xs font-medium text-slate-500">Current Status</div>
-              <div className="text-sm font-medium leading-relaxed text-slate-800">
-                {status.message}
-              </div>
-            </div>
+        <div className="border-t border-slate-200 px-5 pb-4" style={{ backgroundColor: "#FAFBFC" }}>
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md px-3 py-2 font-dm text-xs" style={{ backgroundColor: status.bg, color: status.fg }}>
+            <span className="font-semibold">{status.message}</span>
+            {orderDocumentReferences(inquiry).filter(reference => reference !== currentOrderDocumentReference(inquiry)).map(reference => <span key={reference}>{reference}</span>)}
           </div>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 font-dm text-xs font-semibold text-slate-600 [&:not(:empty)]:mt-4 [&:not(:empty)]:border-b [&:not(:empty)]:border-slate-300 [&:not(:empty)]:pb-4">
-            {orderDocumentReferences(inquiry).map(reference => <span key={reference}>{reference}</span>)}
-          </div>
+          {hasPendingRevisionRequest(inquiry) && <div role="status" className="mt-2 font-dm text-xs text-amber-900">Revision requested · Awaiting Sales{revisionHistory.filter(request => request.status === 'pending').map(request => <p key={request.id} className="whitespace-pre-wrap">{request.note}</p>)}</div>}
           {latestSubmittedPayment?.verificationStatus === "rejected" && (
             <div className="mt-2 rounded-md border border-red-200 px-3 py-2.5 font-dm" style={{ backgroundColor: "#FEF2F2", color: "#991B1B", fontSize: 12 }}>
               <div style={{ fontWeight: 800 }}>Payment rejected · {latestSubmittedPayment.invoiceNo ?? inquiry.invoiceNo ?? "Invoice"}</div>
@@ -1933,22 +2045,25 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
           )}
 
           {prioritizeInvoicePanel && invoicePanel}
-          {realMode && inquiry.products.map(item => <EngineerSketchSection key={item.id} orderId={(inquiry as ClientView).orderId} itemId={item.id} label={item.filterName || item.type} />)}
+          {realMode && inquiry.products.filter(item => {
+            const sourceItem = liveView?.source.order.items.find(source => source.id === item.id);
+            return !sourceItem?.lineNumber || liveView?.source.order.items.filter(source => source.lineNumber === sourceItem.lineNumber).length !== 1 || inquiry.quotationDoc?.lineItems.filter(line => line.no === sourceItem.lineNumber).length !== 1;
+          }).map(item => <div key={item.id} className="mt-2 [&>details]:mt-0 [&>details]:border-0 [&>details]:bg-transparent [&>details]:p-0"><EngineerSketchSection compact orderId={(inquiry as ClientView).orderId} itemId={item.id} label={item.filterName || item.type} /></div>)}
           {realMode && inquiry.stage === "quotation" && !inquiry.quotationDoc && (
             <div role="status" className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 font-dm text-xs text-slate-600">
               No sent quotation is available for this order.
             </div>
           )}
           {(realMode ? inquiry.quotationDoc : inquiry.quotation) && (
-            <div className="py-4 flex flex-col gap-3">
+            <div className="py-3 flex flex-col gap-2.5">
 
-              <h3 className="font-syne text-base font-bold text-slate-900">Products &amp; Pricing</h3>
+              <h3 className="font-syne text-[14px] font-bold text-slate-900">Products &amp; Pricing</h3>
               <div className="rounded-lg border border-slate-200 overflow-x-auto bg-white">
-                <table className="w-full min-w-[540px]">
+                <table className="w-full min-w-[440px]">
                   <thead style={{ backgroundColor: "#F4F6F9" }}>
                     <tr>
                       {["Product", "Qty", "Unit Price", "Subtotal"].map((h, columnIndex) => (
-                        <th key={h} className={`font-dm px-4 py-3 whitespace-nowrap ${columnIndex === 0 ? "text-left" : "text-right"}`} style={{ fontSize: 11, fontWeight: 600, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>{h}</th>
+                        <th key={h} className={`font-dm px-3 py-2 whitespace-nowrap ${columnIndex === 0 ? "text-left" : "text-right"}`} style={{ fontSize: 11, fontWeight: 600, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>{h}</th>
                       ))}
                     </tr>
                   </thead>
@@ -1956,43 +2071,38 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                     {realMode ? (<>
                     {inquiry.quotationDoc?.lineItems.map((docLine, i) => {
                       const rowQty = docLine.qty;
+                      const sourceItems = liveView?.source.order.items.filter(item => item.lineNumber === docLine.no) ?? [];
+                      const sketchItem = sourceItems.length === 1 && inquiry.quotationDoc?.lineItems.filter(line => line.no === docLine.no).length === 1 && inquiry.products.some(item => item.id === sourceItems[0].id) ? sourceItems[0] : undefined;
                       return (
                         <tr key={docLine.no} className="border-t border-slate-200">
-                          <td className="px-3 py-3 font-dm" style={{ fontSize: 13, color: "#0F172A" }}>
+                          <td className="px-3 py-2 font-dm" style={{ fontSize: 13, color: "#0F172A" }}>
                             <div className="font-dm font-semibold leading-relaxed text-slate-900 break-words">
                               <span className="mr-1">#{i + 1}</span>
                               {docLine.description}
                             </div>
-                            {docLine.subDescription && (
-                              <details className="group mt-1.5">
+                            <div className="mt-1 flex flex-wrap items-start gap-x-3 gap-y-1">{docLine.subDescription && (
+                              <details className="group min-w-0">
                                 <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded text-xs font-medium text-blue-700 hover:text-blue-900 focus-visible:outline focus-visible:outline-2 [&::-webkit-details-marker]:hidden">
                                   <span className="group-open:hidden">View specifications</span>
                                   <span className="hidden group-open:inline">Hide specifications</span>
                                   <ChevronDown size={13} aria-hidden="true" className="transition-transform group-open:rotate-180" />
                                 </summary>
                                 <div className="mt-2 rounded-md border border-slate-200 bg-slate-50 p-3 font-dm text-xs leading-relaxed text-slate-600 whitespace-pre-wrap break-words">
-                                  {docLine.subDescription}
+                                  {docLine.subDescription.replace(/\u00c2\u00b7/g, "\u00b7")}
                                 </div>
                               </details>
                             )}
+                            {sketchItem && <div className="min-w-0"><EngineerSketchSection compact showLabel={false} orderId={(inquiry as ClientView).orderId} itemId={sketchItem.id} label={inquiry.products.find(item => item.id === sketchItem.id)?.filterName || docLine.description} /></div>}</div>
                           </td>
-                          <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, color: "#475569" }}>{rowQty}</td>
-                          <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{quotationMoney(docLine.recordedUnitPrice ?? docLine.unitPrice, 4)}</td>
-                          <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{quotationMoney(docLine.recordedLineTotal ?? docLine.lineTotal)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, color: "#475569" }}>{rowQty}</td>
+                          <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{quotationMoney(docLine.recordedUnitPrice ?? docLine.unitPrice, 4)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, fontWeight: 700, color: "#C8102E" }}>{quotationMoney(docLine.recordedLineTotal ?? docLine.lineTotal)}</td>
                         </tr>
                       );
                     })}
-                    {inquiry.quotationDoc?.packaging && !inquiry.quotationDoc.packaging.includeInUnit && <tr className="border-t border-slate-200">
-                      <td className="px-3 py-3" colSpan={3}>Packaging · {inquiry.quotationDoc.packaging.materialName}</td>
-                      <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap font-dm text-sm">{quotationMoney((inquiry.quotationDoc.packaging.qty * inquiry.quotationDoc.packaging.unitPrice).toFixed(2))}</td>
-                    </tr>}
-                    {inquiry.quotationDoc?.shipping && !inquiry.quotationDoc.shipping.includeInUnit && <tr className="border-t border-slate-200">
-                      <td className="px-3 py-3" colSpan={3}>Freight · {inquiry.quotationDoc.shipping.label}</td>
-                      <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap font-dm text-sm">{quotationMoney(inquiry.quotationDoc.shipping.amount)}</td>
-                    </tr>}
                     <tr style={{ backgroundColor: "#1A2B4A" }}>
-                      <td colSpan={3} className="px-3 py-3 font-dm text-white/70" style={{ fontSize: 12, fontWeight: 600, letterSpacing: 0.5, textTransform: "uppercase" }}>Total</td>
-                      <td className="px-4 py-3 font-syne text-white text-right tabular-nums whitespace-nowrap" style={{ fontSize: 18, fontWeight: 800 }}>{quotationMoney(inquiry.quotationDoc?.recordedTotal ?? total)}</td>
+                      <td colSpan={3} className="px-3 py-2 font-dm text-white/70" style={{ fontSize: 12, fontWeight: 600, letterSpacing: 0.5, textTransform: "uppercase" }}>Quotation Total</td>
+                      <td className="px-3 py-2 font-syne text-white text-right tabular-nums whitespace-nowrap" style={{ fontSize: 17, fontWeight: 800 }}>{quotationMoney(inquiry.quotationDoc?.recordedTotal ?? total)}</td>
                     </tr>
                     </>) : (<>
                     {inquiry.products.map((p, i) => {
@@ -2003,114 +2113,122 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                       const rowQty = docLine?.qty ?? p.qty;
                       return (
                         <tr key={p.id} className="border-t border-slate-200">
-                          <td className="px-3 py-3 font-dm" style={{ fontSize: 13, color: "#0F172A" }}>
+                          <td className="px-3 py-2 font-dm" style={{ fontSize: 13, color: "#0F172A" }}>
                             <span style={{ fontWeight: 700 }}>#{i + 1}</span> {p.type}{p.oem && <span className="font-mono-jb ml-1" style={{ fontSize: 11, color: "#64748B" }}>· {p.oem}</span>}
                           </td>
-                          <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, color: "#475569" }}>{rowQty}</td>
-                          <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{peso(u)}</td>
-                          <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{peso(u * rowQty)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, color: "#475569" }}>{rowQty}</td>
+                          <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{peso(u)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap font-dm" style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{peso(u * rowQty)}</td>
                         </tr>
                       );
                     })}
                     <tr style={{ backgroundColor: "#1A2B4A" }}>
-                      <td colSpan={3} className="px-3 py-3 font-dm text-white/70" style={{ fontSize: 12, fontWeight: 600, letterSpacing: 0.5, textTransform: "uppercase" }}>Total</td>
-                      <td className="px-4 py-3 font-syne text-white text-right tabular-nums whitespace-nowrap" style={{ fontSize: 18, fontWeight: 800 }}>{peso(total)}</td>
+                      <td colSpan={3} className="px-3 py-2 font-dm text-white/70" style={{ fontSize: 12, fontWeight: 600, letterSpacing: 0.5, textTransform: "uppercase" }}>Quotation Total</td>
+                      <td className="px-3 py-2 font-syne text-white text-right tabular-nums whitespace-nowrap" style={{ fontSize: 17, fontWeight: 800 }}>{peso(total)}</td>
                     </tr>
                     </>)}
                   </tbody>
                 </table>
               </div>
-              <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-white p-4 font-dm sm:grid-cols-2">
-                {!realMode && <div className="text-xs text-slate-500 sm:col-span-2">Pricing based on Raw Materials + Labor + Markup.</div>}
-                <div className="flex flex-col gap-1">
-                  <span className="text-xs text-slate-500">Lead Time</span>
-                  <span className="text-sm font-semibold text-slate-900">{realMode ? inquiry.quotationDoc?.timeOfDelivery || 'Unavailable' : `${inquiry.quotation?.leadTimeDays} business days`}</span>
-                </div>
-                <div className="flex flex-col gap-1">
-                  <span className="text-xs text-slate-500">MOQ</span>
-                  <span className="text-sm font-semibold text-slate-900">10 pcs per product</span>
-                </div>
-              </div>
-              {inquiry.quotationDoc?.discounts?.map((discount) => (
-                <div key={`${discount.label}-${discount.percent}`} className="font-dm" style={{ fontSize: 12, color: "#15803D", fontWeight: 700 }}>
-                  {discount.label}: {discount.percent}%
-                </div>
-              ))}
-
-              <h3 className="mt-2 font-syne text-base font-bold text-slate-900">Order Documents</h3>
-              <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4">
-                <div className="font-syne text-sm font-bold text-slate-900">Quotation</div>
-                <div className="font-dm flex items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-3 py-2" style={{ fontSize: 12 }}>
-                <span style={{ color: "#64748B", fontWeight: 700 }}>Quotation status</span>
-                <span style={{ color: "#1D4E8A", fontWeight: 800 }}>{inquiry.quotationStatus?.toUpperCase() ?? "AVAILABLE"}</span>
-              </div>
-              {currentQuotation && (
-                <div className="font-dm">
-                  {currentQuotation.displayReference && (
-                    <div className="mb-2 text-sm font-semibold text-slate-700">
-                      Quotation {currentQuotation.displayReference}
-                    </div>
-                  )}
-                  <details className="group rounded-lg border border-slate-200">
-                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-xs font-medium text-slate-700 [&::-webkit-details-marker]:hidden">
-                      <span className="group-open:hidden">View quotation details</span>
-                      <span className="hidden group-open:inline">Hide quotation details</span>
-                      <ChevronDown size={15} className="group-open:rotate-180" />
-                    </summary>
-                    <div className="grid gap-3 border-t border-slate-200 bg-slate-50 p-3 text-xs text-slate-600 sm:grid-cols-2">
-                      <div>Revision created <div className="mt-1 font-semibold text-slate-800">{formatWorkflowTimestamp(currentQuotation.createdAt)}</div></div>
-                      <div>Sent <div className="mt-1 font-semibold text-slate-800">{formatWorkflowTimestamp(currentQuotation.sentAt)}</div></div>
-                      {currentQuotation.decision && <div>Decision recorded <div className="mt-1 font-semibold text-slate-800">{formatWorkflowTimestamp(currentQuotation.decidedAt)}</div></div>}
-                    </div>
-                  </details>
-                </div>
-              )}
-              {/* View Full Quotation Document — available when quotationDoc is set */}
-              {inquiry.quotationDoc && (
-                <div className="flex items-center gap-2 flex-wrap">
-                  <button
-                    onClick={() => setShowQuotationDoc(true)}
-                    className="flex flex-wrap items-center gap-2 rounded-lg px-4 py-2.5 font-dm transition-colors hover:bg-slate-50"
-                    style={{ fontSize: 12, fontWeight: 700, color: "#1A2B4A", border: "1px solid #CBD5E1", backgroundColor: "#FFFFFF" }}
-                  >
-                    📄 View Full Quotation Document ({inquiry.quotationDoc.revisionDisplayReference || inquiry.quotationDoc.quotationNo})
-                  </button>
-                  <button
-                    onClick={() => setShowTerms((v) => !v)}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-md font-dm hover:bg-amber-50 transition-colors"
-                    style={{ fontSize: 12, fontWeight: 600, color: "#475569", border: "1px solid #CBD5E1", backgroundColor: showTerms ? "#F1F5F9" : "#FFFFFF" }}
-                  >
-                    📋 {showTerms ? "Hide" : "View"} Terms &amp; Conditions
-                    {showTerms ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                  </button>
+              {!inquiry.quotationDoc && !realMode && (
+                <div className="font-dm text-xs text-slate-600">
+                  Pricing based on Raw Materials + Labor + Markup.
+                  Lead time: {inquiry.quotation?.leadTimeDays} business days.
+                  MOQ: 10 pcs per product.
                 </div>
               )}
 
-              {/* Collapsible T&C panel */}
-              {showTerms && inquiry.quotationDoc && (
-                <div className="rounded-xl p-4 flex flex-col gap-2" style={{ backgroundColor: "#FFFBEB", border: "1.5px solid #FDE68A" }}>
-                  <div className="font-dm flex items-center gap-2 mb-1" style={{ fontSize: 11, fontWeight: 800, color: "#92400E", letterSpacing: 0.5, textTransform: "uppercase" }}>
-                    📋 Terms &amp; Conditions — Included with Quotation
+              <div className="flex flex-col gap-2 border-t border-slate-200 pt-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <h3 className="font-syne text-[14px] font-bold text-slate-900">
+                      Quotation
+                    </h3>
+
+                    <span className="font-mono-jb text-xs font-semibold text-[#1A2B4A] break-all">
+                      {inquiry.quotationDoc?.revisionDisplayReference
+                        || currentQuotation?.displayReference
+                        || inquiry.quotationDoc?.quotationNo}
+                    </span>
+
+                    <span
+                      className="rounded-full px-2 py-0.5 font-dm text-[11px] font-semibold"
+                      style={{
+                        backgroundColor:
+                          inquiry.quotationStatus === "accepted"
+                            ? "#DCFCE7"
+                            : inquiry.quotationStatus === "rejected"
+                              ? "#FEE2E2"
+                              : "#F1F5F9",
+                        color:
+                          inquiry.quotationStatus === "accepted"
+                            ? "#166534"
+                            : inquiry.quotationStatus === "rejected"
+                              ? "#991B1B"
+                              : "#475569"
+                      }}
+                    >
+                      {(inquiry.quotationStatus || "available").replace(
+                        /^./,
+                        letter => letter.toUpperCase()
+                      )}
+                    </span>
                   </div>
 
+                  {inquiry.quotationDoc && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowQuotationDoc(true)}
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 font-dm text-xs font-semibold text-blue-700 hover:bg-blue-100 focus-visible:outline focus-visible:outline-2"
+                      >
+                        <FileText size={14} aria-hidden="true" />
+                        View Quotation
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowTerms(v => !v)}
+                        aria-expanded={showTerms}
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 font-dm text-xs font-semibold text-amber-800 hover:bg-amber-100 focus-visible:outline focus-visible:outline-2"
+                      >
+                        <ClipboardList size={14} aria-hidden="true" />
+                        {showTerms ? "Hide" : "View"} Terms &amp; Conditions
+                        {showTerms
+                          ? <ChevronUp size={14} />
+                          : <ChevronDown size={14} />}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              {quotationRevisionHistory}
                   {/* Downpayment note — only when set */}
-                  {inquiry.quotationDoc.downpaymentPercent && inquiry.quotationDoc.downpaymentAmount ? (
+                  {(!isInvoiceSent || showTerms) && inquiry.quotationDoc && inquiry.quotationDoc.downpaymentPercent && inquiry.quotationDoc.downpaymentAmount ? (
                     <div className="rounded-lg px-3 py-2.5 flex items-start gap-2" style={{ backgroundColor: "#EFF6FF", border: "1.5px solid #BFDBFE" }}>
-                      <span style={{ fontSize: 16, lineHeight: 1 }}>💳</span>
+                      <CreditCard size={15} aria-hidden="true" className="shrink-0" />
                       <div className="font-dm" style={{ fontSize: 12, color: "#1E3A8A", lineHeight: 1.5 }}>
-                        <span style={{ fontWeight: 800 }}>Downpayment Required — {inquiry.quotationDoc.downpaymentPercent}%:</span>{" "}
+                        <span style={{ fontWeight: 800 }}>{isInvoiceSent ? "Quoted Downpayment" : "Downpayment Required"} — {inquiry.quotationDoc.downpaymentPercent}%:</span>{" "}
                         A downpayment of{" "}
                         <span className="font-mono-jb" style={{ fontWeight: 800, color: "#1D4ED8" }}>
-                          ₱{displayNumber(inquiry.quotationDoc.downpaymentAmount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          {quotationMoney(inquiry.quotationDoc.recordedDownpayment ?? inquiry.quotationDoc.downpaymentAmount)}
                         </span>{" "}
-                        is required before production begins. The remaining balance of{" "}
+                        is required before production begins. The quoted remaining balance of{" "}
                         <span className="font-mono-jb" style={{ fontWeight: 700 }}>
-                          ₱{displayNumber((inquiry.quotationDoc.total ?? inquiry.quotationDoc.lineItems.reduce((s, li) => s + li.unitPrice * li.qty, 0)) - inquiry.quotationDoc.downpaymentAmount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          {quotedBalanceCents === undefined ? "Unavailable" : quotationMoney(`${quotedBalanceCents / 100n}.${String(quotedBalanceCents % 100n).padStart(2, "0")}`)}
                         </span>{" "}
-                        is due upon delivery.
+                        is subject to the applicable payment terms.
                       </div>
                     </div>
                   ) : null}
+
+              {/* Collapsible T&C panel */}
+              {showTerms && inquiry.quotationDoc && (
+                <div className="rounded-lg p-3 flex flex-col gap-2" style={{ backgroundColor: "#FFFBEB", border: "1.5px solid #FDE68A" }}>
+                  <div className="font-dm flex items-center gap-2 mb-1" style={{ fontSize: 11, fontWeight: 800, color: "#92400E", letterSpacing: 0.5, textTransform: "uppercase" }}>
+                    <ClipboardList size={14} aria-hidden="true" /> Terms &amp; Conditions — Included with Quotation
+                  </div>
+
+
 
                   <div className="font-dm flex flex-col gap-1.5" style={{ fontSize: 12, color: "#78350F", lineHeight: 1.6 }}>
                     <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
@@ -2130,11 +2248,20 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                   {realMode ? (<>
                   {quotationUnavailable ? <p role="status">Current quotation details are unavailable. Retry to load the latest quotation.</p> : inquiry.quotationDecision ? (
                     <>
-                    <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 font-dm text-xs text-slate-600">
-                      Client decision: <strong>{inquiry.quotationDecision === "accepted" ? "Accepted" : "Rejected"}</strong>
-                      {inquiry.quotationDecisionReason && <> · {inquiry.quotationDecisionReason}</>}
-                    </div>
-                    {inquiry.quotationDecision === "accepted" && !inquiry.poNumber && <button onClick={onUploadPO} className="flex w-full items-center justify-center gap-2 rounded-md bg-[#1A2B4A] py-3 font-dm text-sm font-bold text-white hover:opacity-90"><FileCheck size={15} /> UPLOAD PURCHASE ORDER</button>}
+                    {(inquiry.quotationDecision !== inquiry.quotationStatus
+      || inquiry.quotationDecisionReason) && (
+        <div className="font-dm text-xs text-slate-600">
+          {inquiry.quotationDecision !== inquiry.quotationStatus && (
+            <>Client decision: <strong>
+              {inquiry.quotationDecision === "accepted" ? "Accepted" : "Rejected"}
+            </strong></>
+          )}
+          {inquiry.quotationDecisionReason && (
+            <span> Reason: {inquiry.quotationDecisionReason}</span>
+          )}
+        </div>
+      )}
+                    {inquiry.quotationDecision === "accepted" && !inquiry.poNumber && <button onClick={onUploadPO} className="inline-flex min-h-9 w-fit items-center justify-center gap-1.5 rounded-md bg-[#1A2B4A] px-3 py-2 font-dm text-xs font-semibold text-white hover:opacity-90"><Upload size={14} aria-hidden="true" /> Upload PO</button>}
                     </>
                   ) : revisionState === "preparing" || inquiry.quotationIsLatestRevision === false ? (
                     <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 font-dm text-xs text-amber-900" role="status">
@@ -2158,30 +2285,30 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                       {quoteExpiry !== "Expired" && quoteExpiry !== "Unavailable" && <>
                       {decisionError && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2.5 font-dm text-xs text-red-800">{decisionError}</div>}
                       {showRejectionReason && <textarea aria-label="Quotation rejection reason" value={decisionReason} onChange={event => setDecisionReason(event.target.value)} placeholder="Reason required when rejecting" className="min-h-20 w-full rounded-md border border-slate-200 px-3 py-2 font-dm text-xs outline-none focus:border-slate-400" />}
-                      <div className="flex items-center gap-3">
-                        <button disabled={decisionSubmitting} onClick={() => void submitQuotationDecision("accepted")} className="flex-1 flex items-center justify-center gap-2 py-3 rounded-md text-white font-dm hover:opacity-90 disabled:opacity-50" style={{ backgroundColor: "#166534", fontSize: 13, fontWeight: 700, letterSpacing: 0.4 }}>
-                          <FileCheck size={15} strokeWidth={2.5} /> {decisionSubmitting ? "SAVING..." : "ACCEPT QUOTATION"}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button disabled={decisionSubmitting} onClick={() => void submitQuotationDecision("accepted")} className="inline-flex min-h-9 w-fit items-center justify-center gap-1.5 px-3 py-2 rounded-md text-white font-dm hover:opacity-90 disabled:opacity-50" style={{ backgroundColor: "#166534", fontSize: 12, fontWeight: 600 }}>
+                          <FileCheck size={15} strokeWidth={2.5} /> {decisionSubmitting ? "Saving..." : "Accept Quotation"}
                         </button>
-                        <button disabled={decisionSubmitting} onClick={() => showRejectionReason ? void submitQuotationDecision("rejected") : setShowRejectionReason(true)} className="rounded-md border-2 border-red-200 px-4 py-3 font-dm text-red-700 hover:bg-red-50 disabled:opacity-50" style={{ fontSize: 13, fontWeight: 700 }}>
-                          {showRejectionReason ? "CONFIRM REJECTION" : "REJECT QUOTATION"}
+                        <button disabled={decisionSubmitting} onClick={() => showRejectionReason ? void submitQuotationDecision("rejected") : setShowRejectionReason(true)} className="min-h-9 rounded-md border border-red-200 px-3 py-2 font-dm text-red-700 hover:bg-red-50 disabled:opacity-50" style={{ fontSize: 12, fontWeight: 600 }}>
+                          {showRejectionReason ? "Confirm Rejection" : "Reject Quotation"}
                         </button>
                         {showRejectionReason && <button type="button" onClick={() => { setShowRejectionReason(false); setDecisionError(""); }}>Cancel</button>}
                       </div></>}
                       <button
                         disabled={decisionSubmitting || revisionSubmitting}
                         onClick={() => { revisionSubmissionLock.current = false; setShowRevisionModal(true); }}
-                        className="w-full rounded-md border-2 border-slate-300 px-4 py-2.5 font-dm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                        style={{ fontSize: 13, fontWeight: 700 }}
+                        className="w-fit min-h-9 rounded-md border border-slate-300 px-3 py-2 font-dm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                        style={{ fontSize: 12, fontWeight: 600 }}
                       >
-                        REQUEST QUOTATION REVISION
+                        Request Revision
                       </button>
                     </div>
                   )}
                   </>) : (<>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
                     {!hasPendingRevisionRequest(inquiry) && (
-                      <button onClick={onUploadPO} className="flex-1 flex items-center justify-center gap-2 py-3 rounded-md text-white font-dm hover:opacity-90" style={{ backgroundColor: "#16A34A", fontSize: 13, fontWeight: 700, letterSpacing: 0.4 }}>
-                        <FileCheck size={15} strokeWidth={2.5} /> APPROVE &amp; UPLOAD PURCHASE ORDER
+                      <button onClick={onUploadPO} className="inline-flex min-h-9 w-fit items-center justify-center gap-1.5 px-3 py-2 rounded-md text-white font-dm hover:opacity-90" style={{ backgroundColor: "#1A2B4A", fontSize: 12, fontWeight: 600 }}>
+                        <FileCheck size={15} strokeWidth={2.5} /> Approve &amp; Upload PO
                       </button>
                     )}
                     {!hasPendingRevisionRequest(inquiry) ? (
@@ -2197,23 +2324,88 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
               )}
               </div>
               {inquiry.stage === "po" && (inquiry.poFileName || liveView?.source.purchaseOrder) && !isInvoiceSent && (
-                <div className="rounded-xl border border-slate-200 bg-white p-4 font-dm text-xs text-slate-600">
-                  <div className="mb-3 font-syne text-sm font-bold text-slate-900">Purchase Order</div>
+                <div className="border-t border-slate-200 pt-3 font-dm text-xs text-slate-600">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="min-w-0 break-words"><strong style={{ color: status.fg }}>{status.label}</strong> · {inquiry.poFileName}</span>
-                    <span>Uploaded {formatWorkflowTimestamp(inquiry.poUploadedAt)}</span>
-                    {realMode && <span>Submitted {formatWorkflowTimestamp(inquiry.poSubmittedAt)}</span>}
-                    {(realMode ? inquiry.poFileId : inquiry.poFileDataUrl) && (
-                      <>
-  <DocumentPreviewButton
-    className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-dm text-xs font-semibold text-slate-700 hover:bg-slate-50"
-    file={{ source: realMode ? (inquiry.poFileId && inquiry.source?.purchaseOrder?.id ? `/api/documents/client/purchase-order-files/${encodeURIComponent(inquiry.poFileId)}?purchaseOrderId=${encodeURIComponent(inquiry.source.purchaseOrder.id)}` : "") : inquiry.poFileDataUrl ?? "", filename: inquiry.poFileName, title: "Purchase Order" }}
-  >View / Download latest PO</DocumentPreviewButton>
-</>
-                    )}
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <h3 className="font-syne text-[14px] font-bold text-slate-900">
+                        Purchase Order
+                      </h3>
+
+                      {poNumberForDisplay(inquiry) && (
+                        <span className="font-mono-jb text-xs font-semibold text-[#1A2B4A]">
+                          {poNumberForDisplay(inquiry)}
+                        </span>
+                      )}
+
+                      {liveView?.source.purchaseOrder?.submissionNumber != null && (
+                        <span>
+                          Submission {liveView.source.purchaseOrder.submissionNumber}
+                        </span>
+                      )}
+
+                      <span
+                        className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                        style={{
+                          backgroundColor: status.bg,
+                          color: status.fg
+                        }}
+                      >
+                        {liveView?.source.purchaseOrder
+                          ? purchaseOrderStatusLabel(liveView.source.purchaseOrder.status)
+                          : status.label}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(realMode ? inquiry.poFileId : inquiry.poFileDataUrl) && (
+                        <DocumentPreviewButton
+                          className="inline-flex min-h-9 items-center rounded-md border border-slate-300 bg-white px-3 py-2 font-dm text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          file={{
+                            source: realMode
+                              ? (
+                                  inquiry.poFileId && inquiry.source?.purchaseOrder?.id
+                                    ? `/api/documents/client/purchase-order-files/${encodeURIComponent(inquiry.poFileId)}?purchaseOrderId=${encodeURIComponent(inquiry.source.purchaseOrder.id)}`
+                                    : ""
+                                )
+                              : inquiry.poFileDataUrl ?? "",
+                            filename: inquiry.poFileName,
+                            title: "Purchase Order"
+                          }}
+                        >
+                          View PO
+                        </DocumentPreviewButton>
+                      )}
+
+                      {resubmitPOAction}
+                    </div>
                   </div>
+
+                  {(!realMode ||
+                    !liveView?.source.purchaseOrder ||
+                    !(liveView.source.purchaseOrder.submissions?.length
+                      ? liveView.source.purchaseOrder.submissions
+                      : [liveView.source.purchaseOrder]
+                    ).some(submission =>
+                      submission.id === liveView.source.purchaseOrder?.id &&
+                      submission.files?.some(file =>
+                        file.id === inquiry.poFileId &&
+                        file.purchaseOrderId === submission.id &&
+                        (!file.state || file.state === "available")
+                      )
+                    )
+                  ) && (
+                    <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 font-dm text-xs text-slate-500">
+                      {inquiry.poFileName && (
+                        <span className="break-all">{inquiry.poFileName}</span>
+                      )}
+                      <span>Uploaded {formatWorkflowTimestamp(inquiry.poUploadedAt)}</span>
+                      {realMode && (
+                        <span>Submitted {formatWorkflowTimestamp(inquiry.poSubmittedAt)}</span>
+                      )}
+                    </div>
+                  )}
                   {status.id === "poRejected" && (inquiry.poRejectionReason || poSubmissions.at(-1)?.rejectionReason) && (
-                    <div className="mt-2 rounded border border-red-200 bg-white p-2" style={{ color: "#991B1B" }}>
+                    <div className="mt-2 rounded-md border border-red-200 bg-red-50 p-2 font-dm text-xs" style={{ color: "#991B1B" }}>
                       <strong>Rejection reason:</strong> {inquiry.poRejectionReason || poSubmissions.at(-1)?.rejectionReason}
                     </div>
                   )}
@@ -2239,68 +2431,32 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                   )}
                 </div>
               )}
-              {inquiry.stage === "po" && poReviewStatus(inquiry) === "Rejected" && (
-                <button onClick={onUploadPO} className="flex w-full items-center justify-center gap-2 rounded-md py-3 font-dm text-white hover:opacity-90" style={{ backgroundColor: "#16A34A", fontSize: 13, fontWeight: 700, letterSpacing: 0.4 }}>
-                  <FileCheck size={15} strokeWidth={2.5} />
-                  RESUBMIT PURCHASE ORDER
-                </button>
-              )}
+              {!(inquiry.stage === "po" &&
+      (inquiry.poFileName || liveView?.source.purchaseOrder) &&
+      !isInvoiceSent) && resubmitPOAction}
 
             </div>
           )}
 
+          {!(realMode ? inquiry.quotationDoc : inquiry.quotation) && quotationRevisionHistory}
+
           {liveView && isInvoiceSent && liveView.source.purchaseOrder && (
-            <div className="mt-3 flex flex-col items-start gap-2 rounded-xl border border-slate-200 bg-white p-4 font-dm text-xs text-slate-600">
-              <div className="font-syne text-sm font-bold text-slate-900">Purchase Order</div>
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-200 pt-3 font-dm text-xs text-slate-600">
+              <h3 className="font-syne text-[14px] font-bold text-slate-900">Purchase Order</h3>
               <strong>{liveView.source.purchaseOrder.businessReference && liveView.source.purchaseOrder.submissionNumber
                 ? `${liveView.source.purchaseOrder.businessReference} · Submission ${liveView.source.purchaseOrder.submissionNumber} · ` : ""}{purchaseOrderStatusLabel(liveView.source.purchaseOrder.status)}</strong>
-              {inquiry.poFileName && <span className="break-all"> · {inquiry.poFileName}</span>}
+              {inquiry.poFileName && !inquiry.poFileId && <span className="break-all text-xs text-slate-500">{inquiry.poFileName}</span>}
               {inquiry.poFileId && <>
   <DocumentPreviewButton
     className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-dm text-xs font-semibold text-slate-700 hover:bg-slate-50"
     file={{ source: `/api/documents/client/purchase-order-files/${encodeURIComponent(inquiry.poFileId)}?purchaseOrderId=${encodeURIComponent(liveView.source.purchaseOrder.id)}`, filename: inquiry.poFileName, title: "Purchase Order" }}
-  >View / Download latest PO</DocumentPreviewButton>
+  >View PO</DocumentPreviewButton>
 </>}
             </div>
           )}
           {"source" in inquiry && <PurchaseOrderHistory purchaseOrder={(inquiry as ClientView).source.purchaseOrder} scope="client" collapsible archivedAccess={isInvoiceSent} />}
 
-          {poReviewStatus(inquiry) !== "Approved" && quotationHistoryCount > 0 && (
-            <details className="group mt-4 rounded-md p-3 font-dm" style={{ fontSize: 12, color: "#92400E", backgroundColor: "#FFFBEB", border: "1px solid #FDE68A" }}>
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-700 [&::-webkit-details-marker]:hidden">
-                <span><span style={{ fontSize: 11, fontWeight: 800, letterSpacing: 0.4, textTransform: "uppercase" }}>Quotation Revision &amp; Document History</span>
-                  <span className="ml-2 whitespace-nowrap">{quotationHistoryCount} {quotationHistoryCount === 1 ? "entry" : "entries"}</span>
-                </span>
-                <ChevronDown size={16} aria-hidden="true" className="shrink-0 group-open:rotate-180" />
-              </summary>
-              <div className="mt-2">
-              {revisionHistory.map((request, index) => (
-                <div key={request.id} className={index ? "mt-2 border-t border-amber-200 pt-2" : ""}>
-                  <div>{request.status === "pending" ? "Awaiting Sales review" : "Processed"} · {request.quotationNo ?? "Quotation"} · {formatWorkflowTimestamp(request.requestedAt)}</div>
-                  <div className="mt-1"><em>{request.note}</em></div>
-                </div>
-              ))}
-              {!!inquiry.quotationHistory?.length && (
-                <div className="mt-3 border-t border-amber-200 pt-2">
-                  <div className="mb-2" style={{ fontSize: 11, fontWeight: 800 }}>Previous Quotation Documents</div>
-                  <div className="flex flex-wrap gap-2">
-                    {inquiry.quotationHistory.map((doc) => (
-                      <button
-                        key={doc.quotationNo}
-                        type="button"
-                        onClick={() => { setShowQuotationDoc(false); setHistoricalQuotationDoc(doc); }}
-                        className="rounded border border-amber-300 bg-white px-2.5 py-1.5 font-dm hover:bg-amber-100"
-                        style={{ fontSize: 11, fontWeight: 700 }}
-                      >
-                        View {doc.revisionDisplayReference || doc.quotationNo}{doc.revisionNumber != null && ` · Revision ${doc.revisionNumber}`}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              </div>
-            </details>
-          )}
+
 
           {!prioritizeInvoicePanel && invoicePanel}
 
@@ -2318,24 +2474,57 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
             </div>
           )}
           {resolvedCancellations.length > 0 && (
-            <details className="group mt-3 rounded-lg border border-slate-200 bg-white p-3 font-dm" style={{ fontSize: 12, color: "#475569" }}>
+            <details className="group mt-3 border-t border-slate-200 pt-2 font-dm" style={{ fontSize: 12, color: "#475569" }}>
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded focus-visible:outline focus-visible:outline-2 [&::-webkit-details-marker]:hidden">
-                <span><span style={{ fontSize: 11, fontWeight: 800, color: "#475569", letterSpacing: 0.4, textTransform: "uppercase" }}>Cancellation Request History</span>
+                <span><span style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>Cancellation Request History</span>
                   <span className="ml-2 whitespace-nowrap">{resolvedCancellations.length} {resolvedCancellations.length === 1 ? "request" : "requests"}</span>
                 </span>
                 <ChevronDown size={16} aria-hidden="true" className="shrink-0 group-open:rotate-180" />
               </summary>
-              <div className="mt-2">
-              {resolvedCancellations.map((request, index) => (
-                <div key={`${request.requestedAt}-${index}`} className={index ? "mt-2 border-t border-slate-200 pt-2" : ""}>
-                  <div style={{ fontWeight: 700 }}>
-                    Cancellation {request.resolution === "completed" ? "completed due to inquiry rejection" : request.resolution === "approved" ? "approved" : "declined"}
-                    {request.resolvedAt ? ` · ${request.resolvedAt}` : ""}
-                  </div>
-                  <div>Requested {request.requestedAt} · Reason: {request.reason}</div>
-                </div>
-              ))}
-              </div>
+
+    <div className="mt-2 flex flex-col gap-2">
+
+      {resolvedCancellations.map((request,index) => (
+        <div
+          key={request.requestedAt+"-"+index}
+          data-client-history-entry="cancellation"
+          className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-dm text-xs text-slate-600"
+          style={{fontSize:12,lineHeight:1.5}}
+        >
+
+          <span
+            className="rounded-full px-2 py-0.5 font-semibold"
+            style={{
+              fontSize:11,
+              backgroundColor:
+                request.resolution === "declined" ? "#FEE2E2" : "#DCFCE7",
+              color:
+                request.resolution === "declined" ? "#991B1B" : "#166534"
+            }}
+          >
+            Cancellation {request.resolution === "completed"
+              ? "completed due to inquiry rejection"
+              : request.resolution === "approved"
+                ? "approved"
+                : "declined"}
+          </span>
+
+          <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1 text-slate-500">
+            <span>Requested {request.requestedAt}</span>
+
+            {request.resolvedAt && (
+              <span>Resolved {request.resolvedAt}</span>
+            )}
+          </div>
+
+          <div className="mt-1.5 whitespace-pre-wrap break-words border-l-2 border-slate-200 pl-2">
+            <strong>Reason: </strong><span>{request.reason}</span>
+          </div>
+
+        </div>
+      ))}
+
+    </div>
             </details>
           )}
 
@@ -2353,7 +2542,7 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                   className="flex items-center gap-2 px-4 py-2 rounded-md font-dm border-2 hover:bg-red-50 transition-colors"
                   style={{ fontSize: 12, fontWeight: 700, color: "#C8102E", borderColor: "#FECACA", backgroundColor: "white", letterSpacing: 0.4 }}
                 >
-                  ⚠️ {realMode ? "REQUEST CANCELLATION" : "CANCEL THIS ORDER"}
+                  ⚠️ {realMode ? "Request Cancellation" : "Cancel This Order"}
                 </button>
               ) : (
                 <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 flex flex-col gap-4">
@@ -2449,6 +2638,30 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
         <QuotationPreviewModal
           inquiry={inquiry}
           doc={quotationDocToView}
+      overviewMetadata={!historicalQuotationDoc && showQuotationDoc ? (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 font-dm text-xs text-slate-600">
+          <span>MOQ: 10 pcs per product</span>
+
+          {!realMode && (
+            <span>Pricing based on Raw Materials + Labor + Markup.</span>
+          )}
+
+          {currentQuotation && (
+            <>
+              {currentQuotation.displayReference
+                && currentQuotation.displayReference !== inquiry.quotationDoc?.revisionDisplayReference
+                && <span>Quotation: {currentQuotation.displayReference}</span>}
+
+              <span>Revision created: {formatWorkflowTimestamp(currentQuotation.createdAt)}</span>
+              <span>Sent: {formatWorkflowTimestamp(currentQuotation.sentAt)}</span>
+
+              {currentQuotation.decision && (
+                <span>Decision recorded: {formatWorkflowTimestamp(currentQuotation.decidedAt)}</span>
+              )}
+            </>
+          )}
+        </div>
+      ) : undefined}
           vatLabel={quotationVatLabel(inquiry)}
           total={quotationDocToView.total ?? quotationDocToView.lineItems.reduce((s, li) => s + li.unitPrice * li.qty, 0)}
           preparedBy={quotationDocToView.preparedBy ?? (realMode ? "Unavailable" : "Enter-Fil")}

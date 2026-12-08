@@ -9,6 +9,7 @@ interface ClassifiedMaterial extends Material {
   quantity: number | null; verifiedThreshold: number | null; status: keyof Counts;
 }
 export function verifiedNumber(value: unknown, status: unknown): number | null;
+export function formatVerifiedQuantity(value: unknown, status: unknown): string | null;
 export function classifyMaterial(material: Material): ClassifiedMaterial;
 export function buildInventoryOverview(payload: { materials: Material[] }): {
   total: number; counts: Counts;

@@ -18,6 +18,16 @@ export function verifiedNumber(value,status){
     ?null:Number(value);
 }
 
+// Present the same verified DECIMAL(19,4) value used by classification and
+// exports without rounding it through a binary floating-point number.
+export function formatVerifiedQuantity(value,status){
+  const exact=verifiedDecimal(value,status);
+  if(exact===null)return null;
+  const whole=String(exact/10000n).replace(/\B(?=(\d{3})+(?!\d))/g,',');
+  const fraction=String(exact%10000n).padStart(4,'0').replace(/0+$/,'');
+  return whole+(fraction?'.'+fraction:'');
+}
+
 export function classifyMaterial(material){
   const exactQuantity=verifiedDecimal(
     material.qtyInStock,material.quantityStatus

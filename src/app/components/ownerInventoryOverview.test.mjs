@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  classifyMaterial,buildInventoryOverview
+  classifyMaterial,buildInventoryOverview,formatVerifiedQuantity
 } from "./ownerInventoryOverview.mjs";
 
 const item={
@@ -10,6 +10,14 @@ const item={
   qtyInStock:"20.0000",quantityStatus:"verified",
   threshold:"10.0000",thresholdStatus:"verified"
 };
+
+test('verified quantity display preserves exact stock decimals, zeros and unavailable values',()=>{
+  assert.equal(formatVerifiedQuantity('999999999999999.9999','verified'),'999,999,999,999,999.9999');
+  assert.equal(formatVerifiedQuantity('001234.3400','verified'),'1,234.34');
+  assert.equal(formatVerifiedQuantity('0.0000','verified'),'0');
+  for(const [value,status] of [[null,'verified'],['0','unknown'],['bad','verified'],['-1','verified']])
+    assert.equal(formatVerifiedQuantity(value,status),null);
+});
 
 test("Verified stock above threshold is healthy",()=>{
   assert.equal(classifyMaterial(item).status,"healthy");

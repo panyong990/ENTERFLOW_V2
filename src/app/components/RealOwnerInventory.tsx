@@ -2,7 +2,7 @@ import {useEffect,useState,useRef} from "react";
 import {Boxes,CheckCircle2,AlertTriangle,AlertCircle,X} from "lucide-react";
 import {getInventory} from "../api/inventory.js";
 import {useOwnerReadResource} from "./owner/useOwnerReadResource";
-import {buildInventoryOverview} from "./ownerInventoryOverview.mjs";
+import {buildInventoryOverview,formatVerifiedQuantity} from "./ownerInventoryOverview.mjs";
 
 const statuses=[
   {key:"healthy",label:"In Stock",color:"#15803D"},
@@ -10,10 +10,6 @@ const statuses=[
   {key:"out",label:"Out of Stock",color:"#DC2626"},
   {key:"unknown",label:"Not Recorded",color:"#94A3B8"}
 ] as const;
-
-const number=new Intl.NumberFormat("en-PH",{
-  maximumFractionDigits:8
-});
 
 type Filter={
   kind:"status"|"category";
@@ -255,11 +251,11 @@ export function RealOwnerInventory(){
                     </td>
                     <td className="whitespace-nowrap px-5 py-4 tabular-nums">
                       {row.quantity===null?"Not recorded":
-                        number.format(row.quantity)+" "+row.unit}
+                        formatVerifiedQuantity(row.qtyInStock,row.quantityStatus)+" "+row.unit}
                     </td>
                     <td className="whitespace-nowrap px-5 py-4 tabular-nums">
                       {row.verifiedThreshold===null?"Not recorded":
-                        number.format(row.verifiedThreshold)+" "+row.unit}
+                        formatVerifiedQuantity(row.threshold,row.thresholdStatus)+" "+row.unit}
                     </td>
                     <td className="whitespace-nowrap px-5 py-4 font-semibold"
                       style={{color:statuses.find(s=>s.key===row.status)?.color}}>

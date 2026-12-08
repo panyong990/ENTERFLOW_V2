@@ -15,6 +15,7 @@ export const unavailableMessage = 'This feature is not yet connected to the back
 export function unavailable(..._args: unknown[]) { toast.info(unavailableMessage); return false; }
 const blocked = (..._args: unknown[]): never => { throw new Error(unavailableMessage); };
 export type State = { profile: ClientProfile | null; bundles: OrderBundle[]; notifications: ClientNotification[]; loading: boolean; error: string; refresh: () => void; refreshOnReturn: () => void; refreshOrder: (id: string) => Promise<boolean>; saveProfile: (input: ClientProfileUpdate) => Promise<ClientProfile>; markRead: (id: string) => Promise<void>; realMode: true;
+  orderSummaries?: ClientOrder[];
   getMutationSignal?: () => AbortSignal;
   notificationLoading?: boolean; notificationError?: string; refreshNotifications?: () => void; markingNotifications?: boolean; markAllNotificationsRead?: () => Promise<void> };
 const Context = createContext<State | null>(null);
@@ -65,6 +66,7 @@ export function ClientDataProvider({ children }: { children: ReactNode }) {
   const profileWrites = useRef(0);
   const [profile, setProfile] = useState<ClientProfile | null>(null);
   const [bundles, setBundles] = useState<OrderBundle[]>([]);
+  const [orderSummaries, setOrderSummaries] = useState<ClientOrder[]>([]);
   const [notifications, setNotifications] = useState<ClientNotification[]>([]);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState('');
@@ -172,6 +174,9 @@ export function ClientDataProvider({ children }: { children: ReactNode }) {
       if (revalidationSignal.aborted || signal.aborted) return false;
       if (!context.commit(() => {
         if (canReadProfile && profileWrites.current === 0 && generation === profileGeneration.current) setProfile(nextProfile);
+        // These complete, validated summaries never substitute for canonical
+        // graphs or feed financial projections.
+        setOrderSummaries(orders);
       })) return false;
 
       const versionResult = await versionsRead;
@@ -350,7 +355,7 @@ export function ClientDataProvider({ children }: { children: ReactNode }) {
   };
   const markRead=async(id:string)=>{if(notifications.some(item=>item.id===id&&!item.isRead))await persistNotificationRead([id]);};
   const markAllNotificationsRead=()=>persistNotificationRead(notifications.filter(item=>!item.isRead).map(item=>item.id));
-  return <Context.Provider value={{ profile, bundles, notifications, loading, error, refresh, refreshOnReturn, refreshOrder, saveProfile, markRead, realMode: true, getMutationSignal,
+  return <Context.Provider value={{ profile, bundles, orderSummaries, notifications, loading, error, refresh, refreshOnReturn, refreshOrder, saveProfile, markRead, realMode: true, getMutationSignal,
     notificationLoading,notificationError,markingNotifications,markAllNotificationsRead,refreshNotifications:()=>{const controller=notificationController.current;if(controller)void controller.request({force:!controller.running});} }}>{children}</Context.Provider>;
 }
 export function useOrders(surface: Surface = 'orders') {

@@ -51,7 +51,7 @@ import { readFileAsDataUrl } from "../store/attachments";
 import { ApiError } from "../api/client";
 import { getReferenceData } from "../api/referenceData";
 import { changeClientPassword, passwordValidation } from "./client/password";
-import { clientPortalApi, type ClientInquiryInput, type InquirySketchInput } from "../api/clientPortal";
+import { clientPortalApi, type ClientInquiryInput, type InquirySketchInput, type ClientOrder } from "../api/clientPortal";
 import { recoveryKey, retainRecoveryKey } from "../api/inquiryRecovery";
 import { EngineerSketchSection } from "./EngineerSketches";
 import { displayNumber, product, type ClientView } from "./client/adapters";
@@ -295,16 +295,17 @@ const FILTRATION_RATINGS = [
 ];
 
 function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onTargetHandled }: { clientName: string; onSubmitted: () => void; onPayInvoice: (inquiryId: string) => void; targetInquiryId?: string; onTargetHandled?: () => void }) {
-  const { realMode, loading, error, refresh, refreshOrder } = useClientData();
+  const { realMode, loading, error, refresh, refreshOrder, orderSummaries, bundles } = useClientData();
   const loadProductSketchAttachment = useProductSketchLoader();
   const [reorderSource, setReorderSource] = useState<Inquiry>();
   const [reorderQuantities, setReorderQuantities] = useState<Record<string, number>>();
   const { real, demo, uploadPO, byClient } = useOrders();
   const { submitPurchaseOrder, requestCancellation } = real;
-  const rejectedOrders=byClient(clientName).filter(inquiry=>inquiry.archived&&inquiry.archiveReason==='rejected');
+  const projectedOrders = byClient(clientName).filter(inquiry => !realMode || !(inquiry as ClientView).source.specificationsUnavailable);
+  const rejectedOrders=projectedOrders.filter(inquiry=>inquiry.archived&&inquiry.archiveReason==='rejected');
   const { push: pushNotif } = useNotifications();
   /* Keep released invoices available here after their order advances beyond the active stages. */
-  const myOrders = byClient(clientName).filter((i) =>
+  const myOrders = projectedOrders.filter((i) =>
     (realMode && !(i.archived && i.archiveReason === "rejected"))
     || (i.archived && i.archiveReason === "cancelled")
     || (!i.archived && (
@@ -321,6 +322,11 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
   const [targetReadFailed, setTargetReadFailed] = useState<string | null>(null);
   const [orderSortOrder, setOrderSortOrder] = useState<"newest" | "oldest">("newest");
   const normalizedOrderSearch = orderSearch.trim().toLowerCase();
+  const hydratedIds = new Set(bundles.filter(bundle => !bundle.specificationsUnavailable).map(bundle => bundle.order.id));
+  const pendingOrders = realMode ? (orderSummaries ?? []).filter(row => !hydratedIds.has(row.id)) : [];
+  const pendingActiveOrders = pendingOrders.filter(row => !(row.archivedAt && row.archiveReason === 'rejected'));
+  const hasOrderRows = myOrders.length > 0 || pendingActiveOrders.length > 0;
+  const detailsPending = realMode && (loading || pendingOrders.length > 0 || (!bundles.length && Boolean(error)));
   useEffect(() => {
     if (!targetInquiryId) return;
     const target = myOrders.find((inquiry) => inquiry.id === targetInquiryId);
@@ -369,6 +375,12 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
       : leftSubmittedAt - rightSubmittedAt;
   });
   const [poForId, setPoForId] = useState<string | null>(null);
+  const visibleOrderRows: { id: string; date: number; inquiry?: Inquiry; summary?: ClientOrder }[] = [
+    ...visibleOrders.map(inquiry => ({ id: inquiry.id, date: Date.parse(inquiry.submittedDate) || 0, inquiry })),
+    ...pendingActiveOrders.filter(row => !normalizedOrderSearch || [row.reference, row.legacyReference, row.contactPerson, row.paymentTermLabel, clientName]
+      .some(value => value?.toLowerCase().includes(normalizedOrderSearch)))
+      .map(summary => ({ id: summary.id, date: Date.parse(summary.submittedAt ?? '') || 0, summary })),
+  ].sort((a, b) => orderSortOrder === 'newest' ? b.date - a.date : a.date - b.date);
   const [showWizard, setShowWizard] = useState(false);
   const [showJobs, setShowJobs] = useState(false);
   const [showCreateOptions, setShowCreateOptions] = useState(false);
@@ -448,7 +460,7 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
   };
 
   return (
-    <div className="px-8 py-8 flex flex-col gap-4"><section aria-label="Rejected inquiries">{rejectedOrders.map(inquiry=><article key={inquiry.id} className="rounded border p-4"><b>{inquiry.code} ? Rejected ? {inquiry.archiveDate}</b><p className="whitespace-pre-wrap">{inquiry.archiveNote}</p></article>)}</section>
+    <div className="px-8 py-8 flex flex-col gap-4"><section aria-label="Rejected inquiries">{rejectedOrders.map(inquiry=><article key={inquiry.id} className="rounded border p-4"><b>{inquiry.code} ? Rejected ? {inquiry.archiveDate}</b><p className="whitespace-pre-wrap">{inquiry.archiveNote}</p></article>)}{pendingOrders.filter(row => row.archivedAt && row.archiveReason === 'rejected').map(row => <article key={row.id} className="rounded border p-4"><b>{row.reference} ? Rejected ? {formatWorkflowTimestamp(row.archivedAt)}</b><p className="whitespace-pre-wrap">{row.archiveNote}</p><p role="status">{error ? 'Order details unavailable. Retry to load them.' : 'Loading order details?'}</p></article>)}</section>
       <div className="flex items-center justify-between">
         <div>
           <h2 className="font-syne" style={{ fontSize: 26, fontWeight: 800, color: "#0F172A" }}>My Orders</h2>
@@ -466,19 +478,19 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
       </div>
 
       <div className="flex flex-wrap gap-2">
-        <button onClick={() => setShowTransactions(true)} className="font-dm flex items-center gap-2 px-4 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50" style={{ fontSize: 12, fontWeight: 700, color: "#1A2B4A" }}>
+        <button disabled={detailsPending} onClick={() => setShowTransactions(true)} className="font-dm flex items-center gap-2 px-4 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50" style={{ fontSize: 12, fontWeight: 700, color: "#1A2B4A" }}>
           <ClipboardList size={14} /> View Transaction History
         </button>
       </div>
 
       {realMode && loading && <div role="status">Loading authenticated orders…</div>}
       {realMode && error && <div role="alert">{error} <button onClick={refresh}>Retry</button></div>}
-      {myOrders.length === 0 && !loading && !error && (
+      {!hasOrderRows && !loading && !error && (
         <div className="bg-white rounded-xl border border-slate-200/70 p-10 text-center font-dm" style={{ fontSize: 13, color: "#64748B" }}>
           No active orders yet — click <strong>Create Order</strong> to submit your first inquiry.
         </div>
       )}
-      {myOrders.length > 0 && (
+      {hasOrderRows && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200/70 bg-white p-3">
           <input
             type="search"
@@ -493,6 +505,7 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
             value={orderStatusFilter}
             onChange={(event) => setOrderStatusFilter(event.target.value as ClientOrderStatusId | "all")}
             aria-label="Filter My Orders by status"
+            disabled={detailsPending}
             className="font-dm rounded-md border border-slate-200 bg-white px-3 py-2 outline-none focus:border-slate-400"
             style={{ fontSize: 12, color: "#475569" }}
           >
@@ -532,12 +545,20 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
           </select>
         </div>
       )}
-      {myOrders.length > 0 && visibleOrders.length === 0 && (
+      {detailsPending && hasOrderRows && <p role="status" className="font-dm text-sm text-slate-500">{error ? 'Retry order details to complete status, product and document search results.' : 'Status, product and document search results are still loading.'} Order references are available now.</p>}
+      {hasOrderRows && visibleOrderRows.length === 0 && !detailsPending && (
         <div className="bg-white rounded-xl border border-dashed border-slate-300 p-8 text-center font-dm" style={{ fontSize: 13, color: "#64748B" }}>
           No orders match your search or status filter.
         </div>
       )}
-      {visibleOrders.map((inq) => (
+      {visibleOrderRows.map(({ inquiry: inq, summary }) => summary ? (
+        <article key={summary.id} aria-label={`Order overview ${summary.reference}`} className="rounded-2xl border border-slate-300 bg-slate-50 px-6 py-5 shadow-sm" style={{ borderTop: '4px solid #1A2B4A' }}>
+          <b className="font-dm text-sm text-slate-900">{summary.reference}</b>
+          <p className="font-dm text-xs text-slate-600">{summary.itemCount == null ? 'Product count unavailable' : `${summary.itemCount} product${summary.itemCount === 1 ? '' : 's'}`}</p>
+          <p className="font-dm text-xs text-slate-500">{formatWorkflowTimestamp(summary.submittedAt)}</p>
+          <p role="status" className="mt-2 font-dm text-xs text-slate-600">{error ? 'Order details unavailable. Retry to load them.' : 'Loading order details…'}</p>
+        </article>
+      ) : inq && (
         <ClientOrderCard
           key={inq.id}
           inquiry={inq}
@@ -648,6 +669,7 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
         <ClientTableModal title="Select a Job Order to Reorder" onClose={() => setShowJobs(false)}>
           <JobOrdersTab
             clientName={clientName}
+            detailsPending={detailsPending}
             onContinueReorder={async (inquiry, quantities) => {
               const created = await createReorderInquiry(inquiry, quantities);
               if (created) setShowJobs(false);
@@ -680,29 +702,43 @@ function ClientTableModal({ title, onClose, children, contentClassName = "max-w-
   );
 }
 
-function JobOrdersTab({ clientName, onContinueReorder }: {
+function JobOrdersTab({ clientName, detailsPending, onContinueReorder }: {
   clientName: string;
+  detailsPending: boolean;
   onContinueReorder: (inquiry: Inquiry, quantities: Record<string, number>) => Promise<boolean>;
 }) {
-  const { realMode } = useClientData();
+  const { realMode, error, refresh, refreshOrder } = useClientData();
   const { byClient } = useOrders("jobs");
   /* Derived: this client's JOs that have reached production (jo or beyond). */
   const jobOrders = byClient(clientName).filter((i) => !i.archived && (i.stage === "jo" || i.stage === "in_production" || i.stage === "quality_inspection" || i.stage === "ready_for_dispatch" || i.stage === "dispatched" || i.stage === "delivered" || i.stage === "paid"));
   const [reorderInquiry, setReorderInquiry] = useState<Inquiry | null>(null);
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [isSubmittingReorder, setIsSubmittingReorder] = useState(false);
+  const historyUnavailable = realMode && (detailsPending || Boolean(error));
+  const specificationsReady = (inquiry: Inquiry) => {
+    if (!realMode) return inquiry.products.length > 0;
+    const { source } = inquiry as ClientView;
+    return !source.specificationsUnavailable && !source.errors.includes('order')
+      && source.order.items.length > 0 && source.order.items.length === source.order.itemCount;
+  };
+  const currentSelection = reorderInquiry && jobOrders.find(inquiry => inquiry.id === reorderInquiry.id);
+  const selectionReady = !historyUnavailable && Boolean(currentSelection && specificationsReady(currentSelection)
+    && (!realMode || JSON.stringify((currentSelection as ClientView).source.order.items)
+      === JSON.stringify((reorderInquiry as ClientView).source.order.items)));
 
   const openReorder = (inquiry: Inquiry) => {
+    if (historyUnavailable || !specificationsReady(inquiry)) return;
     const reorder = realMode ? { ...inquiry, products: (inquiry as ClientView).source.order.items.map(product) } : inquiry;
     setReorderInquiry(reorder);
     setQuantities(Object.fromEntries(reorder.products.map((product) => [product.id, String(product.qty)])));
   };
-  const quantitiesAreValid = reorderInquiry !== null
+  const quantitiesAreValid = reorderInquiry !== null && reorderInquiry.products.length > 0
     && reorderInquiry.products.every((product) => {
       const quantity = Number(quantities[product.id]);
       return Number.isInteger(quantity) && quantity >= 10;
     });
   const continueReorder = async () => {
+    if (!selectionReady) return;
     if (!reorderInquiry || !quantitiesAreValid || isSubmittingReorder) {
       toast.error("Enter a whole-number quantity of at least 10 for each product");
       return;
@@ -724,7 +760,11 @@ function JobOrdersTab({ clientName, onContinueReorder }: {
         <h1 className="font-syne" style={{ fontSize: 26, fontWeight: 800, color: "#0F172A" }}>My Job Orders</h1>
         <p className="font-dm mt-0.5" style={{ fontSize: 13, color: "#64748B" }}>Select a previous Job Order to review its product details and set reorder quantities.</p>
       </div>
-      <div className="overflow-hidden rounded-xl border border-slate-200/70 bg-white" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
+      {historyUnavailable && <div role={error ? 'alert' : 'status'} className="font-dm text-sm text-slate-600">
+        {error ? 'Job Order history is unavailable. Retry to load the complete history.' : 'Loading complete Job Order history…'}
+        {error && <button onClick={refresh} className="ml-3 underline">Retry Job Orders</button>}
+      </div>}
+      {!historyUnavailable && <div className="overflow-hidden rounded-xl border border-slate-200/70 bg-white" style={{ boxShadow: "0 1px 2px rgba(15,23,42,0.04)" }}>
         <div className="overflow-x-auto">
         <table className="w-full min-w-[720px]">
           <thead style={{ backgroundColor: "#F4F6F9" }}>
@@ -749,9 +789,10 @@ function JobOrdersTab({ clientName, onContinueReorder }: {
                   <td className="px-4 py-3 font-dm" style={{ fontSize: 13, color: "#475569" }}>{qty} pcs</td>
                   <td className="px-4 py-3"><span className="font-dm px-2.5 py-1 rounded-full" style={{ fontSize: 10, fontWeight: 700, backgroundColor: "#DCFCE7", color: "#15803D" }}>{inq.stage}</span></td>
                   <td className="px-4 py-3">
-                    <button onClick={() => openReorder(inq)} className="flex items-center gap-1 px-3 py-1.5 rounded-md font-dm text-white hover:opacity-90" style={{ fontSize: 11, fontWeight: 700, backgroundColor: "#C8102E", letterSpacing: 0.3 }}>
+                    <button disabled={!specificationsReady(inq)} onClick={() => openReorder(inq)} className="flex items-center gap-1 px-3 py-1.5 rounded-md font-dm text-white hover:opacity-90 disabled:opacity-40" style={{ fontSize: 11, fontWeight: 700, backgroundColor: "#C8102E", letterSpacing: 0.3 }}>
                       <RotateCcw size={12} /> Reorder
                     </button>
+                    {!specificationsReady(inq) && <p role="status">Product specifications unavailable. <button onClick={() => void refreshOrder((inq as ClientView).orderId)} className="underline">Retry product specifications</button></p>}
                   </td>
                 </tr>
               );
@@ -759,7 +800,7 @@ function JobOrdersTab({ clientName, onContinueReorder }: {
           </tbody>
         </table>
         </div>
-      </div>
+      </div>}
       {reorderInquiry && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,0.6)" }} onClick={() => { if (!isSubmittingReorder) setReorderInquiry(null); }}>
           <div className="bg-white rounded-xl w-full max-w-2xl overflow-hidden" style={{ boxShadow: "0 24px 48px rgba(0,0,0,0.3)", maxHeight: "90vh" }} onClick={(event) => event.stopPropagation()}>
@@ -771,6 +812,11 @@ function JobOrdersTab({ clientName, onContinueReorder }: {
               <button onClick={() => setReorderInquiry(null)} disabled={isSubmittingReorder} className="w-8 h-8 rounded-md hover:bg-white/10 flex items-center justify-center text-white disabled:opacity-50" aria-label="Close"><X size={16} /></button>
             </div>
             <div className="p-4 overflow-auto flex flex-col gap-4 sm:p-6" style={{ maxHeight: "calc(90vh - 150px)" }}>
+              {!selectionReady && <div role="alert">
+                {historyUnavailable ? 'Reorder is unavailable until the complete Job Order history is confirmed.' : 'The selected Job Order or its product specifications changed or are unavailable. Close and select the Job Order again.'}
+                {error && <button onClick={refresh} className="ml-3 underline">Retry selected Job Order</button>}
+                {!historyUnavailable && currentSelection && !specificationsReady(currentSelection) && <button onClick={() => void refreshOrder((currentSelection as ClientView).orderId)} className="ml-3 underline">Retry selected specifications</button>}
+              </div>}
               {reorderInquiry.products.map((product, index) => {
                 const dimensions = GROUP_TEMPLATES[groupForType(product.type)].dimensions
                   .map((dimension) => `${DIMENSION_LABELS[dimension]}: ${product[dimension] || "—"}`)
@@ -817,7 +863,7 @@ function JobOrdersTab({ clientName, onContinueReorder }: {
             </div>
             <div className="px-4 py-4 border-t border-slate-200 flex flex-col-reverse justify-end gap-2 sm:flex-row sm:px-6">
               <button onClick={() => setReorderInquiry(null)} disabled={isSubmittingReorder} className="font-dm px-4 py-2.5 rounded-md border border-slate-200 hover:bg-slate-50 disabled:opacity-50" style={{ fontSize: 13, fontWeight: 600, color: "#475569" }}>Cancel</button>
-              <button onClick={continueReorder} disabled={!quantitiesAreValid || isSubmittingReorder} className="font-dm px-5 py-2.5 rounded-md text-white hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed" style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700 }}>{isSubmittingReorder ? "Creating Inquiry..." : "Confirm Reorder"}</button>
+              <button onClick={continueReorder} disabled={!selectionReady || !quantitiesAreValid || isSubmittingReorder} className="font-dm px-5 py-2.5 rounded-md text-white hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed" style={{ backgroundColor: "#C8102E", fontSize: 13, fontWeight: 700 }}>{isSubmittingReorder ? "Creating Inquiry..." : "Confirm Reorder"}</button>
             </div>
           </div>
         </div>
@@ -5279,6 +5325,7 @@ function Txt({ v, onChange }: { v: string; onChange: (v: string) => void }) {
 /* ---------- Main Export ---------- */
 function ClientPortalPages({ onLogout, clientName = "Client" }: { onLogout?: () => void; clientName?: string } = {}) {
   const data = useClientData();
+  const orderViewsPending = data.realMode && (data.loading || data.bundles.some(bundle => bundle.specificationsUnavailable) || (!data.bundles.length && Boolean(data.error)));
   const [tab, setTab] = useState<Tab>("orders");
   const [paymentInvoiceId, setPaymentInvoiceId] = useState<string | null>(null);
   const [targetInquiryId, setTargetInquiryId] = useState<string | undefined>();
@@ -5294,9 +5341,9 @@ function ClientPortalPages({ onLogout, clientName = "Client" }: { onLogout?: () 
       {data.realMode && tab !== 'orders' && data.loading && <div role="status" className="px-8 py-3 font-dm text-sm">Loading orders…</div>}
       {data.realMode && tab !== 'orders' && data.error && <div role="alert" className="px-8 py-3 font-dm text-sm">{data.error}<button className="ml-3 underline" onClick={data.refresh}>Retry</button></div>}
       {tab === "orders" && <OrdersTab clientName={clientName} targetInquiryId={targetInquiryId} onTargetHandled={() => setTargetInquiryId(undefined)} onSubmitted={() => setTab("status")} onPayInvoice={(id) => { setPaymentInvoiceId(id); setTab("accounting"); }} />}
-      {tab === "status" && <StatusTab clientName={clientName} targetInquiryId={targetInquiryId} onTargetHandled={() => setTargetInquiryId(undefined)} />}
-      {tab === "logistics" && <LogisticsTab clientName={clientName} focusOrderId={targetInquiryId} onTargetHandled={() => setTargetInquiryId(undefined)} />}
-      {tab === "accounting" && <ClientAccountingTab clientName={clientName} focusInvoiceId={paymentInvoiceId} onFocusHandled={() => setPaymentInvoiceId(null)} />}
+      {tab === "status" && !orderViewsPending && <StatusTab clientName={clientName} targetInquiryId={targetInquiryId} onTargetHandled={() => setTargetInquiryId(undefined)} />}
+      {tab === "logistics" && !orderViewsPending && <LogisticsTab clientName={clientName} focusOrderId={targetInquiryId} onTargetHandled={() => setTargetInquiryId(undefined)} />}
+      {tab === "accounting" && !orderViewsPending && <ClientAccountingTab clientName={clientName} focusInvoiceId={paymentInvoiceId} onFocusHandled={() => setPaymentInvoiceId(null)} />}
       {tab === "notifications" && (
         <NotificationsCenter
           role="client"

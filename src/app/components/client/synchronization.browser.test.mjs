@@ -72,6 +72,42 @@ async function fixture(t,{accounting=false,settings=false,center=false}={}){
   return {page,errors};
 }
 const tick=page=>page.evaluate(()=>{window.accountingAdvance(61_000);window.accountingTick();});
+test('Client Accounting groups verified setup, activated cycle and paid history by authoritative invoice sections',async t=>{
+ const{page,errors}=await fixture(t,{accounting:true});
+ await page.evaluate(()=>{
+  window.orders=[{id:'19'}];
+  const invoices=['downpayment','downpayment','downpayment','active-cycle','history','history'].map((ledgerSection,index)=>({id:String(69+index),orderId:'19',reference:'INV-'+(69+index),ledgerSection,status:ledgerSection==='history'?'paid':'partially_paid',amount:'1000.00',requiredDownpayment:'200.00',verifiedAmount:ledgerSection==='history'?'1000.00':'200.00',verifiedDownpaymentAmount:'200.00',outstandingAmount:ledgerSection==='history'?'0.00':'800.00',paymentTermCode:'NET30',paymentCycleStartedAt:ledgerSection==='downpayment'?null:'2026-12-06'}));
+  window.orderDetails['19']={id:'19',reference:'INQ-019',stageLabel:'Invoiced',items:[],quotations:[],purchaseOrder:null,jobOrders:[],deliveries:[],invoices,payments:[]};window.actions.refresh();
+ });
+ await page.waitForFunction(()=>window.actions.bundles[0]?.invoices.length===6);
+ assert.match(await page.locator('body').innerText(),/Downpayment\s*3/);
+ await page.getByRole('tab',{name:'Downpayment 3',exact:true}).waitFor();
+ await page.getByRole('tab',{name:'Active Payment Cycle 1',exact:true}).click();
+ await page.getByText('INV-72',{exact:true}).first().waitFor();
+ assert.equal(await page.getByText('INV-72',{exact:true}).count()>0,true);
+ assert.equal(await page.getByText('INV-69',{exact:true}).count(),0);
+ await page.getByRole('tab',{name:'Downpayment 3',exact:true}).click();
+ await page.getByText('INV-69',{exact:true}).first().waitFor();
+ assert.equal(await page.getByText('INV-69',{exact:true}).count()>0,true);
+ assert.equal(await page.getByText('INV-72',{exact:true}).count(),0);
+ assert.equal(await page.getByRole('button',{name:/View Paid Transactions \(2\)/}).count(),1);
+ assert.deepEqual(errors,[]);
+});
+test('actual Client payment history distinguishes recorded types and keeps unclassified proofs unavailable',async t=>{
+  const {page,errors}=await fixture(t,{accounting:true});
+  await page.evaluate(()=>{
+    window.orders=[{id:'19'}];
+    const invoices=[{id:'69',orderId:'19',reference:'INV-069',status:'issued',amount:'1000.00',requiredDownpayment:'200.00',verifiedAmount:'200.00',verifiedDownpaymentAmount:'200.00',outstandingAmount:'800.00',paymentTermCode:'NET30'}];
+    const payments=['DOWNPAYMENT','BALANCE_PAYMENT','FULL_PAYMENT',null].map((paymentType,index)=>({id:String(80+index),invoiceId:'69',paymentType,paidOn:paymentType?'2026-12-06':null,submittedAmount:String(200+index)+'.00',verifiedAmount:paymentType?'200.00':null,verificationStatus:paymentType?'verified':'rejected',submittedAt:'2026-12-06T00:00:00Z'}));
+    window.orderDetails['19']={id:'19',reference:'INQ-019',stageLabel:'Invoiced',items:[],quotations:[],purchaseOrder:null,jobOrders:[],deliveries:[],invoices,payments};
+    window.actions.refresh();
+  });
+  await page.getByText('PAYMENT TYPE UNAVAILABLE · ₱203.00',{exact:true}).waitFor();
+  for(const label of ['DOWNPAYMENT · ₱200.00','BALANCE PAYMENT · ₱201.00','FULL PAYMENT · ₱202.00'])assert.equal(await page.getByText(label,{exact:true}).count(),1);
+  assert.equal(await page.getByText('FULL PAYMENT · ₱203.00',{exact:true}).count(),0);
+  assert.match(await page.locator('body').innerText(),/Payment date unavailable/);
+  assert.deepEqual(errors,[]);
+});
 test('held pre-save profile GET cannot revert confirmed sequential saves or discard order results/drafts',async t=>{
   const {page}=await fixture(t);await page.getByLabel('Unsaved draft').fill('Keep typed draft');
   await page.evaluate(()=>{window.orders=[{id:'19'}];window.orderDetails['19']={id:'19',items:[],quotations:[],purchaseOrder:null,jobOrders:[],deliveries:[],invoices:[],payments:[]};window.holdProfile=true;window.actions.refresh();});await page.waitForFunction(()=>window.held.profile);

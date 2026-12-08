@@ -10,6 +10,7 @@ import { businessPurchaseOrderReferenceSql, purchaseOrderReference, purchaseOrde
 import { validateSalesOrderListQuery } from '../validation/sales.validation.js';
 import { manilaDate, quotationDaysBetween } from '../../../shared/quotationValidity.mjs';
 import {createOrderReadContext} from './order-read-context.js';
+import {ledgerActivationColumns,ledgerLifecycleSql} from './accounting-ledger-policy.js';
 export function termDisplay(row) {
   return {
     ...row,
@@ -502,7 +503,11 @@ for (const addon of q.addons) {
     }, 'delivery'),
     invoices: inquiryId => read(db, async c => {
       await owned(c, inquiryId);
-      const records = await rows(c, `SELECT ${invoiceColumns} FROM ${invoiceFrom} WHERE i.inquiry_id=?${clientId ? " AND v.status IN ('issued','partially_paid','paid')" : ''} ORDER BY v.invoice_id`, [inquiryId]);
+      const records = await rows(c, clientId ? `SELECT e.*, ${ledgerLifecycleSql} ledgerSection FROM (
+        SELECT ${invoiceColumns},EXISTS(SELECT 1 FROM proof_of_payment rp WHERE rp.invoice_id=v.invoice_id AND rp.review_status='pending') hasPendingProof${ledgerActivationColumns}
+        FROM ${invoiceFrom} CROSS JOIN (SELECT UTC_TIMESTAMP(3) ledgerAsOf) clock
+        WHERE i.inquiry_id=? AND v.status IN ('issued','partially_paid','paid')
+      ) e ORDER BY CAST(e.id AS UNSIGNED)` : `SELECT ${invoiceColumns} FROM ${invoiceFrom} WHERE i.inquiry_id=? ORDER BY v.invoice_id`, [inquiryId]);
       const invoices = await presentInvoiceQuotationReferences(c, records);
       if (clientId) {
 for (const record of invoices) {
@@ -563,7 +568,7 @@ for (const record of invoices) {
     }
       }
       return ok(invoices.map(r => {
-        const result = invoiceDisplay(clientId ? pick(r, ['id', 'orderId', 'purchaseOrderId', 'quotationId', 'quotationReference', 'quotationDisplayReference', 'purchaseOrderReference', 'legacyPurchaseOrderReference', 'reference', 'issuedOn', 'issuedAt', 'dueOn', 'paymentCycleStartedAt', 'amount', 'paymentTermCode', 'status', 'requiredDownpayment', 'verifiedDownpaymentAmount', 'verifiedAmount', 'outstandingAmount']) : r);
+        const result = invoiceDisplay(clientId ? pick(r, ['id', 'orderId', 'purchaseOrderId', 'quotationId', 'quotationReference', 'quotationDisplayReference', 'purchaseOrderReference', 'legacyPurchaseOrderReference', 'reference', 'issuedOn', 'issuedAt', 'dueOn', 'paymentCycleStartedAt', 'amount', 'paymentTermCode', 'status', 'requiredDownpayment', 'verifiedDownpaymentAmount', 'verifiedAmount', 'outstandingAmount', 'ledgerSection']) : r);
         return clientId ? {
           ...result,
           officialReceiptDocumentId: r.officialReceiptDocumentId,
@@ -575,12 +580,18 @@ for (const record of invoices) {
     }, 'invoices'),
     payments: inquiryId => read(db, async c => {
       await owned(c, inquiryId);
-      const proofs = await rows(c, `SELECT CAST(r.receipt_id AS CHAR) id,CAST(r.invoice_id AS CHAR) invoiceId,r.amount_declared submittedAmount,r.review_status verificationStatus,r.review_note rejectionReason,r.sent_at submittedAt,r.reviewed_at reviewedAt,CASE WHEN r.review_status='verified' THEN (SELECT SUM(t.amount) FROM payment_transaction t WHERE t.client_receipt_id=r.receipt_id AND t.approval_status='approved') ELSE NULL END verifiedAmount,(SELECT CAST(MIN(f.document_id) AS CHAR) FROM proof_of_payment_file f JOIN document d ON d.document_id=f.document_id AND d.storage_status='available' WHERE f.receipt_id=r.receipt_id) proofFileId FROM proof_of_payment r JOIN sales_invoice v ON v.invoice_id=r.invoice_id JOIN purchase_order p ON p.po_id=v.po_id JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=? ORDER BY r.receipt_id DESC`, [inquiryId]);
+      const proofs = await rows(c, `SELECT CAST(r.receipt_id AS CHAR) id,CAST(r.invoice_id AS CHAR) invoiceId,r.amount_declared submittedAmount,r.review_status verificationStatus,r.review_note rejectionReason,r.sent_at submittedAt,r.reviewed_at reviewedAt,
+        CASE WHEN r.review_status='verified' THEN (SELECT CASE WHEN COUNT(DISTINCT t.transaction_type)=1 THEN
+          CASE MIN(t.transaction_type) WHEN 'DOWNPAYMENT' THEN 'DOWNPAYMENT' WHEN 'BALANCE' THEN 'BALANCE_PAYMENT' WHEN 'FULL_PAYMENT' THEN 'FULL_PAYMENT' ELSE NULL END
+          ELSE NULL END FROM payment_transaction t WHERE t.client_receipt_id=r.receipt_id AND t.invoice_id=r.invoice_id AND t.approval_status='approved') ELSE NULL END paymentType,
+        CASE WHEN r.review_status='verified' THEN (SELECT CASE WHEN COUNT(DISTINCT DATE(t.date_paid))=1 THEN DATE_FORMAT(MIN(t.date_paid),'%Y-%m-%d') ELSE NULL END
+          FROM payment_transaction t WHERE t.client_receipt_id=r.receipt_id AND t.invoice_id=r.invoice_id AND t.approval_status='approved') ELSE NULL END paidOn,
+        CASE WHEN r.review_status='verified' THEN (SELECT SUM(t.amount) FROM payment_transaction t WHERE t.client_receipt_id=r.receipt_id AND t.approval_status='approved') ELSE NULL END verifiedAmount,(SELECT CAST(MIN(f.document_id) AS CHAR) FROM proof_of_payment_file f JOIN document d ON d.document_id=f.document_id AND d.storage_status='available' WHERE f.receipt_id=r.receipt_id) proofFileId FROM proof_of_payment r JOIN sales_invoice v ON v.invoice_id=r.invoice_id JOIN purchase_order p ON p.po_id=v.po_id JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=? ORDER BY r.receipt_id DESC`, [inquiryId]);
       if(proofs.length>1){
         const files=await rows(c,`SELECT CAST(f.receipt_id AS CHAR) receiptId,CAST(f.document_id AS CHAR) fileId,d.uploaded_at uploadedAt FROM proof_of_payment_file f JOIN document d ON d.document_id=f.document_id WHERE f.receipt_id IN (${proofs.map(()=>'?').join(',')}) ORDER BY f.receipt_id,f.document_id`,proofs.map(r=>r.id));
         for(const r of proofs)r.files=files.filter(f=>f.receiptId===r.id).map(({receiptId,...file})=>file);
       }else for (const r of proofs) r.files = await rows(c, 'SELECT CAST(f.document_id AS CHAR) fileId,d.uploaded_at uploadedAt FROM proof_of_payment_file f JOIN document d ON d.document_id=f.document_id WHERE f.receipt_id=? ORDER BY f.document_id', [r.id]);
-      return ok(clientId ? proofs.map(r => pick(r, ['id', 'invoiceId', 'submittedAmount', 'verificationStatus', 'rejectionReason', 'submittedAt', 'reviewedAt', 'verifiedAmount', 'proofFileId', 'files'])) : proofs);
+      return ok(clientId ? proofs.map(r => pick(r, ['id', 'invoiceId', 'paymentType', 'paidOn', 'submittedAmount', 'verificationStatus', 'rejectionReason', 'submittedAt', 'reviewedAt', 'verifiedAmount', 'proofFileId', 'files'])) : proofs);
     }, 'payments'),
     dashboard: () => read(db, async c => {
       requireThat(clientId, 'FORBIDDEN');

@@ -1,3 +1,4 @@
+import { readCompleteOrderPages } from "../../lib/readCompleteOrderPages.ts";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { getSalesOrder, listSalesOrders, mapSalesOrder, rejectSalesInquiry, reviewSalesCancellation } from "../../api/salesOrders.js";
 import type { SalesOrderDetail, SalesOrderListResult, SalesOrderRow } from "../useSalesOrders";
@@ -51,17 +52,11 @@ export function salesHistoryBucket(record: Inquiry) {
 export function useOriginalSalesAdapter() {
   const invoiceGeneration = useSalesInvoiceGeneration();
   const remote = useSalesReadResource<SalesOrderRow[]>("sales-pipeline",true,async signal=>{
-    const rows:SalesOrderRow[]=[];
-    let page=1;
-    while(!signal.aborted){
-      const result=await listSalesOrders({ q: "", status: "all", stage: "all", sort: "submitted-desc", page, pageSize: 100 },signal) as SalesOrderListResult;
-      if(!Array.isArray(result.items)||!Number.isSafeInteger(result.total)||result.total<0||!Number.isSafeInteger(result.pageSize)||result.pageSize<1||result.page!==page)throw new Error("Sales records could not be verified. Retry loading the pipeline.");
-      rows.push(...result.items.map(mapSalesOrder));
-      if (page * result.pageSize >= result.total) break;
-      if(!result.items.length)throw new Error("Sales records changed while loading. Retry the pipeline.");
-      page++;
-    }
-    return Array.from(new Map(rows.map(row=>[row.id,row])).values());
+    const rows = await readCompleteOrderPages((page, pageSize) =>
+      listSalesOrders({ q: "", status: "all", stage: "all", sort: "submitted-desc", page, pageSize }, signal) as Promise<SalesOrderListResult>,
+      signal
+    );
+    return rows.map(mapSalesOrder);
   });
   const state={rows:remote.data??undefined,loading:remote.loading,error:remote.error};
   const refresh=remote.refresh;

@@ -1,5 +1,12 @@
 /** Classify an unpaid invoice using authoritative verified payment totals. */
-export function clientPaymentSection(state) {
+export function clientPaymentSection(state, invoice) {
+  // Real invoices use the same server policy as Accounting, including signed
+  // receipt activation and pending proofs. Missing evidence stays in setup.
+  if (invoice !== undefined) {
+    if (invoice.ledgerSection === 'history') return 'paid';
+    if (invoice.ledgerSection === 'active-cycle') return 'cycle';
+    return 'downpayment';
+  }
   if (state?.state === 'FULLY_PAID' || state?.remainingInvoiceBalance === 0) return 'paid';
 
   const required = Number(state?.requiredDownpaymentAmount);

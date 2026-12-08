@@ -15,7 +15,7 @@ before(async()=>{
         return()=>releases.forEach(release=>release());
       },[a.details.watchOrder,a.details.scope,(a.rows??[]).map(row=>row.id).join(',')]);
       const pending=(a.rows??[]).some(row=>!a.details.records[row.id]&&!a.details.errors[row.id]);
-      return <main><button onClick={a.refresh}>Reconcile list</button><button onClick={()=>a.refreshOrder('1')}>Post mutation read</button><div role="status">{a.loading?'Loading':a.details.loading||pending?'Details':'Ready'}</div><output>{JSON.stringify(a.details.records)}</output><aside>{JSON.stringify(a.details.errors)}</aside><span>{a.rows?.length} rows</span></main>;
+      return <main><button onClick={a.refresh}>Reconcile list</button><button onClick={()=>a.refreshOrder('1')}>Post mutation read</button><div role="status">{a.loading?'Loading':a.details.loading||pending?'Details':'Ready'}</div><output>{JSON.stringify(a.details.records)}</output><aside>{JSON.stringify(a.details.errors)}</aside>{a.error&&<div role="alert">{a.error}</div>}<span>{a.rows?.length ?? 0} rows</span></main>;
     }
     createRoot(document.getElementById('root')).render(location.pathname==='/pipeline'?<Pipeline/>:location.pathname==='/calendar'?<SalesProductionCalendarMini dueDate="2026-12-10"/>:<Resource/>);`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',define:{'import.meta.env.DEV':'true'},plugins:[{name:'session-fixture',setup(b){b.onResolve({filter:/\/store\/session$/},a=>({path:a.path,namespace:'fixture'}));b.onLoad({filter:/.*/,namespace:'fixture'},()=>({resolveDir:process.cwd(),loader:'js',contents:`import{useState,useEffect}from'react';export function useSession(){const[id,setId]=useState('9');useEffect(()=>{const f=()=>setId('10');window.addEventListener('test-session',f);return()=>window.removeEventListener('test-session',f);},[]);return {mode:location.search==='?demo'?'demo':'real',role:location.search==='?owner'?'owner':'sales',userId:id};}`}));}}]});
   server=createServer((req,res)=>{res.setHeader('Content-Type','text/html');res.end('<div id="root"></div><script>'+bundle.outputFiles[0].text+'</script>');});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${server.address().port}`;browser=await chromium.launch({headless:true});
@@ -77,4 +77,28 @@ test('mini calendar refresh preserves chosen month/day and stays read-only',asyn
 });
 test('Sales automatic scheduler is disabled for Owner and Demo consumers of the shared read hook',async t=>{
   for(const mode of ['owner','demo']){const {page,calls}=await open(t,'/resource?'+mode);await waitReady(page);const before=calls.length;await page.evaluate(()=>{window.advance(61000);window.tick();window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));});await page.waitForTimeout(80);assert.equal(calls.length,before);}
+});
+
+test('pipeline rejects an overlapping last page and can reload the complete snapshot',async t=>{
+  let overlaps=true;
+  const population=Array.from({length:101},(_,i)=>row(i+1));
+  const {page,calls}=await open(t,'/pipeline',async(route,{call})=>{
+    if(call.path==='/api/sales/orders'){
+      const pageNumber=Number(call.query.page);
+      const items=pageNumber===1?population.slice(0,100):[population[overlaps?99:100]];
+      await send(route,{items,total:101,page:pageNumber,pageSize:100});
+      return true;
+    }
+    const match=/\/orders\/(\d+)$/.exec(call.path);
+    if(!match)return false;
+    await send(route,detail(population[Number(match[1])-1]));
+    return true;
+  });
+  await page.getByRole('alert').waitFor();
+  assert.equal(await page.getByText('0 rows',{exact:true}).count(),1);
+  assert.equal(calls.filter(c=>/\/orders\/\d+$/.test(c.path)).length,0);
+  overlaps=false;
+  await page.getByRole('button',{name:'Reconcile list'}).click();
+  await page.getByText('101 rows',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('alert').count(),0);
 });

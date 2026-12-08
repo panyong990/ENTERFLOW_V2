@@ -203,7 +203,10 @@ test('uncertain payment review blocks duplicate submissions and focus reads unti
   let posts=0;
   const {page,calls}=await open(t,{custom:async route=>{if(route.request().method()==='POST'){posts++;await send(route,null,503);return true;}return false;}});
   await setup(page).getByText('INV-001',{exact:true}).waitFor();await setup(page).getByRole('button',{name:'View All',exact:true}).click();await page.getByText('Showing 1–10 of 130 invoices.').waitFor();await setup(page).getByText('INV-001',{exact:true}).click();await setup(page).locator('button[aria-controls="invoice-details-active-downpayment-1-proof-10001"]').click();const verify=setup(page).getByRole('button',{name:'VERIFY PAYMENT',exact:true}).first();await verify.click();await page.getByText('Payment status requires a fresh record check.').waitFor();assert.equal(await verify.isDisabled(),true);const reads=calls.length;
-  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.waitForTimeout(150);assert.equal(calls.length,reads);assert.equal(posts,1);await page.getByRole('button',{name:'Retry',exact:true}).click();await page.getByText('Showing 1–10 of 130 invoices.').waitFor();await page.getByText('Payment status requires a fresh record check.').waitFor({state:'hidden'});assert.equal(await verify.isDisabled(),false);assert.equal(posts,1);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.waitForTimeout(150);assert.equal(calls.length,reads);assert.equal(posts,1);await page.getByRole('button',{name:'Retry',exact:true}).click();await page.getByText('Showing 1–10 of 130 invoices.').waitFor();// The banner also hides while Retry is loading. Wait for this proof's
+  // review action to become available after the authoritative read.
+  await verify.and(page.locator(':enabled')).waitFor();
+  assert.equal(await verify.isDisabled(),false);assert.equal(posts,1);
 });
 
 test('periodic ledger reads preserve selected page/search, expanded rows and global totals through background failure',async t=>{

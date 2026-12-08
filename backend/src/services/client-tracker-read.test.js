@@ -18,7 +18,7 @@ test('client invoices expose only the approved DOWNPAYMENT aggregate and retain 
   assert.equal(invoice.verifiedDownpaymentAmount, '20.00'); assert.equal(invoice.verifiedAmount, '90.00');
   assert.equal(invoice.requiredDownpayment, '20.00'); assert.equal(invoice.purchaseOrderId, '16'); assert.equal(invoice.status, 'issued');
   assert.equal(Object.hasOwn(invoice, 'internalNotes'), false); assert.equal(Object.hasOwn(invoice, 'recordedBy'), false);
-  const query = h.calls.find(call => call.sql.startsWith('SELECT CAST(v.invoice_id'));
+  const query = h.calls.find(call => call.sql.startsWith('SELECT CAST(v.invoice_id') || call.sql.startsWith('SELECT e.*, CASE'));
   assert.match(query.sql, /SUM\(t.amount\) FROM payment_transaction t WHERE t.invoice_id=v.invoice_id AND t.transaction_type='DOWNPAYMENT' AND t.approval_status='approved'/);
   assert.match(query.sql, /v.status IN \('issued','partially_paid','paid'\)/);
   assert(h.calls.every(call => call.sql === 'RELEASE' || call.sql.trimStart().startsWith('SELECT')));

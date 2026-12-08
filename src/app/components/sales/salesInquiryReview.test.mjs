@@ -28,7 +28,7 @@ test('Sales review uses the existing authenticated order list and detail APIs', 
   assert.match(adapter, /listSalesOrders/);
   assert.match(adapter, /getSalesOrder\(inquiry\.id\)/);
   assert.match(adapter, /originalSalesInquiry\(detail \? \{ \.\.\.row, \.\.\.detail \} : row, detail\)/);
-  assert.match(adapter, /page \* result\.pageSize >= result\.total/);
+  assert.match(adapter, /readCompleteOrderPages\(/);
   assert.match(salesApi, /\/api\/sales\/orders/);
   assert.match(salesApi, /getSalesOrder/);
 });

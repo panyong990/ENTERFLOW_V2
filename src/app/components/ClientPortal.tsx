@@ -4232,6 +4232,7 @@ function inquiryToClientInvoice(inq: Inquiry) {
     paidDate: inq.paidAt ?? "",
     payments: paymentRecords(inq),
     paymentState: state,
+    paymentSection: clientPaymentSection(state, "source" in inq ? (inq as ClientView).sourceInvoice ?? {} : undefined),
     paymentCycleActive: "source" in inq ? Boolean(inq.paymentCycleStartedAt) : hasValidSignedDeliveryReceipt(inq)
       && inq.paymentCycleStartedAt === inq.signedDeliveryReceiptReceivedAt,
     submissionAllowance: paymentSubmissionAllowance(inq),
@@ -4259,7 +4260,7 @@ const clientInvoiceStatusStyles: Record<ClientInvoiceStatus, { bg: string; fg: s
 
 function clientInvoiceStatus(row: ReturnType<typeof inquiryToClientInvoice>): ClientInvoiceStatus {
   const { paymentState: state, payments, paymentCycleActive } = row;
-  if (state.state === "FULLY_PAID") return "Fully Paid";
+  if (row.paymentSection === "paid") return "Fully Paid";
   if (payments.some((payment) => payment.verificationStatus === "pending")) return "Awaiting Verification";
   if (state.currentPaymentType === "BALANCE_PAYMENT" && !paymentCycleActive) return "Awaiting Signed DR";
   if (state.totalVerifiedPayments > 0 && state.currentPaymentType !== null) return "Partial";
@@ -4288,10 +4289,10 @@ function ClientAccountingTab({ clientName, focusInvoiceId, onFocusHandled }: { c
     row,
   ])).values());
 
-  const activeRows = rows.filter(r => clientPaymentSection(r.paymentState) !== "paid");
-  const downpaymentRows = activeRows.filter(r => clientPaymentSection(r.paymentState) === "downpayment");
-  const cycleRows = activeRows.filter(r => clientPaymentSection(r.paymentState) === "cycle");
-  const historyRows = rows.filter(r => clientPaymentSection(r.paymentState) === "paid");
+  const activeRows = rows.filter(r => r.paymentSection !== "paid");
+  const downpaymentRows = activeRows.filter(r => r.paymentSection === "downpayment");
+  const cycleRows = activeRows.filter(r => r.paymentSection === "cycle");
+  const historyRows = rows.filter(r => r.paymentSection === "paid");
   const sectionRows = paymentSection === "all" ? activeRows : paymentSection === "downpayment" ? downpaymentRows : cycleRows;
   const visibleRows = (view === "active" ? sectionRows : historyRows)
     .filter((row) => statusFilter === "All" || clientInvoiceStatus(row) === statusFilter);
@@ -4307,7 +4308,7 @@ function ClientAccountingTab({ clientName, focusInvoiceId, onFocusHandled }: { c
         || (inquiry as ClientView).sourceInvoice?.id === focusInvoiceId)));
     const target = activeRows.find((row) => row.id === targetInquiry?.id);
     if (!target) return;
-    const section = clientPaymentSection(target.paymentState);
+    const section = target.paymentSection;
     if (section === "downpayment" || section === "cycle") setPaymentSection(section);
     setView("active");
     setStatusFilter("All");
@@ -4655,13 +4656,15 @@ function ClientAccountingTab({ clientName, focusInvoiceId, onFocusHandled }: { c
                                       ? "DOWNPAYMENT"
                                       : payment.paymentType === "BALANCE_PAYMENT"
                                         ? "BALANCE PAYMENT"
-                                        : "FULL PAYMENT";
+                                        : payment.paymentType === "FULL_PAYMENT"
+                                          ? "FULL PAYMENT"
+                                          : "PAYMENT TYPE UNAVAILABLE";
                                     return (
                                       <div key={payment.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                                         <div className="min-w-0">
                                           <div className="font-dm text-xs font-bold text-slate-800">{paymentTypeName} · ₱{payment.submittedAmount.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                                           <div className="font-dm text-[11px] text-slate-500">
-                                            {payment.invoiceNo ?? r.inv ?? "Invoice unavailable"} · {payment.paymentDate}
+                                            {payment.invoiceNo ?? r.inv ?? "Invoice unavailable"} · {payment.paymentDate ?? "Payment date unavailable"}
                                             {payment.method ? ` · ${payment.method}` : ""}{payment.referenceNumber ? ` · Ref ${payment.referenceNumber}` : ""}
                                             {payment.verificationStatus === "verified" && payment.verifiedAmount !== undefined
                                               ? ` · Verified ₱${payment.verifiedAmount.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`

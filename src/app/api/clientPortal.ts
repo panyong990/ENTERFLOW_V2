@@ -63,12 +63,13 @@ export interface ClientShipment {
   trackingLink?: string | null;
    statusCode?: string; id: string; orderId: string; jobOrderId: string; deliveryMethodLabel: string; status?: string; trackingReference: string | null; estimatedDeliveryDate: string | null; expectedPickupDate: string | null; dispatchedAt?: string | null; deliveredAt?: string | null }
 export interface ClientInvoice {
+      ledgerSection?: 'downpayment' | 'active-cycle' | 'history';
       officialReceiptDocumentId?: string | null;
       officialReceiptReference?: string | null;
       officialReceiptIssuedAt?: string | null;
       officialReceiptStatus?: "issued" | "not_issued" | "conflict" | "unavailable";
      orderId?: string; quotationId?: string; quotationReference?: string; quotationDisplayReference?: string; issuedAt?: string | null; purchaseOrderId?: string; purchaseOrderReference?: string; status?: string; verifiedDownpaymentAmount?: string; verifiedAmount?: string; outstandingAmount?: string; id: string; reference: string; issuedOn: string; dueOn: string | null; paymentTermLabel: string; amount: string; requiredDownpayment: string; paymentCycleStartedAt: string | null; sentAt?: string | null }
-export interface ClientPayment { id: string; invoiceId: string | null; paymentType: string; submittedAmount: string; verifiedAmount: string | null; method: string | null; referenceNumber: string | null; rejectionReason?: string | null; proofFileId?: string | null; proofFilename?: string | null; paidOn: string; verificationStatus: string; submittedAt: string | null; reviewedAt?: string | null; files?: { fileId: string; uploadedAt?: string | null }[] }
+export interface ClientPayment { id: string; invoiceId: string | null; paymentType: string | null; submittedAmount: string; verifiedAmount: string | null; method: string | null; referenceNumber: string | null; rejectionReason?: string | null; proofFileId?: string | null; proofFilename?: string | null; paidOn: string | null; verificationStatus: string; submittedAt: string | null; reviewedAt?: string | null; files?: { fileId: string; uploadedAt?: string | null }[] }
 export interface ClientNotification { id: string; category: string; title: string; message: string; searchText?: string; type: string | null; orderId: string | null; invoiceId?: string | null; clientId: string | null; createdAt: string; readAt: string | null; isRead: boolean }
 export interface ClientDashboard { activeOrders: number; pendingInquiries: number; sentQuotations: number; openInvoices: number; recentOrderActivity: Pick<ClientOrder, "id" | "reference" | "stageLabel" | "updatedAt" | "submittedAt">[]; upcomingDeliveries: ClientShipment[] }
 export interface ClientInquiryProductInput {

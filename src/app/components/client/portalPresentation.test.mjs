@@ -86,6 +86,6 @@ test("Real Company Settings preserve read-only identity and support only the app
 test("authenticated Client data is read from scoped APIs without Demo data adapters", async () => {
   const provider = await readFile(new URL("./data.tsx", import.meta.url), "utf8");
   assert.match(provider, /clientPortalApi\.profile\(signal\)/);
-  assert.match(provider, /clientPortalApi\.orders\(\{ page, pageSize: 100, status: 'all', sort: 'submitted-desc' \}, signal\)/);
+  assert.match(provider, /clientPortalApi\.orders\(\{ page, pageSize, status: 'all', sort: 'submitted-desc' \}, signal\)/);
   assert.doesNotMatch(provider, /from ['"].*demoData/);
 });

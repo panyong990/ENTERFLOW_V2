@@ -84,7 +84,7 @@ function harness({ deliveryMethods = [], profileRows = [], orderRows = [], itemR
         assert.match(sql, /FROM delivery d JOIN job_order/);
         return [sql.includes('WHERE i.client_id=? AND d.status') ? deliveryRows : shipmentRows];
       }
-      if (sql.startsWith('SELECT CAST(v.invoice_id AS CHAR)')) {
+      if (sql.startsWith('SELECT CAST(v.invoice_id AS CHAR)') || sql.startsWith('SELECT e.*, CASE')) {
         assert.match(sql, /FROM sales_invoice v JOIN purchase_order/);
         return [invoiceRows.map(r => ({...r,outstandingAmount:r.outstandingAmount??r.amount??'0.00',verifiedAmount:r.verifiedAmount??'0.00'}))];
       }

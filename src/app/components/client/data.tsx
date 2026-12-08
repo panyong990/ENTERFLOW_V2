@@ -1,3 +1,4 @@
+import { readCompleteOrderPages } from "../../lib/readCompleteOrderPages.ts";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { clientPortalApi, type ClientProfile, type ClientProfileUpdate, type ClientNotification, type ClientInquiryInput, type ClientInquiryCreated, type ClientOrder, type ClientOrderDetail, type ClientInvoice, type ClientQuotationDecision, type InquirySketchInput } from '../../api/clientPortal';
@@ -19,16 +20,6 @@ export type State = { profile: ClientProfile | null; bundles: OrderBundle[]; not
 const Context = createContext<State | null>(null);
 export function useOptionalClientData() { return useContext(Context); }
 export function useClientData() { const data = useContext(Context); if (!data) throw new Error('Client data provider required'); return data; }
-async function allPages<T>(read: (page: number) => Promise<{ items: T[]; total: number; page: number; pageSize: number }>, signal: AbortSignal) {
-  const items: T[] = [];
-  for (let page = 1; !signal.aborted; page++) {
-    const result = await read(page);
-    items.push(...result.items);
-    if (items.length >= result.total) return items;
-    if (!result.items.length || result.page !== page) throw new Error('The service returned an incomplete page. Refresh to retry.');
-  }
-  throw new Error('Request cancelled');
-}
 function reportOrderReadFailure(cause: unknown) {
   if (cause instanceof ApiError && cause.requestId) {
     console.warn('Client order read failed', { requestId: cause.requestId, status: cause.status });
@@ -157,7 +148,7 @@ export function ClientDataProvider({ children }: { children: ReactNode }) {
     const generation = profileGeneration.current;
     const canReadProfile = profileWrites.current === 0;
     try {
-      const ordersRead = allPages(page => clientPortalApi.orders({ page, pageSize: 100, status: 'all', sort: 'submitted-desc' }, signal), signal);
+      const ordersRead = readCompleteOrderPages((page, pageSize) => clientPortalApi.orders({ page, pageSize, status: 'all', sort: 'submitted-desc' }, signal), signal);
       // Owned IDs come from the complete list, not the profile. Start their
       // version reads as soon as that list is available, overlapping a slower
       // profile. Both prerequisites still gate every detail and publication.

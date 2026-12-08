@@ -111,7 +111,9 @@ test('Owner inventory unknown is not zero/healthy; same-scope failure retains a 
 });
 
 for(const kind of ['movements','shortages','production','stages','logistics','sales','executive'])test(`Owner ${kind}: held old month cannot commit to replacement scope; new account clears snapshot`,async t=>{
-  const {page,errors}=await fixture(t,kind);assert.ok(await page.evaluate(()=>window.resourceResult.data));
+  const {page,errors}=await fixture(t,kind);
+  await page.waitForFunction(()=>window.resourceResult?.data!=null&&!window.resourceResult.loading&&!window.resourceResult.refreshing);
+  assert.ok(await page.evaluate(()=>window.resourceResult.data));
   await page.evaluate(()=>{window.hold=true;window.accountingAdvance(16_000);window.dispatchEvent(new Event('focus'));});await page.waitForFunction(()=>window.pending.length>0);
   await page.evaluate(kind=>window.mount(kind,'2027-01'),kind);await page.waitForTimeout(50);
   assert.equal(await page.evaluate(()=>window.resourceResult.data),null,'prior month must clear while new read is held');

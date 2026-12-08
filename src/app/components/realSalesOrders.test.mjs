@@ -22,9 +22,9 @@ test('Real Sales uses the original status filters and loads all authenticated re
   }
   assert.match(screen, /aria-label="Filter Sales & Orders by status"/);
   assert.match(screen, /matchesSalesOrdersStatus\(i, statusFilter\)/);
-  assert.match(adapter, /listSalesOrders\(\{ q: "", status: "all", stage: "all", sort: "submitted-desc", page, pageSize: 100 \}/);
-  assert.match(adapter, /page \* result\.pageSize >= result\.total/);
-  assert.match(adapter, /new Map\(rows\.map/);
+  assert.match(adapter, /listSalesOrders\(\{ q: "", status: "all", stage: "all", sort: "submitted-desc", page, pageSize \}/);
+  assert.match(adapter, /readCompleteOrderPages\(/);
+  assert.match(adapter, /return rows\.map\(mapSalesOrder\)/);
 });
 
 test('Original Sales history separates pending cancellation, cancelled, rejected, and completed records', () => {

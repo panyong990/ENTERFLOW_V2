@@ -1,3 +1,4 @@
+import { currentCompanyAddressSql, readWithCompanyAddress } from '../services/company-address-projection.js';
 import { purchaseOrderReferenceSql as drPurchaseOrderReferenceSql } from './purchase-order-reference.js';
 import { ok, read, rows, one, id, text, object, requireThat, paging, transaction, lockInquiry, inquiryFor, insert, changed, audit, notifyClient, notifyRole, reference, date, failure } from './core.js';
 import { deliveryFrom, deliveryColumns } from './reads.js';
@@ -162,13 +163,13 @@ export function createShipmentReadService({
     getShipment: (actor, target) => read(db, async c => {
       authorized(actor);
       requireThat(id(target));
-      const printColumns = ['warehouse', 'accounting'].includes(roleCode) ? `,${roleCode === 'accounting' ? drPurchaseOrderReferenceSql() : 'p.po_no'} purchaseOrderReference,
+      const printColumns = structured => ['warehouse', 'accounting'].includes(roleCode) ? `,${roleCode === 'accounting' ? drPurchaseOrderReferenceSql() : 'p.po_no'} purchaseOrderReference,
     ${roleCode === 'accounting' ? "NULLIF(TRIM(q.place_of_delivery),'') placeOfDelivery,j.payment_terms paymentTermCode," : "NULLIF(TRIM(q.place_of_delivery),'') deliveryAddress,"}i.contact_person contactPerson,
         (SELECT CASE WHEN COUNT(*)=1 THEN MAX(si.invoice_no) ELSE NULL END FROM sales_invoice si WHERE si.po_id=p.po_id) salesInvoiceReference,
         (SELECT CAST(COUNT(*) AS CHAR) FROM sales_invoice si WHERE si.po_id=p.po_id) salesInvoiceCount,
-        CONCAT_WS(', ',NULLIF(c.address_line1,''),NULLIF(c.address_line2,''),NULLIF(c.city_province,''),NULLIF(c.zip_code,'')) clientAddress` : '';
+        ${currentCompanyAddressSql('c.', structured)} clientAddress` : '';
       const completionColumns=roleCode==='logistics'?`,${shipmentCompletionSql} completedAt,${fulfillmentCompletionSql} fulfillmentCompletedAt`:'';
-      const d = await one(c, `SELECT ${deliveryColumns}${printColumns}${accountingColumns}${logisticsColumns}${completionColumns} FROM ${deliveryFrom} WHERE d.delivery_id=?${handoffOnly ? ' AND ' + handoff : ''}${printedWaybillOnly ? ' AND EXISTS(SELECT 1 FROM waybill aw WHERE aw.delivery_id=d.delivery_id AND aw.printed_at IS NOT NULL)' : ''}`, [target]);
+      const d = await readWithCompanyAddress(structured => one(c, `SELECT ${deliveryColumns}${printColumns(structured)}${accountingColumns}${logisticsColumns}${completionColumns} FROM ${deliveryFrom} WHERE d.delivery_id=?${handoffOnly ? ' AND ' + handoff : ''}${printedWaybillOnly ? ' AND EXISTS(SELECT 1 FROM waybill aw WHERE aw.delivery_id=d.delivery_id AND aw.printed_at IS NOT NULL)' : ''}`, [target]));
       requireThat(d, 'NOT_FOUND');
       const waybills = await rows(c, `SELECT CAST(waybill_id AS CHAR) id,CAST(delivery_id AS CHAR) shipmentId,waybill_no reference,${roleCode === 'warehouse' ? 'qr_identifier qrIdentifier,' : ''}printed_at printedAt FROM waybill WHERE delivery_id=?`, [target]);
       const deliveryReceipts = await rows(c, 'SELECT CAST(delivery_receipt_id AS CHAR) id,dr_no reference,CAST(document_id AS CHAR) documentId,generated_at generatedAt FROM delivery_receipt WHERE delivery_id=?', [target]);

@@ -4,6 +4,7 @@ import { createApp } from '../app.js';
 import { createAuthRouter } from './auth.routes.js';
 import { createRegistrationRateLimit } from '../middleware/registration-rate-limit.middleware.js';
 import { validateRegistration } from '../validation/registration.validation.js';
+import { createRegistrationAvailabilityHandler } from '../services/registration-availability.js';
 
 const ORIGIN = 'http://localhost:5173';
 const TOKEN = 'b'.repeat(64);
@@ -85,6 +86,32 @@ test('unauthenticated registration succeeds without session creation or cookie c
   assert.equal(h.calls.session, 0);
   const me = await h.request('/me', { method: 'GET', body: undefined });
   assert.equal(me.status, 401);
+});
+
+test('availability handles case and trailing slash, parser failures, and same-origin checks without caching', async t => {
+  let reads = 0;
+  const availabilityHandler = createRegistrationAvailabilityHandler({ db: {
+    async getConnection() {
+      return { async execute() { reads++; return [[{ conflict: 0 }]]; }, release() {} };
+    },
+  } });
+  const h = await harness(t, { router: { availabilityHandler } });
+  const path = '/REGISTER/availability/';
+  const body = JSON.stringify({ field: 'username', value: 'example-user' });
+  for (const [options, status] of [
+    [{ body: '{"value":"private-test-password",' }, 400],
+    [{ body: JSON.stringify({ field: 'username', value: 'x'.repeat(4097) }) }, 413],
+    [{ body, headers: { Origin: 'https://other.invalid' } }, 403],
+  ]) {
+    const response = await h.request(path, options);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    await json(response, status);
+  }
+  assert.equal(reads, 0);
+  const response = await h.request(path, { body });
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await response.json(), { success: true, data: { available: true } });
+  assert.equal(reads, 1);
 });
 
 for (const [name, body] of [

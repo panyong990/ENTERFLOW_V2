@@ -276,7 +276,7 @@ test('database-free unified Client registration to Sales quotation workflow', as
     companyName: 'Unified Workflow Company',
     companyAddress: '200 Workflow Avenue, Manila',
     representativeFirstName: 'Workflow', representativeMiddleName: null, representativeLastName: 'Contact',
-    phone: '+63 900 000 0001',
+    phone: '+63 917 555 0001',
     username: 'workflow_client',
     email: 'workflow@example.invalid',
     password: 'WorkflowPassword123!',
@@ -365,7 +365,7 @@ test('database-free unified Client registration to Sales quotation workflow', as
 
   const rejectedRegistration = { companyName: 'Rejected Workflow Company', companyAddress: 'Rejected Road, Manila',
     representativeFirstName: 'Rejected', representativeMiddleName: null, representativeLastName: 'Contact',
-    phone: '+63 900 000 0002', username: 'rejected_workflow', email: 'rejected-workflow@example.invalid',
+    phone: '+63 917 555 0002', username: 'rejected_workflow', email: 'rejected-workflow@example.invalid',
     password: 'RejectedPassword123!' };
   assert.equal((await request('/api/auth/register', { method: 'POST', body: rejectedRegistration })).status, 201);
   const rejectedList = await request('/api/client-applications?limit=10', { cookie: adminCookie });

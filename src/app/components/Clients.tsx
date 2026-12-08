@@ -79,7 +79,11 @@ function readSalesEditableProfile(
     addressLine1: profile.addressLine1 ?? null,
     addressLine2: profile.addressLine2 ?? null,
     cityProvince: profile.cityProvince ?? null,
-    postalCode: profile.postalCode ?? null
+    postalCode: profile.postalCode ?? null,
+    province: profile.province,
+    cityMunicipality: profile.cityMunicipality,
+    barangay: profile.barangay,
+    companyAddress: profile.companyAddress
   };
 }
 
@@ -241,7 +245,7 @@ export function Clients() {
     contact: ownerReal ? row.contactPerson?.trim() ?? "" : row.contactPerson ?? "",
     email: row.email ?? "",
     phone: ownerReal ? row.phone?.trim() ?? "" : row.phone ?? "",
-    address: [row.addressLine1, row.addressLine2, row.cityProvince, row.postalCode]
+    address: row.companyAddress ?? [row.addressLine1, row.addressLine2, row.cityProvince, row.postalCode]
       .map(value => ownerReal ? value?.trim() : value).filter(Boolean).join(", "),
     since: ownerReal ? formatWorkflowDate(row.joinedOn, "—") : row.joinedOn ?? row.createdAt.slice(0, 10),
     totalOrders: row.totalOrders ?? null,
@@ -468,7 +472,7 @@ export function Clients() {
             setSelected(previous => previous?.id === profile.id ? {
               ...previous,
               industry: profile.industry ?? "",
-              address: [
+              address: profile.companyAddress ?? [
                 profile.addressLine1,
                 profile.addressLine2,
                 profile.cityProvince,

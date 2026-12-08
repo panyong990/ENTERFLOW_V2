@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { registrationIdentityLockName } from '../backend/src/services/registration.service.js';
 import { hashPassword as argon2idHashPassword } from '../backend/src/services/password.service.js';
+import { newPasswordError, passwordMinimum, passwordMaximum } from '../src/app/lib/registrationPolicy.mjs';
 
 export const EMPLOYEE_ACCOUNTS = Object.freeze([
   Object.freeze({ username: 'Admin', roleCode: 'admin', name: 'Admin', email: 'admin@enterflow.test', department: 'Administration', jobTitle: 'Administrator' }),
@@ -102,8 +103,10 @@ export function validateInitialPasswords(passwords) {
 export function validateInitialPassword(password, accountIndex, previousPasswords = []) {
   const invalid = rule => { throw new ProvisioningError('INVALID_INITIAL_PASSWORDS', { accountIndex, rule }); };
   if (typeof password !== 'string' || password.length === 0) invalid('EMPTY');
-  if (password.length < 8) invalid('TOO_SHORT');
-  if (password.length > 1024) invalid('TOO_LONG');
+  const length = [...password].length;
+  if (length < passwordMinimum) invalid('TOO_SHORT');
+  if (length > passwordMaximum) invalid('TOO_LONG');
+  if (newPasswordError(password)) invalid('WEAK_OR_INVALID');
   if (previousPasswords.includes(password)) invalid('REUSED');
 }
 
@@ -118,8 +121,9 @@ export function initialPasswordErrorMessage(error) {
   const rules = {
     ACCOUNT_COUNT: 'Exactly eight initial passwords are required.',
     EMPTY: 'A nonempty password is required.',
-    TOO_SHORT: 'Use at least 8 characters.',
+    TOO_SHORT: 'Use at least 15 characters.',
     TOO_LONG: 'Use at most 1024 characters.',
+    WEAK_OR_INVALID: 'Use a valid, less common password.',
     REUSED: 'Use a distinct initial password for each account; this password repeats an earlier account.',
     CONFIRMATION_MISMATCH: 'Password and confirmation must match exactly, including spaces.'
   };

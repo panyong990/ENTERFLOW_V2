@@ -7,6 +7,8 @@ import {
 } from '../validation/client-applications.validation.js';
 import { composeRepresentativeName } from '../validation/registration.validation.js';
 import { readWithRegistrationProfile, representativeProjection } from './registration-profile-projection.js';
+import { readWithCompanyAddress } from './company-address-projection.js';
+import { validateCompanyAddress } from '../validation/company-address.validation.js';
 
 const failure = (code, message) => ({ success: false, code, message });
 const unavailable = () => failure('SERVICE_UNAVAILABLE', 'Application review service is temporarily unavailable.');
@@ -16,17 +18,29 @@ const outcomeUnknown = () => failure('DECISION_OUTCOME_UNKNOWN', 'Decision outco
 const timestamp = column => `LEFT(DATE_FORMAT(${column}, '%Y-%m-%d %H:%i:%s.%f'), 23)`;
 // Explicit safe columns in SQL AND output. No SELECT * or credential projections.
 const applicationProfile = enhanced => enhanced ? `, company_address AS companyAddress${representativeProjection()}` : '';
-const publicColumns = enhanced => `CAST(application_id AS CHAR) AS id, company_name AS companyName,
-  contact_person AS contactPerson${applicationProfile(enhanced)},
+const publicColumns = (enhanced, hasIndustry) => `CAST(application_id AS CHAR) AS id, company_name AS companyName,
+  contact_person AS contactPerson${applicationProfile(enhanced)}${hasIndustry ? ', industry' : ''},
   email, username, phone, application_status AS status,
   ${timestamp('submitted_at')} AS submittedAt, ${timestamp('reviewed_at')} AS decidedAt,
   CAST(reviewed_by_user_id AS CHAR) AS decidedBy, review_note AS rejectionReason,
   CAST(created_client_id AS CHAR) AS approvedClientId`;
-const PUBLIC_KEYS = ['id', 'companyName', 'companyAddress', 'contactPerson',
+const PUBLIC_KEYS = ['id', 'companyName', 'companyAddress', 'contactPerson', 'industry',
   'representativeFirstName', 'representativeMiddleName', 'representativeLastName',
   'email', 'username', 'phone', 'status',
   'submittedAt', 'decidedAt', 'decidedBy', 'rejectionReason', 'approvedClientId'];
 const publicApplication = row => Object.fromEntries(PUBLIC_KEYS.map(key => [key, row[key] ?? null]));
+
+async function readApplicationProfile(connection, statement, parameters) {
+  const read = hasIndustry => readWithRegistrationProfile(connection, enhanced => statement(enhanced, hasIndustry), parameters);
+  try {
+    return await read(true);
+  } catch (error) {
+    // Industry belongs to the pending application even if its address uses the legacy format.
+    const missingIndustry = /Unknown column '(?:client_applications\.)?industry' in 'field list'/;
+    if (error?.code !== 'ER_BAD_FIELD_ERROR' || !missingIndustry.test(error.sqlMessage ?? error.message)) throw error;
+    return read(false);
+  }
+}
 
 const snapshotActor = actor => actor ? Object.freeze({
   userId: actor.userId, roleCode: actor.roleCode, accountType: actor.accountType
@@ -123,8 +137,8 @@ export function createClientApplicationsService({ db, lockTimeoutSeconds = 2 }) 
       const validation = validateApplicationReadParams(query); if (!validation.success) return invalid(validation);
       const { limit, cursor } = validation.data;
       return await transact(actor, false, async connection => {
-        const [rows] = await readWithRegistrationProfile(connection, enhanced =>
-          `SELECT ${publicColumns(enhanced)} FROM client_applications WHERE application_status = 'pending'
+        const [rows] = await readApplicationProfile(connection, (enhanced, hasIndustry) =>
+          `SELECT ${publicColumns(enhanced, hasIndustry)} FROM client_applications WHERE application_status = 'pending'
             ${cursor ? 'AND (submitted_at < ? OR (submitted_at = ? AND application_id < ?))' : ''}
             ORDER BY submitted_at DESC, application_id DESC LIMIT ?`,
           [...(cursor ? [cursor.submittedAt, cursor.submittedAt, cursor.id] : []), String(limit + 1)]
@@ -144,8 +158,8 @@ export function createClientApplicationsService({ db, lockTimeoutSeconds = 2 }) 
       const denied = actorFailure(actor); if (denied) return denied;
       const validation = validateApplicationId(applicationId); if (!validation.success) return invalid(validation);
       return await transact(actor, false, async connection => {
-        const [rows] = await readWithRegistrationProfile(connection, enhanced =>
-          `SELECT ${publicColumns(enhanced)} FROM client_applications WHERE application_id = ?`, [applicationId]);
+        const [rows] = await readApplicationProfile(connection, (enhanced, hasIndustry) =>
+          `SELECT ${publicColumns(enhanced, hasIndustry)} FROM client_applications WHERE application_id = ?`, [applicationId]);
         return rows.length === 1 ? { success: true, data: publicApplication(rows[0]) }
           : failure('NOT_FOUND', 'Application was not found.');
       });
@@ -167,17 +181,25 @@ export function createClientApplicationsService({ db, lockTimeoutSeconds = 2 }) 
       const validation = action === 'approve' ? validateApplicationApproval(input) : validateApplicationRejection(input);
       if (!validation.success) return invalid(validation);
       return await transact(actor, true, async connection => {
-        const [rows] = await readWithRegistrationProfile(connection, enhanced =>
+        const [rows] = await readWithCompanyAddress(structured => readApplicationProfile(connection, (enhanced, hasIndustry) =>
           `SELECT CAST(application_id AS CHAR) AS id, company_name AS companyName,
-            contact_person AS contactPerson${applicationProfile(enhanced)},
-            email, username, phone, application_status AS status${action === 'approve' ? ', password_hash AS passwordHash' : ''}
+            contact_person AS contactPerson${applicationProfile(enhanced)}${structured && action === 'approve' ? ', address_components AS addressComponents' : ''},
+            email, username, phone, application_status AS status${action === 'approve' ? ', password_hash AS passwordHash' : ''}${hasIndustry && action === 'approve' ? ', industry' : ''}
             FROM client_applications WHERE application_id = ? FOR UPDATE`, [applicationId]
-        );
+        ));
         if (!rows.length) return failure('NOT_FOUND', 'Application was not found.');
         const application = rows[0];
         if (application.status !== 'pending') return failure('APPLICATION_ALREADY_DECIDED', 'Application is no longer pending.');
         let clientId = null, userId = null;
         if (action === 'approve') {
+          let address;
+          if (application.addressComponents != null) {
+            const snapshot = typeof application.addressComponents === 'string'
+              ? JSON.parse(application.addressComponents) : application.addressComponents;
+            const validated = validateCompanyAddress(snapshot);
+            if (!validated.data || validated.formatted !== application.companyAddress) return unavailable();
+            address = validated.data;
+          }
           const hasStructuredName = Boolean(application.representativeFirstName || application.representativeMiddleName || application.representativeLastName);
           const representativeName = hasStructuredName
             ? composeRepresentativeName(application)
@@ -200,15 +222,25 @@ export function createClientApplicationsService({ db, lockTimeoutSeconds = 2 }) 
           if (roles.length !== 1 || !validateApplicationId(roles[0].roleId).success) return failure('REFERENCE_DATA_MISSING','The approved Client role must be provisioned before approval.');
           let stage = 'company';
           try {
-            const [company] = await connection.execute(...(hasStructuredName ? [
-              `INSERT INTO client (company_name, address_line1, contact_person, representative_first_name, representative_middle_name, representative_last_name, email, phone, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
+            const industryColumn = application.industry == null ? '' : ', industry';
+            const industryValue = application.industry == null ? '' : ', ?';
+            const industry = application.industry == null ? [] : [application.industry];
+            const [company] = address ? await connection.execute(
+              `INSERT INTO client (company_name, address_line1, province, city_municipality, barangay, zip_code, contact_person,
+                representative_first_name, representative_middle_name, representative_last_name, email, phone, status${industryColumn})
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active'${industryValue})`,
+              [application.companyName, address.addressLine1, address.province, address.cityMunicipality, address.barangay, address.postalCode,
+                representativeName, application.representativeFirstName, application.representativeMiddleName ?? null,
+                application.representativeLastName, application.email, application.phone, ...industry]
+            ) : await connection.execute(...(hasStructuredName ? [
+              `INSERT INTO client (company_name, address_line1, contact_person, representative_first_name, representative_middle_name, representative_last_name, email, phone, status${industryColumn})
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active'${industryValue})`,
               [application.companyName, application.companyAddress, representativeName,
                 application.representativeFirstName, application.representativeMiddleName ?? null, application.representativeLastName,
-                application.email, application.phone]
+                application.email, application.phone, ...industry]
             ] : [
-              `INSERT INTO client (company_name, address_line1, contact_person, email, phone, status) VALUES (?, ?, ?, ?, ?, 'active')`,
-              [application.companyName, application.companyAddress ?? null, representativeName, application.email, application.phone]
+              `INSERT INTO client (company_name, address_line1, contact_person, email, phone, status${industryColumn}) VALUES (?, ?, ?, ?, ?, 'active'${industryValue})`,
+              [application.companyName, application.companyAddress ?? null, representativeName, application.email, application.phone, ...industry]
             ]));
             assertWrite(company); clientId = await insertedId(connection);
             stage = 'user';

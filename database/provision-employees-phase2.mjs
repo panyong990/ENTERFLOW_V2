@@ -9,6 +9,7 @@ import {
 } from './employee-provisioning-core.mjs';
 import { collectInitialPasswords } from './employee-password-input.mjs';
 import { hashPassword } from '../backend/src/services/password.service.js';
+import { registrationIdentityLockName } from '../backend/src/services/registration.service.js';
 import {
   loadRuntimeEnvironment,
   validateRuntimeConfig
@@ -56,31 +57,15 @@ function initials(name) {
 }
 
 async function inspect(connection) {
-  const [users] = await connection.execute(`
-    SELECT username, email
-    FROM user_account
-  `);
-
-  const [applications] = await connection.execute(`
-   SELECT username, email
-FROM client_applications
-WHERE application_status IN ('pending', 'approved')
-  `);
-
-  const existing = [...users, ...applications];
   const conflicts = [];
 
   for (const profile of EMPLOYEE_ACCOUNTS) {
-    const found = existing.some(row =>
-      [row.username, row.email].some(value =>
-        typeof value === 'string' &&
-        [profile.username, profile.email].some(expected =>
-          value.toLowerCase() === expected.toLowerCase()
-        )
-      )
-    );
-
-    if (found) conflicts.push(profile.username);
+    const aliases = [profile.email, profile.username, profile.email, profile.username];
+    const [users] = await connection.execute(
+      'SELECT 1 FROM user_account WHERE email IN (?, ?) OR username IN (?, ?) LIMIT 1', aliases);
+    const [applications] = await connection.execute(
+      'SELECT 1 FROM client_applications WHERE active_email IN (?, ?) OR active_username IN (?, ?) LIMIT 1', aliases);
+    if (users.length || applications.length) conflicts.push(profile.username);
   }
 
   return conflicts;
@@ -198,7 +183,7 @@ async function main() {
 
       const connection = await pool.getConnection();
       const requestId = randomUUID();
-      const lockName = 'enterflow_phase2_employee_provisioning';
+      const lockName = registrationIdentityLockName(TARGET.database);
       let locked = false;
       let transaction = false;
 

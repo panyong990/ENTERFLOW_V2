@@ -1,3 +1,7 @@
+import { validateCompanyAddress } from './company-address.validation.js';
+
+const legacyAddressFields = ['addressLine1', 'addressLine2', 'cityProvince', 'postalCode'];
+
 const PROFILE_FIELDS = Object.freeze({
   industry: 120,
   addressLine1: 255,
@@ -21,6 +25,13 @@ export function validateClientProfileUpdate(input) {
   const errors = {};
   for (const key of keys) {
     const descriptor = Object.getOwnPropertyDescriptor(input, key);
+    if (key === 'addressComponents' && Object.hasOwn(descriptor, 'value')) {
+      const address = validateCompanyAddress(descriptor.value);
+      if (legacyAddressFields.some(field => keys.includes(field))) errors.companyAddress = 'Submit only one company address format.';
+      else if (address.data) Object.assign(values, address.data);
+      else Object.assign(errors, address.errors);
+      continue;
+    }
     if (typeof key !== 'string' || !descriptor || !Object.hasOwn(descriptor, 'value') || !Object.hasOwn(PROFILE_FIELDS, key)) {
       const name = typeof key === 'string' ? key : 'profile';
       errors[name] = name === 'contactPerson'

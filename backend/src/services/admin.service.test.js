@@ -30,8 +30,8 @@ function harness(options={}) {
   if(text.startsWith('SELECT CAST(cl.client_id AS CHAR)'))return [options.notFound?[]:[structuredClone(tx.client)]];
   if(text.startsWith('SELECT CAST(LAST_INSERT_ID'))return [[{id}]];
   if(text.startsWith('INSERT INTO user_account')){tx.user={...tx.user,id};return [{affectedRows:1,warningStatus:0,insertId:id}];}
-  if(text.startsWith('UPDATE user_account SET full_name')){Object.assign(tx.user,{name:params[0],email:params[1],username:params[2],phone:params[3]});Object.assign(tx.client,{email:params[1],username:params[2],phone:params[3]});return [{affectedRows:1}];}
-  if(text.startsWith('UPDATE client SET company_name')){Object.assign(tx.client,{companyName:params[0],contactPerson:params[1],email:params[2],phone:params[3]});return [{affectedRows:1}];}
+  if(text.startsWith('UPDATE user_account SET full_name')){Object.assign(tx.user,{name:params[0],email:params[1],username:params[2],...(text.includes('phone=?')?{phone:params[3]}:{})});Object.assign(tx.client,{email:params[1],username:params[2]});return [{affectedRows:1}];}
+  if(text.startsWith('UPDATE client SET company_name')){Object.assign(tx.client,{companyName:params[0],contactPerson:params[1],...(params[2]?{email:params[3]}:{}),phone:params[4]});return [{affectedRows:1}];}
   if(text.startsWith('UPDATE client SET status')){tx.client.companyActive=params[0]==='active'?1:0;return [{affectedRows:1}];}
   if(text.startsWith('UPDATE user_account SET role_id')){tx.user.roleCode=connection.roleCode;return [{affectedRows:1}];}
   if(text.startsWith('UPDATE user_account SET status')){tx.user.active=tx.client.active=params[0]==='active'?1:0;return [{affectedRows:1}];}
@@ -77,7 +77,7 @@ test('initial Admin can update permitted profile fields while bootstrap username
  assert.equal(h.state.audits.length,1);
 });
 test('profile identity edits revoke sessions',async()=>{const h=harness();const row=(await h.execute('employee',{id})).data;const result=await h.execute('updateEmployee',{id,body:{...profile,email:'new@example.invalid',revision:row.revision}});assert.equal(result.success,true);assert.equal(h.state.revoked,true);});
-test('client contacts synchronize without company status or historical application write',async()=>{const h=harness();const row=(await h.execute('client',{id:'30'})).data;const result=await h.execute('updateClient',{id:'30',body:{companyName:'Updated',contactPerson:'New',email:'new@example.invalid',username:'new',phone:'123',revision:row.revision}});assert.equal(result.success,true);assert.equal(result.data.companyActive,true);assert.ok(!h.calls.some(([sql])=>/UPDATE client_applications|INSERT INTO clients/.test(sql)));assert.equal(h.state.audits.length,1);});
+test('client contacts synchronize without company status or historical application write',async()=>{const h=harness();const row=(await h.execute('client',{id:'30'})).data;const result=await h.execute('updateClient',{id:'30',body:{companyName:'Updated',contactPerson:'New',email:'new@example.invalid',username:'new',phone:'0917 555 1212',revision:row.revision}});assert.equal(result.success,true);assert.equal(result.data.companyActive,true);assert.equal(result.data.phone,'+639175551212');assert.ok(!h.calls.some(([sql])=>/UPDATE client_applications|INSERT INTO clients/.test(sql)));assert.equal(h.state.audits.length,1);});
 test('accountless company never auto-creates account',async()=>{const h=harness({client:{accountId:null,active:null}});const row=(await h.execute('client',{id:'30'})).data;const result=await h.execute('activateClient',{id:'30',body:{revision:row.revision}});assert.equal(result.code,'NO_PORTAL_ACCOUNT');assert.ok(!h.calls.some(([sql])=>sql.startsWith('INSERT')));});
 for(const failAt of ['UPDATE user_account SET status','UPDATE user_sessions','INSERT INTO audit_event'])test(`rollback at ${failAt}`,async()=>{const h=harness({failAt});const row=(await h.execute('employee',{id})).data;const result=await h.execute('deactivateEmployee',{id,body:{revision:row.revision}});assert.equal(result.code,'SERVICE_UNAVAILABLE');assert.equal(h.state.user.active,1);assert.equal(h.state.revoked,false);assert.equal(h.state.audits.length,0);assert.equal(h.destroyed,false);});
 test('column-scoped active update database failure rolls back without leaking SQL details',async()=>{
@@ -102,7 +102,7 @@ test('other Admin accounts remain manageable; own profile edit cannot carry acce
 });
 for(const failAt of ['UPDATE client SET','UPDATE user_account SET full_name','INSERT INTO audit_event'])test(`linked client rollback at ${failAt}`,async()=>{
  const h=harness({failAt});const row=(await h.execute('client',{id:'30'})).data;
- const result=await h.execute('updateClient',{id:'30',body:{companyName:'Changed',contactPerson:'Changed',email:'new@example.invalid',username:'new',phone:'123',revision:row.revision}});
+ const result=await h.execute('updateClient',{id:'30',body:{companyName:'Changed',contactPerson:'Changed',email:'new@example.invalid',username:'new',phone:'09175551212',revision:row.revision}});
  assert.equal(result.code,'SERVICE_UNAVAILABLE');assert.equal(h.state.client.companyName,'Synthetic');assert.equal(h.state.audits.length,0);
 });
 test('safe projections discard credentials even if a driver fixture includes extra properties',async()=>{

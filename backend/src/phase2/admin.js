@@ -1,7 +1,10 @@
 import { auditRequestId } from '../services/audit-request-id.js';
 import { validateAdminRequest } from '../validation/admin.validation.js';
 import { hashPassword } from '../services/password.service.js';
+import { normalizePhilippinePhone, phoneError, representativeNameErrors } from '../../../src/app/lib/registrationPolicy.mjs';
+import { validEmail } from '../validation/mailbox.js';
 import { readWithRegistrationProfile, representativeProfileFields, representativeProjection } from '../services/registration-profile-projection.js';
+import { currentCompanyAddressSql, readWithCompanyAddress, structuredAddressProjection } from '../services/company-address-projection.js';
 import { getPermissions, PERMISSIONS } from '../config/permissions.js';
 import { ok, read, rows, one, id, requireThat, revision, transaction, insert, changed, audit } from './core.js';
 const profileColumns = `CAST(u.user_id AS CHAR) id,u.full_name name,u.email,u.username,u.phone,LOWER(r.role_name) roleCode,(u.status='active') active,u.joined_date joinedOn,u.created_at createdAt,
@@ -33,10 +36,10 @@ function project(row) {
 async function employee(c, target) {
   return project(await one(c, `SELECT ${profileColumns} FROM user_account u JOIN role r ON r.role_id=u.role_id WHERE u.user_id=? AND r.role_name<>'Client' AND NOT EXISTS(SELECT 1 FROM client_user cu WHERE cu.client_user_id=u.user_id)`, [target]));
 }
-const clientColumns = enhanced => `CAST(cl.client_id AS CHAR) id,cl.company_name companyName,cl.contact_person contactPerson,
-  NULLIF(CONCAT_WS(', ', NULLIF(cl.address_line1,''), NULLIF(cl.address_line2,''),
-    NULLIF(cl.city_province,''), NULLIF(cl.zip_code,'')), '') companyAddress${enhanced ? representativeProjection('cl.') : ''},
-  COALESCE(u.email,cl.email) email,u.username,COALESCE(u.phone,cl.phone) phone,CAST(u.user_id AS CHAR) accountId,
+const clientColumns = (enhanced, structured) => `CAST(cl.client_id AS CHAR) id,cl.company_name companyName,cl.contact_person contactPerson,cl.industry,
+  cl.address_line1 addressLine1,cl.zip_code postalCode,
+  ${currentCompanyAddressSql('cl.', structured)} companyAddress${enhanced ? representativeProjection('cl.') : ''}${structured ? structuredAddressProjection('cl.') : ''},
+  COALESCE(u.email,cl.email) email,u.username,cl.phone phone,CAST(u.user_id AS CHAR) accountId,
   (u.status='active') active,(cl.status='active') companyActive,cl.client_since joinedOn,cl.created_at createdAt`;
 const clientFrom = `client cl LEFT JOIN client_user cu ON cu.client_id=cl.client_id LEFT JOIN user_account u ON u.user_id=cu.client_user_id`;
 
@@ -49,9 +52,9 @@ function projectClient(row) {
   } : null;
 }
 
-async function client(c, target) {
-  const [[row]] = await readWithRegistrationProfile(c, enhanced =>
-    `SELECT ${clientColumns(enhanced)} FROM ${clientFrom} WHERE cl.client_id=?`, [target]);
+async function client(c, target, { lock = false } = {}) {
+  const [[row]] = await readWithCompanyAddress(structured => readWithRegistrationProfile(c, enhanced =>
+    `SELECT ${clientColumns(enhanced, structured)} FROM ${clientFrom} WHERE cl.client_id=?${lock ? ' FOR UPDATE' : ''}`, [target]));
   return projectClient(row);
 }
 
@@ -72,9 +75,9 @@ async function listClients(c, { q, status, sort, page: requestedPage, pageSize }
   const count = await one(c, `SELECT COUNT(*) n FROM ${countFrom}${filter}`, parameters);
   const total = Number(count.n);
   const page = Math.min(requestedPage, Math.max(1, Math.ceil(total / pageSize)));
-  const [records] = await readWithRegistrationProfile(c, enhanced =>
-    `SELECT ${clientColumns(enhanced)},cl.status status FROM ${clientFrom}${filter}
-      ORDER BY ${orderBy} LIMIT ? OFFSET ?`, [...parameters, String(pageSize), String((page - 1) * pageSize)]);
+  const [records] = await readWithCompanyAddress(structured => readWithRegistrationProfile(c, enhanced =>
+    `SELECT ${clientColumns(enhanced, structured)},cl.status status FROM ${clientFrom}${filter}
+      ORDER BY ${orderBy} LIMIT ? OFFSET ?`, [...parameters, String(pageSize), String((page - 1) * pageSize)]));
   return ok({ items: records.map(({ status: companyStatus, ...row }) => ({
     ...projectClient(row), status: companyStatus
   })), total, page, pageSize });
@@ -190,26 +193,61 @@ export function createAdminService({
         const target = isEmployee ? data.id : current.accountId;
         requireThat(target, 'NO_PORTAL_ACCOUNT');
         await one(c, 'SELECT user_id FROM user_account WHERE user_id=? FOR UPDATE', [target]);
-        const locked = isEmployee ? await employee(c, data.id) : await client(c, data.id);
+        const submittedRepresentative = !isEmployee && Object.hasOwn(data, 'representativeFirstName');
+        const locked = isEmployee ? await employee(c, data.id) : await client(c, data.id, { lock: Boolean(data.addressComponents) || submittedRepresentative });
         requireThat(locked.revision === data.revision, 'STALE_RECORD');
-        if (isEmployee && (current.username?.toLowerCase() === 'admin' || target === a.userId) && !(operation === 'updateEmployee' && data.username === current.username)) requireThat(false, 'PROTECTED_ACCOUNT');
+        if (isEmployee && (current.username?.toLowerCase() === 'admin' || target === a.userId) &&
+          !(operation === 'updateEmployee' && (!Object.hasOwn(data, 'username') || data.username === current.username))) requireThat(false, 'PROTECTED_ACCOUNT');
         if (operation === 'updateEmployee' || operation === 'updateClient') {
-          const updatesRepresentative = !isEmployee && Object.hasOwn(data, 'representativeFirstName');
-          if (!isEmployee && !updatesRepresentative && representativeProfileFields.some(field => locked[field]) &&
+          const email = !Object.hasOwn(data, 'email') || data.email === locked.email ? locked.email : data.email.trim().toLowerCase();
+          const username = !Object.hasOwn(data, 'username') || data.username === locked.username ? locked.username : data.username?.trim() ?? null;
+          const emailChanged = email !== locked.email;
+          const usernameChanged = username !== locked.username;
+          if (emailChanged && !validEmail(email)) {
+            return { success: false, code: 'VALIDATION_ERROR', errors: { email: 'Enter a valid email address.' } };
+          }
+          if (usernameChanged && !username) {
+            return { success: false, code: 'VALIDATION_ERROR', errors: { username: 'Enter a username.' } };
+          }
+          let companyPhone = locked.phone;
+          if (!isEmployee && Object.hasOwn(data, 'phone') && (data.phone || null) !== locked.phone) {
+            companyPhone = normalizePhilippinePhone(data.phone);
+            if (companyPhone === undefined) return { success: false, code: 'VALIDATION_ERROR', errors: { phone: phoneError } };
+          }
+          const changedNames = submittedRepresentative
+            ? representativeProfileFields.filter(field => data[field] !== (locked[field] ?? '')) : [];
+          if (changedNames.length) {
+            const errors = representativeNameErrors(data, locked);
+            if (Object.keys(errors).length) return { success: false, code: 'VALIDATION_ERROR', errors };
+            for (const field of changedNames) data[field] = data[field].trim();
+          } else if (submittedRepresentative) {
+            data.contactPerson = locked.contactPerson;
+          } else if (!isEmployee && representativeProfileFields.some(field => locked[field]) &&
             data.contactPerson !== locked.contactPerson) {
             return { success: false, code: 'VALIDATION_ERROR', errors: { contactPerson: 'Edit the structured representative name.' } };
           }
-          await identityAvailable(c, data.email, data.username, target, isEmployee ? null : data.id);
+          if (emailChanged || usernameChanged) {
+            await identityAvailable(c, emailChanged ? email : null, usernameChanged ? username : null, target, isEmployee ? null : data.id);
+          }
+          data.email = email;
+          data.username = username;
           const fullName = isEmployee ? data.name : data.contactPerson || data.companyName;
           if (!isEmployee && [...fullName].length > 160) {
             return { success: false, code: 'VALIDATION_ERROR', errors: { contactPerson: 'Provide a contact person when the company name exceeds 160 characters.' } };
           }
-          await changed(c, 'UPDATE user_account SET full_name=?,email=?,username=?,phone=? WHERE user_id=?', [fullName, data.email, data.username, data.phone || null, target]);
+          if (isEmployee) {
+            await changed(c, 'UPDATE user_account SET full_name=?,email=?,username=?,phone=? WHERE user_id=?', [fullName, data.email, data.username, data.phone || null, target]);
+          } else {
+            await changed(c, 'UPDATE user_account SET full_name=?,email=?,username=? WHERE user_id=?', [fullName, data.email, data.username, target]);
+          }
           if (!isEmployee) {
-            const nameUpdates = updatesRepresentative ? ',representative_first_name=?,representative_middle_name=?,representative_last_name=?' : '';
-            const names = updatesRepresentative ? representativeProfileFields.map(field => data[field] || null) : [];
-            await changed(c, `UPDATE client SET company_name=?,contact_person=?,email=?,phone=?${nameUpdates} WHERE client_id=?`,
-              [data.companyName, data.contactPerson || null, data.email, data.phone || null, ...names, data.id]);
+            const nameUpdates = changedNames.length ? ',representative_first_name=?,representative_middle_name=?,representative_last_name=?' : '';
+            const names = changedNames.length ? representativeProfileFields.map(field => data[field] || null) : [];
+            const address = data.addressComponents;
+            const addressUpdates = address ? ',address_line1=?,province=?,city_municipality=?,barangay=?,zip_code=?' : '';
+            const addressValues = address ? [address.addressLine1, address.province, address.cityMunicipality, address.barangay, address.postalCode] : [];
+            await changed(c, `UPDATE client SET company_name=?,contact_person=?,email=IF(?, ?, email),phone=?${nameUpdates}${addressUpdates} WHERE client_id=?`,
+              [data.companyName, data.contactPerson || null, emailChanged, data.email, companyPhone, ...names, ...addressValues, data.id]);
           }
         } else if (operation === 'assignRole') {
           const role = await one(c, "SELECT CAST(role_id AS CHAR) id FROM role WHERE LOWER(role_name)=? AND role_name<>'Client'", [data.roleCode]);

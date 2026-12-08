@@ -84,7 +84,7 @@ test('Client profile updates are visible through the existing Sales client direc
   };
   const db = { async getConnection() { return connection; } };
   const portal = createClientPortalService({ db });
-  const updated = await portal.updateProfile('21', '9', { industry: 'Food processing', addressLine1: 'New address', phone: '555-0199' });
+  const updated = await portal.updateProfile('21', '9', { industry: 'Food processing', addressLine1: 'New address', phone: '(02) 8323-4567' });
   assert.equal(updated.success, true);
   const reloaded = await portal.profile('21');
   assert.equal(reloaded.data.addressLine1, 'New address');
@@ -97,7 +97,7 @@ test('Client profile updates are visible through the existing Sales client direc
   const row = sales.data.items[0];
   assert.equal(row.industry, 'Food processing');
   assert.equal(row.addressLine1, 'New address');
-  assert.equal(row.phone, '555-0199');
+  assert.equal(row.phone, '+63283234567');
   assert.equal(row.contactPerson, 'Registered Representative');
   assert.ok(calls.some(call => call.sql.includes('c.address_line1 addressLine1')));
   assert.ok(calls.some(call => call.sql.includes('c.industry')));

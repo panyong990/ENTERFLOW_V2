@@ -3,6 +3,7 @@ import { pool } from '../config/database.js';
 import { hashPassword, verifyPassword } from './password.service.js';
 import { createSession } from './session.service.js';
 import { normalizeEmail, normalizeUsername } from '../validation/login-identity.js';
+import { passwordMaximum } from '../../../src/app/lib/registrationPolicy.mjs';
 
 const INVALID_CREDENTIALS_MESSAGE = 'Invalid login credentials.';
 
@@ -15,7 +16,9 @@ export function createAuthService({
   db,
   verifyPassword: verify,
   createSession: create,
-  dummyPasswordHash
+  dummyPasswordHash,
+  maxAccountAttempts = 10,
+  windowMs = 15 * 60 * 1000,
 }) {
   if (!db || typeof db.execute !== 'function') {
     throw new Error('A valid database connection is required.');
@@ -36,14 +39,16 @@ export function createAuthService({
     throw new Error('A valid dummy password hash is required.');
   }
 
+  const accountAttempts = new Map();
   async function login(identifier, password) {
     if (
       typeof identifier !== 'string' ||
       typeof password !== 'string' ||
       identifier.trim().length === 0 ||
       password.length === 0 ||
-      identifier.length > 254 ||
-      password.length > 1024
+      identifier.length > 508 || [...identifier.trim()].length > 254 ||
+      password.length > passwordMaximum * 2 ||
+      (password.length > passwordMaximum && [...password].length > passwordMaximum)
     ) {
       return {
         success: false,
@@ -95,6 +100,24 @@ export function createAuthService({
       };
     }
 
+    // MySQL resolves the actual account before throttling so every supported
+    // email and username spelling shares the same budget in this process.
+    const accountId = String(account.id);
+    const now = Date.now();
+    let attempt = accountAttempts.get(accountId);
+    if (!attempt || attempt.resetAt <= now) {
+      for (const [id, entry] of accountAttempts) {
+        if (entry.resetAt <= now) accountAttempts.delete(id);
+        if (accountAttempts.size < 10_000) break;
+      }
+      if (accountAttempts.size >= 10_000) return { success: false, retryAfter: 60 };
+      attempt = { count: 0, resetAt: now + windowMs };
+      accountAttempts.set(accountId, attempt);
+    }
+    if (attempt.count >= maxAccountAttempts) {
+      return { success: false, retryAfter: Math.ceil((attempt.resetAt - now) / 1000) };
+    }
+    attempt.count++;
     const passwordIsValid = await verify(
       account.passwordHash,
       password
@@ -107,7 +130,8 @@ export function createAuthService({
       };
     }
 
-    const session = await create(String(account.id));
+    if (accountAttempts.get(accountId) === attempt) accountAttempts.delete(accountId);
+    const session = await create(accountId);
 
     return {
       success: true,

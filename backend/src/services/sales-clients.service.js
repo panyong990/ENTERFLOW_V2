@@ -11,6 +11,8 @@ import {
 import {
   validateSalesClientProfileUpdate
 } from '../validation/sales-client-profile.validation.js';
+import { validateCurrentAddressUpdate } from '../validation/company-address.validation.js';
+import { currentCompanyAddressSql, readWithCompanyAddress, structuredAddressProjection } from './company-address-projection.js';
 
 import {
   salesProfileRevision,
@@ -34,7 +36,10 @@ export const clientProfileColumns = `
   DATE_FORMAT(c.created_at, '%Y-%m-%dT%H:%i:%s.%fZ') createdAt
 `;
 
-const clientColumns = `${clientProfileColumns},
+export const clientProfileAddressColumns = structured => `${clientProfileColumns}${structured ? structuredAddressProjection('c.') : ''},
+  ${currentCompanyAddressSql('c.', structured)} companyAddress`;
+
+const clientColumns = structured => `${clientProfileAddressColumns(structured)},
   c.default_payment_terms paymentTermLabel,
   CASE WHEN c.status = 'active' THEN 1 ELSE 0 END active,
   (SELECT COUNT(*) FROM inquiry i WHERE i.client_id=c.client_id AND i.status NOT IN ('archived','cancelled','rejected')) totalOrders,
@@ -136,8 +141,8 @@ export function createSalesClientsService({ db }) {
         Math.max(1, Math.ceil(total / input.pageSize))
       );
 
-      const [rows] = await connection.execute(
-        `SELECT ${clientColumns}
+      const [rows] = await readWithCompanyAddress(structured => connection.execute(
+        `SELECT ${clientColumns(structured)}
          FROM ${from}
          WHERE ${filter}
          ORDER BY ${orderBy}
@@ -147,7 +152,7 @@ export function createSalesClientsService({ db }) {
           String(input.pageSize),
           String((page - 1) * input.pageSize)
         ]
-      );
+      ));
 
       return {
         success: true,
@@ -170,12 +175,12 @@ export function createSalesClientsService({ db }) {
     if (!validation.success) return validation;
 
     return withConnection(db, async connection => {
-      const [rows] = await connection.execute(
-        `SELECT ${clientColumns}
+      const [rows] = await readWithCompanyAddress(structured => connection.execute(
+        `SELECT ${clientColumns(structured)}
          FROM client c
          WHERE c.client_id = ?`,
         [id]
-      );
+      ));
 
       return rows.length
         ? { success: true, data: { ...project(rows[0]), profileRevision: salesProfileRevision(rows[0]) } }
@@ -191,13 +196,13 @@ export function createSalesClientsService({ db }) {
     if (!validation.success) return validation;
 
     return transaction(db, actor, ['sales'], async (c, identity) => {
-      const current = await one(c,
-        `SELECT ${clientProfileColumns}
+      const current = await readWithCompanyAddress(structured => one(c,
+        `SELECT ${clientProfileAddressColumns(structured)}
          FROM client c
          WHERE c.client_id=?
          FOR UPDATE`,
         [id]
-      );
+      ));
 
       requireThat(current, 'NOT_FOUND');
 
@@ -206,6 +211,8 @@ export function createSalesClientsService({ db }) {
       );
 
       requireThat(plan !== null, 'CONFLICT');
+      const address = validateCurrentAddressUpdate(current, validation.data.changes);
+      if (address) return address;
 
       if (plan.fields.length) {
         const assignments = plan.fields
@@ -227,12 +234,12 @@ export function createSalesClientsService({ db }) {
         );
       }
 
-      const updated = await one(c,
-        `SELECT ${clientColumns}
+      const updated = await readWithCompanyAddress(structured => one(c,
+        `SELECT ${clientColumns(structured)}
          FROM client c
          WHERE c.client_id=?`,
         [id]
-      );
+      ));
 
       requireThat(updated, 'SERVICE_UNAVAILABLE');
 

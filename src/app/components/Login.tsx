@@ -1,5 +1,11 @@
+import { registrationUsernameError } from "../lib/registrationPolicy.mjs";
+import { validEmail } from "../lib/emailSyntax.mjs";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
+import { composeRepresentativeName, isSingleLine, newPasswordError, normalizePhilippinePhone, phoneError, phoneRequiredError, registrationEntryError, representativeNameErrors } from "../lib/registrationPolicy.mjs";
+import { PhilippineLocationFields, IndustryInput } from "./PhilippineLocationFields";
+import { SearchableInput } from "./SearchableInput";
+import { RepresentativeNameInput } from "./RepresentativeNameInput";
 import { ArrowRight, Eye, EyeOff } from "lucide-react";
 import { getAccounts, getClientApplications, hashPassword, saveClientApplications, verifyPassword } from "../store/accounts";
 
@@ -50,19 +56,39 @@ export const clientAccounts: { email: string; password: string; role: Role; name
 ] : [];
 
 const companyAddressFields = [
-  { key: "addressProvince", id: "registration-province", label: "Province" },
-  { key: "addressCity", id: "registration-city", label: "City / Municipality" },
-  { key: "addressBarangay", id: "registration-barangay", label: "Barangay" },
-  { key: "addressZip", id: "registration-zip", label: "ZIP / Postal code" },
-  { key: "addressStreet", id: "registration-street", label: "Building / Unit / Lot / Block / Street" },
+  { key: "addressProvince", label: "Province" },
+  { key: "addressCity", label: "City / Municipality" },
+  { key: "addressBarangay", label: "Barangay" },
+  { key: "addressZip", label: "ZIP / Postal code" },
+  { key: "addressStreet", label: "Building / Unit / Lot / Block / Street" },
 ] as const;
 
 type CompanyAddressFields = Record<(typeof companyAddressFields)[number]["key"], string>;
 
 const emptyRegistration = {
-  companyName: "", addressProvince: "", addressCity: "", addressBarangay: "", addressZip: "", addressStreet: "",
+  companyName: "", industry: "", addressProvince: "", addressCity: "", addressBarangay: "", addressZip: "", addressStreet: "",
   representativeFirstName: "", representativeMiddleName: "", representativeLastName: "", phone: "", username: "",
 };
+
+type RegistrationField = keyof typeof emptyRegistration | "email" | "password" | "confirmPassword";
+
+const registrationErrorLabels: Record<string, string> = {
+  ...Object.fromEntries(companyAddressFields.map(({ key, label }) => [key, label.toLowerCase()])),
+  companyName: "company name", companyAddress: "company address", industry: "industry",
+  representativeFirstName: "first name", representativeMiddleName: "middle name", representativeLastName: "last name",
+  username: "username", email: "email", password: "password", confirmPassword: "password confirmation", phone: "phone",
+};
+
+const registrationInputClass = "w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600 aria-invalid:border-red-600 aria-invalid:focus-visible:ring-red-600";
+const registrationAddressErrorFields: Record<string, string> = {
+  province: "addressProvince", cityMunicipality: "addressCity", barangay: "addressBarangay",
+  postalCode: "addressZip", addressLine1: "addressStreet",
+};
+
+function registrationErrorMessage(message: string) {
+  const readable = message.replace(/\b[a-z]+(?:[A-Z][A-Za-z]*)\b/g, key => registrationErrorLabels[key] ?? key);
+  return readable.charAt(0).toUpperCase() + readable.slice(1);
+}
 
 export function formatRegistrationAddress({ addressStreet, addressBarangay, addressCity, addressProvince, addressZip }: CompanyAddressFields) {
   return `${addressStreet.trim()}, ${addressBarangay.trim()}, ${addressCity.trim()}, ${addressProvince.trim()} ${addressZip.trim()}`;
@@ -77,6 +103,9 @@ export function validateClientRegistration(
   const errors: Record<string, string> = {};
   if (!registration.companyName.trim()) errors.companyName = "Company name is required.";
   else if ([...registration.companyName.trim()].length > 200) errors.companyName = "Company name must contain 1 to 200 characters.";
+  const industry = registration.industry.trim();
+  if (!industry || !industry.isWellFormed()) errors.industry = "Industry is required.";
+  else if ([...industry].length > 120) errors.industry = "Industry must contain 120 characters or fewer.";
   for (const { key, label } of companyAddressFields) {
     const value = registration[key].trim();
     if (!value) errors[key] = `${label} is required.`;
@@ -86,21 +115,27 @@ export function validateClientRegistration(
   if (companyAddressFields.every(({ key }) => !errors[key]) && [...formatRegistrationAddress(registration)].length > 255) {
     errors.companyAddress = "The complete company address must contain 255 characters or fewer.";
   }
-  for (const [field, label] of [["representativeFirstName", "First name"], ["representativeLastName", "Last name"]] as const) {
-    const value = registration[field].trim();
-    if (!value) errors[field] = `${label} is required.`;
-    else if ([...value].length > 160) errors[field] = `${label} must contain 160 characters or fewer.`;
-  }
-  if ([...registration.representativeMiddleName.trim()].length > 160) errors.representativeMiddleName = "Middle name must contain 160 characters or fewer.";
-  const representativeName = [registration.representativeFirstName, registration.representativeMiddleName, registration.representativeLastName].map(value => value.trim()).filter(Boolean).join(" ");
-  if ([...representativeName].length > 160) errors.representativeLastName = "The complete representative name must contain 160 characters or fewer.";
+  Object.assign(errors, representativeNameErrors(registration));
   if (!email.trim()) errors.email = "Email is required.";
-  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || [...email.trim()].length > 254) errors.email = "Enter a valid email address.";
+  else if (!validEmail(email.trim().toLowerCase())) errors.email = "Enter a valid email address.";
   if (!registration.username.trim()) errors.username = "Username is required.";
-  else if ([...registration.username.trim()].length > 100) errors.username = "Username must contain 1 to 100 characters.";
-  if (password.length < 8 || password.length > 1024) errors.password = "Password must contain 8 to 1024 characters.";
+  else {
+    const usernameError = registrationUsernameError(registration.username);
+    if (usernameError) errors.username = usernameError;
+  }
+  const passwordError = newPasswordError(password);
+  if (passwordError) errors.password = passwordError;
   if (confirmPassword !== undefined && password !== confirmPassword) errors.confirmPassword = "Passwords do not match.";
-  if (registration.phone.trim() && [...registration.phone.trim()].length > 40) errors.phone = "Phone must contain 40 characters or less.";
+  const normalizedPhone = normalizePhilippinePhone(registration.phone);
+  if (normalizedPhone === null) errors.phone = phoneRequiredError;
+  else if (normalizedPhone === undefined) errors.phone = phoneError;
+  for (const [field, value] of Object.entries(registration)) {
+    if (!value.isWellFormed() || !isSingleLine(value)) errors[field] ??= "Enter valid text on a single line.";
+  }
+  for (const [field, value] of Object.entries(registration)) {
+    const entryError = registrationEntryError(field, value);
+    if (entryError) errors[field] ??= entryError;
+  }
   return errors;
 }
 
@@ -142,6 +177,110 @@ export function createDemoQuickLoginHandler(
   };
 }
 
+
+type AvailabilityField = "companyName" | "username" | "email";
+type AvailabilityStatus = "idle" | "checking" | "available" | "unavailable" | "invalid-domain" | "error";
+
+const availabilityMessages: Record<AvailabilityField, string> = {
+  companyName: "This company is already registered.",
+  username: "This username is unavailable.",
+  email: "This email address is unavailable.",
+};
+
+const availabilitySuccess: Record<AvailabilityField, string> = {
+  companyName: "Company name is available.",
+  username: "Username is available.",
+  email: "Email address is available.",
+};
+
+function useRegistrationAvailability(
+  field: AvailabilityField,
+  rawValue: string,
+  active: boolean
+) {
+  const value = field === "username" ? rawValue : rawValue.trim();
+
+  const [result, setResult] = useState<{
+    value: string;
+    status: AvailabilityStatus;
+  }>({ value: "", status: "idle" });
+
+  useEffect(() => {
+    if (!active || !value ||
+        registrationEntryError(field, value) ||
+        (field === "username" && registrationUsernameError(value)) ||
+        (field === "email" && !validEmail(value.toLowerCase()))) {
+      setResult({ value: "", status: "idle" });
+      return;
+    }
+
+    let live = true;
+    const controller = new AbortController();
+
+    setResult({ value, status: "checking" });
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const data = await api<{ available: boolean; reason?: string }>(
+          "/api/auth/register/availability",
+          {
+            public: true,
+            method: "POST",
+            body: { field, value },
+            signal: controller.signal,
+            timeoutMs: 5000,
+          }
+        );
+
+        if (live) setResult({
+          value,
+          status: data.reason === "domain" ? "invalid-domain"
+            : data.available === true ? "available"
+            : data.available === false ? "unavailable" : "error"
+        });
+      } catch {
+        if (live) setResult({ value, status: "error" });
+      }
+    }, 500);
+
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [field, value, active]);
+
+  return active && result.value === value
+    ? result.status : "idle";
+}
+
+function RegistrationAvailabilityFeedback({
+  field, id, status
+}: {
+  field: AvailabilityField;
+  id: string;
+  status: AvailabilityStatus;
+}) {
+  if (status === "idle") return null;
+
+  const color = status === "unavailable" || status === "invalid-domain"
+    ? "text-red-700"
+    : status === "available"
+      ? "text-emerald-700"
+      : "text-slate-500";
+
+  return (
+    <p id={id} aria-live="polite"
+      className={"text-xs " + color}>
+      {status === "invalid-domain" ? "Enter an email address with a valid mail domain."
+        : status === "unavailable" ? availabilityMessages[field]
+        : status === "available" ? availabilitySuccess[field]
+        : status === "checking" ? "Checking availability..."
+        : "Availability could not be checked. Registration will check again when you submit."}
+    </p>
+  );
+}
+
 export function Login({ onLogin, onRealLogin, sessionError }: Props) {
   const [mode,setMode]=useState<"real"|"demo">("real");
   const [busy,setBusy]=useState(false);
@@ -156,12 +295,124 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
   const [error, setError] = useState("");
   const [isRegistering, setIsRegistering] = useState(false);
   const [registration, setRegistration] = useState(emptyRegistration);
+  const availabilityActive =
+    mode === "real" && page === "client" && isRegistering;
+
+  const availability = {
+    companyName: useRegistrationAvailability(
+      "companyName", registration.companyName, availabilityActive),
+    username: useRegistrationAvailability(
+      "username", registration.username, availabilityActive),
+    email: useRegistrationAvailability(
+      "email", email, availabilityActive),
+  };
+
+  const emailFormatError =
+    availabilityActive && email.trim() && !validEmail(email.trim().toLowerCase())
+      ? "Enter a valid email address." : "";
+
+  const availabilityConflict = (field: RegistrationField) =>
+    (field === "companyName" ||
+     field === "username" ||
+     field === "email") &&
+    (availability[field] === "unavailable" || availability[field] === "invalid-domain");
+
   const [successNotice, setSuccessNotice] = useState("");
+  const registrationForm = useRef<HTMLFormElement>(null);
+  const [invalidSubmitCount, setInvalidSubmitCount] = useState(0);
 
   useEffect(() => {
     setShowPassword(false);
     setShowConfirmPassword(false);
   }, [isRegistering, page, mode]);
+
+  useEffect(() => {
+    const firstInvalid = registrationForm.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]');
+    firstInvalid?.focus({ preventScroll: true });
+    firstInvalid?.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [invalidSubmitCount]);
+
+  function showRegistrationErrors(errors: Record<string, string>) {
+    setFieldErrors(errors);
+    setInvalidSubmitCount(count => count + 1);
+  }
+
+  function editRegistrationField(field: RegistrationField, value: string) {
+    const entryError = field === "username" ? undefined : registrationEntryError(field, value);
+    if (entryError) { setFieldErrors(current => ({ ...current, [field]: entryError })); return; }
+    let nextRegistration = registration;
+    if (field === "email") setEmail(value);
+    else if (field === "password") setPassword(value);
+    else if (field === "confirmPassword") setConfirmPassword(value);
+    else {
+      nextRegistration = { ...registration, [field]: value };
+      setRegistration(nextRegistration);
+    }
+
+    const affectedFields: string[] = [field];
+    if (companyAddressFields.some(({ key }) => key === field)) affectedFields.push("companyAddress");
+    if (field === "representativeFirstName" || field === "representativeMiddleName") affectedFields.push("representativeLastName");
+    if (field === "password") affectedFields.push("confirmPassword");
+
+    setFieldErrors(current => {
+      if (field === "username" && value) {
+        const usernameError = registrationUsernameError(value, true);
+        if (usernameError) return { ...current, username: usernameError };
+      }
+      if (!affectedFields.some(key => current[key]) && !((confirmPassword && field === "password") || (field === "confirmPassword" && value))) return current;
+      const validation = validateClientRegistration(nextRegistration,
+        field === "email" ? value : email,
+        field === "password" ? value : password,
+        field === "confirmPassword" ? value : confirmPassword);
+      const next = { ...current };
+      for (const key of affectedFields) {
+        if (!current[key] && !(key === "confirmPassword" && (confirmPassword || field === "confirmPassword"))) continue;
+        if (validation[key]) next[key] = validation[key];
+        else delete next[key];
+      }
+      return next;
+    });
+  }
+
+  function editLocation(value: { province: string; cityMunicipality: string; barangay: string }, suggestedZip?: string) {
+    const changed = value.province !== registration.addressProvince || value.cityMunicipality !== registration.addressCity;
+    const next = { ...registration, addressProvince: value.province, addressCity: value.cityMunicipality, addressBarangay: value.barangay, addressZip: changed ? (suggestedZip ?? "") : registration.addressZip };
+    setRegistration(next);
+    setFieldErrors(current => {
+      const result = {...current};
+      const validation = validateClientRegistration(next, email, password, confirmPassword);
+      for (const key of ["addressProvince", "addressCity", "addressBarangay", "addressZip", "companyAddress"]) {
+        if (current[key]) { if (validation[key]) result[key] = validation[key]; else delete result[key]; }
+      }
+      return result;
+    });
+  }
+
+
+  function registrationFieldInfo(field: RegistrationField, id: string, groupErrorId?: string) {
+    const hasAvailability =
+      field === "companyName" || field === "username" || field === "email";
+
+    return {
+      id,
+      "aria-invalid": !!fieldErrors[field] || availabilityConflict(field) ||
+        (field === "addressStreet" && !!groupErrorId) || (field === "email" && !!emailFormatError),
+      "aria-describedby": [
+        (fieldErrors[field] || (field === "email" && emailFormatError)) ? id + "-error" : undefined,
+        groupErrorId,
+        hasAvailability && !fieldErrors[field] &&
+          availability[field] !== "idle"
+          ? id + "-availability" : undefined
+      ].filter(Boolean).join(" ") || undefined,
+    };
+  }
+
+  function registrationFieldProps(field: RegistrationField, id: string, groupErrorId?: string) {
+    return {
+      ...registrationFieldInfo(field, id, groupErrorId),
+      onChange: (event: React.ChangeEvent<HTMLInputElement>) => editRegistrationField(field, event.currentTarget.value),
+    };
+  }
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -170,9 +421,16 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
     const submittingRegistration = page === "client" && isRegistering;
     if (submittingRegistration) {
       const registrationErrors = validateClientRegistration(registration, email, password, confirmPassword);
+      for (const field of ["companyName", "username", "email"] as const) {
+        if (availabilityConflict(field)) {
+          registrationErrors[field] ??= availability[field] === "invalid-domain"
+            ? "Enter an email address with a valid mail domain."
+            : availabilityMessages[field];
+        }
+      }
+
       if (Object.keys(registrationErrors).length) {
-        setFieldErrors(registrationErrors);
-        setError("Please correct the highlighted registration details.");
+        showRegistrationErrors(registrationErrors);
         return;
       }
     }
@@ -181,7 +439,12 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
       submitLocked.current=true;setBusy(true);
       try {
         if(submittingRegistration) {
-          await api('/api/auth/register',{public:true,method:'POST',body:{companyName:registration.companyName.trim(),companyAddress,representativeFirstName:registration.representativeFirstName.trim(),representativeMiddleName:registration.representativeMiddleName.trim(),representativeLastName:registration.representativeLastName.trim(),phone:registration.phone.trim(),username:registration.username.trim(),email:email.trim(),password}});
+          const addressComponents = {
+            province: registration.addressProvince.trim(), cityMunicipality: registration.addressCity.trim(),
+            barangay: registration.addressBarangay.trim(), postalCode: registration.addressZip.trim(),
+            addressLine1: registration.addressStreet.trim(),
+          };
+          await api('/api/auth/register',{public:true,method:'POST',body:{companyName:registration.companyName.trim(),companyAddress,addressComponents,industry:registration.industry.trim(),representativeFirstName:registration.representativeFirstName.trim(),representativeMiddleName:registration.representativeMiddleName.trim(),representativeLastName:registration.representativeLastName.trim(),phone:registration.phone.trim(),username:registration.username.trim(),email:email.trim(),password}});
           setPassword('');setConfirmPassword('');setIsRegistering(false);setRegistration(emptyRegistration);
           setSuccessNotice("Application submitted successfully. Enter-Fil staff must approve it before portal login is available.");
           setError('');
@@ -189,7 +452,19 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
           await api('/api/auth/login',{public:true,method:'POST',body:{identifier:email.trim(),password}});
           setPassword('');await onRealLogin?.();
         }
-      } catch(cause) {const failure=cause as {message?:string;errors?:Record<string,string>};setError(failure.message??'Service unavailable.');setFieldErrors(failure.errors??{});}
+      } catch (cause) {
+        const failure = cause as { status?: number; message?: string; errors?: Record<string, string> };
+        if (submittingRegistration) {
+          const details = [400, 409, 422].includes(failure.status ?? 0) ? Object.entries(failure.errors ?? {}) : [];
+          const inline = details.map(([key, message]) => [Object.hasOwn(registrationAddressErrorFields, key) ? registrationAddressErrorFields[key] : key, message])
+            .filter(([key, message]) => Object.hasOwn(registrationErrorLabels, key) && typeof message === "string" && message.trim());
+          if (inline.length) showRegistrationErrors(Object.fromEntries(inline.map(([key, message]) => [key, registrationErrorMessage(message)])));
+          if (!inline.length || inline.length !== details.length) setError(registrationErrorMessage(failure.message ?? "Service unavailable."));
+        } else {
+          setError(failure.message ?? "Service unavailable.");
+          setFieldErrors(failure.errors ?? {});
+        }
+      }
       finally {submitLocked.current=false;setBusy(false);}
       return;
     }
@@ -200,7 +475,7 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
       const representativeFirstName = registration.representativeFirstName.trim();
       const representativeMiddleName = registration.representativeMiddleName.trim();
       const representativeLastName = registration.representativeLastName.trim();
-      const contactPerson = [representativeFirstName, representativeMiddleName, representativeLastName].filter(Boolean).join(" ");
+      const contactPerson = composeRepresentativeName(registration);
       const username = registration.username.trim();
       const phone = registration.phone.trim();
       if (!companyName || !companyAddress || !representativeFirstName || !representativeLastName || !username || !email.trim() || !password) {
@@ -234,6 +509,7 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
           id: crypto.randomUUID(),
           companyName,
           companyAddress,
+          industry: registration.industry.trim(),
           contactPerson,
           representativeFirstName,
           representativeMiddleName: representativeMiddleName || null,
@@ -362,9 +638,9 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
         </div>
 
         <div className={isRegistering ? "px-4 py-5 sm:px-6 sm:py-6 lg:px-8" : "px-8 py-6"}>
-          <form onSubmit={submit} className="flex flex-col gap-4" noValidate={isRegistering}>
+          <form ref={isRegistering ? registrationForm : undefined} onSubmit={submit} className="flex flex-col gap-4" noValidate={isRegistering}>
               {sessionError&&<p role="alert" className="text-sm text-red-700">{sessionError}</p>}
-              {Object.keys(fieldErrors).length>0&&<div role="alert" className="rounded border border-red-200 p-3 text-xs text-red-700">{Object.entries(fieldErrors).map(([key,value])=><p key={key}>{key === "confirmPassword" ? "Confirm password" : key === "companyAddress" ? "Company address" : companyAddressFields.find(field => field.key === key)?.label ?? key}: {value}</p>)}</div>}
+              {!isRegistering && Object.keys(fieldErrors).length>0&&<div role="alert" className="rounded border border-red-200 p-3 text-xs text-red-700">{Object.entries(fieldErrors).map(([key,value])=><p key={key}>{key}: {value}</p>)}</div>}
               {successNotice&&<div role="status" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{successNotice}</div>}
             {isRegistering && (
               <>
@@ -373,24 +649,36 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
                   <div className="grid gap-3">
                     <div className="flex flex-col gap-1.5">
                       <label htmlFor="registration-company" className="font-dm text-xs font-semibold text-slate-600">Registered company name <span aria-hidden="true">*</span></label>
-                      <input id="registration-company" required maxLength={200} aria-invalid={!!fieldErrors.companyName} value={registration.companyName} onChange={(e) => setRegistration({ ...registration, companyName: e.target.value })} className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
-                      {fieldErrors.companyName && <p className="text-xs text-red-700">{fieldErrors.companyName}</p>}
+                      <input {...registrationFieldProps("companyName", "registration-company")} required value={registration.companyName} className={registrationInputClass} />
+                      {fieldErrors.companyName && <p id="registration-company-error" className="text-xs text-red-700">{fieldErrors.companyName}</p>}
+                      {!fieldErrors.companyName && <RegistrationAvailabilityFeedback field="companyName" id="registration-company-availability" status={availability.companyName} />}
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="registration-industry" className="font-dm text-xs font-semibold text-slate-600">Industry <span aria-hidden="true">*</span></label>
+                      <IndustryInput {...registrationFieldInfo("industry", "registration-industry")} required value={registration.industry}
+                        onValueChange={value => editRegistrationField("industry", value)} placeholder="Choose a category or type your industry" className={registrationInputClass} />
+                      {fieldErrors.industry && <p id="registration-industry-error" className="text-xs text-red-700">{fieldErrors.industry}</p>}
                     </div>
                     <fieldset className="min-w-0" aria-invalid={!!fieldErrors.companyAddress} aria-describedby={fieldErrors.companyAddress ? "registration-address-error" : undefined}>
                       <legend className="mb-2 font-dm text-xs font-bold text-slate-700">Company address</legend>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        {companyAddressFields.map(({ key, id, label }) => (
-                          <div key={key} className={`flex min-w-0 flex-col gap-1.5${key === "addressStreet" ? " sm:col-span-2" : ""}`}>
-                            <label htmlFor={id} className="font-dm text-xs font-semibold text-slate-600">{label} <span aria-hidden="true">*</span></label>
-                            <input id={id} type="text" required inputMode={key === "addressZip" ? "numeric" : undefined}
-                              pattern={key === "addressZip" ? "[0-9]{4}" : undefined}
-                              placeholder={key === "addressProvince" ? "e.g. Bulacan or Metro Manila" : undefined}
-                              aria-invalid={!!fieldErrors[key]} aria-describedby={fieldErrors[key] ? `${id}-error` : undefined}
-                              value={registration[key]} onChange={(e) => setRegistration({ ...registration, [key]: e.target.value })}
-                              className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
-                            {fieldErrors[key] && <p id={`${id}-error`} className="text-xs text-red-700">{fieldErrors[key]}</p>}
-                          </div>
-                        ))}
+                        <PhilippineLocationFields key={isRegistering ? "register" : "login"} value={{province:registration.addressProvince,cityMunicipality:registration.addressCity,barangay:registration.addressBarangay}}
+                          onChange={editLocation} ids={{province:"registration-province",cityMunicipality:"registration-city",barangay:"registration-barangay"}}
+                          errors={{province:fieldErrors.addressProvince,cityMunicipality:fieldErrors.addressCity,barangay:fieldErrors.addressBarangay}}
+                          className={registrationInputClass} describedBy={fieldErrors.companyAddress ? "registration-address-error" : undefined}
+                          renderPostalCode={options => <div className="flex min-w-0 flex-col gap-1.5">
+                            <label htmlFor="registration-zip" className="font-dm text-xs font-semibold text-slate-600">ZIP / Postal code <span aria-hidden="true">*</span></label>
+                            <SearchableInput {...registrationFieldInfo("addressZip", "registration-zip", fieldErrors.companyAddress ? "registration-address-error" : undefined)}
+                              required inputMode="numeric" pattern="[0-9]{4}" value={registration.addressZip} className={registrationInputClass}
+                              options={options} allowCustom onValueChange={value => editRegistrationField("addressZip", value)} />
+                            {fieldErrors.addressZip && <p id="registration-zip-error" className="text-xs text-red-700">{fieldErrors.addressZip}</p>}
+                          </div>}/>
+                        <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
+                          <label htmlFor="registration-street" className="font-dm text-xs font-semibold text-slate-600">Building / Unit / Lot / Block / Street <span aria-hidden="true">*</span></label>
+                          <input {...registrationFieldProps("addressStreet", "registration-street", fieldErrors.companyAddress ? "registration-address-error" : undefined)}
+                            required value={registration.addressStreet} className={registrationInputClass} />
+                          {fieldErrors.addressStreet && <p id="registration-street-error" className="text-xs text-red-700">{fieldErrors.addressStreet}</p>}
+                        </div>
                       </div>
                       {fieldErrors.companyAddress && <p id="registration-address-error" className="mt-2 text-xs text-red-700">{fieldErrors.companyAddress}</p>}
                     </fieldset>
@@ -401,24 +689,24 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                     <div className="flex flex-col gap-1.5">
                       <label htmlFor="registration-first-name" className="font-dm text-xs font-semibold text-slate-600">First name <span aria-hidden="true">*</span></label>
-                      <input id="registration-first-name" required maxLength={160} aria-invalid={!!fieldErrors.representativeFirstName} value={registration.representativeFirstName} onChange={(e) => setRegistration({ ...registration, representativeFirstName: e.target.value })} placeholder="First or given name" className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
-                      {fieldErrors.representativeFirstName && <p className="text-xs text-red-700">{fieldErrors.representativeFirstName}</p>}
+                      <RepresentativeNameInput {...registrationFieldInfo("representativeFirstName", "registration-first-name")} required value={registration.representativeFirstName} onValueChange={value => editRegistrationField("representativeFirstName", value)} placeholder="First or given name" className={registrationInputClass} />
+                      {fieldErrors.representativeFirstName && <p id="registration-first-name-error" className="text-xs text-red-700">{fieldErrors.representativeFirstName}</p>}
                     </div>
                     <div className="flex flex-col gap-1.5">
                       <label htmlFor="registration-middle-name" className="font-dm text-xs font-semibold text-slate-600">Middle name <span className="font-normal text-slate-500">(optional)</span></label>
-                      <input id="registration-middle-name" maxLength={160} aria-invalid={!!fieldErrors.representativeMiddleName} value={registration.representativeMiddleName} onChange={(e) => setRegistration({ ...registration, representativeMiddleName: e.target.value })} placeholder="Middle name" className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
-                      {fieldErrors.representativeMiddleName && <p className="text-xs text-red-700">{fieldErrors.representativeMiddleName}</p>}
+                      <RepresentativeNameInput {...registrationFieldInfo("representativeMiddleName", "registration-middle-name")} value={registration.representativeMiddleName} onValueChange={value => editRegistrationField("representativeMiddleName", value)} placeholder="Middle name" className={registrationInputClass} />
+                      {fieldErrors.representativeMiddleName && <p id="registration-middle-name-error" className="text-xs text-red-700">{fieldErrors.representativeMiddleName}</p>}
                     </div>
                     <div className="flex flex-col gap-1.5">
                       <label htmlFor="registration-last-name" className="font-dm text-xs font-semibold text-slate-600">Last name <span aria-hidden="true">*</span></label>
-                      <input id="registration-last-name" required maxLength={160} aria-invalid={!!fieldErrors.representativeLastName} value={registration.representativeLastName} onChange={(e) => setRegistration({ ...registration, representativeLastName: e.target.value })} placeholder="Last or family name" className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
-                      {fieldErrors.representativeLastName && <p className="text-xs text-red-700">{fieldErrors.representativeLastName}</p>}
+                      <RepresentativeNameInput {...registrationFieldInfo("representativeLastName", "registration-last-name")} required value={registration.representativeLastName} onValueChange={value => editRegistrationField("representativeLastName", value)} placeholder="Last or family name" className={registrationInputClass} />
+                      {fieldErrors.representativeLastName && <p id="registration-last-name-error" className="text-xs text-red-700">{fieldErrors.representativeLastName}</p>}
                     </div>
                   </div>
                   <div className="flex flex-col gap-1.5">
-                    <label htmlFor="registration-phone" className="font-dm text-xs font-semibold text-slate-600">Contact number <span className="font-normal text-slate-500">(optional)</span></label>
-                    <input id="registration-phone" type="tel" maxLength={40} aria-invalid={!!fieldErrors.phone} value={registration.phone} onChange={(e) => setRegistration({ ...registration, phone: e.target.value })} className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
-                    {fieldErrors.phone && <p className="text-xs text-red-700">{fieldErrors.phone}</p>}
+                    <label htmlFor="registration-phone" className="font-dm text-xs font-semibold text-slate-600">Contact number <span aria-hidden="true">*</span></label>
+                    <input {...registrationFieldProps("phone", "registration-phone")} type="tel" inputMode="tel" required placeholder="e.g. 09171234567" value={registration.phone} className={registrationInputClass} />
+                    {fieldErrors.phone && <p id="registration-phone-error" className="text-xs text-red-700">{fieldErrors.phone}</p>}
                   </div>
                 </section>
                 <section aria-labelledby="credentials-heading" className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:p-5">
@@ -426,34 +714,36 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                     <div className="flex flex-col gap-1.5">
                       <label htmlFor="registration-username" className="font-dm text-xs font-semibold text-slate-600">Username <span aria-hidden="true">*</span></label>
-                      <input id="registration-username" required maxLength={100} aria-invalid={!!fieldErrors.username} value={registration.username} onChange={(e) => setRegistration({ ...registration, username: e.target.value })} className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
-                      {fieldErrors.username && <p className="text-xs text-red-700">{fieldErrors.username}</p>}
+                      <input {...registrationFieldProps("username", "registration-username")} required minLength={3} autoComplete="username" value={registration.username} className={registrationInputClass} />
+                      {fieldErrors.username && <p id="registration-username-error" className="text-xs text-red-700">{fieldErrors.username}</p>}
+                      {!fieldErrors.username && <RegistrationAvailabilityFeedback field="username" id="registration-username-availability" status={availability.username} />}
                     </div>
                     <div className="flex flex-col gap-1.5">
                       <label htmlFor="login-identifier" className="font-dm text-xs font-semibold text-slate-600">Email address <span aria-hidden="true">*</span></label>
-                      <input id="login-identifier" aria-label="Email address" aria-invalid={!!fieldErrors.email} type="email" required maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@yourcompany.com" className="w-full rounded-md border border-slate-200 px-3 py-2.5 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
-                      {fieldErrors.email && <p className="text-xs text-red-700">{fieldErrors.email}</p>}
+                      <input {...registrationFieldProps("email", "login-identifier")} aria-label="Email address" type="text" inputMode="email" autoComplete="email" required value={email} placeholder="you@yourcompany.com" className={registrationInputClass} />
+                      {(fieldErrors.email || emailFormatError) && <p id="login-identifier-error" className="text-xs text-red-700">{fieldErrors.email || emailFormatError}</p>}
+                      {!fieldErrors.email && !emailFormatError && <RegistrationAvailabilityFeedback field="email" id="login-identifier-availability" status={availability.email} />}
                     </div>
                     <div className="flex flex-col gap-1.5">
                       <label htmlFor="login-password" className="font-dm text-xs font-semibold text-slate-600">Set password <span aria-hidden="true">*</span></label>
                       <div className="relative w-full">
-                        <input id="login-password" type={showPassword ? "text" : "password"} autoComplete="new-password" required minLength={8} maxLength={1024} aria-invalid={!!fieldErrors.password} value={password} onChange={(e) => setPassword(e.target.value)} className="w-full rounded-md border border-slate-200 px-3 py-2.5 pr-10 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
+                        <input {...registrationFieldProps("password", "login-password")} type={showPassword ? "text" : "password"} autoComplete="new-password" required value={password} className={`${registrationInputClass} pr-10`} />
                         <button type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? "Hide password" : "Show password"} title={showPassword ? "Hide password" : "Show password"} className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-md text-slate-400 hover:text-[#1A2B4A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400">
                           {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
                         </button>
                       </div>
-                      <p className="text-xs text-slate-500">Use 8–1024 characters.</p>
-                      {fieldErrors.password && <p className="text-xs text-red-700">{fieldErrors.password}</p>}
+                      {fieldErrors.password && <p id="login-password-error" className="text-xs text-red-700">{fieldErrors.password}</p>}
+                      <p className="text-xs text-slate-500">Use 15 to 1024 characters.</p>
                     </div>
                     <div className="flex flex-col gap-1.5">
                       <label htmlFor="confirm-password" className="font-dm text-xs font-semibold text-slate-600">Confirm password <span aria-hidden="true">*</span></label>
                       <div className="relative w-full">
-                        <input id="confirm-password" type={showConfirmPassword ? "text" : "password"} autoComplete="new-password" required maxLength={1024} aria-invalid={!!fieldErrors.confirmPassword} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className="w-full rounded-md border border-slate-200 px-3 py-2.5 pr-10 font-dm outline-none focus-visible:ring-2 focus-visible:ring-blue-600" />
+                        <input {...registrationFieldProps("confirmPassword", "confirm-password")} type={showConfirmPassword ? "text" : "password"} autoComplete="new-password" required value={confirmPassword} className={`${registrationInputClass} pr-10`} />
                         <button type="button" onClick={() => setShowConfirmPassword(value => !value)} aria-label={showConfirmPassword ? "Hide confirmation password" : "Show confirmation password"} title={showConfirmPassword ? "Hide confirmation password" : "Show confirmation password"} className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-md text-slate-400 hover:text-[#1A2B4A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400">
                           {showConfirmPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
                         </button>
                       </div>
-                      {fieldErrors.confirmPassword && <p className="text-xs text-red-700">{fieldErrors.confirmPassword}</p>}
+                      {fieldErrors.confirmPassword && <p id="confirm-password-error" className="text-xs text-red-700">{fieldErrors.confirmPassword}</p>}
                     </div>
                   </div>
                 </section>
@@ -462,12 +752,12 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
             {!isRegistering && <>
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="login-identifier" className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>Email or username</label>
-                <input id="login-identifier" aria-label="Email or username" type="text" required maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@yourcompany.com" className="font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+                <input id="login-identifier" aria-label="Email or username" type="text" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@yourcompany.com" className="font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </div>
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="login-password" className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>Password</label>
                 <div className="relative w-full">
-                  <input id="login-password" type={showPassword ? "text" : "password"} autoComplete="current-password" required maxLength={1024} aria-invalid={!!fieldErrors.password} value={password} onChange={(e) => setPassword(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13, paddingRight: 40 }} />
+                  <input id="login-password" type={showPassword ? "text" : "password"} autoComplete="current-password" required aria-invalid={!!fieldErrors.password} value={password} onChange={(e) => setPassword(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13, paddingRight: 40 }} />
                 {(
                   <button
                     type="button"

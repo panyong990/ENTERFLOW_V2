@@ -6,6 +6,7 @@ import loginRateLimit from '../middleware/login-rate-limit.middleware.js';
 import registrationRateLimit from '../middleware/registration-rate-limit.middleware.js';
 import { createRegistrationController } from '../controllers/registration.controller.js';
 import { createRegistrationService } from '../services/registration.service.js';
+import { createRegistrationAvailabilityHandler } from '../services/registration-availability.js';
 import { pool } from '../config/database.js';
 
 import { createAuthController } from '../controllers/auth.controller.js';
@@ -19,7 +20,12 @@ import {
   revokeSession
 } from '../services/session.service.js';
 
-const registrationService = createRegistrationService({ db: pool });
+import { checkEmailDomain } from '../services/email-domain.js';
+
+const registrationService = createRegistrationService({
+  db: pool,
+  verifyEmailDomain: checkEmailDomain
+});
 
 export function createAuthRouter({
   loginService = login,
@@ -30,6 +36,7 @@ export function createAuthRouter({
   rateLimit = loginRateLimit,
   registerService = registrationService.register,
   registrationLimit = registrationRateLimit,
+  availabilityHandler = createRegistrationAvailabilityHandler({ db: pool }),
   changePasswordService = changePassword
 } = {}) {
   const router = Router();
@@ -50,6 +57,8 @@ export function createAuthRouter({
   });
 
   const registrationController = createRegistrationController({ register: registerService });
+
+  router.post('/register/availability', requireSameOrigin, availabilityHandler);
 
   router.post(
     '/register',

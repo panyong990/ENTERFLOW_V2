@@ -1,6 +1,9 @@
 import { validateApplicationId } from './client-applications.validation.js';
 import { composeRepresentativeName } from './registration.validation.js';
 import { representativeProfileFields } from '../services/registration-profile-projection.js';
+import { validateCompanyAddress } from './company-address.validation.js';
+import { validEmail } from './mailbox.js';
+import { completeRepresentativeNameLimit, isSingleLine, newPasswordError } from '../../../src/app/lib/registrationPolicy.mjs';
 
 export const employeeRoles = Object.freeze(['owner', 'operations', 'sales', 'accounting', 'production', 'warehouse', 'logistics']);
 const fail = errors => ({ success: false, code: 'VALIDATION_ERROR', errors });
@@ -31,7 +34,7 @@ export function validateAdminRequest(operation, { id, query = {}, body = {} } = 
     const updatesRepresentative = operation === 'updateClient' &&
       representativeProfileFields.some(field => Object.hasOwn(body, field));
     if (operation === 'updateClient') {
-      allowed = ['companyName', 'contactPerson', 'email', 'username', 'phone', 'revision', ...representativeProfileFields];
+      allowed = ['companyName', 'contactPerson', 'email', 'username', 'phone', 'revision', 'addressComponents', ...representativeProfileFields];
     }
     if (operation === 'assignRole') allowed = ['roleCode', 'revision'];
     if (['activateEmployee', 'deactivateEmployee', 'activateClient', 'deactivateClient'].includes(operation)) allowed = ['revision'];
@@ -50,33 +53,51 @@ export function validateAdminRequest(operation, { id, query = {}, body = {} } = 
     }
     const errors = {};
     for (const key of allowed) {
-      if (key === 'revision') {
+      if (key === 'addressComponents') {
+        if (!Object.hasOwn(body, key)) continue;
+        const address = validateCompanyAddress(body[key]);
+        if (address.data) data.addressComponents = address.data;
+        else Object.assign(errors, address.errors);
+      } else if (key === 'revision') {
         if (typeof body.revision !== 'string' || !/^[a-f0-9]{64}$/.test(body.revision)) errors.revision = 'Reload this record before saving.';
         else data.revision = body.revision;
       } else if (key === 'roleCode') {
         if (!employeeRoles.includes(body.roleCode)) errors.roleCode = 'Select an allowed employee role.';
         else data.roleCode = body.roleCode;
       } else if (key === 'initialPassword') {
-        if (typeof body[key] !== 'string' || body[key].length < 8 || body[key].length > 1024) errors[key] = 'Password must contain 8 to 1024 characters.';
+        const error = newPasswordError(body[key]);
+        if (error) errors[key] = error;
         else data[key] = body[key];
       } else {
-        if (representativeProfileFields.includes(key) && !updatesRepresentative) continue;
+        const representativeField = representativeProfileFields.includes(key);
+        const updateIdentity = ['updateEmployee', 'updateClient'].includes(operation) && ['email', 'username'].includes(key);
+        if (updateIdentity && !Object.hasOwn(body, key)) continue;
+        if (updateIdentity && key === 'username' && (body[key] === null || body[key] === '')) {
+          data.username = null;
+          continue;
+        }
+        if (representativeField && !updatesRepresentative) continue;
+        if (operation === 'updateClient' && key === 'phone' && !Object.hasOwn(body, key)) continue;
         const optional = ['phone', 'contactPerson', 'representativeMiddleName'].includes(key);
         const value = optional && (body[key] === undefined ||
-          (key === 'representativeMiddleName' && body[key] === null)) ? '' : body[key];
-        if (typeof value !== 'string' || !value.isWellFormed() || [...value.trim()].length > fields[key] || (!optional && !value.trim())) errors[key] = `Enter ${key} (maximum ${fields[key]} characters).`;
-        else data[key] = key === 'email' ? value.trim().toLowerCase() : value.trim();
+          (body[key] === null && (key === 'representativeMiddleName' || (operation === 'updateClient' && key === 'phone')))) ? '' : body[key];
+        if (typeof value !== 'string' || !value.isWellFormed() || !isSingleLine(value) || [...value.trim()].length > fields[key] || (!optional && !value.trim())) {
+          errors[key] = representativeField ? 'Enter a valid representative name.' : `Enter ${key} (maximum ${fields[key]} characters).`;
+        } else {
+          // Keep the submitted name text until the service can compare it with the locked profile.
+          data[key] = representativeField || updateIdentity ? value : key === 'email' ? value.trim().toLowerCase() : value.trim();
+        }
       }
     }
     if (updatesRepresentative) {
       const composed = composeRepresentativeName(data);
-      if ([...composed].length > 160) errors.representativeLastName = 'The complete representative name must contain 160 characters or fewer.';
+      if ([...composed].length > completeRepresentativeNameLimit) errors.representativeLastName = `The complete representative name must contain ${completeRepresentativeNameLimit} characters or fewer.`;
       if (Object.hasOwn(body, 'contactPerson') && data.contactPerson !== composed) {
         errors.contactPerson = 'Contact person must match the representative name.';
       }
       data.contactPerson = composed;
     }
-    if (data.email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email) || data.email.length > 254)) errors.email = 'Enter a valid email address.';
+    if (operation === 'createEmployee' && data.email && !validEmail(data.email)) errors.email = 'Enter a valid email address.';
     return Object.keys(errors).length ? fail(errors) : { success: true, data };
   } catch { return fail({ body: 'Invalid request.' }); }
 }

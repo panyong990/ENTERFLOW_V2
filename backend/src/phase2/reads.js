@@ -431,7 +431,7 @@ for (const addon of q.addons) {
     delivery: inquiryId => read(db, async c => {
       await owned(c, inquiryId);
       let shipments = await rows(c,
-        `SELECT ${deliveryColumns},
+        `SELECT ${deliveryColumns}${clientId ? '' : ", NULLIF(TRIM(q.place_of_delivery),'') deliveryAddress"},
           (SELECT GROUP_CONCAT(ji.item_name ORDER BY ji.line_no SEPARATOR ', ')
             FROM delivery_item di
             JOIN job_order_item ji ON ji.jo_item_id=di.jo_item_id

@@ -30,6 +30,8 @@ export function createRegistrationService({
   db,
   hashPassword: hash = hashPassword,
   lockTimeoutSeconds = 2,
+  verifyEmailDomain = null,
+  requireStructured = process.env.REGISTRATION_STRUCTURED_REQUIRED === '1',
   logger = console
 }) {
   if (!db || typeof db.getConnection !== 'function') {
@@ -56,7 +58,7 @@ export function createRegistrationService({
         statusCode
       });
 
-    const validation = validateRegistration(input);
+    const validation = validateRegistration(input, { requireStructured });
 
     if (!validation.success) {
       return {
@@ -70,6 +72,8 @@ export function createRegistrationService({
     const {
       companyName,
       companyAddress,
+      addressComponents,
+      industry,
       contactPerson,
       representativeFirstName,
       representativeMiddleName,
@@ -79,6 +83,28 @@ export function createRegistrationService({
       password,
       phone
     } = validation.data;
+
+    if (verifyEmailDomain) {
+      let domainStatus;
+
+      try {
+        domainStatus = await verifyEmailDomain(email);
+      } catch {
+        return unavailable();
+      }
+
+      if (domainStatus === 'invalid') {
+        return {
+          success: false,
+          code: 'VALIDATION_ERROR',
+          errors: {
+            email: 'Enter an email address with a valid mail domain.'
+          }
+        };
+      }
+
+      if (domainStatus !== 'valid') return unavailable();
+    }
 
     let passwordHash;
 
@@ -164,12 +190,18 @@ export function createRegistrationService({
               [email, username, email, username]
             );
 
+        stage = 'company_name_lookup';
+        const [companies] = users.length || applications.length ? [[]] : await connection.execute(
+          'SELECT 1 FROM client WHERE company_name = ? LIMIT 1', [companyName]);
+
         if (users.length || applications.length) {
           result = conflict();
+        } else if (companies.length) {
+          result = { success: false, code: 'COMPANY_CONFLICT' };
         } else {
           stage = 'client_profile_schema';
           await connection.execute(
-            'SELECT address_line1, representative_first_name, representative_middle_name, representative_last_name FROM client LIMIT 0'
+            `SELECT address_line1, representative_first_name, representative_middle_name, representative_last_name${addressComponents ? ', province, city_municipality, barangay, zip_code' : ''}${industry ? ', industry' : ''} FROM client LIMIT 0`
           );
           stage = 'application_insert';
 
@@ -186,9 +218,9 @@ export function createRegistrationService({
                 username,
                 phone,
                 password_hash,
-                application_status
+                application_status${addressComponents ? ', address_components' : ''}${industry ? ', industry' : ''}
               )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending'${addressComponents ? ', ?' : ''}${industry ? ', ?' : ''})`,
             [
               companyName,
               companyAddress,
@@ -199,7 +231,9 @@ export function createRegistrationService({
               email,
               username,
               phone,
-              passwordHash
+              passwordHash,
+              ...(addressComponents ? [JSON.stringify(addressComponents)] : []),
+              ...(industry ? [industry] : [])
             ]
           );
 
@@ -261,7 +295,7 @@ export function createRegistrationService({
                 'identity_lock_release_result',
                 { code: 'REGISTRATION_LOCK_RELEASE_INVALID' },
                 result.success ? 201 :
-                  result.code === 'IDENTITY_CONFLICT' ? 409 : 503
+                  ['IDENTITY_CONFLICT', 'COMPANY_CONFLICT'].includes(result.code) ? 409 : 503
               );
             }
           } catch (error) {
@@ -270,7 +304,7 @@ export function createRegistrationService({
               'identity_lock_release',
               error,
               result.success ? 201 :
-                result.code === 'IDENTITY_CONFLICT' ? 409 : 503
+                ['IDENTITY_CONFLICT', 'COMPANY_CONFLICT'].includes(result.code) ? 409 : 503
             );
           }
         } else if (lockAttempted && !lockTimedOut) {
@@ -278,7 +312,7 @@ export function createRegistrationService({
         }
 
         const cleanupStatus = result.success ? 201 :
-          result.code === 'IDENTITY_CONFLICT' ? 409 : 503;
+          ['IDENTITY_CONFLICT', 'COMPANY_CONFLICT'].includes(result.code) ? 409 : 503;
 
         const destroy = () => {
           try {

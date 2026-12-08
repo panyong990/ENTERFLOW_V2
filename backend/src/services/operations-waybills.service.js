@@ -1,3 +1,4 @@
+import { currentCompanyAddressSql, readWithCompanyAddress } from './company-address-projection.js';
 import { ok, failure, rows, one, id, requireThat, object, paging, text } from '../phase2/core.js';
 import { deliveryFrom } from '../phase2/reads.js';
 import { jobOrderReferenceSql } from '../phase2/job-order-reference.js';
@@ -91,11 +92,11 @@ export function createOperationsWaybillsService({ db, permissionChecker = hasPer
     catch(error) { return failure(error); }
   };
   async function header(c, target) {
-    return one(c, `SELECT ${columns},w.qr_identifier qrIdentifier,
+    return readWithCompanyAddress(structured => one(c, `SELECT ${columns},w.qr_identifier qrIdentifier,
       DATE_FORMAT(w.printed_at,'%Y-%m-%dT%H:%i:%s.%fZ') printedAt,
       DATE_FORMAT(d.dispatch_date,'%Y-%m-%d') dispatchedAt,DATE_FORMAT(d.estimated_delivery_date,'%Y-%m-%d') estimatedDeliveryDate,
       NULLIF(TRIM(q.place_of_delivery),'') deliveryAddress,
-      CONCAT_WS(', ',NULLIF(c.address_line1,''),NULLIF(c.address_line2,''),NULLIF(c.city_province,''),NULLIF(c.zip_code,'')) clientAddress,
+      ${currentCompanyAddressSql('c.', structured)} clientAddress,
       (SELECT CASE WHEN COUNT(*)=1 THEN MAX(v.invoice_no) ELSE NULL END FROM sales_invoice v WHERE v.po_id=p.po_id) salesInvoiceReference,
       (SELECT DATE_FORMAT(MIN(verified.occurred_at),'%Y-%m-%dT%H:%i:%s.%fZ') FROM audit_event verified
        WHERE verified.subject_type='waybill' AND verified.subject_id=w.waybill_id AND verified.action='waybill.scan_verified') processedAt,
@@ -103,7 +104,7 @@ export function createOperationsWaybillsService({ db, permissionChecker = hasPer
        WHERE scan.subject_type='waybill' AND scan.subject_id=w.waybill_id AND scan.action='waybill.scan_verified'
        ORDER BY scan.occurred_at,scan.audit_event_id LIMIT 1) processedBy
       FROM ${readyFrom} WHERE d.delivery_id=? AND ((${operationsReadyEligibility}) OR
-      EXISTS(SELECT 1 FROM audit_event done WHERE done.subject_type='waybill' AND done.subject_id=w.waybill_id AND done.action='waybill.scan_verified'))`,[target]);
+      EXISTS(SELECT 1 FROM audit_event done WHERE done.subject_type='waybill' AND done.subject_id=w.waybill_id AND done.action='waybill.scan_verified'))`,[target]));
   }
   const validateId = target => { requireThat(id(target)); return target; };
   return {

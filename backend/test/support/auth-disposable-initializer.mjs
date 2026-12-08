@@ -10,13 +10,22 @@ import { isDisposableAuthPort } from './auth-acceptance-target.mjs';
 import { createDatabaseTlsOptions } from '../../src/config/database-tls.js';
 import { prepareAuthSchemaPlan } from './auth-isolated-schema-plan.mjs';
 import { inspectAuthSchema, verifyTriggerOrder } from './auth-schema-review.mjs';
+import { instant010Statements } from '../../../database/preflight-010-socket.mjs';
 
 const mode=process.argv.slice(2).join(' ');
+const address010 = mode === '--auth-address010-and-cleanup';
+const industry010 = mode === '--auth-industry010-and-cleanup';
+const online010 = mode === '--auth-online010-and-cleanup';
+const restore010 = mode === '--010-online-backup-restore';
+const salesShipment = mode === '--auth-sales-shipment-and-cleanup';
+const locationEditors = mode === '--auth-location-editors-and-cleanup';
+const crossModule = mode === '--auth-cross-module-bootstrap-and-cleanup';
+const registrationPolicy = mode === '--auth-registration-policy-and-cleanup' || locationEditors || crossModule;
 const candidateModes=['--009-candidate-preflight','--009-candidate-success','--009-candidate-partial'];
-const emptyModes=['--create-empty-and-cleanup','--socket-transport-test','--009-expression-normalization-test','--009-backup-restore'];
-if (![...emptyModes,'--load-reviewed-and-cleanup','--auth-acceptance-and-cleanup','--auth-browser-and-cleanup',...candidateModes].includes(mode)) throw Error('Explicit disposable mode required');
+const emptyModes=['--create-empty-and-cleanup','--socket-transport-test','--009-expression-normalization-test','--009-backup-restore','--010-online-backup-restore','--010-binlog-anchor-and-cleanup'];
+if (!registrationPolicy && ![...emptyModes,'--load-reviewed-and-cleanup','--auth-acceptance-and-cleanup','--auth-browser-and-cleanup','--auth-address010-and-cleanup','--auth-industry010-and-cleanup','--auth-online010-and-cleanup','--auth-sales-shipment-and-cleanup',...candidateModes].includes(mode)) throw Error('Explicit disposable mode required');
 let schema,order,review;
-if (!emptyModes.includes(mode)) {
+if (!registrationPolicy && !emptyModes.includes(mode)) {
   const {AUTH_SCHEMA_FILE,AUTH_TRIGGER_ORDER_FILE} = process.env;
   if (![AUTH_SCHEMA_FILE,AUTH_TRIGGER_ORDER_FILE].every(file=>file && path.isAbsolute(file))) {
     throw Error('Set absolute paths to the approved schema and trigger order in AUTH_SCHEMA_FILE and AUTH_TRIGGER_ORDER_FILE');
@@ -115,6 +124,12 @@ try {
       attest:async()=>{owned();networkOwned([containerId]);await verify(admin,null);await verify(runtime,database);},
     });
   }
+  if (restore010) {
+    const {restoreOnline010Backup}=await import('./auth-online010-backup.mjs');
+    await restoreOnline010Backup({cli,containerId,database,uuid,rootPassword,admin,
+      attest:async selected=>{owned();networkOwned([containerId]);await verify(admin,selected);await verify(runtime,database);},
+    });
+  }
   if(mode==='--009-expression-normalization-test') {
     const {testActiveUsernameMetadata}=await import('./auth-disposable-socket009-expression.mjs');
     owned(); networkOwned([containerId]); await verify(admin,null); await verify(runtime,database);
@@ -136,6 +151,45 @@ try {
     } finally {socket.close();}
     const lost=openDockerMysqlSocket({docker:cli,container:containerId,database,password:rootPassword});
     try {const [connectionId]=await lost.query('SELECT CONNECTION_ID()');assert.match(connectionId,/^[1-9]\d*$/);await admin.query(`KILL CONNECTION ${connectionId}`);await assert.rejects(lost.query('SELECT 1'));await assert.rejects(lost.query('SELECT 1'));console.log('SOCKET_PASS server-terminated connection fails closed without reconnect');} finally {lost.close();}
+  }
+  if (mode === '--010-binlog-anchor-and-cleanup') {
+    const { runOnline010BinlogAnchor } = await import('./auth-online010-binlog-anchor.mjs');
+    await runOnline010BinlogAnchor({ cli, containerId, rootPassword, database, admin, runtime,
+      attest: async () => { owned(); networkOwned([containerId]); await verify(admin,null); await verify(runtime,database); } });
+  }
+  if (registrationPolicy) {
+    owned(); networkOwned([containerId]); await verify(admin,null); await verify(runtime,database);
+    const sources = [
+      'phase2-bootstrap/P2B002_revised_erd_greenfield.sql',
+      'phase2-extensions/001_auth_sessions.sql',
+      'phase2-extensions/002_client_registration.sql',
+      'phase2-extensions/003_username_support.sql',
+    ];
+    for (const source of sources) {
+      const sql = await readFile(new URL(`../../../database/${source}`, import.meta.url));
+      const result = spawnSync(cli,['--context','desktop-linux','exec','-i','-e','MYSQL_PWD',containerId,
+        'mysql','--protocol=socket','-uroot',database], { input:sql, encoding:'utf8', timeout:30000,
+        env:{ ...process.env, MYSQL_PWD:rootPassword } });
+      if (result.status !== 0) throw Error(`Disposable bootstrap failed: ${source}: ${result.stderr?.slice(0,400)}`);
+    }
+    await admin.query(`USE \`${database}\``);
+    await verify(admin,database);
+    if (locationEditors || crossModule) {
+      const {part1Names,splitPart1Sql} = await import('../../../database/phase2-part1-contract.mjs');
+      for (const name of part1Names) {
+        const sql = await readFile(new URL(`../../../database/phase2-extensions/${name}`, import.meta.url), 'utf8');
+        for (const statement of splitPart1Sql(sql)) await admin.query(statement);
+      }
+    }
+    await admin.query('ALTER TABLE client_applications ADD company_address VARCHAR(255), ADD representative_first_name VARCHAR(160), ADD representative_middle_name VARCHAR(160), ADD representative_last_name VARCHAR(160)');
+    await admin.query('ALTER TABLE client ADD representative_first_name VARCHAR(160), ADD representative_middle_name VARCHAR(160), ADD representative_last_name VARCHAR(160)');
+    for (const statement of await instant010Statements()) await admin.query(statement);
+    const {runLiveAuth} = await import('./auth-disposable-live.mjs');
+    const {runRegistrationPolicy} = await import('./auth-registration-policy.mjs');
+    const browserSuite = locationEditors ? (await import('./auth-location-editors-browser.mjs')).verifyLocationEditors : undefined;
+    await runLiveAuth({runtime,verify,networkOwned,owned,containerId,runId,database,uuid,dbPort:port,caPem,
+      fingerprint,runtimePassword,apiSuite:runRegistrationPolicy,browser:locationEditors || crossModule,browserSuite,requireStructured:true});
+    console.log('AUTH_REGISTRATION_POLICY_PASS disposable MySQL schema, API and SQL read-back');
   }
   if(schema) {
     networkOwned([containerId]); owned(); await verify(admin,null); await verify(runtime,database);
@@ -180,15 +234,55 @@ try {
     await admin.query(`ALTER TABLE \`${database}\`.client ADD COLUMN representative_first_name VARCHAR(160) NULL, ADD COLUMN representative_middle_name VARCHAR(160) NULL, ADD COLUMN representative_last_name VARCHAR(160) NULL`);
     const [columns]=await runtime.execute("SELECT TABLE_NAME AS tbl,COLUMN_NAME AS col,COLUMN_TYPE AS type,IS_NULLABLE AS nullable FROM information_schema.columns WHERE table_schema=? AND TABLE_NAME IN ('client','client_applications') AND COLUMN_NAME IN ('company_address','representative_first_name','representative_middle_name','representative_last_name')",[database]);
     assert.equal(columns.length,7); assert.ok(columns.every(c=>c.nullable==='YES' && c.type===(c.col==='company_address'?'varchar(255)':'varchar(160)')));
-    if(['--auth-acceptance-and-cleanup','--auth-browser-and-cleanup'].includes(mode)) {
+    if (address010 || industry010 || mode === '--auth-browser-and-cleanup') {
+      owned(); networkOwned([containerId]); await verify(admin,null); await verify(runtime,database);
+      const statements = await instant010Statements();
+      const expected = {
+        'client_applications.address_components': 'json',
+        'client_applications.industry': 'varchar(120)',
+        'client.province': 'varchar(255)', 'client.city_municipality': 'varchar(255)', 'client.barangay': 'varchar(255)',
+      };
+      const inspect = async () => {
+        const [rows] = await runtime.execute(`SELECT CONCAT(TABLE_NAME,'.',COLUMN_NAME) name,COLUMN_TYPE type,IS_NULLABLE nullable,
+          COLUMN_DEFAULT columnDefault,COLLATION_NAME collation FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE()
+          AND (CONCAT(TABLE_NAME,'.',COLUMN_NAME) IN (?,?,?,?,?) OR (TABLE_NAME='client' AND COLUMN_NAME='zip_code'))`, Object.keys(expected));
+        const zip = rows.find(row => row.name === 'client.zip_code');
+        assert.equal(zip?.type, 'varchar(20)');
+        const additions = rows.filter(row => row !== zip);
+        assert.ok(additions.every(row => row.nullable === 'YES' && row.columnDefault === null));
+        const industry = additions.find(row => row.name === 'client_applications.industry');
+        if (industry) assert.equal(industry.collation, 'utf8mb4_unicode_ci');
+        return Object.fromEntries(additions.map(row => [row.name, row.type]));
+      };
+      assert.deepEqual(await inspect(), {});
+      await admin.query(`USE \`${database}\``);
+      for (const statement of statements) {
+        owned(); networkOwned([containerId]); await verify(admin,database);
+        await admin.query(statement);
+      }
+      assert.deepEqual(await inspect(), expected);
+      await verify(runtime,database);
+      console.log('MIGRATION_010_PASS five nullable additions and existing textual ZIP on attested disposable MySQL');
+    }
+    if (online010) {
+      const {runOnline010} = await import('./auth-online010.mjs');
+      const attest = async selected => { owned(); networkOwned([containerId]); await verify(admin,selected); await verify(runtime,database); };
+      await runOnline010({runtime,admin,attest,verify,networkOwned,owned,containerId,runId,database,uuid,dbPort:port,caPem,
+        fingerprint,runtimePassword,rootPassword,cli});
+    }
+    if(address010 || industry010 || salesShipment || ['--auth-acceptance-and-cleanup','--auth-browser-and-cleanup'].includes(mode)) {
       const {runLiveAuth}=await import('./auth-disposable-live.mjs');
-      await runLiveAuth({runtime,verify,networkOwned,owned,containerId,runId,database,uuid,dbPort:port,caPem,fingerprint,runtimePassword,browser:mode==='--auth-browser-and-cleanup'});
+      let browserSuite;
+      if (address010) browserSuite = (await import('./auth-address010-browser.mjs')).runAddressBrowser;
+      if (industry010) browserSuite = (await import('./auth-industry010-browser.mjs')).runIndustryBrowser;
+      if (salesShipment) browserSuite = (await import('./auth-sales-shipment-browser.mjs')).runSalesShipmentBrowser;
+      await runLiveAuth({runtime,verify,networkOwned,owned,containerId,runId,database,uuid,dbPort:port,caPem,fingerprint,runtimePassword,browser:address010 || industry010 || salesShipment || mode==='--auth-browser-and-cleanup',browserSuite});
     }
     }
   }
   const tableCount = mode==='--009-expression-normalization-test' ? 1 :
-    candidateModes.includes(mode)&&mode!=='--009-candidate-preflight' ? 44 : schema ? 45 : 0;
-  console.log(JSON.stringify({result:'PASS',container:name,runId,port,database,serverVersion:'8.4.13',tlsVerified:true,socketUuidMatched:true,restrictedGrantsVerified:true,applicationTablesLoaded:Boolean(schema),tables:tableCount,triggers:schema?47:0,authColumns:mode==='--009-candidate-partial'?4:schema&&mode!=='--009-candidate-preflight'?7:0,outboundNetworkIsolation:false}));
+    candidateModes.includes(mode)&&mode!=='--009-candidate-preflight' ? 44 : schema || restore010 ? 45 : 0;
+  if (!registrationPolicy) console.log(JSON.stringify({result:'PASS',container:name,runId,port,database,serverVersion:'8.4.13',tlsVerified:true,socketUuidMatched:true,restrictedGrantsVerified:true,applicationTablesLoaded:Boolean(schema)||restore010,tables:tableCount,triggers:schema||restore010?47:0,authColumns:mode==='--009-candidate-partial'?4:(schema||restore010)&&mode!=='--009-candidate-preflight'?7:0,outboundNetworkIsolation:false}));
 } finally {
   if(runtime) await runtime.end().catch(()=>{}); if(admin) await admin.end().catch(()=>{});
   if(containerId) { owned(); docker(['rm','--force',containerId]); assert.notEqual(docker(['inspect',containerId],true).status,0); console.log('Owned disposable container removed'); }

@@ -1,3 +1,4 @@
+import { currentCompanyAddressSql, readWithCompanyAddress } from './company-address-projection.js';
 import {ok,failure,rows,one,id,object,requireThat,paging,text} from '../phase2/core.js';
 import {deliveryFrom} from '../phase2/reads.js';
 import {logisticsHandoffPredicate} from '../phase2/logistics.js';
@@ -71,15 +72,15 @@ export function createOperationsLogisticsService({db,storage,permissionChecker=h
   };
   const validateId=target=>{requireThat(id(target));return target;};
   async function header(c,target,preview=false) {
-    return one(c,`SELECT ${columns},${purchaseOrderReferenceSql()} po,
+    return readWithCompanyAddress(structured => one(c,`SELECT ${columns},${purchaseOrderReferenceSql()} po,
       (SELECT JSON_ARRAYAGG(JSON_OBJECT('reference',${invoiceReference('iv.invoice_id')},'legacyReference',iv.invoice_no)) FROM sales_invoice iv WHERE iv.po_id=p.po_id) invoiceReferences,
       d.received_by receivedBy,d.driver_name driverName,d.driver_contact driverPhone,d.vehicle_plate vehiclePlate,
       d.tracking_link trackingLink,NULLIF(TRIM(q.place_of_delivery),'') deliveryAddress,
       (SELECT du.full_name FROM user_account du WHERE du.user_id=d.dispatched_by_user_id) dispatchedBy
       ${preview?`,w.qr_identifier qrIdentifier,DATE_FORMAT(w.printed_at,'%Y-%m-%dT%H:%i:%s.%fZ') printedAt,
         DATE_FORMAT(d.estimated_delivery_date,'%Y-%m-%d') estimatedDeliveryDate,
-        CONCAT_WS(', ',NULLIF(c.address_line1,''),NULLIF(c.address_line2,''),NULLIF(c.city_province,''),NULLIF(c.zip_code,'')) clientAddress`:''}
-      FROM ${headerFrom} WHERE d.delivery_id=? AND ${operationsShipmentEligibility}`,[target]);
+        ${currentCompanyAddressSql('c.', structured)} clientAddress`:''}
+      FROM ${headerFrom} WHERE d.delivery_id=? AND ${operationsShipmentEligibility}`,[target]));
   }
   return {
     list:(actor,query={})=>read(actor,()=>validateOperationsLogisticsQuery(query,now()),async(c,f)=>{

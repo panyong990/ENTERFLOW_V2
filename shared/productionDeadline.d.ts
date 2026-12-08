@@ -9,6 +9,7 @@ export interface ProductionDeadlineCalculation {
   productionCalendarDays: number;
   productionDueDate: string;
 }
+export const WAREHOUSE_PICKUP_DESTINATION: string;
 export const DELIVERY_TRANSIT_TIME_ESTIMATES: Record<string, TransitTimeEstimate>;
 export const DELIVERY_TRANSIT_ESTIMATE_NOTICE: string;
 export function getDeliveryTransitEstimate(deliveryMethod?: string): TransitTimeEstimate | undefined;

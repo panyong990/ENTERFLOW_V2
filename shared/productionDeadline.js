@@ -1,5 +1,7 @@
 // Shared original MAIN transit estimates and weekday calculation.
 
+export const WAREHOUSE_PICKUP_DESTINATION = "Pick up from Enter-Fil warehouse";
+
 export const DELIVERY_TRANSIT_TIME_ESTIMATES = {
   "Company Vehicle": { minCalendarDays: 1, maxCalendarDays: 2, isPlaceholder: true },
   Lalamove: { minCalendarDays: 0, maxCalendarDays: 1, isPlaceholder: true },

@@ -1,5 +1,6 @@
 import { QUOTATION_VALIDITY_DAYS, manilaDate, quotationDaysBetween, quotationValidityDate } from "../../../shared/quotationValidity.mjs";
 import { quotationAddonPerUnit, quotationDecimal, quotationDownpaymentCents, quotationLineCents, quotationVatLabel, rounded } from '../../../shared/quotationPricing.mjs';
+import { WAREHOUSE_PICKUP_DESTINATION } from "../../../shared/productionDeadline.js";
 import { formatWorkflowDate } from "../workflowTimestamps.mjs";
 import { useState, useEffect } from "react";
 import { Eye, Send, ChevronDown, ChevronUp } from "lucide-react";
@@ -11,7 +12,7 @@ import { QuotationPreviewModal } from "./QuotationPreviewModal";
 import { useSession } from "../store/session";
 import { DELIVERY_TRANSIT_ESTIMATE_NOTICE, formatDeliveryTransitEstimate, getDeliveryTransitEstimate } from "../store/productionDeadline";
 
-export type ServerQuotationPreparation = { busy: boolean; initialValidityDays?: number; onSaveDraft: (doc: QuotationDoc) => void; onSendToClient: (doc: QuotationDoc) => void };
+export type ServerQuotationPreparation = { busy: boolean; registeredCompanyAddress?: string | null; initialValidityDays?: number; onSaveDraft: (doc: QuotationDoc) => void; onSendToClient: (doc: QuotationDoc) => void };
 
 interface Props {
   serverPreparation?: ServerQuotationPreparation;
@@ -34,7 +35,7 @@ const SHIPPING_METHODS: { id: ShippingMethod; description: string }[] = [
   { id: "Lalamove", description: "Local · urgent same-day" },
   { id: "AP Cargo", description: "Cagayan / Isabela / northern provinces" },
   { id: "Fast Cargo", description: "Davao / Mindanao / southern provinces" },
-  { id: "Client Pick-up", description: "Pick up from Enter-Fil warehouse" },
+  { id: "Client Pick-up", description: WAREHOUSE_PICKUP_DESTINATION },
 ];
 
 export function QuotationBuilder({ inquiry, productBoms, manufacturingUnitCost, productsManufacturingUnitCosts, discounts = [], vatType, onSendToClient, serverPreparation }: Props) {
@@ -105,8 +106,18 @@ export function QuotationBuilder({ inquiry, productBoms, manufacturingUnitCost, 
   const [timeOfDelivery, setTimeOfDelivery] = useState(() =>
     inquiry.quotationDoc?.timeOfDelivery ?? ""
   );
-  const [placeOfDelivery, setPlaceOfDelivery] = useState(inquiry.quotationDoc?.placeOfDelivery ?? (serverPreparation ? "" : clientAddress(inquiry.clientName)));
   const savedDocument = inquiry.quotationDoc;
+  const savedDestination = savedDocument?.placeOfDelivery;
+  const placeOfDelivery = savedDestination?.trim() ? savedDestination
+    : shippingMethod === "Client Pick-up" ? WAREHOUSE_PICKUP_DESTINATION
+    : serverPreparation?.registeredCompanyAddress?.trim() ?? "";
+  const destinationHelp = savedDestination?.trim() ? "Uses the destination saved with this quotation."
+    : shippingMethod === "Client Pick-up" ? "Uses the Enter-Fil warehouse pickup location."
+    : placeOfDelivery ? "Automatically populated from the registered company address."
+    : serverPreparation ? "Update the registered company address in the client profile, then reopen the inquiry."
+    : "This demo inquiry has no saved delivery destination.";
+  const changedFulfillment = savedDestination?.trim() && savedShippingMethod && shippingMethod &&
+    (savedShippingMethod === "Client Pick-up") !== (shippingMethod === "Client Pick-up");
   const issuedOn = manilaDate();
   const [validityDaysInput, setValidityDaysInput] = useState(() => String(savedDocument?.validityDays ?? serverPreparation?.initialValidityDays ?? (savedDocument?.date ? quotationDaysBetween(savedDocument.date, savedDocument.validUntil) : undefined) ?? QUOTATION_VALIDITY_DAYS));
   const validityDays = /^\d+$/.test(validityDaysInput) ? Number(validityDaysInput) : NaN;
@@ -270,6 +281,7 @@ const handlePreview = () => {
   if (!Number.isSafeInteger(validityDays) || !validUntil) { toast.error("Enter a supported positive whole number of calendar days."); return; }
 
   if (!validateBeforeSend()) return;
+  if (changedFulfillment && !validateDestination()) return;
 
   setShowPreview(true);
 };
@@ -277,6 +289,7 @@ const handlePreview = () => {
   const handleSend = () => {
     if (!Number.isSafeInteger(validityDays) || !validUntil) { toast.error("Enter a supported positive whole number of calendar days."); return; }
     if (!validateBeforeSend()) return;
+    if (!validateDestination()) return;
     if (serverPreparation) { serverPreparation.onSendToClient(buildDoc()); return; }
     const doc = { ...buildDoc(), sentAt: new Date().toISOString(), sentBy: session.name };
     onSendToClient(doc, grandTotal, defaultLeadDays);
@@ -284,7 +297,22 @@ const handlePreview = () => {
 
   const handleSaveDraft = () => {
     if (!Number.isSafeInteger(validityDays) || !validUntil) { toast.error("Enter a supported positive whole number of calendar days."); return; }
+    if (!validateDestination()) return;
     serverPreparation?.onSaveDraft(buildDoc());
+  };
+
+  const validateDestination = () => {
+    if (changedFulfillment) {
+      toast.error("Restore the saved delivery method. Changing between pickup and shipment requires a newly confirmed destination.");
+      return false;
+    }
+    if (!placeOfDelivery) {
+      toast.error(serverPreparation
+        ? "Update the registered company address in the client profile, then reopen the inquiry before saving or sending the quotation."
+        : "This demo inquiry has no saved delivery destination. Select Client Pick-up if the client will collect the order.");
+      return false;
+    }
+    return true;
   };
 
   const validateBeforeSend = () => {
@@ -309,7 +337,6 @@ const handlePreview = () => {
       toast.error("Select a delivery method");
       return false;
     }
-    if (!placeOfDelivery.trim()) { toast.error("Place of delivery is required"); return false; }
     if (hasShortage && !timeOfDelivery) { toast.error("Select a Time of Delivery for the current material shortage"); return false; }
     return true;
   };
@@ -479,11 +506,12 @@ const handlePreview = () => {
                   {DELIVERY_TIMEFRAMES.map((timeframe) => <option key={timeframe} value={timeframe}>{timeframe}</option>)}
                 </select>
               </Field>
-              <Field label="Place of Delivery *">
-                <input aria-label="Place of Delivery" value={placeOfDelivery} onChange={(e) => setPlaceOfDelivery(e.target.value)} className="font-dm w-full px-2 py-1.5 rounded border border-slate-200 bg-white outline-none focus:border-slate-400" style={{ fontSize: 12 }} />
+              <Field label="Place of Delivery">
+                <output aria-label="Place of Delivery" aria-description={destinationHelp} className="block w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded border border-slate-200 bg-slate-50 px-2 py-1.5">{placeOfDelivery || "Unavailable"}</output>
+                <span className="font-dm text-[11px] text-slate-500">{destinationHelp}</span>
               </Field>
               <Field label="Validity Duration">
-                <div className="flex items-center gap-2"><input aria-label="Validity duration" type="number" min="1" step="1" inputMode="numeric" value={validityDaysInput} onChange={(event) => setValidityDaysInput(event.target.value)} className="font-dm w-24 rounded border border-slate-200 bg-white px-2 py-1.5 outline-none focus:border-slate-400" /><span className="font-dm text-xs text-slate-600">calendar days</span></div>
+                <div className="flex items-center gap-2"><input aria-label="Validity duration" type="number" min="1" step="1" inputMode="numeric" value={validityDaysInput} onChange={(event) => setValidityDaysInput(event.target.value)} className="font-dm w-14 rounded border border-slate-200 bg-white px-2 py-1.5 outline-none focus:border-slate-400" /><span className="font-dm text-xs text-slate-600">calendar days</span></div>
                 {validUntil === "" && <span role="alert" className="font-dm text-[11px] text-red-700">Enter a supported positive whole number of days.</span>}
               </Field>
               <Field label="Estimated Valid Until">
@@ -615,20 +643,6 @@ const handlePreview = () => {
 }
 
 /* ─────────── helpers ─────────── */
-
-function clientAddress(name: string): string {
-  // Preview defaults are development-only; Real Mode supplies delivery details.
-  if (!import.meta.env.DEV) return "";
-  /* Best-effort default — the real backend would pull this from the client record */
-  const map: Record<string, string> = {
-    "B.E. Aerospace":  "Makati City",
-    "Maynilad":        "Quezon City",
-    "G.U. Engineering": "Cabuyao, Laguna",
-    "Emerald Vinyl":   "Marikina City",
-    "Monaco":          "Cebu City",
-  };
-  return map[name] ?? "";
-}
 
 function Field({ label, full, children }: { label: string; full?: boolean; children: React.ReactNode }) {
   return (

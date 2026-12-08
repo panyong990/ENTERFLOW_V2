@@ -165,7 +165,8 @@ test('product table retains exact price components and matching sketches; terms 
  await card.getByRole('button',{name:/Hide Terms & Conditions/}).click();await card.getByText(/Downpayment Required/).waitFor();
  const row=card.getByRole('row').filter({hasText:'Filter 31'});await row.getByText(/Engineer sketch/).click();await assertCompactDocumentView(row.getByRole('button',{name:'View engineer sketch: protected-engineering.pdf'}));
  await row.getByText('View specifications',{exact:true}).click();await row.getByText('Diameter 110mm',{exact:true}).waitFor();
- await history(page,card,'Quotation Revision History').locator('summary').click();await card.getByRole('button',{name:/View Q-031-R1/}).click();await page.getByRole('heading',{name:'Quotation Preview',exact:true}).waitFor();assert.deepEqual(errors,[]);
+ await history(page,card,'Quotation Revision History').locator('summary').click();await card.getByRole('button',{name:/View Q-031-R1/}).click();await page.getByRole('heading',{name:'Quotation Preview',exact:true}).waitFor();
+ await page.locator('.quotation-preview-print-root').getByText('Recorded destination',{exact:true}).first().waitFor();assert.deepEqual(errors,[]);
 });
 
 test('invoice information/actions wrap naturally at desktop and narrow widths with no page overflow',async t=>{

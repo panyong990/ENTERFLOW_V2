@@ -23,3 +23,53 @@ test('mounted Sales client drawer edits industry and five address components and
 for(const failure of [409,503])test('mounted Sales drawer requires authoritative reload after unconfirmed save '+failure,async t=>{const{page,state}=await fixture(t,{failure});await page.getByRole('button',{name:'Edit company profile',exact:true}).click();await page.getByLabel('Industry',{exact:true}).fill('Unsaved draft');await page.getByRole('button',{name:'Save Changes',exact:true}).click();await page.getByRole('button',{name:'Reload current profile',exact:true}).waitFor();assert.equal(patches(state).length,1);assert.equal(await page.getByText('Company profile saved.',{exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'Save Changes',exact:true}).count(),0);state.profile={...state.profile,industry:'Confirmed server industry',profileRevision:'c'.repeat(64)};await page.getByRole('button',{name:'Reload current profile',exact:true}).click();await page.getByRole('button',{name:'Edit company profile',exact:true}).click();assert.equal(await page.getByLabel('Industry',{exact:true}).inputValue(),'Confirmed server industry');assert.equal(patches(state).length,1);});
 test('held Sales profile save locks drawer navigation and sends no duplicate mutation',async t=>{const{page,state}=await fixture(t,{hold:true});await page.getByRole('button',{name:'Edit company profile',exact:true}).click();await page.getByLabel('Industry',{exact:true}).fill('Held industry');await page.getByRole('button',{name:'Save Changes',exact:true}).click();await page.waitForFunction(()=>document.body.innerText.includes('Saving...'));assert.equal(patches(state).length,1);assert.equal(await page.getByRole('button',{name:'Saving...',exact:true}).isDisabled(),true);await page.getByRole('button',{name:'Close',exact:true}).click();assert.equal(await page.getByRole('region',{name:'Edit company profile'}).count(),1);state.held.splice(0).forEach(r=>r());await page.getByText('Company profile saved.',{exact:true}).waitFor();assert.equal(patches(state).length,1);});
 test('late obsolete Sales drawer save cannot refresh or publish into replacement session',async t=>{const{page,state,errors}=await fixture(t,{hold:true});await page.getByRole('button',{name:'Edit company profile',exact:true}).click();await page.getByLabel('Industry',{exact:true}).fill('Obsolete industry');await page.getByRole('button',{name:'Save Changes',exact:true}).click();await page.waitForTimeout(30);assert.equal(state.held.length,1);state.profile={...state.profile,id:'9007199254740994',companyName:'Replacement Company',industry:'Replacement industry',profileRevision:'d'.repeat(64)};await page.evaluate(()=>window.mount('replacement'));await page.getByText('Replacement Company',{exact:true}).waitFor();const before=state.calls.length;state.held.splice(0).forEach(r=>r());await page.waitForTimeout(100);assert.equal(state.calls.length,before);assert.equal(await page.getByText('Obsolete industry',{exact:true}).count(),0);assert.deepEqual(errors,[]);});
+
+
+test('Sales company information uses one inline pencil editor', async t => {
+  const {page, state, errors} = await fixture(t);
+  const section = page.getByRole('region', {
+    name: 'Edit company profile'
+  });
+  const pencil = section.getByRole('button', {
+    name: 'Edit company profile',
+    exact: true
+  });
+
+  assert.equal(await page.getByText(
+    'Company Information', {exact: true}
+  ).count(), 1);
+
+  assert.equal(await page.getByText(
+    'Company Profile', {exact: true}
+  ).count(), 0);
+
+  assert.equal(await pencil.count(), 1);
+  assert.equal((await pencil.innerText()).trim(), '');
+  assert.equal(await pencil.locator('svg').count(), 1);
+  assert.equal(await section.locator('input').count(), 0);
+
+  await pencil.click();
+
+  assert.equal(await section.getByLabel(
+    'Industry', {exact: true}
+  ).count(), 1);
+
+  assert.equal(await section.getByLabel(
+    'Building / Unit / Lot / Block / Street',
+    {exact: true}
+  ).count(), 1);
+
+  assert.equal(await section.getByRole('button', {
+    name: 'Save Changes', exact: true
+  }).count(), 1);
+
+  await section.getByRole('button', {
+    name: 'Cancel', exact: true
+  }).click();
+
+  await pencil.waitFor();
+
+  assert.equal(await section.locator('input').count(), 0);
+  assert.equal(patches(state).length, 0);
+  assert.deepEqual(errors, []);
+});

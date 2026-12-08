@@ -112,6 +112,7 @@ export interface SalesPayment {
 }
 
 export type SalesOrderDetail = SalesOrderRow & {
+  registeredCompanyAddress?: string | null;
   cancellationHistory?: unknown[];
   revisionRequests?: {id:string;quotationId:string;quotationReference?:string;quotationDisplayReference?:string;revisionNumber:number;reason:string;status:string;requestedAt:string;fulfilled?:boolean}[];
   items: SalesOrderItem[];

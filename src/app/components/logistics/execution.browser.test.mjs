@@ -100,8 +100,17 @@ test('loading, failed request retry, genuine empty result and no out-of-order st
   await page.getByLabel('Search delivery records').fill('not found');await page.getByText('No deliveries match these filters.').waitFor();assert.equal(await page.getByRole('button',{name:'Next',exact:true}).isDisabled(),true);
 });
 test('physical completion calls authorized API once and revalidates without page reload',async t=>{
-  const {page,writes,calls}=await open(t);let loads=0;page.on('load',()=>loads++);await page.getByText('Showing 1–10 of 126 shipments.').waitFor();
-  await page.getByRole('button',{name:'OPEN DELIVERY'}).first().click();await page.getByRole('button',{name:'MARK DELIVERED / PICKED UP'}).first().click();
+  const {page,writes,calls}=await open(t,{custom:async(route,{active})=>{
+    if(route.request().method()!=='GET' || new URL(route.request().url()).pathname!=='/api/logistics/shipments/1')return false;
+    const detail=active.find(shipment=>shipment.id==='1');
+    if(!detail)return false;
+    await send(route,{...detail,deliveryAddress:'Recorded quotation destination',clientAddress:'Updated company address'});
+    return true;
+  }});let loads=0;page.on('load',()=>loads++);await page.getByText('Showing 1–10 of 126 shipments.').waitFor();
+  await page.getByRole('button',{name:'OPEN DELIVERY'}).first().click();
+  await page.getByText('Recorded quotation destination',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Updated company address',{exact:true}).count(),0);
+  await page.getByRole('button',{name:'MARK DELIVERED / PICKED UP'}).first().click();
   await page.getByLabel('Received by').fill('Recorded Recipient');await page.getByLabel('Completion status').selectOption('picked_up');
   await page.getByRole('button',{name:'CONFIRM',exact:true}).evaluate(button=>{button.click();button.click();});await page.getByText('Delivery status updated',{exact:true}).waitFor();await page.waitForTimeout(400);
   assert.deepEqual(writes,[{status:'picked_up',receivedBy:'Recorded Recipient'}]);assert.equal(loads,0);

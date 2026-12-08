@@ -16,7 +16,7 @@ test("Demo Client cancellation enforces lifecycle, terms acknowledgement, and do
 });
 
 test("Demo Sales workspace separates pending, cancelled, and completed records", () => {
-  for (const value of ["Active Pipeline", "Cancellation Requests", "Cancelled", "Completed"]) assert.match(sales, new RegExp(value));
+  for (const value of ["Active Pipeline", "Cancellations", "Completed"]) assert.match(sales, new RegExp(value));
   assert.match(sales, /workspaceSection !== "pipeline"/);
   assert.match(sales, /!c\.pendingCancellation/);
   assert.doesNotMatch(sales, /<span className="font-dm"[^>]*>Pipeline<\/span>/);

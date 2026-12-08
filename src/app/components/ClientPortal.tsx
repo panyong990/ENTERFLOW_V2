@@ -19,7 +19,7 @@ import { Fragment, Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   ClipboardList, MapPin, Truck, CreditCard, Upload, CheckCircle2, Circle,
   Building2, User as UserIcon, Info, Camera, Send, Plus, Trash2, ChevronDown,
-  ChevronUp, FileCheck, File as FileIcon, FileText, Image as ImageIcon, Copy, X, Settings, ExternalLink, RotateCcw, Printer,
+  ChevronUp, Pencil, FileCheck, File as FileIcon, FileText, Image as ImageIcon, Copy, X, Settings, ExternalLink, RotateCcw, Printer,
 } from "lucide-react";
 import { Toaster, toast } from "sonner";
 import {
@@ -1878,14 +1878,12 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
               style={{
                 fontSize:11,
                 backgroundColor:
-                  request.status === "pending" ? "#FEF3C7" : "#DCFCE7",
+                  request.decision === "rejected" ? "#FEF2F2" : request.status === "pending" ? "#FEF3C7" : "#DCFCE7",
                 color:
-                  request.status === "pending" ? "#92400E" : "#166534"
+                  request.decision === "rejected" ? "#B91C1C" : request.status === "pending" ? "#92400E" : "#166534"
               }}
             >
-              {request.status === "pending"
-                ? "Awaiting Sales review"
-                : "Processed"}
+              {request.status === "pending" ? "Revision Requested" : request.decision === "rejected" ? "Revision Request Rejected" : request.fulfilled && request.responseQuotationNo ? "Revised Quotation Received" : request.decision === "approved" && !request.fulfilled ? "Preparing Revised Quotation" : "Processed"}
             </span>
 
             <span className="text-slate-500">
@@ -1897,6 +1895,9 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
           <div className="mt-1.5 whitespace-pre-wrap break-words border-l-2 border-slate-200 pl-2">
             <strong>Request: </strong><em>{request.note}</em>
           </div>
+          {request.response && <p className="mt-1 whitespace-pre-wrap" style={{overflowWrap:"anywhere"}}>Sales response: {request.response}</p>}
+          {request.processedAt && <p className="mt-1 text-slate-500">Decision: {formatWorkflowTimestamp(request.processedAt)}</p>}
+          {request.responseQuotationNo && <p className="mt-1">Received: {request.responseQuotationNo}</p>}
 
         </div>
       ))}
@@ -2207,10 +2208,12 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                     </div>
                   )}
                 </div>
+              {revisionHistory.filter(request => request.quotationId === inquiry.quotationId && request.decision === "rejected").slice(-1).map(request => <div key={request.id} role="status" className="rounded-md border border-slate-200 px-3 py-2 text-slate-700" style={{fontSize:12,lineHeight:"18px",overflowWrap:"anywhere"}}>Revision Request Rejected - {formatWorkflowTimestamp(request.processedAt)}{request.response && <p className="whitespace-pre-wrap">Sales response: {request.response}</p>}</div>)}
+              {revisionHistory.filter(request => request.fulfilled && request.responseQuotationNo).slice(-1).map(request => <p key={request.id} role="status" className="text-slate-600" style={{fontSize:12}}>Revised Quotation Received - {request.responseQuotationNo}</p>)}
               {quotationRevisionHistory}
                   {/* Downpayment note — only when set */}
                   {(!isInvoiceSent || showTerms) && inquiry.quotationDoc && inquiry.quotationDoc.downpaymentPercent && inquiry.quotationDoc.downpaymentAmount ? (
-                    <div className="rounded-lg px-3 py-2.5 flex items-start gap-2" style={{ backgroundColor: "#EFF6FF", border: "1.5px solid #BFDBFE" }}>
+                    <div className="rounded-md px-3 py-2 flex items-start gap-2" style={{ backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0" }}>
                       <CreditCard size={15} aria-hidden="true" className="shrink-0" />
                       <div className="font-dm" style={{ fontSize: 12, color: "#1E3A8A", lineHeight: 1.5 }}>
                         <span style={{ fontWeight: 800 }}>{isInvoiceSent ? "Quoted Downpayment" : "Downpayment Required"} — {inquiry.quotationDoc.downpaymentPercent}%:</span>{" "}
@@ -2271,7 +2274,9 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                     </>
                   ) : revisionState === "preparing" || inquiry.quotationIsLatestRevision === false ? (
                     <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 font-dm text-xs text-amber-900" role="status">
-                      Sales is preparing a newer quotation revision. This previously sent version remains available in quotation history but can no longer be accepted, rejected, or revised.
+                      <strong style={{fontSize:13}}>Preparing Revised Quotation</strong>
+                      <p style={{fontSize:12}}>Sales is preparing a newer quotation revision. This previously sent version remains available in quotation history but can no longer be accepted, rejected, or revised.</p>
+                      {revisionHistory.filter(request => request.quotationId === inquiry.quotationId && request.decision === "approved" && !request.fulfilled).slice(-1).map(request => <div key={request.id} style={{fontSize:12,overflowWrap:"anywhere"}}>{request.processedAt && <span>Decision: {formatWorkflowTimestamp(request.processedAt)}</span>}{request.response && <p className="whitespace-pre-wrap" style={{fontSize:12}}>Sales response: {request.response}</p>}</div>)}
                     </div>
                   ) : revisionState === "requested" || hasPendingRevisionRequest(inquiry) ? (
                     <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-950" role="status">Revision requested · Awaiting Sales</p>
@@ -2284,30 +2289,24 @@ function ClientOrderCard({ inquiry, onUploadPO, onCancel, onPayInvoice, autoExpa
                       This quotation cannot be accepted because its mandatory 20% or 50% downpayment is missing or invalid. Please wait for Sales to issue a corrected quotation.
                     </div>
                   ) : (
-                    <div className="flex flex-col gap-3">
-                      <p className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs text-blue-900" role="status">
-                        {quoteExpiry} · Valid until {formatWorkflowDate(inquiry.quotationDoc?.validUntil)}
-                      </p>
-                      {quoteExpiry !== "Expired" && quoteExpiry !== "Unavailable" && <>
-                      {decisionError && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2.5 font-dm text-xs text-red-800">{decisionError}</div>}
-                      {showRejectionReason && <textarea aria-label="Quotation rejection reason" value={decisionReason} onChange={event => setDecisionReason(event.target.value)} placeholder="Reason required when rejecting" className="min-h-20 w-full rounded-md border border-slate-200 px-3 py-2 font-dm text-xs outline-none focus:border-slate-400" />}
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button disabled={decisionSubmitting} onClick={() => void submitQuotationDecision("accepted")} className="inline-flex min-h-9 w-fit items-center justify-center gap-1.5 px-3 py-2 rounded-md text-white font-dm hover:opacity-90 disabled:opacity-50" style={{ backgroundColor: "#166534", fontSize: 12, fontWeight: 600 }}>
-                          <FileCheck size={15} strokeWidth={2.5} /> {decisionSubmitting ? "Saving..." : "Accept Quotation"}
-                        </button>
-                        <button disabled={decisionSubmitting} onClick={() => showRejectionReason ? void submitQuotationDecision("rejected") : setShowRejectionReason(true)} className="min-h-9 rounded-md border border-red-200 px-3 py-2 font-dm text-red-700 hover:bg-red-50 disabled:opacity-50" style={{ fontSize: 12, fontWeight: 600 }}>
-                          {showRejectionReason ? "Confirm Rejection" : "Reject Quotation"}
-                        </button>
-                        {showRejectionReason && <button type="button" onClick={() => { setShowRejectionReason(false); setDecisionError(""); }}>Cancel</button>}
-                      </div></>}
-                      <button
-                        disabled={decisionSubmitting || revisionSubmitting}
-                        onClick={() => { revisionSubmissionLock.current = false; setShowRevisionModal(true); }}
-                        className="w-fit min-h-9 rounded-md border border-slate-300 px-3 py-2 font-dm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                        style={{ fontSize: 12, fontWeight: 600 }}
-                      >
-                        Request Revision
-                      </button>
+                    <div data-quotation-decisions className="flex flex-col gap-2">
+                      <style>{`
+                        [data-quotation-decisions], [data-quotation-decisions] * {font-family:Inter,"Segoe UI",sans-serif!important;font-size:12px!important;line-height:18px;}
+                        [data-quotation-decisions] .decision-heading {font-size:13px!important;font-weight:600!important;}
+                        [data-quotation-decisions] button {font-size:12px!important;font-weight:600!important;line-height:18px!important;}
+                      `}</style>
+                      <p className={quoteExpiry === "Expired" ? "text-amber-800" : "text-slate-500"} role="status">{quoteExpiry} | Valid until {formatWorkflowDate(inquiry.quotationDoc?.validUntil)}</p>
+                      {decisionError && <div role="alert" className="text-red-700">{decisionError}</div>}
+                      {quoteExpiry !== "Expired" && quoteExpiry !== "Unavailable" && <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div><h4 className="decision-heading text-slate-900">Quotation decision</h4><p className="text-slate-500">Review the quotation and terms before deciding.</p></div>
+                        <button disabled={decisionSubmitting || revisionSubmitting} onClick={() => void submitQuotationDecision("accepted")} className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md px-3 py-2 text-white disabled:opacity-50" style={{backgroundColor:"#15803D"}}><FileCheck size={14} aria-hidden />{decisionSubmitting ? "Saving..." : "Accept Quotation"}</button>
+                      </div>}
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-100 pt-2">
+                        <button type="button" disabled={decisionSubmitting || revisionSubmitting} onClick={() => { revisionSubmissionLock.current = false; setShowRevisionModal(true); }} className="inline-flex items-center gap-1.5 py-1 text-amber-800 hover:underline disabled:opacity-50"><Pencil size={13} aria-hidden />Request Revision</button>
+                        {quoteExpiry !== "Expired" && quoteExpiry !== "Unavailable" && <button type="button" disabled={decisionSubmitting || revisionSubmitting} onClick={() => showRejectionReason ? void submitQuotationDecision("rejected") : setShowRejectionReason(true)} className="py-1 text-red-700 hover:underline disabled:opacity-50">{showRejectionReason ? "Confirm Rejection" : "Reject Quotation"}</button>}
+                        {showRejectionReason && <button type="button" disabled={decisionSubmitting} className="py-1 text-slate-600" onClick={() => { setShowRejectionReason(false); setDecisionError(""); }}>Cancel</button>}
+                      </div>
+                      {showRejectionReason && <textarea aria-label="Quotation rejection reason" value={decisionReason} onChange={event => setDecisionReason(event.target.value)} placeholder="Reason required when rejecting" className="min-h-20 w-full rounded-md border border-slate-200 px-3 py-2" />}
                     </div>
                   )}
                   </>) : (<>

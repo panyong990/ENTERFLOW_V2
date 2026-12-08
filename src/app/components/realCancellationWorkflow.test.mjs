@@ -30,10 +30,11 @@ test("Real Client cancellation uses the authenticated workflow while preserving 
 });
 
 test("Real Sales workspace centralizes cancellation outcomes without inventing actions", () => {
-  for (const label of ["Active Pipeline", "Cancellation Requests", "Cancelled", "Completed"]) assert.match(sales, new RegExp(label));
+  for (const label of ["Active Pipeline", "Cancellations", "Completed"]) assert.match(sales, new RegExp(label));
   assert.match(sales, /pendingCancellationRecords/);
-  assert.match(sales, /live\.cancel\(inquiry, "approved"\)/);
-  assert.match(sales, /live\.cancel\(inquiry, "declined"\)/);
+  assert.match(sales, /decision: "approved"/);
+  assert.match(sales, /decision: "declined"/);
+  assert.match(sales, /live\.cancel\(cancellationDecision.inquiry, cancellationDecision.decision, cancellationReason\)/);
   assert.match(salesAdapter, /reviewSalesCancellation/);
   assert.match(salesAdapter, /request\.kind === "cancellation" && request\.status === "pending"/);
   assert.match(salesAdapter, /uncertain\.current\.add\(inquiry\.id\)/);

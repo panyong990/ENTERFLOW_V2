@@ -1,3 +1,4 @@
+import { createSalesClientNotesService } from './sales-client-notes.service.js';
 
 import {
   validateSalesClientId,
@@ -250,5 +251,5 @@ export function createSalesClientsService({ db }) {
     });
   }
 
-  return { list, detail, updateProfile };
+  return { list, detail, updateProfile, ...createSalesClientNotesService({ db }) };
 }

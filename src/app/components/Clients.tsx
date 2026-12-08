@@ -1,8 +1,9 @@
+import { SalesClientNotes } from "./sales/SalesClientNotes";
 import { useSalesReadResource } from "./sales/useSalesReadResource";
 import { useEffect, useRef, useState } from "react";
 import {
   Search, Building2, Phone, Mail, MapPin, X, Pencil,
-  ChevronDown, ChevronUp, Eye, Save,
+  ChevronDown, ChevronUp, Save,
 } from "lucide-react";
 import { useOrders } from "../store/orders";
 import { NotificationBell } from "./NotificationBell";
@@ -13,7 +14,7 @@ import {
   SalesClientProfileEditor,
   type SalesEditableProfile
 } from "./sales/SalesClientProfileEditor";
-import { getSalesOrderJobOrders, listSalesOrders } from "../api/salesOrders.js";
+import { getSalesOrder, listSalesOrders } from "../api/salesOrders.js";
 import { filterClientOrderHistory, loadClientOrderHistory, paginateClientOrderHistory } from "../clientInfoHistory.mjs";
 import { getOwnerClient, listOwnerClients, type ClientDirectoryProfile } from "../api/ownerClients";
 import { formatWorkflowDate, formatWorkflowTimestamp } from "../workflowTimestamps.mjs";
@@ -23,9 +24,10 @@ import { ownerContent, ownerHeader } from "./ownerWorkspace";
 import { AdminFeedback } from "./admin/AdminFeedback";
 import { useOwnerReadResource } from "./owner/useOwnerReadResource";
 
-interface LinkedDoc { type: string; ref: string }
+import { getSalesDelivery } from "../api/salesDelivery.js";
+import { ClientHistoryDocument, type ClientHistoryLinkedDoc as LinkedDoc } from "./sales/ClientHistoryDocument";
 interface Transaction {
-  id: string; date: string; po: string; item: string; amount: number | string | null;
+  id: string; reference?: string; date: string; po: string; item: string; amount: number | string | null;
   status: string;
   specs?: string; paymentInfo?: string; deliveryInfo?: string;
   docs?: LinkedDoc[];
@@ -35,7 +37,7 @@ interface JobSpecs {
   media?: string; innerCore?: string; outerCore?: string; endCap?: string; oem?: string; brand?: string;
 }
 interface JobOrder {
-  id: string; jo: string; product: string; qty: number; stage: string;
+  id: string; orderId?: string; jo: string; product: string; qty: number; stage: string;
   status: string; specs?: JobSpecs; progress?: number;
   docs?: LinkedDoc[];
 }
@@ -513,6 +515,7 @@ function ClientDetailDrawer({
   const [tab, setTab] = useState<"overview" | "transactionsOrders">("overview");
   const [draft, setDraft] = useState({ ...client });
   const salesEditorLocked = useRef(false);
+  const notesEditorLocked = useRef(false);
   const [expandedTx, setExpandedTx] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [transactionQuery, setTransactionQuery] = useState("");
@@ -522,7 +525,7 @@ function ClientDetailDrawer({
   const salesHistoryResource = useSalesReadResource(
     JSON.stringify(["sales-client-history", client.id]),
     role === "sales" && readOnly && !ownerReal && tab === "transactionsOrders" && !editing,
-    signal => loadClientOrderHistory(client.id, listSalesOrders, getSalesOrderJobOrders, signal)
+    signal => loadClientOrderHistory(client.id, listSalesOrders, getSalesOrder, signal, getSalesDelivery)
   );
   const salesHistoryLoading = salesHistoryResource.loading;
   const salesHistoryError = salesHistoryResource.error;
@@ -544,6 +547,10 @@ function ClientDetailDrawer({
   }, [transactionPageData.pageCount]);
 
   const requestClose = () => {
+    if (notesEditorLocked.current) {
+      toast.info("Save or discard your internal notes first.");
+      return;
+    }
     if (salesEditorLocked.current) {
       toast.info("Finish or cancel the company profile edit first.");
       return;
@@ -557,6 +564,10 @@ function ClientDetailDrawer({
   };
 
   const requestTabChange = (nextTab: "overview" | "transactionsOrders") => {
+    if (notesEditorLocked.current) {
+      toast.info("Save or discard your internal notes first.");
+      return;
+    }
     if (nextTab === tab) return;
 
     if (salesEditorLocked.current) {
@@ -792,7 +803,17 @@ function ClientDetailDrawer({
                 </div>
               </section>
 
-              {!ownerReal && <section>
+              {readOnly && role === "sales" && !ownerReal && (
+                <SalesClientNotes
+                  key={client.id}
+                  clientId={client.id}
+                  onNavigationLockChange={locked => {
+                    notesEditorLocked.current = locked;
+                  }}
+                />
+              )}
+
+              {!ownerReal && !readOnly && <section>
                 <div className="font-syne mb-2" style={{ fontSize: 13, fontWeight: 700, color: "#64748B", letterSpacing: 0.5, textTransform: "uppercase" }}>Internal Notes</div>
                 {!readOnly && editing ? (
                   <textarea
@@ -806,7 +827,7 @@ function ClientDetailDrawer({
                   />
                 ) : (
                   <p className="whitespace-pre-wrap font-dm" style={{ fontSize: 13, lineHeight: 1.6, color: client.notes ? "#334155" : "#64748B" }}>
-                    {readOnly ? "Internal notes are not available in Real Mode." : client.notes || "No internal notes."}
+                    {client.notes || "No internal notes."}
                   </p>
                 )}
               </section>}
@@ -849,17 +870,8 @@ function ClientDetailDrawer({
                   </div>
                 )}
                 {transactionPageData.items.map((t) => {
-                  const transactionRefs = new Set([
-                    t.po,
-                    ...(t.docs ?? []).filter((doc) => doc.type === "PO" || doc.type === "JO").map((doc) => doc.ref),
-                  ]);
-                  const relatedJobs = displayJobs.filter((job) => {
-                    const jobRefs = [job.jo, ...(job.docs ?? []).filter((doc) => doc.type === "PO" || doc.type === "JO").map((doc) => doc.ref)];
-                    return jobRefs.some((ref) => transactionRefs.has(ref));
-                  });
-                  const linkedDocs = [...(t.docs ?? []), ...relatedJobs.flatMap((job) => job.docs ?? [])].filter((doc, index, docs) =>
-                    docs.findIndex((candidate) => candidate.type === doc.type && candidate.ref === doc.ref) === index
-                  );
+                  const relatedJobs = displayJobs.filter(job => job.orderId === t.id);
+                  const linkedDocs = t.docs ?? [];
                   const isOpen = expandedTx === t.id;
                   return (
                     <div key={t.id} className="border border-slate-200 rounded-lg overflow-hidden mb-3">
@@ -869,7 +881,7 @@ function ClientDetailDrawer({
                       >
                         <div className="flex-1 grid grid-cols-5 gap-2 items-center">
                           <div className="font-dm" style={{ fontSize: 11, color: "#64748B" }}>{t.date}</div>
-                          <div className="font-mono-jb" style={{ fontSize: 11, fontWeight: 600, color: "#1A2B4A" }}>{t.po}</div>
+                          <div className="font-mono-jb" style={{ fontSize: 11, fontWeight: 600, color: "#1A2B4A" }}>{t.reference || t.po}</div>
                           <div className="font-dm" style={{ fontSize: 12, color: "#0F172A", fontWeight: 500 }}>{t.item}</div>
                           <div className="font-dm" style={{ fontSize: 12, fontWeight: 700, color: "#0F172A" }}>{formatPesoAmount(t.amount)}</div>
                           <span className="font-dm px-2 py-0.5 rounded-full justify-self-start" style={{ fontSize: 10, fontWeight: 700, backgroundColor: transactionStatusStyle(t.status).bg, color: transactionStatusStyle(t.status).fg }}>{t.status}</span>
@@ -921,9 +933,7 @@ function ClientDetailDrawer({
                                 <div className="font-dm mb-2" style={{ fontSize: 11, fontWeight: 700, color: "#64748B", letterSpacing: 0.4, textTransform: "uppercase" }}>Linked Documents</div>
                                 <div className="flex flex-wrap gap-2">
                                   {linkedDocs.map((doc) => (
-                                    <button key={doc.ref} onClick={() => toast(`Viewing ${doc.ref}`)} className="font-dm flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 hover:bg-white" style={{ fontSize: 11, fontWeight: 600, color: "#1A2B4A" }}>
-                                      <Eye size={11} /> {doc.type}: {doc.ref}
-                                    </button>
+                                    <ClientHistoryDocument key={`${doc.type}:${doc.id ?? doc.ref}`} doc={doc} client={{ clientName: client.name, contactPerson: client.contact }} />
                                   ))}
                                 </div>
                               </div>
@@ -938,11 +948,11 @@ function ClientDetailDrawer({
                   <div aria-label="Transactions pagination" className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 font-dm text-xs text-slate-500">
                     <span>Showing {transactionPageData.start}–{transactionPageData.end} of {transactionPageData.total}</span>
                     <div className="flex items-center gap-1">
-                      <button type="button" aria-label="Previous transaction page" disabled={transactionPageData.page <= 1} onClick={() => setTransactionPage(page => Math.max(1, page - 1))} className="rounded border border-slate-200 px-2.5 py-1.5 disabled:opacity-50">Previous</button>
+                      <button type="button" aria-label="Previous transaction page" disabled={transactionPageData.page <= 1} onClick={() => setTransactionPage(page => Math.max(1, page - 1))} className="rounded border border-slate-200 px-2.5 py-1.5 disabled:opacity-50" style={{fontFamily:"inherit",fontSize:12,fontWeight:600,lineHeight:"18px"}}>Previous</button>
                       {Array.from({ length: transactionPageData.pageCount }, (_, index) => index + 1).map(page => (
-                        <button key={page} type="button" aria-label={`Transaction page ${page}`} aria-current={page === transactionPageData.page ? "page" : undefined} onClick={() => setTransactionPage(page)} className={`rounded border px-2.5 py-1.5 ${page === transactionPageData.page ? "border-slate-700 bg-slate-100 text-slate-900" : "border-slate-200"}`}>{page}</button>
+                        <button key={page} type="button" aria-label={`Transaction page ${page}`} aria-current={page === transactionPageData.page ? "page" : undefined} onClick={() => setTransactionPage(page)} className={`rounded border px-2.5 py-1.5 ${page === transactionPageData.page ? "border-slate-700 bg-slate-100 text-slate-900" : "border-slate-200"}`} style={{fontFamily:"inherit",fontSize:12,fontWeight:600,lineHeight:"18px"}}>{page}</button>
                       ))}
-                      <button type="button" aria-label="Next transaction page" disabled={transactionPageData.page >= transactionPageData.pageCount} onClick={() => setTransactionPage(page => Math.min(transactionPageData.pageCount, page + 1))} className="rounded border border-slate-200 px-2.5 py-1.5 disabled:opacity-50">Next</button>
+                      <button type="button" aria-label="Next transaction page" disabled={transactionPageData.page >= transactionPageData.pageCount} onClick={() => setTransactionPage(page => Math.min(transactionPageData.pageCount, page + 1))} className="rounded border border-slate-200 px-2.5 py-1.5 disabled:opacity-50" style={{fontFamily:"inherit",fontSize:12,fontWeight:600,lineHeight:"18px"}}>Next</button>
                     </div>
                   </div>
                 )}

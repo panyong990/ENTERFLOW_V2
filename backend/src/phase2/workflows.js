@@ -41,6 +41,12 @@ function publicClientProfile(profile) {
     'paymentTermCode', 'preferredDeliveryMethodId', 'status', ...representativeProfileFields];
   return Object.fromEntries(fields.filter(field => Object.hasOwn(profile, field)).map(field => [field, profile[field]]));
 }
+// The inquiry lock serializes revision decisions with cancellation and PO work.
+async function requireOpenQuotationRevisionOrder(c, inquiryId) {
+  requireThat(!(await one(c, "SELECT request_id FROM cancellation_request WHERE inquiry_id=? AND status='pending' LIMIT 1 FOR UPDATE", [inquiryId])), 'CANCELLATION_PENDING');
+  requireThat(!(await one(c, 'SELECT p.po_id FROM purchase_order p JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=? LIMIT 1 FOR UPDATE', [inquiryId])), 'QUOTATION_NOT_ELIGIBLE');
+}
+
 export async function allowPurchaseOrderSubmission(c, inquiryId) {
   const prior = await one(c, 'SELECT CAST(p.po_id AS CHAR) id FROM purchase_order p JOIN quotation q ON q.quotation_id=p.quotation_id WHERE q.inquiry_id=? ORDER BY p.po_id DESC LIMIT 1 FOR UPDATE', [inquiryId]);
   if (!prior) return;
@@ -383,6 +389,7 @@ export function createClientPortalService({
     const q = await one(c, "SELECT CAST(quotation_id AS CHAR) id,quotation_no reference,revision_no revisionNumber FROM quotation WHERE inquiry_id=? AND is_current=1 AND status IN ('sent','expired') FOR UPDATE", [inquiryId]);
     requireThat(q, 'QUOTATION_NOT_ELIGIBLE');
     requireThat(!body.quotationId || body.quotationId === q.id, 'QUOTATION_NOT_ELIGIBLE');
+    await requireOpenQuotationRevisionOrder(c, inquiryId);
     requireThat(!(await one(c, "SELECT request_id FROM quotation_revision_request WHERE quotation_id=? AND status='pending' LIMIT 1", [q.id])), 'REVISION_ALREADY_PENDING');
     requireThat(!(await one(c, `SELECT rr.request_id FROM quotation_revision_request rr
       WHERE rr.quotation_id=? AND rr.status='approved'
@@ -568,13 +575,16 @@ export function createSalesOrdersService({
     });
   });
   s.reviewRevision = (inquiryId, requestId, body, actor) => transaction(db, actor, ['sales'], async (c, a) => {
-    object(body, ['decision', 'reason', 'reviewNote']);
+    object(body, ['decision', 'reason', 'reviewNote', 'quotationId']);
     requireThat(id(requestId));
     requireThat(['approved', 'rejected'].includes(body.decision));
     const i = await lockInquiry(c, inquiryId);
-    const request = await one(c, 'SELECT rr.* FROM quotation_revision_request rr JOIN quotation q ON q.quotation_id=rr.quotation_id WHERE rr.request_id=? AND q.inquiry_id=? FOR UPDATE', [requestId, inquiryId]);
+    const request = await one(c, 'SELECT rr.*,q.is_current quotationIsCurrent,q.status quotationStatus FROM quotation_revision_request rr JOIN quotation q ON q.quotation_id=rr.quotation_id WHERE rr.request_id=? AND q.inquiry_id=? FOR UPDATE', [requestId, inquiryId]);
     requireThat(request, 'NOT_FOUND');
     requireThat(request.status === 'pending', 'INVALID_STATE');
+    requireThat(i.status === 'quotation' && Number(request.quotationIsCurrent) === 1 && ['sent', 'expired'].includes(request.quotationStatus), 'QUOTATION_NOT_ELIGIBLE');
+    requireThat(body.quotationId === undefined || body.quotationId === String(request.quotation_id), 'QUOTATION_NOT_ELIGIBLE');
+    await requireOpenQuotationRevisionOrder(c, inquiryId);
     const note = body.decision === 'rejected' ? text(body.reason ?? body.reviewNote) : body.reviewNote ? text(body.reviewNote) : null;
     await changed(c, "UPDATE quotation_revision_request SET status=?,reviewed_by_user_id=?,reviewed_at=UTC_TIMESTAMP(3),review_note=? WHERE request_id=? AND status='pending'", [body.decision, a.userId, note, requestId]);
     await audit(c, a, `quotation.revision_${body.decision}`, 'quotation_revision_request', requestId, {
@@ -584,10 +594,9 @@ export function createSalesOrdersService({
       quotationId: String(request.quotation_id)
     }, note);
     await notifyClient(c, i.clientId, 'Revision decision', body.decision, 'quotation');
-    return ok({
-      id: requestId,
-      status: body.decision
-    });
+    const saved = await one(c, 'SELECT CAST(request_id AS CHAR) id,CAST(quotation_id AS CHAR) quotationId,status,review_note reviewNote,reviewed_at decidedAt FROM quotation_revision_request WHERE request_id=?', [requestId]);
+    requireThat(saved && saved.status === body.decision, 'SERVICE_UNAVAILABLE');
+    return ok(saved);
   });
   s.createQuotation = (inquiryId, body, actor) => {
     const diagnostics = createQuotationDiagnostics({ logger, requestId: currentRequestId() ?? actor?.requestId });
@@ -607,6 +616,7 @@ export function createSalesOrdersService({
     diagnostics.stage('inquiry_lock');
     const i = await lockInquiry(c, inquiryId);
     requireThat(['inquiry', 'quotation'].includes(i.status), 'INVALID_STATE');
+    await requireOpenQuotationRevisionOrder(c, inquiryId);
     const delivery = body.deliveryMethodId ? await configuredDeliveryMethod(c, body.deliveryMethodId) : null;
     requireThat(body.status !== 'sent' || delivery, 'DELIVERY_METHOD_REQUIRED');
     if (body.shipping) requireThat(delivery && body.shipping.label === delivery.deliveryMethodLabel, 'DELIVERY_METHOD_REQUIRED');
@@ -882,6 +892,7 @@ export function createSalesOrdersService({
     // Reviewing never changes lifecycle state, timestamps, locks or notifications.
     if (!body.send) return ok({ id: quoteId, status: q.status });
     requireThat(['inquiry', 'quotation'].includes(i.status), 'INVALID_STATE');
+    await requireOpenQuotationRevisionOrder(c, inquiryId);
     requireThat(q && Number(q.is_current) === 1 && (q.status === 'draft' || body.send && q.status === 'approved'), 'QUOTATION_NOT_ELIGIBLE');
     const approvedRevision = await one(c, `SELECT rr.request_id requestId,rr.quotation_id quotationId
       FROM quotation_revision_request rr JOIN quotation rq ON rq.quotation_id=rr.quotation_id

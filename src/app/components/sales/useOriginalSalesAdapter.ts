@@ -24,13 +24,17 @@ export function originalSalesInquiry(row: SalesOrderRow, detail?: SalesOrderDeta
   const statusReason = status === "cancelled" || status === "rejected" ? status : undefined;
   const archived = row.archived ?? Boolean(row.archivedAt || statusReason || status === "archived");
   const archiveReason = row.archiveReason === "cancelled" || row.archiveReason === "rejected" ? row.archiveReason : statusReason;
+  const history = (detail?.cancellationHistory ?? []) as {reason?: string; requestedAt?: string; resolution?: string; resolvedAt?: string; response?: string}[];
+  const approvedCancellation = [...history].reverse().find(request => request.resolution === "approved");
   return {
     ...base, salesRecord: row, salesDetail: detail,
     poNumber: base.poNumber ?? row.businessPurchaseOrderReference ?? row.purchaseOrderReference ?? undefined,
     poSubmissionReference: base.poSubmissionReference ?? row.purchaseOrderReference ?? undefined,
     poLegacyReference: base.poLegacyReference ?? row.legacyPurchaseOrderReference ?? undefined,
     archived, archiveReason: archived ? archiveReason : undefined,
-    archiveDate: row.archivedAt || undefined, archiveNote: row.archiveNote || undefined,
+    archiveDate: row.archivedAt || (archiveReason === "cancelled" ? approvedCancellation?.resolvedAt : undefined),
+    archiveNote: row.archiveNote || (archiveReason === "cancelled" ? approvedCancellation?.reason : undefined),
+    cancellationHistory: history.map(request => ({ reason: request.reason || "Reason unavailable", requestedAt: request.requestedAt || "", requestedBy: "client", resolution: request.resolution === "rejected" ? "declined" : request.resolution as "pending" | "approved" | "declined" | "completed", resolvedAt: request.resolvedAt, response: request.response })),
     fulfillmentCompletedAt: row.fulfillmentCompletedAt || undefined,
     pendingCancellation: pending ? { reason: pending.reason || "Reason unavailable", requestedAt: pending.requestedAt || "Date unavailable", requestedBy: "client" } : undefined,
     revisionRequests: requests.filter(request => ["quotation_revision", "revision"].includes(request.kind)).map(request => ({
@@ -96,10 +100,11 @@ export function useOriginalSalesAdapter() {
     const result = await rejectSalesInquiry(inquiry.id, reason.trim(), detail.revision);
     if (result.notification?.clientRecipientAvailable === false) setActionError("Rejection saved. No eligible Client portal notification recipient was available.");
   });
-  const cancel = (inquiry: Inquiry, decision: "approved" | "declined") => write(inquiry, async detail => {
+  const cancel = (inquiry: Inquiry, decision: "approved" | "declined", reason = "") => write(inquiry, async detail => {
     const request = (detail.requests as { id?: string; kind?: string; status?: string }[]).find(row => row.kind === "cancellation" && row.status === "pending");
     if (!request?.id) throw new Error("No pending cancellation request is available for review.");
-    await reviewSalesCancellation(inquiry.id, String(request.id), decision);
+    if (decision === "declined" && (!reason.trim() || !reason.isWellFormed() || [...reason.trim()].length > 5000)) throw new Error("Enter a decision reason of 1 to 5000 Unicode characters.");
+    await reviewSalesCancellation(inquiry.id, String(request.id), decision, reason.trim());
   });
   return {
     ...state, ...invoiceGeneration, details, refresh, refreshOrder, actionError, busy, reject, cancel,

@@ -117,6 +117,31 @@ export function createSalesRouter({
     createOriginMiddleware(), createSalesOrdersController({ service: ordersService })('acceptCancellation'));
   router.post('/orders/:id/cancellation/:requestId/decline', permission('inquiries','update'), permission('orders','update'),
     createOriginMiddleware(),json({limit:'8kb'}), createSalesOrdersController({ service: ordersService })('declineCancellation'));
+
+  router.get(
+    '/clients/:id/internal-notes',
+    permission('clients', 'read'),
+    createSalesClientsController({ service })('readNotes')
+  );
+
+  router.patch(
+    '/clients/:id/internal-notes',
+    permission('clients', 'read'),
+    permission('clients', 'update'),
+    createOriginMiddleware(),
+    json({ limit: '16kb' }),
+    createSalesClientsController({ service })('updateNotes'),
+    (error, req, res, next) => {
+      if (res.headersSent) return next(error);
+      const status = error?.type === 'entity.too.large' ? 413 : 400;
+      return res.status(status).json({
+        success: false,
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid internal notes request.'
+      });
+    }
+  );
+
   router.get('/clients/:id', permission('clients', 'read'), createSalesClientsController({ service })('detail'));
   router.patch(
     '/clients/:id',

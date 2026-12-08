@@ -1,5 +1,5 @@
 import { DocumentPreviewButton } from "../DocumentViewer";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { templateFields } from './drafts';
 import { quotationExpiry } from '../../../../shared/quotationValidity.mjs';
 import { quotationVatLabel } from '../../../../shared/quotationPricing.mjs';
@@ -411,7 +411,7 @@ export function QuotationHistory({ quotations, requests = [], loading, error, re
   </details>;
 }
 
-export function QuotationCard({ quotation, client, previewOnly = false }: { quotation: SalesQuotation; client: { clientName: string; contactPerson: string }; previewOnly?: boolean }) {
+export function QuotationCard({ quotation, client, previewOnly = false, renderPreviewTrigger }: { quotation: SalesQuotation; client: { clientName: string; contactPerson: string }; previewOnly?: boolean; renderPreviewTrigger?: (open: () => void) => ReactNode }) {
   const [preview, setPreview] = useState(false);
   // Normalize display-only collections without modifying the API record/history.
   quotation = { ...quotation,
@@ -437,7 +437,7 @@ export function QuotationCard({ quotation, client, previewOnly = false }: { quot
   };
   const previewInquiry = { code: "", ...client, products: [], paymentTerms: previewDoc.termsOfPayment };
   const previewModal = preview && <QuotationPreviewModal inquiry={previewInquiry as any} doc={previewDoc as any} total={quotation.totalAmount} vatLabel={quotationVatLabel(quotation.pricingSummary ?? undefined)} preparedBy="" serverRecord onClose={() => setPreview(false)} />;
-  if (previewOnly) return <><button type="button" onClick={() => setPreview(true)} className="mb-3 rounded border border-slate-300 px-3 py-1.5 text-xs font-semibold text-[#1A2B4A]">View Accepted Quotation</button>{previewModal}</>;
+  if (previewOnly) return <>{renderPreviewTrigger ? renderPreviewTrigger(() => setPreview(true)) : <button type="button" onClick={() => setPreview(true)} className="mb-3 rounded border border-slate-300 px-3 py-1.5 text-xs font-semibold text-[#1A2B4A]">View Accepted Quotation</button>}{previewModal}</>;
   return <article className="rounded-lg border border-slate-200 p-4">
     <button type="button" onClick={() => setPreview(true)} className="mb-3 rounded border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700">Preview {quotation.revisionDisplayReference || quotation.reference}</button>
     {previewModal}

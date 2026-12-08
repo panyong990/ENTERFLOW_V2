@@ -420,6 +420,10 @@ export interface Inquiry {
     status: "pending" | "processed";
     processedAt?: string;
     responseQuotationNo?: string;
+    quotationId?: string;
+    decision?: "approved" | "rejected";
+    response?: string;
+    fulfilled?: boolean;
   }[];
   quotationHistory?: QuotationDoc[];
   /* — urgent upgrade two-way comm — */

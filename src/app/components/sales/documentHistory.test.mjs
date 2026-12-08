@@ -67,6 +67,7 @@ const actions = compile(read('./LiveSalesActions.tsx'), {
   './pipelineModel.mjs': pipeline,
   './cancellationModel.mjs': { uncertainWrite: () => false },
   './SalesDocumentSections': sections, './QuotationHistoryPanel': panel,
+  './SalesRevisionRequests': { SalesRevisionRequests: ({inquiry}) => React.createElement('div', {'data-test-revision-ids': inquiry.revisionRequests?.map(r=>r.id).join(',')}) },
   './SalesIssuedInvoice': { SalesIssuedInvoice: ({ invoiceId }) => React.createElement('div', {}, `Invoice preview for ${invoiceId}`) },
 });
 function fixture() {
@@ -287,14 +288,13 @@ test('clicking the actual outlined button opens the read-only history modal and 
     inquiry: { id: '19', salesDetail: quotationStage, salesRecord: quotationStage, revisionRequests: [{ id: '5', note: 'Keep revision note', status: 'processed' }] },
     adapter: { details: { errors: {} }, invoiceActions: {} }, onAction: value => { action = value; }, onReject: noWrites,
   }));
-  const button = buttons.find(props => React.Children.toArray(props.children).filter(child => typeof child === 'string').join('').includes('View Quotation, PO & Document History'));
+  const button = buttons.find(props => React.Children.toArray(props.children).filter(child => typeof child === 'string').join('').includes('View Document History'));
   assert(button); button.onClick(); assert.equal(action, 'history');
   const history = render(detail, action);
   assert(history.includes('role="dialog"'));
   assert(history.includes('PO-015'));
   assert(history.includes('PO-015 · Submission 2'));
-  assert(cardHTML.includes('Quotation Revision &amp; Document History'));
-  assert(cardHTML.includes('aria-expanded="false"')); assert(cardHTML.includes('Keep revision note'));
+  assert(cardHTML.includes('data-test-revision-ids="5"'), 'Revision identities are delegated to the dedicated review/history component');
 });
 
 test('missing collections and incomplete quotation/file metadata render empty states without mutating history', () => {

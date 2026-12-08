@@ -18,6 +18,6 @@ test('uncertain writes require state reconciliation while validation and eligibi
 test('Sales history refreshes authenticated records and guards cancellation decisions', () => {
   const source = readFileSync(new URL('../SalesOrders.tsx', import.meta.url), 'utf8');
   const adapter = readFileSync(new URL('./useOriginalSalesAdapter.ts', import.meta.url), 'utf8');
-  for (const marker of ['Retry Sales records', 'pendingCancellationRecords', 'live.cancel(inquiry, "approved")', 'live.cancel(inquiry, "declined")']) assert.ok(source.includes(marker), marker);
+  for (const marker of ['Retry Sales records', 'pendingCancellationRecords', 'decision: "approved"', 'decision: "declined"', 'live.cancel(cancellationDecision.inquiry, cancellationDecision.decision, cancellationReason)']) assert.ok(source.includes(marker), marker);
   for (const marker of ['getSalesOrder(inquiry.id)', 'reviewSalesCancellation', 'locks.current.has(inquiry.id)', 'uncertain.current.has(inquiry.id)', 'uncertain.current.add(inquiry.id)']) assert.ok(adapter.includes(marker), marker);
 });

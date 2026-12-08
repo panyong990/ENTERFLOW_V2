@@ -28,13 +28,13 @@ test('Real Sales uses the original status filters and loads all authenticated re
 });
 
 test('Original Sales history separates pending cancellation, cancelled, rejected, and completed records', () => {
-  assert.match(screen, /const pendingCancellationRecords = inquiries\.filter/);
+  assert.match(screen, /const pendingCancellationRecords = \[\.\.\.inquiries, \.\.\.completedJOs\]\.filter/);
   assert.match(screen, /const cancelledRecords = archivedInquiries\.filter\(\(inquiry\) => inquiry\.archiveReason === "cancelled"\)/);
   assert.match(screen, /const rejectedRecords = archivedInquiries\.filter\(\(inquiry\) => inquiry\.archiveReason === "rejected"\)/);
   assert.match(adapter, /fulfillmentCompletedAt/);
-  assert.match(screen, /"Cancellation Requests"/);
+  assert.match(screen, /`Cancellations/);
   assert.match(screen, /"Cancelled"/);
-  assert.match(screen, /"Completed"/);
+  assert.match(screen, /`Completed/);
   assert.match(adapter, /if \(record\.archived\) return "archive"/);
   assert.match(adapter, /archivedInquiries: records\.filter\(record => salesHistoryBucket\(record\) === "archive"\)/);
   assert.match(adapter, /completedJOs: records\.filter\(record => salesHistoryBucket\(record\) === "completed"\)/);
@@ -42,7 +42,7 @@ test('Original Sales history separates pending cancellation, cancelled, rejected
 });
 
 test('Sales record history opens the authenticated quotation and purchase-order detail sections', () => {
-  assert.match(actions, /View Quotation, PO &amp; Document History/);
+  assert.match(actions, /View Document History/);
   assert.match(actions, /action === "history"\) return <OrderDetail/);
   assert.match(details, /<QuotationHistory quotations=\{quotations\}/);
   assert.match(details, /<PurchaseOrderSection compact purchaseOrder=\{documents\.purchaseOrder\}/);

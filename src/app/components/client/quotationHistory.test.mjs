@@ -90,7 +90,7 @@ test('history retains reasons, statuses, formatted timestamps and the exact docu
     assert(markup.includes(request.quotationNo));
     assert(markup.includes(formatWorkflowTimestamp(request.requestedAt)));
   }
-  assert.match(markup, /Awaiting Sales review/);
+  assert.match(markup, /Revision Requested/);
   assert.match(markup, /Processed/);
   assert.match(markup, /Previous Quotation Documents/);
   assert.match(markup, /View QT-001-R04 · Revision 4/);

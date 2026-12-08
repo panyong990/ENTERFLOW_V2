@@ -87,14 +87,16 @@ function workflow(options = {}) {
     }
     if (sql.startsWith('INSERT INTO quotation_revision_request')) {const id=String(++serial);requests.push({id,quotationId:p[0],reason:p[2],status:'pending'});return {affectedRows:1,insertId:id};}
     if (sql.startsWith('SELECT request_id FROM quotation_revision_request')) return requests.filter(r=>r.quotationId===p[0]&&r.status==='pending');
-    if (sql.startsWith('SELECT rr.*')) return requests.filter(r=>r.id===p[0]).map(r=>({...r,request_id:r.id,quotation_id:r.quotationId}));
-    if (sql.startsWith('UPDATE quotation_revision_request')) {requests.find(r=>r.id===p[3]).status=p[0];return {affectedRows:1};}
+    if (sql.startsWith('SELECT rr.*')) return requests.filter(r=>r.id===p[0] && quotes.some(q=>q.id===r.quotationId)).map(r=>({...r,request_id:r.id,quotation_id:r.quotationId,quotationIsCurrent:quotes.find(q=>q.id===r.quotationId).isCurrent,quotationStatus:quotes.find(q=>q.id===r.quotationId).status}));
+    if (sql.startsWith('SELECT CAST(request_id AS CHAR)')) return requests.filter(r=>r.id===p[0]);
+    if (sql.startsWith('UPDATE quotation_revision_request')) {Object.assign(requests.find(r=>r.id===p[3]),{status:p[0],reviewNote:p[2],decidedAt:'2026-12-08T03:00:00Z'});return {affectedRows:1};}
     if (sql.includes('FROM quotation_revision_request rr') && sql.includes('NOT EXISTS')) return requests.filter(r=>r.status==='approved' && !audits.some(e=>e.subjectId===r.id && e.action==='quotation.revision_fulfilled')).map(r=>({requestId:r.id,quotationId:r.quotationId})).slice(-1);
     if (sql.includes('FROM quotation_revision_request rr')) return requests.map(r=>({...r,revisionNumber:quotes.find(q=>q.id===r.quotationId).revisionNumber}));
     if (sql.includes('FROM document WHERE document_id=')) return [{document_id:p[0]}];
     if (sql.includes('FROM delivery_method WHERE')) return p[0] === '82' ? [{deliveryMethodId:'82',deliveryMethodLabel:'Lalamove'}] : [];
     if (sql.includes('FROM quotation_addon qa LEFT JOIN delivery_method')) return addons.filter(a=>a.quotationId===p[0] && a.kind==='shipping').map(a=>({deliveryMethodId:'82',deliveryMethodLabel:a.label}));
     if (sql.startsWith('INSERT INTO purchase_order')) {const id=String(++serial);pos.push({id,po_id:id,reference:p[0],quotation_id:p[1],acceptedQuotationId:p[1],receivedAt:'2026-11-25',delivery_method_id:p[4],deliveryMethodId:p[4],deliveryMethodLabel:'Lalamove'});return {affectedRows:1,insertId:id};}
+    if (sql.startsWith('SELECT p.po_id FROM purchase_order')) return pos.map(po=>({po_id:po.id}));
     if (sql.includes('FROM purchase_order p JOIN quotation')) return pos.map(po=>{
       const q=quotes.find(q=>q.id===po.acceptedQuotationId);
       return {...po,quoteStatus:q.status,quotationPaymentTermCode:q.paymentTermCode,documentStatus:'available',downpayment_percent:q.downpaymentPercent,downpayment_amount:q.downpaymentAmount,total_amount:q.totalAmount};
@@ -417,4 +419,13 @@ test('PO approval rejects a method different from its exact accepted quotation s
   h.as('sales');
   result(await h.sales.processPurchaseOrder('19',actor('sales'),{purchaseOrderId:po.id,decision:'validated'}),'DELIVERY_METHOD_REQUIRED');
   assert.equal(h.audits.some(a=>a.action==='purchase_order.validated'),false);
+});
+
+
+test('revision rejection persists response, preserves the issued quote and restores its existing Client decision eligibility', async () => {
+  const h = workflow(); const sent = result(await h.sales.createQuotation('19', body, actor('sales')));
+  h.as('client'); const request = result(await h.client.requestQuotationRevision('29','9','19',{ quotationId: sent.id, reason: 'Please consider 10% discount' }));
+  h.as('sales'); const decision = result(await h.sales.reviewRevision('19',request.id,{decision:'rejected',reason:'Unable to change the recorded price'},actor('sales')));
+  assert.equal(decision.reviewNote,'Unable to change the recorded price'); assert.equal(h.quotes[0].totalAmount,sent.totalAmount); assert.equal(h.quotes[0].status,'sent'); assert.equal(h.quotes.length,1);
+  h.as('client'); result(await h.client.decideQuotation('29','9','19',sent.id,{decision:'accepted'}));
 });

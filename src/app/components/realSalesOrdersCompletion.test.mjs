@@ -7,7 +7,7 @@ const read = path => fs.readFileSync(new URL(`./${path}`, import.meta.url), "utf
 test("Real Sales uses the original pipeline and archive sections with authenticated data", () => {
   const screen = read("SalesOrders.tsx");
   const adapter = read("sales/useOriginalSalesAdapter.ts");
-  for (const label of ["NEW INQUIRY", "QUOTATION SENT", "READY FOR JOB ORDER", "Active Pipeline", "Cancellation Requests", "Cancelled", "Completed"]) {
+  for (const label of ["NEW INQUIRY", "QUOTATION SENT", "READY FOR JOB ORDER", "Active Pipeline", "Cancellations", "Completed"]) {
     assert.ok(screen.includes(label), label);
   }
   assert.match(screen, /useOriginalSalesAdapter/);

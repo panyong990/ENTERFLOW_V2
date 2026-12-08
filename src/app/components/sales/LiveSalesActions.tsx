@@ -1,3 +1,4 @@
+import { SalesRevisionRequests } from "./SalesRevisionRequests";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Calculator, FileText, CheckCircle2, X, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
@@ -9,7 +10,7 @@ import type { SalesOrderDetail } from "../useSalesOrders";
 import { useSalesOrderDetail } from "../useSalesOrders";
 import { useSalesHistorySnapshot } from "./useSalesHistorySnapshot";
 import { getSalesOrder, mapSalesOrder, sumVerifiedPaymentAmounts } from "../../api/salesOrders.js";
-import { getSalesPurchaseOrder, processSalesPurchaseOrder, reviewSalesQuotationRevision } from "../../api/salesOrderDocuments.js";
+import { getSalesPurchaseOrder, processSalesPurchaseOrder } from "../../api/salesOrderDocuments.js";
 import { getReferenceData } from "../../api/referenceData";
 import { calculateProductionDeadline } from "../../store/productionDeadline";
 import { createSalesJobOrders } from "../../api/salesJobOrders.js";
@@ -19,7 +20,6 @@ import { canDecidePurchaseOrder, canGenerateInvoiceForPurchaseOrder, currentSale
 import { uncertainWrite } from "./cancellationModel.mjs";
 import type { LiveInquiry, OriginalSalesAdapter } from "./useOriginalSalesAdapter";
 import { PurchaseOrderSection, OrderDetail, QuotationCard } from "./SalesDocumentSections";
-import { QuotationHistoryPanel } from "./QuotationHistoryPanel";
 import { SalesIssuedInvoice } from "./SalesIssuedInvoice";
 import type { RealJobOrderFormOptions } from "./OriginalSalesForms";
 
@@ -40,18 +40,6 @@ function acceptedQuotationForJobOrder(detail: SalesOrderDetail) {
 export function LiveSalesCardActions({ inquiry, adapter, onAction, onReject }: { inquiry: LiveInquiry; adapter: OriginalSalesAdapter; onAction: (action: string) => void; onReject: (reason: string) => void | Promise<void> }) {
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
-  const [revisionBusy, setRevisionBusy] = useState(false);
-  const revisionLock = useRef(false);
-  const reviewRevision = async (requestId: string) => {
-    if (revisionLock.current) return;
-    revisionLock.current = true; setRevisionBusy(true);
-    try {
-      await reviewSalesQuotationRevision(inquiry.id, requestId, {decision:'approved'});
-      void adapter.refreshOrder(inquiry.id);
-      toast.success('Revision request approved. Prepare and send the revised quotation.');
-    } catch (cause) { toast.error(cause instanceof Error ? cause.message : 'Revision review failed.'); }
-    finally { revisionLock.current = false; setRevisionBusy(false); }
-  };
     const row = inquiry.salesRecord, detail = inquiry.salesDetail;
 
   const quotations = (detail?.quotations ?? []) as {
@@ -113,14 +101,11 @@ const approvedRevisionAwaitingQuote = Boolean(
   );
   return <div className="flex flex-col gap-3">
     {!detail && (error ? <p role="alert" className="text-xs text-red-700">Product details unavailable. {error} <button onClick={() => void adapter.refreshOrder(inquiry.id)} className="underline">Retry details</button></p> : <p role="status" className="text-xs text-slate-500">Loading product specifications…</p>)}
-    <button onClick={() => onAction("history")} className={`${actionClass} self-start border border-red-200 text-red-700`}><FileText size={12} /> View Quotation, PO &amp; Document History</button>
-    {!invoice && latestQuotation && <p className="font-syne text-sm font-bold text-slate-900" title={latestQuotation.reference}>Quotation {latestQuotation.revisionDisplayReference || latestQuotation.displayReference || latestQuotation.reference} · {quotationMoney(latestQuotation.totalAmount)}</p>}
-    {showQuotationHistory && (!!inquiry.revisionRequests?.length || !!detail?.revisionRequests?.length) && <QuotationHistoryPanel>
-    {inquiry.revisionRequests?.map(request => <div key={request.id} className="mt-2"><b>{request.status === "pending" ? "Revision Requested" : "Processed"}</b> · {request.requestedAt || "Date unavailable"}<p className="mt-1 whitespace-pre-wrap">{request.note}</p></div>)}
-    {detail?.revisionRequests?.map(request => <div key={request.id} className="text-xs text-slate-600"><p>{request.quotationDisplayReference || request.quotationReference || 'Quotation'} · Revision {request.revisionNumber} · {request.status}</p>{request.status === 'pending' && <button type="button" disabled={revisionBusy || adapter.busy} onClick={() => void reviewRevision(request.id)} className={`${actionClass} border border-amber-300 text-amber-950`}>Approve revision request</button>}</div>)}
-    </QuotationHistoryPanel>}
-    {!inquiry.pendingCancellation && effectiveStageCode === 'inquiry' && <button disabled={!canQuote} onClick={() => onAction("quotation")} className={`${actionClass} bg-[#1A2B4A] text-white`}><Calculator size={13} />REVIEW &amp; SEND QUOTATION<ArrowRight size={14} /></button>}
-    {!inquiry.pendingCancellation && effectiveStageCode === 'quotation' && approvedRevisionAwaitingQuote && <button disabled={!canQuote} onClick={() => onAction("quotation")} className={`${actionClass} bg-[#1A2B4A] text-white`}><Calculator size={13} />PREPARE QUOTATION REVISION<ArrowRight size={14} /></button>}
+    <button onClick={() => onAction("history")} className={`${actionClass} self-start border border-slate-300 text-slate-700`} style={{fontSize:12,fontWeight:600,lineHeight:1.5}}><FileText size={12} /> View Document History</button>
+    {!invoice && latestQuotation && <p className="flex flex-wrap items-center justify-between gap-2 font-dm text-slate-900" title={latestQuotation.reference} style={{fontSize:13,fontWeight:600,lineHeight:"18px"}}><span>Quotation {latestQuotation.revisionDisplayReference || latestQuotation.displayReference || latestQuotation.reference}</span><span>{quotationMoney(latestQuotation.totalAmount)}</span></p>}
+    <SalesRevisionRequests inquiry={inquiry} showHistory={showQuotationHistory} onSaved={() => void adapter.refreshOrder(inquiry.id)} />
+    {!inquiry.pendingCancellation && effectiveStageCode === 'inquiry' && !approvedRevisionAwaitingQuote && <button disabled={!canQuote} onClick={() => onAction("quotation")} className={`${actionClass} bg-[#1A2B4A] text-white`}><Calculator size={13} />REVIEW &amp; SEND QUOTATION<ArrowRight size={14} /></button>}
+    {!inquiry.pendingCancellation && ['inquiry', 'quotation'].includes(effectiveStageCode) && approvedRevisionAwaitingQuote && <button disabled={!canQuote} onClick={() => onAction("quotation")} className={`${actionClass} bg-[#1A2B4A] text-white`}><Calculator size={13} />PREPARE QUOTATION REVISION<ArrowRight size={14} /></button>}
     {row.stageCode === "po" && !row.archivedAt && !detail?.archivedAt && !inquiry.pendingCancellation && <>
       {canDecidePO && (
         <button type="button"

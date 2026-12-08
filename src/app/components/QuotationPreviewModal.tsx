@@ -2,7 +2,6 @@ import { quotationDecimal, quotationMoney } from '../../../shared/quotationPrici
 import { formatWorkflowDate } from "../workflowTimestamps.mjs";
 import { X, Printer, Download } from "lucide-react";
 import type { Inquiry, QuotationDoc } from "../store/orders";
-import { DELIVERY_TRANSIT_ESTIMATE_NOTICE, formatTransitTimeEstimate, getDeliveryTransitEstimate } from "../store/productionDeadline";
 
 interface Props {
   inquiry: Inquiry;
@@ -37,8 +36,6 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
       : "—"
   );
   const deliveryMethod = doc.deliveryMethod ?? doc.shipping?.label;
-  const transitEstimateValue = doc.shipping?.transitEstimate ?? getDeliveryTransitEstimate(deliveryMethod);
-  const transitEstimate = formatTransitTimeEstimate(transitEstimateValue, deliveryMethod);
 
   return (
     <div className="quotation-preview-print-root fixed inset-0 z-[100] flex items-center justify-center p-4" style={{ backgroundColor: "rgba(15,23,42,0.7)" }} onClick={onClose}>
@@ -190,20 +187,9 @@ export function QuotationPreviewModal({ inquiry, doc, vatLabel, total, preparedB
                 </div>
                 <div className="flex flex-col gap-1 font-dm" style={{ fontSize: 12 }}>
                   <Term label="Terms of payment" value={doc.termsOfPayment || "—"} />
-                  <Term label="Time of delivery" value={timeOfDelivery} />
+                  <Term label="Production lead time" value={timeOfDelivery} />
                   <Term label="Place of delivery" value={doc.placeOfDelivery || "—"} />
                   <Term label="Delivery method" value={deliveryMethod && deliveryMethod !== "Shipping" ? deliveryMethod : "Not recorded"} />
-                  {transitEstimate && (
-                    <>
-                      <Term
-                        label={transitEstimateValue?.isPlaceholder ? "Estimated transit (temporary)" : "Estimated transit"}
-                        value={transitEstimate}
-                      />
-                      {transitEstimateValue?.isPlaceholder && (
-                        <div className="font-dm mt-1" style={{ fontSize: 9, color: "#92400E" }}>{DELIVERY_TRANSIT_ESTIMATE_NOTICE}</div>
-                      )}
-                    </>
-                  )}
                   <Term label="Validity" value={formatWorkflowDate(doc.validUntil, doc.validUntil || "—")} />
                 </div>
               </div>

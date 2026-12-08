@@ -34,7 +34,7 @@ export interface ClientOrderDetail extends ClientOrder {
   invoices?: ClientInvoice[];
   payments?: ClientPayment[];
   unavailableSections?: string[];
-  revisionRequests?: { id: string; quotationReference?: string; quotationDisplayReference?: string; reason: string; status: "pending" | "approved" | "rejected" | "completed"; quotationId?: string; fulfilled?: boolean | number; requestedAt: string; decidedAt: string | null }[];
+  revisionRequests?: { id: string; quotationReference?: string; quotationDisplayReference?: string; reason: string; status: "pending" | "approved" | "rejected" | "completed"; quotationId?: string; revisionNumber?: number; reviewNote?: string | null; fulfilled?: boolean | number; requestedAt: string; decidedAt: string | null }[];
   cancellationHistory?: { reason: string; resolution: "pending" | "approved" | "declined" | "completed"; requestedAt: string; requestedBy: "client" | "management"; response?: string; resolvedAt?: string | null }[];
 }
 export interface ClientQuotationLine { id: string; quotationId: string; lineNumber: number; description: string; subDescription: string | null; quantity: string | number; unitLabel: string | null; unitPrice: string; lineTotal?: string }

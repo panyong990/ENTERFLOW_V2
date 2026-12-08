@@ -12,7 +12,11 @@ export function createSalesClientsController({ service }) {
     try {
       const result = operation === 'list'
         ? await service.list(request.query)
-        : operation === 'updateProfile'
+        : operation === 'readNotes'
+          ? await service.readNotes(request.auth, request.params.id)
+          : operation === 'updateNotes'
+            ? await service.updateNotes(request.auth, request.params.id, request.body)
+            : operation === 'updateProfile'
           ? await service.updateProfile(
               request.auth, request.params.id, request.body
             )

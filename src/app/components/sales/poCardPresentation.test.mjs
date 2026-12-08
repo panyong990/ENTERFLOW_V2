@@ -1,3 +1,5 @@
+import * as revisionModel from './revisionRequests.mjs';
+import * as timestamps from '../../workflowTimestamps.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -30,9 +32,15 @@ const panel = compile(panelSource);
 const statusLabels = compile(readFileSync(new URL('./SalesCardStatusLabels.tsx', import.meta.url), 'utf8'), {
   './pipelineModel.mjs': pipeline,
 });
+const SalesRevisionRequests = extract('./SalesRevisionRequests.tsx', 'SalesRevisionRequests', `
+ import {formatWorkflowTimestamp as timestamp} from 'timestamps';import {useState} from 'react';import {reconcileRevisionRequests} from 'revision-model';import {QuotationHistoryPanel} from 'panel';
+ const typography='';const button='';
+`, {react:hooks,panel,'revision-model':revisionModel,timestamps});
 const LiveSalesCardActions = extract('./LiveSalesActions.tsx', 'LiveSalesCardActions', `
   import {useState,useRef} from 'react';
+  import {SalesRevisionRequests} from 'revision-ui';
   import {quotationMoney} from 'pricing';
+  import {formatWorkflowTimestamp as formatRevisionHistoryTimestamp} from 'timestamps';
   import {FileText,Calculator,ArrowRight,CheckCircle2,X,AlertTriangle} from 'lucide-react';
   import {QuotationHistoryPanel} from 'panel';
   import {currentSalesPurchaseOrder,canDecidePurchaseOrder,canGenerateInvoiceForPurchaseOrder,readyForJobOrder} from 'pipeline';
@@ -40,7 +48,7 @@ const LiveSalesCardActions = extract('./LiveSalesActions.tsx', 'LiveSalesCardAct
   const sumVerifiedPaymentAmounts=()=> '0';
   const reviewSalesQuotationRevision=()=>{throw Error('No writes permitted');};
   const toast={success(){},error(){}};
-`, { react: hooks, panel, pipeline, pricing });
+`, { react: hooks, panel, pipeline, pricing, timestamps, 'revision-ui': {SalesRevisionRequests} });
 
 const request = { id: '5', status: 'processed', requestedAt: '2026-11-28T01:00:00Z', note: 'Revision details retained' };
 function liveProps(status = 'received') {
@@ -66,7 +74,9 @@ test('history starts collapsed, expands and collapses without losing its existin
     useState: () => [expanded, update => { expanded = update(expanded); }] } });
   const props = liveProps();
   props.inquiry.salesRecord.stageCode = props.inquiry.salesDetail.stageCode = 'quotation';
-  const history = nodes(LiveSalesCardActions(props)).find(node => node.type === panel.QuotationHistoryPanel);
+  const revision = nodes(LiveSalesCardActions(props)).find(node => node.type === SalesRevisionRequests);
+  assert(revision);
+  const history = nodes(SalesRevisionRequests(revision.props)).find(node => node.type === panel.QuotationHistoryPanel);
   assert(history);
   let tree = QuotationHistoryPanel(history.props);
   const toggle = () => nodes(tree).find(node => node.type === 'button').props.onClick();
@@ -76,7 +86,8 @@ test('history starts collapsed, expands and collapses without losing its existin
   assert.equal(nodes(tree).find(node => node.type === 'button').props['aria-expanded'], true);
   assert.equal(nodes(tree).find(node => node.props.id === 'history-content').props.hidden, false);
   const expandedHTML = renderToStaticMarkup(tree);
-  for (const text of ['Processed', request.requestedAt, request.note, 'QT-015', 'Revision 2', 'approved', 'rotate-180']) assert(expandedHTML.includes(text));
+  for (const text of [timestamps.formatWorkflowTimestamp(request.requestedAt), 'QT-015', 'Preparing Revised Quotation', 'View request', 'rotate-180']) assert(expandedHTML.includes(text));
+  assert(!expandedHTML.includes(request.note), 'Full request text belongs in the review dialog');
   toggle(); tree = QuotationHistoryPanel(history.props);
   assert.equal(nodes(tree).find(node => node.props.id === 'history-content').props.hidden, true);
 });
@@ -87,8 +98,9 @@ test('PO and later Sales cards keep quotation and drawer access without duplicat
     props.inquiry.salesRecord.stageCode = rowStage;
     props.inquiry.salesDetail.stageCode = detailStage;
     const rendered = html(props);
-    assert.match(rendered, /View Quotation, PO &amp; Document History/);
-    assert.match(rendered, /Quotation QT-015 · ₱100\.00/);
+    assert.match(rendered, /View Document History/);
+    assert.match(rendered, /Quotation QT-015/);
+    assert.ok(rendered.includes(pricing.quotationMoney("100.00")));
     assert.doesNotMatch(rendered, /Quotation Revision &amp; Document History|Revision details retained|PO: PO-015|Open the PO to review|A received and validated PO/);
   }
 });
@@ -116,7 +128,7 @@ test('only the actionable latest submission shows PO decisions, while history st
     const reviewable = ['received', 'pending'].includes(status);
     assert.equal(rendered.includes('REVIEW PO'), reviewable, status);
     assert.equal(rendered.includes('Awaiting PO Resubmission'), status === 'rejected', status);
-    assert(rendered.includes('View Quotation, PO &amp; Document History'));
+    assert(rendered.includes('View Document History'));
   }
   current.status = 'rejected';
   const corrected = { ...current, id: '17', status: 'received', submissions: [current] };
@@ -189,7 +201,7 @@ test('issued invoice retains view and history while hiding further decisions and
   const rendered = html(props);
   assert(!/GENERATE (JOB ORDER|JO)/.test(rendered));
   for (const text of ['APPROVE PO', 'REJECT PO', 'GENERATE INVOICE']) assert(!rendered.includes(text));
-  for (const text of ['VIEW INVOICE', 'INV-015', 'View Quotation, PO &amp; Document History']) assert(rendered.includes(text));
+  for (const text of ['VIEW INVOICE', 'INV-015', 'View Document History']) assert(rendered.includes(text));
   const actions = []; props.onAction = action => actions.push(action);
   for (const node of nodes(LiveSalesCardActions(props)).filter(node => node.type === 'button')) node.props.onClick();
   assert.deepEqual(actions, ['history', 'invoice']);

@@ -5,7 +5,7 @@ const LOCAL_MYSQL_IDENTITY = 'MySQL_Server_8.4.13_Auto_Generated_Server_Certific
 // mysql2 3.24.6 checks config.host when ssl.verifyIdentity is enabled; it does
 // not support ssl.servername. Its public stream factory lets the TCP endpoint
 // differ from that verified name without a DNS or certificate change.
-export function createDatabaseTlsOptions({ host, port, ca, expectedIdentity, production = false }) {
+export function createDatabaseTlsOptions({ host, port, ca, expectedIdentity, production = false, isolateTlsSessions = false }) {
   if (typeof host !== 'string' || !host || !Number.isSafeInteger(port) || port < 1 || port > 65535) {
     throw new Error('A valid database TCP endpoint is required.');
   }
@@ -26,6 +26,11 @@ export function createDatabaseTlsOptions({ host, port, ca, expectedIdentity, pro
     port,
     ssl: { ca, rejectUnauthorized: true, verifyIdentity: true },
     stream({ config }) {
+      // mysql2 caches TLS sessions by SSL configuration identity.
+      // Pinned connections need an independent peer certificate.
+      if (isolateTlsSessions && config.ssl) {
+        config.ssl = { ...config.ssl };
+      }
       const socket = connect({ host, port });
       socket.setNoDelay(true);
       if (config.enableKeepAlive) {

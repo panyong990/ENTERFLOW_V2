@@ -18,6 +18,7 @@ const tlsOptions = createDatabaseTlsOptions({
   port: Number(process.env.DB_PORT),
   ca,
   expectedIdentity: process.env.DB_SSL_SERVER_NAME,
+  isolateTlsSessions: Boolean(runtime.integration || runtime.phase2?.shared),
   production: process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE)
 });
 

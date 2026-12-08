@@ -3,7 +3,7 @@ import {
   validateApplicationApproval, validateApplicationRejection
 } from '../validation/client-applications.validation.js';
 
-const PUBLIC_KEYS = ['id', 'companyName', 'companyAddress', 'contactPerson',
+const PUBLIC_KEYS = ['id', 'companyName', 'companyAddress', 'contactPerson', 'industry',
   'representativeFirstName', 'representativeMiddleName', 'representativeLastName',
   'email', 'username', 'phone', 'status',
   'submittedAt', 'decidedAt', 'decidedBy', 'rejectionReason', 'approvedClientId'];

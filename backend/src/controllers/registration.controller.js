@@ -27,6 +27,12 @@ export function createRegistrationController({ register }) {
           message: 'An account or application already uses these registration details.'
         });
       }
+      if (result?.success === false && result.code === 'COMPANY_CONFLICT') {
+        return response.status(409).json({
+          success: false,
+          errors: { companyName: 'This company name is already registered.' }
+        });
+      }
     } catch {
       // Never forward exceptions, SQL, credentials, or stack traces.
     }

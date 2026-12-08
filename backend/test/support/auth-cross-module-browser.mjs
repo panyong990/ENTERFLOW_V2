@@ -74,7 +74,7 @@ export async function verifyAuthCrossModules({browser,origin,runtime,password,ru
     ]);
     assert.equal(result.status(),200,'Admin profile edit failed');
     const [[stored]]=await runtime.execute('SELECT c.contact_person contact,c.address_line1 address,c.representative_middle_name middle,u.full_name name,a.contact_person submitted,a.company_address submittedAddress FROM client c JOIN client_user cu USING(client_id) JOIN user_account u ON u.user_id=cu.client_user_id JOIN client_applications a ON a.created_user_id=u.user_id WHERE c.client_id=?',[order.clientId]);
-    assert.deepEqual(stored,{contact:newName,address:currentAddress,middle:'Browser',name:newName,submitted:oldContact,submittedAddress:order.address});
+    assert.deepEqual(stored,{contact:newName,address:currentAddress,middle:'Browser',name:newName,submitted:oldContact,submittedAddress:primary.address});
     const refreshed=await get(page,url);
     assert.equal(refreshed.contactPerson,newName);
     await edit.waitFor({state:'hidden'});
@@ -144,7 +144,7 @@ export async function verifyAuthCrossModules({browser,origin,runtime,password,ru
   }));
   await check('Two clients isolated across order, quotations, PO, files, and notifications',()=>as(other.username,false,async page=>{
     const profile=await get(page,'/api/client/profile');
-    assert.equal(profile.companyName,other.company); assert.equal(profile.addressLine1,other.address);
+    assert.equal(profile.companyName,other.company); assert.equal(profile.addressLine1,other.street); assert.equal(profile.companyAddress,other.address);
     for(const url of [`/api/client/orders/${order.inquiry}`,`/api/client/orders/${order.inquiry}/quotations`,`/api/client/orders/${order.inquiry}/purchase-order`,`${sketch}/${order.doc}`,`/api/documents/client/purchase-order-files/${order.doc}?purchaseOrderId=${order.po}`]) await assertDenied(page,url);
     assert.deepEqual(await get(page,sketch),[],'Unowned sketch list must reveal no metadata');
     await assertDenied(page,`/api/client/notifications/${order.notice}/read`,{method:'PATCH',body:{}});

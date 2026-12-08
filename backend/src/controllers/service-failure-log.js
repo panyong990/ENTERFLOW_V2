@@ -29,7 +29,7 @@ const stages = new Set(['service_call', 'service_result', 'response',
   'related_read',
   'password_hash', 'password_hash_result', 'connection_acquire', 'database_identity',
   'identity_lock_acquire', 'identity_lock_result', 'transaction_begin', 'user_identity_lookup',
-  'application_identity_lookup', 'application_insert', 'application_insert_result',
+  'application_identity_lookup', 'company_name_lookup', 'client_profile_schema', 'application_insert', 'application_insert_result',
   'transaction_commit', 'transaction_rollback', 'identity_lock_release',
   'identity_lock_release_result', 'connection_release', 'connection_destroy']);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

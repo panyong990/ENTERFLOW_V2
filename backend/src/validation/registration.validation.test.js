@@ -4,24 +4,26 @@ import { validateRegistration } from './registration.validation.js';
 
 const valid = () => ({ companyName: 'Example Company', companyAddress: 'Unit 2, 10 Main Road, Manila 1000',
   representativeFirstName: 'Test', representativeMiddleName: 'A.', representativeLastName: 'Contact',
-  email: 'test@example.invalid', username: 'Test User', password: 'password' });
+  email: 'test@example.invalid', username: 'test.user', password: 'River-Skyline42-Canvas' });
 
-test('usernames reject internal control characters without inventing an ASCII-only policy', () => {
-  for (const username of ['part\u0000two', 'part\ntwo', 'part\ttwo', 'part\u007ftwo']) {
+test('new usernames use 3 to 30 ASCII characters and preserve case', () => {
+  for (const username of ['ab', 'x'.repeat(31), ' Test ', 'résumé', 'name@example.invalid', 'part\u0000two', 'part\ntwo', 'part\ttwo', 'part\u007ftwo']) {
     const result = validateRegistration({ ...valid(), username });
     assert.equal(result.success, false); assert.ok(result.errors.username);
   }
-  assert.equal(validateRegistration({ ...valid(), username: ' A.User+name@example.invalid ' }).data.username, 'A.User+name@example.invalid');
+  for (const username of ['A.1', 'A_User-1', 'X'.repeat(30)]) {
+    assert.equal(validateRegistration({ ...valid(), username }).data.username, username);
+  }
 });
 
 test('trims metadata, lowercases email without locale dependence, and preserves password exactly', () => {
-  const password = '  P\u00e4ss\u{1f600} word\n';
+  const password = '  P\u00e4ss\u{1f600} canvas word\n';
   const result = validateRegistration({ companyName: ' Company ', companyAddress: ' 12 Rue de l’Église, Québec ',
     representativeFirstName: ' Jean-Luc ', representativeMiddleName: ' de la ', representativeLastName: 'Fontaine ',
-    email: ' \u00c9@EXAMPLE.INVALID ', username: ' \u6771\u4eac \u{1f600} ', password, phone: ' +63 123 ' });
+    email: ' \u00c9@EXAMPLE.INVALID ', username: 'Test.User', password, phone: ' (02) 8323-4567 ' });
   assert.deepEqual(result, { success: true, data: { companyName: 'Company', companyAddress: '12 Rue de l’Église, Québec',
     representativeFirstName: 'Jean-Luc', representativeMiddleName: 'de la', representativeLastName: 'Fontaine',
-    contactPerson: 'Jean-Luc de la Fontaine', email: '\u00e9@example.invalid', username: '\u6771\u4eac \u{1f600}', password, phone: '+63 123' } });
+    contactPerson: 'Jean-Luc de la Fontaine', email: '\u00e9@example.invalid', username: 'Test.User', password, phone: '+63283234567' } });
 });
 
 for (const field of ['companyName', 'companyAddress', 'representativeFirstName', 'representativeLastName', 'email', 'username', 'password']) {
@@ -35,16 +37,14 @@ for (const field of ['companyName', 'companyAddress', 'representativeFirstName',
   });
 }
 
-for (const [field, limit, otherName] of [['companyName', 200], ['companyAddress', 255], ['representativeFirstName', 158, 'representativeLastName'], ['representativeLastName', 158, 'representativeFirstName'], ['username', 100]]) {
+for (const [field, limit] of [['companyName', 200], ['companyAddress', 255]]) {
   test(`${field} boundaries count Unicode characters rather than UTF-16 units`, () => {
     for (const value of ['a', '\u{1f600}'.repeat(limit), ' ' + 'a'.repeat(limit) + ' ']) {
       const input = { ...valid(), [field]: value };
-      if (otherName) { input[otherName] = 'x'; input.representativeMiddleName = ''; }
       assert.equal(validateRegistration(input).success, true);
     }
     for (const value of [' \t\n ', 'a'.repeat(limit + 1), '\u{1f600}'.repeat(limit + 1), '\ud800']) {
       const input = { ...valid(), [field]: value };
-      if (otherName) { input[otherName] = 'x'; input.representativeMiddleName = ''; }
       assert.equal(validateRegistration(input).success, false);
     }
   });
@@ -62,12 +62,35 @@ test('middle name is optional and multi-word international names compose without
   assert.equal(validateRegistration({ ...valid(), representativeFirstName: 'a'.repeat(160), representativeLastName: 'b' }).success, false);
 });
 
+test('representative name fields enforce 35 Unicode code points and reject unrelated characters', () => {
+  const astralLetter = '\u{20BB7}';
+  for (const field of ['representativeFirstName', 'representativeMiddleName', 'representativeLastName']) {
+    const input = { ...valid(), [field]: astralLetter.repeat(35) };
+    assert.equal(validateRegistration(input).data[field], input[field]);
+    for (const value of [astralLetter.repeat(36), 'Ada7', 'Ada\u0667', 'Ada😀', 'Ada@', '<Ada>', 'Ada\n', 'Ada\u202e', '...']) {
+      assert.ok(validateRegistration({ ...input, [field]: value }).errors[field], JSON.stringify(value));
+    }
+    assert.ok(validateRegistration({ ...input, [field]: ' ' + input[field] }).errors[field]);
+  }
+});
+
+test('three maximum-length new names compose to 107 characters and name punctuation is allowed', () => {
+  const full = { ...valid(), representativeFirstName: '\u{20BB7}'.repeat(35), representativeMiddleName: 'M'.repeat(35), representativeLastName: 'É'.repeat(35) };
+  assert.equal([...validateRegistration(full).data.contactPerson].length, 107);
+  assert.equal(validateRegistration({ ...valid(), representativeFirstName: 'Jose\u0301', representativeMiddleName: "O’Neil", representativeLastName: 'St. John‐L·l' }).data.contactPerson, 'Jose\u0301 O’Neil St. John‐L·l');
+  for (const field of ['representativeFirstName', 'representativeLastName']) {
+    assert.match(validateRegistration({ ...valid(), [field]: '\u00a0  ' }).errors[field], /required/);
+  }
+});
+
 test('email enforces normalized length and practical address syntax without DNS or OTP checks', () => {
-  const emailOfLength = length => 'a'.repeat(length - '@example.invalid'.length) + '@example.invalid';
+  const emailOfLength = length => 'a'.repeat(64) + '@' + ['b'.repeat(63), 'c'.repeat(63), 'd'.repeat(length - 193)].join('.');
   assert.equal(validateRegistration({ ...valid(), email: emailOfLength(254) }).success, true);
   assert.equal(validateRegistration({ ...valid(), email: emailOfLength(255) }).success, false);
-  assert.equal(validateRegistration({ ...valid(), email: '\u{1f600}'.repeat(119) + '@example.invalid' }).success, true);
-  assert.equal(validateRegistration({ ...valid(), email: '\u{1f600}'.repeat(120) + '@example.invalid' }).success, false);
+  assert.equal(validateRegistration({ ...valid(), email: 'é'.repeat(32) + '@example.invalid' }).success, true);
+  assert.equal(validateRegistration({ ...valid(), email: 'é'.repeat(33) + '@example.invalid' }).success, false);
+  assert.equal(validateRegistration({ ...valid(), email: '\u{1f600}@example.invalid' }).success, false);
+  assert.equal(validateRegistration({ ...valid(), email: 'x@' + 'a'.repeat(64) + '.invalid' }).success, false);
   for (const email of ['test', '@example.invalid', 'x@', 'x@@example.invalid', 'x@example',
     'x y@example.invalid', 'x\n@example.invalid', '.x@example.invalid', 'x.@example.invalid',
     'x..y@example.invalid', 'x@example..invalid', 'x@-example.invalid', 'User <x@example.invalid>']) {
@@ -78,23 +101,37 @@ test('email enforces normalized length and practical address syntax without DNS 
   assert.equal(validateRegistration({ ...valid(), email: '\u0130'.repeat(120) + '@example.invalid' }).success, false);
 });
 
-test('password uses exactly 8-1024 JavaScript code units without composition or trimming', () => {
-  for (const password of [' '.repeat(8), 'a'.repeat(8), '\u{1f600}'.repeat(4), 'x'.repeat(1024), '\u{1f600}'.repeat(512)]) {
+test('new passwords enforce 15 to 1024 code points without trimming and reject common values', () => {
+  for (const password of [' one good pass ', '\u{1f600}'.repeat(14) + 'A', '\u{1f600}'.repeat(1023) + 'A']) {
     const result = validateRegistration({ ...valid(), password });
     assert.equal(result.success, true); assert.equal(result.data.password, password);
   }
-  for (const password of ['x'.repeat(7), 'x'.repeat(1025), '\u{1f600}'.repeat(513)]) {
+  for (const password of ['x'.repeat(7), 'x'.repeat(1025), '\u{1f600}'.repeat(14), 'passwordpassword', '\ud800'.repeat(20)]) {
     assert.equal(validateRegistration({ ...valid(), password }).success, false);
   }
 });
 
-test('optional phone is normalized to null or validated to the 40-character schema limit', () => {
+test('optional phone supports Philippine landlines and mobile numbers', () => {
   for (const phone of [null, '', '   ']) assert.equal(validateRegistration({ ...valid(), phone }).data.phone, null);
   assert.equal(validateRegistration(valid()).data.phone, null);
-  assert.equal(validateRegistration({ ...valid(), phone: '\u{1f600}'.repeat(40) }).success, true);
+  assert.equal(validateRegistration({ ...valid(), phone: '0917 555 1212' }).data.phone, '+639175551212');
+  assert.equal(validateRegistration({ ...valid(), phone: '(032) 234 5678 x012' }).data.phone, '+63322345678 ext. 012');
   for (const phone of [undefined, 123, {}, [], 'x'.repeat(41), '\ud800']) {
     assert.equal(validateRegistration({ ...valid(), phone }).success, false);
   }
+});
+
+test('strict cutover requires a contact number and preserves mobile and landline normalization', () => {
+  const structured = { ...valid(), username: 'test.user', industry: 'Manufacturing', companyAddress: 'Unit 2, Alicia, Quezon City, Metro Manila 0123',
+    addressComponents: { addressLine1: 'Unit 2', barangay: 'Alicia', cityMunicipality: 'Quezon City', province: 'Metro Manila', postalCode: '0123' } };
+  const strict = { requireStructured: true };
+  for (const input of [structured, ...[null, '', '   '].map(phone => ({ ...structured, phone }))]) {
+    assert.deepEqual(validateRegistration(input, strict).errors, { phone: 'Contact number is required.' });
+    assert.equal(validateRegistration(input).data.phone, null);
+  }
+  assert.equal(validateRegistration({ ...structured, phone: '09171234567' }, strict).data.phone, '+639171234567');
+  assert.equal(validateRegistration({ ...structured, phone: '(02) 8323-4567 ext. 012' }, strict).data.phone, '+63283234567 ext. 012');
+  assert.match(validateRegistration({ ...structured, phone: '091712345678' }, strict).errors.phone, /valid Philippine/);
 });
 
 test('unknown fields and mass-assignment/prototype keys are rejected without reflecting values', () => {

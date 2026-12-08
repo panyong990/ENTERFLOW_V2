@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { structuredAddressColumns } from "./company-address-projection.js";
 import {
   salesEditableProfileFields
 } from "../validation/sales-client-profile.validation.js";
@@ -8,7 +9,8 @@ export const profileColumns = Object.freeze({
   addressLine1: "address_line1",
   addressLine2: "address_line2",
   cityProvince: "city_province",
-  postalCode: "zip_code"
+  postalCode: "zip_code",
+  ...structuredAddressColumns
 });
 
 export function salesProfileRevision(row) {
@@ -16,6 +18,8 @@ export function salesProfileRevision(row) {
     String(row.id),
     ...salesEditableProfileFields.map(field => row[field] ?? null)
   ];
+  const components = Object.keys(structuredAddressColumns).map(field => row[field] ?? null);
+  if (components.some(value => value !== null)) values.push(...components);
 
   return createHash("sha256")
     .update(JSON.stringify(values))

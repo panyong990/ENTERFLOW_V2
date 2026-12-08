@@ -5,7 +5,7 @@ import { verifyPassword } from './password.service.js';
 
 const valid = () => ({ companyName: ' Company ', companyAddress: ' 10 Main Road, Manila ',
   representativeFirstName: ' Ada ', representativeMiddleName: ' M. ', representativeLastName: ' Lovelace ',
-  email: ' NEW@EXAMPLE.INVALID ', username: ' Member ', password: '  password exact  ', phone: ' +63 123 ' });
+  email: ' NEW@EXAMPLE.INVALID ', username: 'Member', password: '  password exact  ', phone: ' 0917 555 1212 ' });
 const HASH = '$argon2id$mock-test-hash';
 const PRIVATE_ERROR = 'private SQL detail, database credential, private@example.invalid';
 const unavailable = { success: false, code: 'SERVICE_UNAVAILABLE', message: 'Registration service is temporarily unavailable.' };
@@ -182,6 +182,10 @@ function harness(options = {}, shared = state()) {
             if (Object.hasOwn(options, 'releaseResult')) return [[{ released: options.releaseResult }]];
             assert.equal(shared.locks.get(this.lockName), this.id); unlock(this); return [[{ released: 1 }]];
           }
+          if (compact.startsWith('SELECT 1 FROM client WHERE')) {
+            stage('companyLookup', this, sql, params);
+            return [[]];
+          }
           if (compact.startsWith('SELECT 1 FROM ')) {
             const table = compact.includes('FROM client_applications') ? 'applications' : 'users';
             stage(table, this, sql, params);
@@ -236,13 +240,13 @@ test('success hashes the unchanged password and inserts exactly one pending appl
   assert.equal(hashed, input.password); assert.deepEqual(input, original);
   assert.deepEqual(h.shared.applications, [{ companyName: 'Company', companyAddress: '10 Main Road, Manila', contactPerson: 'Ada M. Lovelace',
     representativeFirstName: 'Ada', representativeMiddleName: 'M.', representativeLastName: 'Lovelace', email: 'new@example.invalid',
-    username: 'Member', phone: '+63 123', passwordHash: HASH, status: 'pending' }]);
+    username: 'Member', phone: '+639175551212', passwordHash: HASH, status: 'pending' }]);
   assert.equal(h.calls.filter(c => /INSERT/i.test(c.sql)).length, 1);
   const insert = h.calls.find(c => /INSERT/i.test(c.sql));
   assert.match(insert.sql, /company_name,\s*company_address,\s*contact_person,\s*representative_first_name,\s*representative_middle_name,\s*representative_last_name,\s*email,\s*username,\s*phone,\s*password_hash/);
   assert.equal(insert.params.includes('  M. '), false);
   assert.ok(!/decided_|approved_client_id|pending_email|pending_username/.test(insert.sql));
-  assert.deepEqual(h.events.map(e => e.stage), ['hash', 'getConnection', 'database', 'getLock', 'begin', 'users', 'applications', 'clientSchema', 'insert', 'commit', 'releaseLock', 'releasePool']);
+  assert.deepEqual(h.events.map(e => e.stage), ['hash', 'getConnection', 'database', 'getLock', 'begin', 'users', 'applications', 'companyLookup', 'clientSchema', 'insert', 'commit', 'releaseLock', 'releasePool']);
   assert.equal(new Set(h.calls.map(c => c.connection)).size, 1);
   assert.ok(!JSON.stringify(result).includes(input.password)); assert.ok(!JSON.stringify(result).includes(HASH));
   assert.equal(h.shared.users.length, 0); assert.ok(!/clients|user_sessions|cookie|token/.test(JSON.stringify(result)));
@@ -266,25 +270,25 @@ test('invalid inputs and mass assignment never hash or acquire a connection', as
   assert.deepEqual(h.events, []); assert.equal(h.shared.applications.length, 0);
 });
 
-test('omitted phone becomes SQL null and Unicode username remains unchanged', async () => {
-  const h = harness(); const input = { ...valid(), username: ' \u6771\u4eac r\u00e9sum\u00e9 \u{1f600} ' }; delete input.phone;
+test('omitted phone becomes SQL null and accepted username spelling remains unchanged', async () => {
+  const h = harness(); const input = { ...valid(), username: 'Member.A-1_2' }; delete input.phone;
   assert.equal((await h.service.register(input)).success, true);
-  assert.equal(h.shared.applications[0].username, '\u6771\u4eac r\u00e9sum\u00e9 \u{1f600}');
+  assert.equal(h.shared.applications[0].username, 'Member.A-1_2');
   assert.equal(h.shared.applications[0].phone, null);
 });
 
 for (const source of ['users', 'pending', 'approved']) {
   for (const [field, value] of [['email', 'new@example.invalid'], ['username', 'NEW@example.invalid'],
-    ['email', 'member@example.invalid'], ['username', 'MEMBER@example.invalid']]) {
+    ['email', 'member'], ['username', 'MEMBER']]) {
     test(`${source}: existing ${field}=${value} conflicts with a submitted identity`, async () => {
       const h = harness(); const row = { email: 'unrelated@example.invalid', username: 'unrelated', active: 0, [field]: value };
       if (source === 'users') h.shared.users.push(row); else h.shared.applications.push({ ...row, status: source });
-      assert.deepEqual(await h.service.register({ ...valid(), username: 'member@example.invalid' }), conflict);
+      assert.deepEqual(await h.service.register(valid()), conflict);
       assert.equal(h.events.filter(e => e.stage === 'insert').length, 0);
       assert.ok(h.events.find(e => e.stage === 'rollback')); assert.equal(h.shared.locks.size, 0);
       const lookups = h.calls.filter(c => /SELECT 1 FROM/.test(c.sql));
       for (const lookup of lookups) {
-        assert.deepEqual(lookup.params, ['new@example.invalid', 'member@example.invalid', 'new@example.invalid', 'member@example.invalid']);
+        assert.deepEqual(lookup.params, ['new@example.invalid', 'Member', 'new@example.invalid', 'Member']);
         assert.match(lookup.sql, /email IN \(\?, \?\).*username IN \(\?, \?\)/s);
         assert.ok(!/active\s*=/.test(lookup.sql));
       }
@@ -293,11 +297,11 @@ for (const source of ['users', 'pending', 'approved']) {
 }
 
 test('case/accent comparisons are delegated to database lookups, preserving Unicode query values', async () => {
-  for (const row of [{ email: 'cafe@example.invalid', username: 'other' }, { email: 'other@example.invalid', username: 'RESUME ' }]) {
+  for (const row of [{ email: 'cafe@example.invalid', username: 'other' }, { email: 'other@example.invalid', username: 'RÉSUMÉ ' }]) {
     const h = harness(); h.shared.users.push(row);
-    assert.deepEqual(await h.service.register({ ...valid(), email: 'CAF\u00c9@example.invalid', username: 'r\u00e9sum\u00e9' }), conflict);
+    assert.deepEqual(await h.service.register({ ...valid(), email: 'CAF\u00c9@example.invalid', username: 'resume' }), conflict);
     const lookup = h.calls.find(c => /SELECT\s+1\s+FROM\s+user_account/.test(c.sql));
-    assert.deepEqual(lookup.params, ['caf\u00e9@example.invalid', 'r\u00e9sum\u00e9', 'caf\u00e9@example.invalid', 'r\u00e9sum\u00e9']);
+    assert.deepEqual(lookup.params, ['caf\u00e9@example.invalid', 'resume', 'caf\u00e9@example.invalid', 'resume']);
   }
 });
 
@@ -319,7 +323,7 @@ test('employee accounts with NULL usernames still reserve email without blocking
 
 test('SQL-injection payloads remain bound data; only applications can be inserted', async () => {
   const payload = "'; DROP TABLE users; --";
-  const h = harness(); assert.equal((await h.service.register({ ...valid(), companyName: payload, username: payload, phone: payload })).success, true);
+  const h = harness(); assert.equal((await h.service.register({ ...valid(), companyName: payload })).success, true);
   for (const call of h.calls) assert.ok(!call.sql.includes(payload));
   const insert = h.calls.find(c => /INSERT/i.test(c.sql)); assert.ok(insert.params.includes(payload));
   assert.ok(!h.calls.some(c => /(?:INSERT INTO|UPDATE|DELETE FROM) (?:users|clients|user_sessions)/i.test(c.sql)));
@@ -412,10 +416,10 @@ test('release failure after acknowledged commit closes connection and preserves 
   }
 });
 
-test('two independent service instances serialize cross-field and collation-equivalent submissions', async () => {
+test('two independent service instances serialize collation-equivalent email or username submissions', async () => {
   for (const secondInput of [
-    { email: 'second@example.invalid', username: 'NEW@example.invalid' },
-    { email: 'second@example.invalid', username: 'm\u00e9mber' }
+    { email: 'NEW@EXAMPLE.INVALID', username: 'second' },
+    { email: 'second@example.invalid', username: 'MEMBER' }
   ]) {
     const shared = state(); const first = harness({}, shared), second = harness({}, shared);
     const results = await Promise.all([first.service.register(valid()), second.service.register({ ...valid(), ...secondInput })]);

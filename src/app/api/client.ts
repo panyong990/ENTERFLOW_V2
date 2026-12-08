@@ -1,3 +1,4 @@
+import type { CompanyAddressProfile } from "../components/CompanyAddressFields";
 export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string, public errors?: Record<string,string>, public requestId?: string) { super(message); }
 }
@@ -31,7 +32,7 @@ export async function api<T>(path: string, options: { method?: string; body?: un
 export function adminChanged() { window.dispatchEvent(new Event('enterflow:admin-changed')); }
 export function queryString(values: Record<string,string|number>) { return new URLSearchParams(Object.entries(values).map(([k,v])=>[k,String(v)])).toString(); }
 export interface RealIdentity { userId:string;roleCode:import('../components/Login').Role;accountType:'employee'|'client';displayName:string;mustChangePassword:boolean }
-export interface DirectoryRow { id:string;name?:string;companyName?:string;employeeId?:string;department?:string;jobTitle?:string;email:string;username:string|null;phone:string|null;roleCode?:string;active:boolean|null;accountId?:string|null;joinedOn:string|null;createdAt:string;revision:string }
+export interface DirectoryRow extends CompanyAddressProfile { id:string;name?:string;companyName?:string;industry?:string|null;employeeId?:string;department?:string;jobTitle?:string;email:string;username:string|null;phone:string|null;roleCode?:string;active:boolean|null;accountId?:string|null;joinedOn:string|null;createdAt:string;revision:string }
 export interface DirectoryResult { items:DirectoryRow[];total:number;page:number;pageSize:number;summary?:{total:number;active:number;departments:string[]} }
 export interface OwnerEmployeeDirectoryRow { id:string;employeeId:string|null;name:string;department:string|null;jobTitle:string|null;email:string|null;phone:string|null;roleCode:string|null;active:boolean|null }
 export interface OwnerEmployeeDirectoryResult { items:OwnerEmployeeDirectoryRow[];total:number;page:number;pageSize:number;summary:{total:number;active:number;departments:string[]} }

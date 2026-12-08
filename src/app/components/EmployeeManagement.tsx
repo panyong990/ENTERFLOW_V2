@@ -11,6 +11,8 @@ import { roleMetas } from "./Login";
 import { getAccounts, hashPassword, saveAccounts, type Account, type AccountRole } from "../store/accounts";
 import { useSession } from "../store/session";
 import { Unauthorized } from "./Unauthorized";
+import { newPasswordError } from "../lib/registrationPolicy.mjs";
+import { validEmail } from "../lib/emailSyntax.mjs";
 
 const pageSize = 10;
 const assignableRoles = (Object.keys(roleMetas) as AccountRole[]).filter((role) => role !== "admin" && role !== "client");
@@ -179,26 +181,29 @@ function EmployeeManagementPage() {
     const name = draft.name.trim();
     const department = draft.department.trim();
     const jobTitle = draft.jobTitle.trim();
-    const email = draft.email.trim().toLocaleLowerCase();
+    const email = draft.email.trim().toLowerCase();
     const username = draft.username.trim();
     const phone = draft.phone.trim() || "—";
     const permittedRole = assignableRoles.includes(draft.role as Exclude<AccountRole, "admin" | "client">)
       || (editing?.role === "admin" && draft.role === "admin");
-    if (!employeeId || !name || !department || !jobTitle || !email || !username || !permittedRole) {
+    const emailChanged = !real || !editing || draft.email !== editing.email;
+    const usernameChanged = !real || !editing || draft.username !== editing.username;
+    if (!employeeId || !name || !department || !jobTitle || (emailChanged && !email) || (usernameChanged && !username) || !permittedRole) {
       toast.error("Employee ID, name, department, job title, email, username, and an allowed system role are required.");
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (emailChanged && !validEmail(email)) {
       toast.error("Enter a valid email address.");
       return;
     }
-    if (!editing && draft.initialPassword.length < 8) {
-      toast.error("Set an initial password with at least 8 characters.");
+    const initialPasswordError = !editing && newPasswordError(draft.initialPassword);
+    if (initialPasswordError) {
+      toast.error(initialPasswordError);
       return;
     }
     const id = editing?.id;
     const duplicateId = employees.find((employee) => employee.id !== id && (employee.employeeId || employee.id).toLocaleLowerCase() === employeeId.toLocaleLowerCase());
-    const duplicateAccount = accounts.find((account) => account.id !== id && (
+    const duplicateAccount = !real && accounts.find((account) => account.id !== id && (
       account.email.toLocaleLowerCase() === email
       || account.username.toLocaleLowerCase() === username.toLocaleLowerCase()
     ));
@@ -210,7 +215,8 @@ function EmployeeManagementPage() {
     let profileSaved=false;
     try {
       if(real){
-        const body={employeeId,name,department,jobTitle,email,username,phone:draft.phone.trim()};
+        const body={employeeId,name,department,jobTitle,phone:draft.phone.trim(),
+          ...(emailChanged ? { email } : {}), ...(usernameChanged ? { username } : {})};
         if(editing){
           const saved=await api<DirectoryRow>(`/api/admin/employees/${editing.id}`,{method:'PATCH',body:{...body,revision:editing.revision}});
           profileSaved=true;
@@ -439,8 +445,8 @@ function EmployeeManagementPage() {
             <section><h3 className="font-syne text-sm font-bold text-slate-800">Employee information</h3><div className="mt-3 grid gap-3 sm:grid-cols-2">
               {([
                 ["Employee ID", "employeeId"], ["Employee name", "name"], ["Department", "department"], ["Job title", "jobTitle"], ["Email address", "email"], ["Username", "username"], ["Contact number", "phone"],
-              ] as const).map(([label, field]) => <label key={field} className="font-dm text-xs font-semibold text-slate-600">{label}<input aria-invalid={Boolean(fieldErrors[field])} aria-describedby={fieldErrors[field]?`employee-error-${field}`:undefined} required={field !== "phone"} type={field === "email" ? "email" : field === "phone" ? "tel" : "text"} value={draft[field]} onChange={(event) => setDraft({ ...draft, [field]: event.target.value })} className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-normal text-slate-800 outline-none focus:border-red-300" />{fieldErrors[field]&&<span id={`employee-error-${field}`} className="mt-1 block text-red-700">{fieldErrors[field]}</span>}</label>)}
-              {!editing && <label className="font-dm text-xs font-semibold text-slate-600">Initial password<input required minLength={8} type="password" aria-invalid={Boolean(fieldErrors.initialPassword)} autoComplete="new-password" value={draft.initialPassword} onChange={(event) => setDraft({ ...draft, initialPassword: event.target.value })} className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-normal text-slate-800 outline-none focus:border-red-300" /><span className="mt-1 block font-normal text-slate-500">{fieldErrors.initialPassword??"Only a salted password hash is saved;"} the password is never shown after creation.</span></label>}
+              ] as const).map(([label, field]) => <label key={field} className="font-dm text-xs font-semibold text-slate-600">{label}<input aria-invalid={Boolean(fieldErrors[field])} aria-describedby={fieldErrors[field]?`employee-error-${field}`:undefined} required={field !== "phone" && !(real && editing && (field === "email" || field === "username"))} type={field === "phone" ? "tel" : "text"} inputMode={field === "email" ? "email" : undefined} value={draft[field]} onChange={(event) => setDraft({ ...draft, [field]: event.target.value })} className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-normal text-slate-800 outline-none focus:border-red-300" />{fieldErrors[field]&&<span id={`employee-error-${field}`} className="mt-1 block text-red-700">{fieldErrors[field]}</span>}</label>)}
+              {!editing && <label className="font-dm text-xs font-semibold text-slate-600">Initial password<input required type="password" aria-invalid={Boolean(fieldErrors.initialPassword)} autoComplete="new-password" value={draft.initialPassword} onChange={(event) => setDraft({ ...draft, initialPassword: event.target.value })} className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-normal text-slate-800 outline-none focus:border-red-300" /><span className="mt-1 block font-normal text-slate-500">{fieldErrors.initialPassword??"Only a salted password hash is saved;"} the password is never shown after creation.</span></label>}
             </div></section>
             <section className="grid gap-3 sm:grid-cols-2"><h3 className="font-syne text-sm font-bold text-slate-800 sm:col-span-2">System access</h3><label className="block font-dm text-xs font-semibold text-slate-600">Assigned system role<select disabled={real&&editing?.id===userId} required value={draft.role} onChange={(event) => setDraft({ ...draft, role: event.target.value as AccountRole })} className="mt-1 block w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal text-slate-800 outline-none focus:border-red-300">{editing?.role === "admin" && <option value="admin">Admin (existing assignment)</option>}{assignableRoles.map((role) => <option key={role} value={role}>{roleNames[role]}</option>)}</select></label>
             </section>

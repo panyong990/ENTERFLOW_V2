@@ -1,6 +1,7 @@
 import { api, queryString } from "./client";
+import type { CompanyAddress, CompanyAddressProfile } from "../components/CompanyAddressFields";
 
-export interface ClientProfile {
+export interface ClientProfile extends CompanyAddressProfile {
   preferredDeliveryMethodId?: string | null;
   id: string; companyName: string; industry: string | null; contactPerson: string | null;
   representativeFirstName?: string | null; representativeMiddleName?: string | null; representativeLastName?: string | null;
@@ -8,7 +9,9 @@ export interface ClientProfile {
   cityProvince: string | null; postalCode: string | null; paymentTermCode: string | null;
   paymentTermLabel: string | null; active: boolean; joinedOn: string | null;
 }
-export type ClientProfileUpdate = Partial<Pick<ClientProfile, 'industry' | 'phone' | 'addressLine1' | 'addressLine2' | 'cityProvince' | 'postalCode' | 'preferredDeliveryMethodId'>>;
+export type ClientProfileUpdate = Partial<Pick<ClientProfile, 'industry' | 'phone' | 'addressLine1' | 'addressLine2' | 'cityProvince' | 'postalCode' | 'preferredDeliveryMethodId'>> & {
+  addressComponents?: CompanyAddress;
+};
 
 export interface ClientOrder {
   contactPerson?: string | null;

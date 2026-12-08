@@ -5,9 +5,9 @@ import { writeFile, unlink, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { hashPassword } from '../../src/services/password.service.js';
 
-export async function runLiveAuth({runtime,verify,networkOwned,owned,containerId,runId,database,uuid,dbPort,caPem,fingerprint,runtimePassword,browser=false}) {
+export async function runLiveAuth({runtime,verify,networkOwned,owned,containerId,runId,database,uuid,dbPort,caPem,fingerprint,runtimePassword,browser=false,browserSuite,apiSuite,requireStructured=false,serverEntry='backend/src/server.js',frontendRoot=process.cwd()}) {
   const password=`Synthetic-${runId}-password`;
-  const caPath=`.vite/auth-isolated-ca-${runId}.pem`;
+  const caPath=path.resolve('.vite', `auth-isolated-ca-${runId}.pem`);
   let child,vite,storageDir;
   const checks=[];
   const pass=label=>{checks.push(label);console.log(`AUTH_PASS ${label}`);};
@@ -36,7 +36,7 @@ export async function runLiveAuth({runtime,verify,networkOwned,owned,containerId
       storageDir=await mkdtemp(path.resolve('.vite',`auth-documents-${runId}-`));
       const {createServer:viteServer}=await import('vite');
       const frontendPort=await new Promise((resolve,reject)=>{const s=createServer();s.on('error',reject);s.listen(0,'127.0.0.1',()=>{const n=s.address().port;s.close(()=>resolve(n));});});
-      vite=await viteServer({configFile:'vite.config.ts',configLoader:'runner',server:{host:'127.0.0.1',port:frontendPort,strictPort:true,proxy:{'/api':{target:backendOrigin,changeOrigin:false}}}});
+      vite=await viteServer({root:frontendRoot,configFile:path.join(frontendRoot,'vite.config.ts'),configLoader:'runner',server:{host:'127.0.0.1',port:frontendPort,strictPort:true,proxy:{'/api':{target:backendOrigin,changeOrigin:false}}}});
       await vite.listen(); origin=`http://127.0.0.1:${vite.httpServer.address().port}`;
     }
     const env={PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,TEMP:process.env.TEMP,TMP:process.env.TMP,
@@ -45,11 +45,12 @@ export async function runLiveAuth({runtime,verify,networkOwned,owned,containerId
       DB_HOST:'127.0.0.1',DB_PORT:String(dbPort),DB_NAME:database,DB_USER:'auth_test',DB_PASSWORD:runtimePassword,
       DB_POOL_MAX:poolSize,DB_TIMEZONE:'Z',DB_SSL_CA_PATH:caPath,DB_SSL_SERVER_NAME:'MySQL_Server_8.4.13_Auto_Generated_Server_Certificate',
       SESSION_IDLE_TIMEOUT_MINUTES:'30',SESSION_ABSOLUTE_TIMEOUT_HOURS:'8',APP_ORIGIN:origin,HOST:'127.0.0.1',PORT:String(appPort),
+      ...(requireStructured?{REGISTRATION_STRUCTURED_REQUIRED:'1'}:{}),
       ...(storageDir?{DOCUMENT_STORAGE_DRIVER:'local',DOCUMENT_STORAGE_LOCAL_DIR:storageDir,GCS_STORAGE_ENABLED:'false'}:{})};
     let logs='';
     const startApi=async()=>{
       const firstLog=logs.length;
-      child=spawn(process.execPath,[...(diagnostic?['--import','./backend/test/support/auth-pool-diagnostic-preload.mjs']:[]),'backend/src/server.js'],{env,stdio:['ignore','pipe','pipe'],windowsHide:true});
+      child=spawn(process.execPath,['--import','./backend/test/support/auth-disposable-dns-preload.mjs',...(diagnostic?['--import','./backend/test/support/auth-pool-diagnostic-preload.mjs']:[]),serverEntry],{env,stdio:['ignore','pipe','pipe'],windowsHide:true});
       child.stdout.on('data',b=>{logs+=b.toString();});child.stderr.on('data',b=>{logs+=b.toString();});
       for(let i=0;i<80 && !logs.slice(firstLog).includes('Enter-Flow API running');i++){
         if(child.exitCode!==null) throw Error('Isolated API exited before readiness');
@@ -68,14 +69,21 @@ export async function runLiveAuth({runtime,verify,networkOwned,owned,containerId
       await done;
       await startApi();
     };
-    if(browser){const {runBrowserAuth}=await import('./auth-disposable-browser.mjs');try{await runBrowserAuth({origin,runId,password,runtime,storageDir,restartApi});}catch(error){console.log('AUTH_BROWSER_BACKEND_DIAGNOSTICS',JSON.stringify(logs.split('\n').filter(line=>/error|failed|503|AUTH_TLS_OBSERVATION/i.test(line)).slice(-35)));throw error;}finally{if(diagnostic){const entries=logs.split('\n').filter(line=>line.startsWith('AUTH_TLS_OBSERVATION ')).map(line=>JSON.parse(line.slice('AUTH_TLS_OBSERVATION '.length)));const good=entries.filter(x=>x.authorized&&x.matches);const summary={poolSize,total:entries.length,missingRaw:entries.filter(x=>!x.hasRaw).length,resumed:entries.filter(x=>x.reused).length,matchingAuthorizedConnections:new Set(good.map(x=>x.connection)).size};console.log('AUTH_TLS_SUMMARY',JSON.stringify(summary));if(process.env.AUTH_DISABLE_TLS_RESUMPTION==='1'){assert.ok(summary.matchingAuthorizedConnections>=2,'Fewer than two verified physical TLS connections');assert.equal(summary.resumed,0);assert.equal(summary.missingRaw,0);}}}return;}
+    if(browser){const runBrowserAuth=browserSuite ?? (await import('./auth-disposable-browser.mjs')).runBrowserAuth;try{await runBrowserAuth({origin,runId,password,runtime,storageDir,restartApi});}catch(error){console.log('AUTH_BROWSER_BACKEND_DIAGNOSTICS',JSON.stringify(logs.split('\n').filter(line=>/error|failed|503|AUTH_TLS_OBSERVATION/i.test(line)).slice(-35)));throw error;}finally{if(diagnostic){const entries=logs.split('\n').filter(line=>line.startsWith('AUTH_TLS_OBSERVATION ')).map(line=>JSON.parse(line.slice('AUTH_TLS_OBSERVATION '.length)));const good=entries.filter(x=>x.authorized&&x.matches);const summary={poolSize,total:entries.length,missingRaw:entries.filter(x=>!x.hasRaw).length,resumed:entries.filter(x=>x.reused).length,matchingAuthorizedConnections:new Set(good.map(x=>x.connection)).size};console.log('AUTH_TLS_SUMMARY',JSON.stringify(summary));if(process.env.AUTH_DISABLE_TLS_RESUMPTION==='1'){assert.ok(summary.matchingAuthorizedConnections>=2,'Fewer than two verified physical TLS connections');assert.equal(summary.resumed,0);assert.equal(summary.missingRaw,0);}}}return;}
     async function request(path,{method='GET',body,cookie,status=200}={}) {
       const res=await fetch(origin+path,{method,headers:{origin,...(body?{'content-type':'application/json'}:{}),...(cookie?{cookie}:{})},...(body?{body:JSON.stringify(body)}:{})});
       const data=await res.json();assert.ok((Array.isArray(status)?status:[status]).includes(res.status),`${method} ${path} returned ${res.status}`);return {data,cookie:res.headers.get('set-cookie')?.split(';')[0]};
     }
     const login=async username=>request('/api/auth/login',{method:'POST',body:{identifier:username,password}});
     const adm=(await login(`admin_${runId}`)).cookie;assert.ok(adm);pass('admin login');
-    const fixture=s=>({companyName:`Synthetic ${runId} ${s}`,companyAddress:`Address ${s}`,representativeFirstName:'Synthetic',representativeMiddleName:'',representativeLastName:`Contact${s}`,email:`${runId}-${s}@example.invalid`,username:`c_${runId}_${s}`,phone:'123456789',password});
+    if (apiSuite) {
+      try { return await apiSuite({request, login, adm, runtime, runId, password, pass, restartApi}); }
+      catch (error) {
+        console.log('AUTH_API_DIAGNOSTICS', logs.split('\n').filter(line=>/http_request_failed|TLS/i.test(line)).slice(-10).join('\n'));
+        throw error;
+      }
+    }
+    const fixture=s=>({companyName:`Synthetic ${runId} ${s}`,companyAddress:`Address ${s}`,representativeFirstName:'Synthetic',representativeMiddleName:'',representativeLastName:`Contact${s}`,email:`${runId}-${s}@registration-fixture.enterflow-qa.dev`,username:`c_${runId}_${s}`,phone:'+639175551211',password});
     const a=fixture('a'),b=fixture('b'),c=fixture('c');
     for(const f of [a,b,c]) await request('/api/auth/register',{method:'POST',body:f,status:201});
     const [apps]=await runtime.execute('SELECT CAST(application_id AS CHAR) id,company_address,representative_first_name,representative_middle_name,representative_last_name,application_status,username FROM client_applications WHERE username IN (?,?,?)',[a.username,b.username,c.username]);
@@ -98,9 +106,9 @@ export async function runLiveAuth({runtime,verify,networkOwned,owned,containerId
     const directory=await request(`/api/admin/clients/${clientId}`,{cookie:adm});assert.equal(directory.data.data.companyName,a.companyName);assert.equal(directory.data.data.representativeFirstName,a.representativeFirstName);pass('client management');
     await runtime.execute("INSERT INTO inquiry(inquiry_no,client_id,contact_person,payment_terms,source,submitted_by_client_user_id,status) VALUES (?,?,?,'NET30','client',?,'submitted')",[`SYN-${runId}`,clientId,'Historical synthetic contact',approved.data.data.userId]);
     const [[inquiry]]=await runtime.execute('SELECT CAST(inquiry_id AS CHAR) id FROM inquiry WHERE inquiry_no=?',[`SYN-${runId}`]);
-    await request('/api/client/profile',{method:'PATCH',cookie:client,body:{addressLine1:'Updated synthetic address',phone:'555123'}});
-    const nextCookie=(await login(a.username)).cookie;const profile=await request('/api/client/profile',{cookie:nextCookie});assert.equal(profile.data.data.addressLine1,'Updated synthetic address');assert.equal(profile.data.data.phone,'555123');
-    const [[stored]]=await runtime.execute('SELECT address_line1,phone FROM client WHERE client_id=?',[clientId]);assert.equal(stored.address_line1,'Updated synthetic address');assert.equal(stored.phone,'555123');pass('profile persisted across sessions');
+    await request('/api/client/profile',{method:'PATCH',cookie:client,body:{addressLine1:'Updated synthetic address',phone:'+639175551212'}});
+    const nextCookie=(await login(a.username)).cookie;const profile=await request('/api/client/profile',{cookie:nextCookie});assert.equal(profile.data.data.addressLine1,'Updated synthetic address');assert.equal(profile.data.data.phone,'+639175551212');
+    const [[stored]]=await runtime.execute('SELECT address_line1,phone FROM client WHERE client_id=?',[clientId]);assert.equal(stored.address_line1,'Updated synthetic address');assert.equal(stored.phone,'+639175551212');pass('profile persisted across sessions');
     const sales=(await login(`sales_${runId}`)).cookie;assert.ok(sales);
     const salesClient=await request(`/api/sales/clients/${clientId}`,{cookie:sales});assert.equal(salesClient.data.data.addressLine1,'Updated synthetic address');pass('sales downstream profile read');
     const order=await request(`/api/client/orders/${inquiry.id}`,{cookie:nextCookie});assert.equal(order.data.data.contactPerson,'Historical synthetic contact');pass('historical inquiry contact retained');

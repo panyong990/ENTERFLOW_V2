@@ -4,13 +4,14 @@ import { jobOrderReferenceSql } from '../phase2/job-order-reference.js';
 import { purchaseOrderReferenceSql } from '../phase2/purchase-order-reference.js';
 import { isGeneratedQuotationReference, quotationAliasFields, quotationDisplayReferences } from '../phase2/quotation-display-reference.js';
 import { validateSalesClientId, validateSalesClientListQuery } from '../validation/sales.validation.js';
-import { clientDirectoryCriteria, clientProfileColumns } from './sales-clients.service.js';
+import { clientDirectoryCriteria, clientProfileAddressColumns } from './sales-clients.service.js';
+import { readWithCompanyAddress } from './company-address-projection.js';
 import { createOwnerClientInquiryReads, eligibleOwnerInquiry as eligibleInquiry } from './owner-client-inquiries.service.js';
 
 const activeJob = "j.archived_at IS NULL AND j.status IN ('prepared','in_production')";
 const jobs = `job_order j JOIN purchase_order p ON p.po_id=j.po_id
   JOIN quotation q ON q.quotation_id=p.quotation_id`;
-const profile = `${clientProfileColumns}, c.status,
+const profile = structured => `${clientProfileAddressColumns(structured)}, c.status,
   (SELECT COUNT(*) FROM inquiry i WHERE i.client_id=c.client_id AND ${eligibleInquiry}) totalOrders,
   (SELECT COUNT(*) FROM ${jobs} JOIN inquiry i ON i.inquiry_id=q.inquiry_id
     WHERE i.client_id=c.client_id AND ${eligibleInquiry} AND ${activeJob}) activeJobs`;
@@ -22,10 +23,11 @@ function count(value) {
 
 function projectClient(row) {
   const { id, companyName, industry, contactPerson, email, phone, addressLine1,
-    addressLine2, cityProvince, postalCode, status, joinedOn, createdAt, paymentTermCode } = row;
+    addressLine2, cityProvince, postalCode, province, cityMunicipality, barangay, companyAddress,
+    status, joinedOn, createdAt, paymentTermCode } = row;
   return {
     id, companyName, industry, contactPerson, email, phone, addressLine1, addressLine2,
-    cityProvince, postalCode, joinedOn, createdAt,
+    cityProvince, postalCode, province, cityMunicipality, barangay, companyAddress, joinedOn, createdAt,
     status: ['active', 'inactive'].includes(status) ? status : null,
     paymentTermLabel: paymentTermLabel(paymentTermCode),
     totalOrders: count(row.totalOrders), activeJobs: count(row.activeJobs)
@@ -81,8 +83,8 @@ export function createOwnerClientsService({ db }) {
         const { total: matched } = await one(c, `SELECT COUNT(*) total FROM client c WHERE ${filter}`, parameters);
         const total = Number(matched);
         const { page, bindings } = pageFor(total, input);
-        const items = await rows(c, `SELECT ${profile} FROM client c WHERE ${filter}
-          ORDER BY ${orderBy} LIMIT ? OFFSET ?`, [...parameters, ...bindings]);
+        const items = await readWithCompanyAddress(structured => rows(c, `SELECT ${profile(structured)} FROM client c WHERE ${filter}
+          ORDER BY ${orderBy} LIMIT ? OFFSET ?`, [...parameters, ...bindings]));
         return ok({
           items: items.map(projectClient), total, page, pageSize: input.pageSize,
           summary: { total: count(global.total), active: count(global.active),
@@ -94,10 +96,10 @@ export function createOwnerClientsService({ db }) {
       const valid = validateSalesClientId(id);
       if (!valid.success) return valid;
       return read(db, async c => {
-        const row = await one(c, `SELECT ${profile},
+        const row = await readWithCompanyAddress(structured => one(c, `SELECT ${profile(structured)},
           (SELECT DATE_FORMAT(MAX(i.created_at), '%Y-%m-%dT%H:%i:%s.%fZ')
             FROM inquiry i WHERE i.client_id=c.client_id AND ${eligibleInquiry}) lastOrderAt
-          FROM client c WHERE c.client_id=?`, [id]);
+          FROM client c WHERE c.client_id=?`, [id]));
         return row ? ok({ ...projectClient(row), lastOrderAt: row.lastOrderAt }) : fail('NOT_FOUND');
       });
     },

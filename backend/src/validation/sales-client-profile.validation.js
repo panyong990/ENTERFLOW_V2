@@ -10,7 +10,7 @@ export const salesEditableProfileFields = Object.freeze([
   "postalCode"
 ]);
 
-const permitted = new Set(salesEditableProfileFields);
+const permitted = new Set([...salesEditableProfileFields, "addressComponents"]);
 
 const plain = value =>
   value !== null &&

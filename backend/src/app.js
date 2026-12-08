@@ -25,6 +25,7 @@ import phase2OperationsRoutes from './routes/phase2-operations.routes.js';
 
 // Resolve Express's own responder even when dependencies are not hoisted.
 const finalhandler = createRequire(import.meta.resolve('express'))('finalhandler');
+const availabilityPath = /^\/api\/auth\/register\/availability\/?$/i;
 
 export function createApp({
   authenticationRoutes = authRoutes,
@@ -55,6 +56,10 @@ export function createApp({
   app.use('/api/workspace/sales', salesWorkspaceRoutes);
   app.use('/api/sales', clientDirectoryRoutes);
   app.use('/api/client', clientPortalRoutes);
+  app.post(availabilityPath, (request, response, next) => {
+    response.set('Cache-Control', 'no-store');
+    next();
+  }, express.json({ limit: '4kb' }));
   app.use(express.json());
 
   app.use('/api/health', healthRoutes);
@@ -64,7 +69,7 @@ export function createApp({
   // failures JSON-only and free of parser internals or submitted body content.
   app.use((error, request, response, next) => {
     if (request.method !== 'POST' ||
-      !/^\/api\/auth\/register\/?$/i.test(request.path)) return next(error);
+      !/^\/api\/auth\/register(?:\/availability)?\/?$/i.test(request.path)) return next(error);
     const status = error.type === 'entity.too.large' ? 413
       : ['encoding.unsupported', 'charset.unsupported'].includes(error.type) ? 415
       : ['entity.parse.failed', 'request.aborted', 'request.size.invalid'].includes(error.type) ? 400

@@ -77,7 +77,7 @@ test("Real Company Settings preserve read-only identity and support only the app
   assert.match(preference, /Existing quotations, purchase orders, invoices and shipments remain unchanged/);
   assert.match(preference, /Pick-up contacts and notification opt-outs remain unavailable/);
   assert.match(source, /Notification preferences are unavailable for this account/);
-  assert.match(source, /saveProfile\(\{ industry, addressLine1: address1, addressLine2: address2, cityProvince, postalCode: zip, phone \}\)/);
+  assert.match(source, /saveProfile\(\{ addressComponents,/);
   assert.match(source, /Contact Person remains read-only/);
   assert.match(source, /disabled=\{realMode \? !profileDirty \|\| profileSaving \|\| !profile : false\}/);
   assert.match(source, /disabled=\{realMode\} onChange=\{\(e\) => setContactName/);

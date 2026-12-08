@@ -57,6 +57,13 @@ export function createAuthController({
       const { identifier, password } = request.body ?? {};
       const result = await loginService(identifier, password);
 
+      if (result.retryAfter) {
+        response.set('Retry-After', String(result.retryAfter));
+        return response.status(429).json({
+          success: false,
+          message: 'Too many login attempts. Please try again later.'
+        });
+      }
       if (!result.success) {
         return response.status(401).json({
           success: false,

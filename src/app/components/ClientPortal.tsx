@@ -1,3 +1,6 @@
+import { IndustryInput } from "./PhilippineLocationFields";
+import { normalizePhilippinePhone, phoneError, registrationEntryError } from "../lib/registrationPolicy.mjs";
+import { CompanyAddressFields, changedCompanyAddress, companyAddressDraft, validateCompanyAddressDraft, type CompanyAddress } from "./CompanyAddressFields";
 import { resolveOrderWorkflow } from '../../../shared/orderWorkflowStatus.mjs';
 import ClientReceiptViewer, { type ClientReceiptPreview } from "./ClientReceiptViewer";
 import { quotationExpiry } from '../../../shared/quotationValidity.mjs';
@@ -5177,40 +5180,32 @@ function SettingsTab({ clientName }: { clientName: string }) {
   const [address2, setAddress2] = useState(initialCompanySettings?.addressLine2 ?? "");
   const [cityProvince, setCityProvince] = useState(initialCompanySettings?.cityProvince ?? "");
   const [zip, setZip] = useState(initialCompanySettings?.zip ?? "");
+  const [addressDraft, setAddressDraft] = useState<CompanyAddress | null>(null);
+  const [addressErrors, setAddressErrors] = useState<Record<string, string>>({});
+  const [profileDraft, setProfileDraft] = useState<{ industry?: string; phone?: string }>({});
   const [contactName, setContactName] = useState(realMode ? profile?.contactPerson ?? "" : import.meta.env.DEV ? "M. Rivera" : "");
   const [phone, setPhone] = useState(realMode ? profile?.phone ?? "" : import.meta.env.DEV ? "+63 917 555 1212" : "");
   const [demoEmail] = useState(import.meta.env.DEV ? "procurement@be-aerospace.ph" : "");
   const email = realMode ? profile?.email ?? "" : demoEmail;
   const displayCompanyName = realMode ? profile?.companyName ?? "" : companyName;
-  const displayIndustry = industry;
+  const displayIndustry = realMode ? profileDraft.industry ?? profile?.industry ?? "" : industry;
+  const displayPhone = realMode ? profileDraft.phone ?? profile?.phone ?? "" : phone;
   const displayAddress1 = address1;
   const displayAddress2 = address2;
   const displayCityProvince = cityProvince;
   const displayZip = zip;
-  const profileEdited = useRef(false);
   const profileSaveLock = useRef(false);
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileSaveError, setProfileSaveError] = useState("");
   const [profileSaveNotice, setProfileSaveNotice] = useState("");
-  useEffect(() => {
-    if (!realMode || !profile || profileEdited.current) return;
-    setIndustry(profile.industry ?? "");
-    setAddress1(profile.addressLine1 ?? "");
-    setAddress2(profile.addressLine2 ?? "");
-    setCityProvince(profile.cityProvince ?? "");
-    setZip(profile.postalCode ?? "");
-    setPhone(profile.phone ?? "");
-  }, [realMode, profile]);
-  const profileDirty = Boolean(profile && (
-    industry !== (profile.industry ?? "") || address1 !== (profile.addressLine1 ?? "")
-    || address2 !== (profile.addressLine2 ?? "") || cityProvince !== (profile.cityProvince ?? "")
-    || zip !== (profile.postalCode ?? "") || phone !== (profile.phone ?? "")
-  ));
-  const editProfileField = (setter: (value: string) => void, value: string) => {
-    profileEdited.current = true;
+  const addressComponents = changedCompanyAddress(profile, addressDraft);
+  const industryUpdate = profileDraft.industry === (profile?.industry ?? "") ? undefined : profileDraft.industry;
+  const phoneUpdate = profileDraft.phone === (profile?.phone ?? "") ? undefined : profileDraft.phone;
+  const profileDirty = Boolean(profile && (addressComponents || industryUpdate !== undefined || phoneUpdate !== undefined));
+  const editProfileField = (field: "industry" | "phone", value: string) => {
     setProfileSaveError("");
     setProfileSaveNotice("");
-    setter(value);
+    setProfileDraft(draft => ({ ...draft, [field]: value === (profile?.[field] ?? "") ? undefined : value }));
   };
   const [deliveryMethod, setDeliveryMethod] = useState<"Company Vehicle" | "Lalamove" | "AP Cargo" | "Fast Cargo" | "Client Pick-up">("Company Vehicle");
   /* Password change */
@@ -5256,19 +5251,31 @@ function SettingsTab({ clientName }: { clientName: string }) {
   const save = async () => {
     if (realMode) {
       if (!profileDirty || profileSaveLock.current) return;
+      const errors = addressComponents ? validateCompanyAddressDraft(addressComponents) : {};
+      setAddressErrors(errors);
+      if (Object.keys(errors).length) return;
+      const normalizedPhone = phoneUpdate === undefined ? null : normalizePhilippinePhone(phoneUpdate);
+      if (normalizedPhone === undefined) {
+        setProfileSaveError(phoneError);
+        return;
+      }
       profileSaveLock.current = true;
       setProfileSaving(true);
       setProfileSaveError("");
       setProfileSaveNotice("");
       try {
-        const confirmed = await saveProfile({ industry, addressLine1: address1, addressLine2: address2, cityProvince, postalCode: zip, phone });
-        profileEdited.current = false;
-        setIndustry(confirmed.industry ?? "");
-        setAddress1(confirmed.addressLine1 ?? "");
-        setAddress2(confirmed.addressLine2 ?? "");
-        setCityProvince(confirmed.cityProvince ?? "");
-        setZip(confirmed.postalCode ?? "");
-        setPhone(confirmed.phone ?? "");
+        const confirmed = await saveProfile({ addressComponents,
+          ...(industryUpdate === undefined ? {} : { industry: industryUpdate }),
+          ...(phoneUpdate === undefined ? {} : { phone: phoneUpdate }) });
+        if (addressComponents && changedCompanyAddress(confirmed, addressComponents)) {
+          throw new Error("The saved company address could not be confirmed.");
+        }
+        if ((industryUpdate !== undefined && confirmed.industry !== (industryUpdate.trim() || null)) ||
+            (phoneUpdate !== undefined && confirmed.phone !== normalizedPhone)) {
+          throw new Error("The saved industry or contact number could not be confirmed.");
+        }
+        setAddressDraft(null);
+        setProfileDraft({});
         setProfileSaveNotice("Company profile saved.");
       } catch (cause) {
         setProfileSaveError(cause instanceof Error ? cause.message : "Company profile could not be saved.");
@@ -5310,32 +5317,42 @@ function SettingsTab({ clientName }: { clientName: string }) {
               <SField label="Company Name">
                 <input value={displayCompanyName} disabled={realMode} onChange={(e) => setCompanyName(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </SField>
-              <SField label="Industry">
-                <input value={displayIndustry} maxLength={120} onChange={(e) => realMode ? editProfileField(setIndustry, e.target.value) : setIndustry(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              <SField label="Industry" htmlFor="settings-industry">
+                <IndustryInput id="settings-industry" value={displayIndustry} disabled={realMode && (!profile || profileSaving)} onValueChange={value => {
+                  if (!registrationEntryError("industry", value)) realMode ? editProfileField("industry", value) : setIndustry(value);
+                }} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </SField>
             </div>
+            {realMode ? <CompanyAddressFields
+              profile={profile}
+              value={addressDraft ?? companyAddressDraft(profile)}
+              onChange={value => { setAddressDraft(value); setProfileSaveError(""); setProfileSaveNotice(""); }}
+              errors={addressErrors}
+              disabled={!profile || profileSaving}
+            /> : <>
             <SField label="Address Line 1">
-              <input value={displayAddress1} maxLength={255} onChange={(e) => realMode ? editProfileField(setAddress1, e.target.value) : setAddress1(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              <input value={displayAddress1} maxLength={255} onChange={(e) => setAddress1(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
             </SField>
             <SField label="Address Line 2">
-              <input value={displayAddress2} maxLength={255} onChange={(e) => realMode ? editProfileField(setAddress2, e.target.value) : setAddress2(e.target.value)} placeholder="Apt, suite, building (optional)" className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+              <input value={displayAddress2} maxLength={255} onChange={(e) => setAddress2(e.target.value)} placeholder="Apt, suite, building (optional)" className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
             </SField>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <SField label="City / Province">
-                <input value={displayCityProvince} maxLength={160} onChange={(e) => realMode ? editProfileField(setCityProvince, e.target.value) : setCityProvince(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+                <input value={displayCityProvince} maxLength={160} onChange={(e) => setCityProvince(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </SField>
               <SField label="ZIP Code">
-                <input value={displayZip} maxLength={20} onChange={(e) => realMode ? editProfileField(setZip, e.target.value) : setZip(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+                <input value={displayZip} maxLength={20} onChange={(e) => setZip(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               </SField>
             </div>
+            </>}
           </div>
         </CompanySettingsSection>
 
         {/* Contact Person */}
         <CompanySettingsSection id="contact" title="Contact Person" description="Primary contact and login email" expanded={openSection === "contact"} onToggle={() => toggleSection("contact")}>
           <div className="flex flex-col gap-4">
-            <SField label="Full Name">
-              <input value={realMode ? profile?.contactPerson ?? "" : contactName} disabled={realMode} onChange={(e) => setContactName(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+            <SField label="Full Name" htmlFor="settings-contact-name">
+              <input id="settings-contact-name" value={realMode ? profile?.contactPerson ?? "" : contactName} disabled={realMode} onChange={(e) => setContactName(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
               {realMode && profile?.representativeFirstName && profile.representativeLastName && (
                 <dl className="mt-2 grid grid-cols-1 gap-2 font-dm text-xs text-slate-600 sm:grid-cols-3">
                   <div><dt>First name</dt><dd>{profile.representativeFirstName}</dd></div>
@@ -5344,11 +5361,11 @@ function SettingsTab({ clientName }: { clientName: string }) {
                 </dl>
               )}
             </SField>
-            <SField label="Phone">
-              <input value={phone} maxLength={40} onChange={(e) => realMode ? editProfileField(setPhone, e.target.value) : setPhone(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
+            <SField label="Phone" htmlFor="settings-contact-phone">
+              <input id="settings-contact-phone" type="tel" value={displayPhone} disabled={realMode && (!profile || profileSaving)} onChange={(e) => { if (!registrationEntryError("phone", e.target.value)) realMode ? editProfileField("phone", e.target.value) : setPhone(e.target.value); }} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400" style={{ fontSize: 13 }} />
             </SField>
-            <SField label="Email">
-              <input value={email} disabled className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 bg-slate-50" style={{ fontSize: 13, color: "#94A3B8" }} />
+            <SField label="Email" htmlFor="settings-contact-email">
+              <input id="settings-contact-email" value={email} disabled className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 bg-slate-50" style={{ fontSize: 13, color: "#94A3B8" }} />
               <p className="font-dm mt-1" style={{ fontSize: 11, color: "#94A3B8" }}>Contact your Enter-Fil account manager to change your login email.</p>
             </SField>
           </div>
@@ -5458,7 +5475,7 @@ function SettingsTab({ clientName }: { clientName: string }) {
                 <input type="password" value={currentPwd} onChange={(e) => setCurrentPwd(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400 bg-white" style={{ fontSize: 13 }} />
               </SField>
               <SField label="New Password">
-                <input type="password" value={newPwd} onChange={(e) => setNewPwd(e.target.value)} placeholder="Min 8 characters" className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400 bg-white" style={{ fontSize: 13 }} />
+                <input type="password" value={newPwd} onChange={(e) => setNewPwd(e.target.value)} placeholder="At least 15 characters" className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400 bg-white" style={{ fontSize: 13 }} />
               </SField>
               <SField label="Confirm New Password">
                 <input type="password" value={confirmPwd} onChange={(e) => setConfirmPwd(e.target.value)} className="w-full font-dm px-3 py-2.5 rounded-md border border-slate-200 outline-none focus:border-slate-400 bg-white" style={{ fontSize: 13 }} />
@@ -5510,10 +5527,10 @@ function ChannelToggle({ icon, label, email, enabled, onToggle, accent }: {
   );
 }
 
-function SField({ label, children }: { label: string; children: React.ReactNode }) {
+function SField({ label, htmlFor, children }: { label: string; htmlFor?: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>{label}</label>
+      <label htmlFor={htmlFor} className="font-dm" style={{ fontSize: 12, fontWeight: 600, color: "#475569" }}>{label}</label>
       {children}
     </div>
   );

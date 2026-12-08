@@ -1,5 +1,8 @@
+import { IndustryInput } from "../PhilippineLocationFields";
+import { registrationEntryError } from "../../lib/registrationPolicy.mjs";
 import { useEffect, useRef, useState } from "react";
 import { updateSalesClientProfile } from "../../api/salesClients.js";
+import { CompanyAddressFields, changedCompanyAddress, companyAddressDraft, validateCompanyAddressDraft, type CompanyAddress, type CompanyAddressProfile } from "../CompanyAddressFields";
 
 import {
   profileDraft,
@@ -7,7 +10,7 @@ import {
   confirmedProfileUpdate
 } from "./salesProfileEditorModel.mjs";
 
-export type SalesEditableProfile = {
+export type SalesEditableProfile = CompanyAddressProfile & {
   id: string;
   profileRevision: string;
   industry: string | null;
@@ -16,14 +19,6 @@ export type SalesEditableProfile = {
   cityProvince: string | null;
   postalCode: string | null;
 };
-
-const fields = [
-  ["industry", "Industry", 120],
-  ["addressLine1", "Address line 1", 255],
-  ["addressLine2", "Address line 2", 255],
-  ["cityProvince", "City / Province", 160],
-  ["postalCode", "Postal code", 20]
-] as const;
 
 type Props = {
   profile: SalesEditableProfile;
@@ -37,6 +32,8 @@ export function SalesClientProfileEditor({
 }: Props) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(() => profileDraft(profile));
+  const [addressDraft, setAddressDraft] = useState<CompanyAddress | null>(null);
+  const [addressErrors, setAddressErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [reloadRequired, setReloadRequired] = useState(false);
   const [error, setError] = useState("");
@@ -51,10 +48,13 @@ export function SalesClientProfileEditor({
   }, []);
 
   const changes = profileChanges(profile, draft);
-  const dirty = Object.keys(changes).length > 0;
+  const addressComponents = changedCompanyAddress(profile, addressDraft);
+  const dirty = Boolean(addressComponents || Object.keys(changes).length);
 
   function startEditing() {
     setDraft(profileDraft(profile));
+    setAddressDraft(null);
+    setAddressErrors({});
     setError("");
     setMessage("");
     onNavigationLockChange?.(true);
@@ -71,6 +71,9 @@ export function SalesClientProfileEditor({
 
   async function save() {
     if (locked.current || !dirty || reloadRequired) return;
+    const errors = addressComponents ? validateCompanyAddressDraft(addressComponents) : {};
+    setAddressErrors(errors);
+    if (Object.keys(errors).length) return;
 
     locked.current = true;
     setSaving(true);
@@ -82,10 +85,11 @@ export function SalesClientProfileEditor({
       const result = await updateSalesClientProfile(
         profile.id,
         profile.profileRevision,
-        changes
+        { ...changes, addressComponents }
       );
 
-      if (!confirmedProfileUpdate(profile, changes, result)) {
+      if (!confirmedProfileUpdate(profile, { ...changes, ...addressComponents }, result) ||
+          (addressComponents && changedCompanyAddress(result, addressComponents))) {
         throw new Error("The saved profile could not be confirmed.");
       }
 
@@ -161,21 +165,21 @@ export function SalesClientProfileEditor({
         </button>
       ) : (
         <>
-          {fields.map(([field, label, maxLength]) => (
-            <label key={field} className="block text-sm">
-              <span className="block mb-1 text-slate-600">{label}</span>
-              <input
-                value={draft[field]}
-                maxLength={maxLength}
-                disabled={saving}
-                onChange={event => setDraft(previous => ({
-                  ...previous,
-                  [field]: event.target.value
-                }))}
-                className="w-full rounded border border-slate-300 px-3 py-2"
-              />
-            </label>
-          ))}
+          <div className="block text-sm">
+            <label htmlFor="sales-profile-industry" className="block mb-1 text-slate-600">Industry</label>
+            <IndustryInput id="sales-profile-industry" value={draft.industry} disabled={saving}
+              onValueChange={industry => {
+                if (!registrationEntryError("industry", industry)) setDraft(previous => ({ ...previous, industry }));
+              }}
+              className="w-full rounded border border-slate-300 px-3 py-2" />
+          </div>
+          <CompanyAddressFields
+            profile={profile}
+            value={addressDraft ?? companyAddressDraft(profile)}
+            onChange={setAddressDraft}
+            errors={addressErrors}
+            disabled={saving}
+          />
 
           <div className="flex gap-2">
             <button

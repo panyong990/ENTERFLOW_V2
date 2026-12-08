@@ -58,6 +58,7 @@ test('injection-shaped identifiers stay in parameters and never change login SQL
 
 function createMockService({
   rows = [account],
+  maxAccountAttempts,
   passwordValid = true
 } = {}) {
   const calls = {
@@ -84,11 +85,21 @@ function createMockService({
       return { token: 'a'.repeat(64) };
     },
 
-    dummyPasswordHash: DUMMY_HASH
+    dummyPasswordHash: DUMMY_HASH,
+    maxAccountAttempts
   });
 
   return { service, calls };
 }
+
+test('failed attempts share a budget across aliases of the same account', async () => {
+  const { service, calls } = createMockService({ passwordValid: false, maxAccountAttempts: 2 });
+  await service.login(account.email, 'wrong');
+  await service.login('DifferentCaseUsername', 'wrong');
+  assert.ok((await service.login('differentcaseusername', 'wrong')).retryAfter > 0);
+  assert.equal(calls.passwordChecks.length, 2);
+  assert.deepEqual(calls.sessions, []);
+});
 
 test('logs in using an email address', async () => {
   const { service, calls } = createMockService();

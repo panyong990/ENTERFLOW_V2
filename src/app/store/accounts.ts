@@ -1,3 +1,4 @@
+import type { CompanyAddressProfile } from "../components/CompanyAddressFields";
 export type AccountRole =
   | "admin"
   | "owner"
@@ -9,7 +10,7 @@ export type AccountRole =
   | "logistics"
   | "client";
 
-export interface Account {
+export interface Account extends CompanyAddressProfile {
   id: string;
   type: "employee" | "client";
   name: string;
@@ -26,7 +27,7 @@ export interface Account {
   department?: string;
   jobTitle?: string;
   contactPerson?: string;
-  companyAddress?: string | null;
+  industry?: string | null;
   representativeFirstName?: string | null;
   representativeMiddleName?: string | null;
   representativeLastName?: string | null;
@@ -101,6 +102,7 @@ export interface ClientRegistrationApplication {
   id: string;
   companyName: string;
   companyAddress?: string | null;
+  industry?: string | null;
   contactPerson: string;
   representativeFirstName?: string | null;
   representativeMiddleName?: string | null;
@@ -176,6 +178,7 @@ export function getClientApplications(): ClientRegistrationApplication[] {
     && typeof application.id === "string"
     && typeof application.companyName === "string"
     && (application.companyAddress === undefined || application.companyAddress === null || typeof application.companyAddress === "string")
+    && (application.industry === undefined || application.industry === null || typeof application.industry === "string")
     && typeof application.contactPerson === "string"
     && (application.representativeFirstName === undefined || application.representativeFirstName === null || typeof application.representativeFirstName === "string")
     && (application.representativeMiddleName === undefined || application.representativeMiddleName === null || typeof application.representativeMiddleName === "string")

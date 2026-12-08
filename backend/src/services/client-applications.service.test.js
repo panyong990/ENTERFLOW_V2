@@ -265,6 +265,17 @@ test('approval atomically creates one linked company/client user, decision, and 
     'updateApplication', 'insertAudit', 'commit', 'releaseLock', 'releasePool']);
 });
 
+test('approval keeps previously submitted representative names over the new per-field limit', async () => {
+  const first = '𠮷'.repeat(101);
+  const h = harness();
+  const application = h.shared.data.applications[0];
+  Object.assign(application, { representativeFirstName: first, representativeMiddleName: null, representativeLastName: 'O’Neil', contactPerson: first + ' O’Neil' });
+  assert.equal((await h.service.approve(request())).success, true);
+  assert.equal(h.shared.data.applications[0].representativeFirstName, first);
+  assert.equal(h.shared.data.companies[0].representativeFirstName, first);
+  assert.equal(h.shared.data.users[0].displayName, first + ' O’Neil');
+});
+
 test('legacy application stays reviewable and preserves contact display with or without Migration 009', async () => {
   for (const noProfileSchema of [false, true]) {
     const h = harness({ noProfileSchema });

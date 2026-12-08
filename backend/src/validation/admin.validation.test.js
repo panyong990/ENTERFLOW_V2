@@ -16,8 +16,9 @@ test('creation requires all fields and allows only existing non-Admin employee r
  for(const roleCode of ['admin','client','unknown'])assert.equal(validateAdminRequest('createEmployee',{body:{...body,roleCode}}).success,false);
  for(const key of ['employeeId','name','department','jobTitle','email','username','initialPassword']){const copy={...body};delete copy[key];assert.equal(validateAdminRequest('createEmployee',{body:copy}).success,false);}
 });
-test('invalid email, Unicode length, malformed Unicode and revision rejected',()=>{
- for(const body of [{...profile,email:'invalid'},{...profile,name:'x'.repeat(161)},{...profile,name:'\ud800'},{...profile,revision:'bad'}])assert.equal(validateAdminRequest('updateEmployee',{id:'8',body:{revision:'a'.repeat(64),...body}}).success,false);
+test('invalid employee creation email, Unicode length, malformed Unicode and revision rejected',()=>{
+ assert.equal(validateAdminRequest('createEmployee',{body:{...profile,email:'invalid',roleCode:'sales',initialPassword:'synthetic-only-123'}}).success,false);
+ for(const body of [{...profile,name:'x'.repeat(161)},{...profile,name:'\ud800'},{...profile,revision:'bad'}])assert.equal(validateAdminRequest('updateEmployee',{id:'8',body:{revision:'a'.repeat(64),...body}}).success,false);
 });
 test('status commands require a revision and reject status/actor overrides',()=>{
  assert.equal(validateAdminRequest('deactivateClient',{id:'8',body:{revision:'a'.repeat(64)}}).success,true);

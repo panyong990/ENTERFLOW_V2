@@ -17,23 +17,28 @@ import { ok, read, rows, one, id, text, object, requireThat, paymentTerm, paymen
 import { validateInquiryRejection, validateQuotationDecision, validateQuotationRevisionRequest, validatePurchaseOrderSubmission, validateCancellationRequest, validateSalesOrderListQuery } from '../validation/sales.validation.js';
 import { validateClientInquiry } from '../validation/client-inquiry.validation.js';
 import { validateClientProfileUpdate } from '../validation/client-profile.validation.js';
+import { normalizePhilippinePhone, phoneError } from '../../../src/app/lib/registrationPolicy.mjs';
 import { readWithRegistrationProfile, representativeProfileFields, representativeProjection } from '../services/registration-profile-projection.js';
 import { createPhase2Reads, invoiceColumns, invoiceFrom, invoiceDisplay } from './reads.js';
+import { currentCompanyAddressSql, readWithCompanyAddress, structuredAddressColumns, structuredAddressProjection } from '../services/company-address-projection.js';
+import { validateCurrentAddressUpdate } from '../validation/company-address.validation.js';
 export { inquiryRevision } from './core.js';
 
 async function readClientProfile(connection, clientId, { lock = false } = {}) {
-  const [[profile]] = await readWithRegistrationProfile(connection, enhanced =>
+  const [[profile]] = await readWithCompanyAddress(structured => readWithRegistrationProfile(connection, enhanced =>
     `SELECT CAST(client_id AS CHAR) id,company_name companyName,industry,contact_person contactPerson,
       email,phone,address_line1 addressLine1,address_line2 addressLine2,city_province cityProvince,zip_code postalCode,
       default_payment_terms paymentTermCode,CAST(preferred_delivery_method_id AS CHAR) preferredDeliveryMethodId,
-      status${enhanced ? representativeProjection() : ''}
-      FROM client WHERE client_id=?${lock ? ' FOR UPDATE' : ''}`, [clientId]);
+      status${enhanced ? representativeProjection() : ''}${structured ? structuredAddressProjection() : ''},
+      ${currentCompanyAddressSql('', structured)} companyAddress
+      FROM client WHERE client_id=?${lock ? ' FOR UPDATE' : ''}`, [clientId]));
   return profile;
 }
 
 function publicClientProfile(profile) {
   const fields = ['id', 'companyName', 'industry', 'contactPerson', 'email', 'phone', 'addressLine1',
-    'addressLine2', 'cityProvince', 'postalCode', 'paymentTermCode', 'preferredDeliveryMethodId', 'status', ...representativeProfileFields];
+    'addressLine2', 'cityProvince', 'postalCode', 'companyAddress', ...Object.keys(structuredAddressColumns),
+    'paymentTermCode', 'preferredDeliveryMethodId', 'status', ...representativeProfileFields];
   return Object.fromEntries(fields.filter(field => Object.hasOwn(profile, field)).map(field => [field, profile[field]]));
 }
 export async function allowPurchaseOrderSubmission(c, inquiryId) {
@@ -248,6 +253,7 @@ export function createClientPortalService({
         addressLine2: 'address_line2',
         cityProvince: 'city_province',
         postalCode: 'zip_code',
+        ...structuredAddressColumns,
         phone: 'phone',
         preferredDeliveryMethodId: 'preferred_delivery_method_id',
       };
@@ -261,7 +267,15 @@ export function createClientPortalService({
         requireThat(actor.clientId === clientId, 'FORBIDDEN');
         const current = await readClientProfile(c, actor.clientId, { lock: true });
         requireThat(current, 'NOT_FOUND');
+        const address = validateCurrentAddressUpdate(current, validation.data);
+        if (address) return address;
         const changes = Object.fromEntries(Object.entries(validation.data).filter(([field, value]) => current[field] !== value));
+        if (Object.hasOwn(changes, 'phone')) {
+          const phone = normalizePhilippinePhone(changes.phone);
+          if (phone === undefined) return { success: false, code: 'VALIDATION_ERROR', errors: { phone: phoneError } };
+          if (phone === current.phone) delete changes.phone;
+          else changes.phone = phone;
+        }
         const fields = Object.keys(changes);
         if(changes.preferredDeliveryMethodId!=null)await configuredDeliveryMethod(c,changes.preferredDeliveryMethodId);
         if (fields.length) {

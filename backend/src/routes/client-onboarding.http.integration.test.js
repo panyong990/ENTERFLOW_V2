@@ -24,7 +24,7 @@ const APPLICANT = {
   email: 'synthetic-client@example.invalid',
   username: 'synthetic-client',
   password: 'Synthetic-client-password-2026',
-  phone: '+63 555 0100'
+  phone: '+639175550100'
 };
 const NO_LIMIT = (_request, _response, next) => next();
 

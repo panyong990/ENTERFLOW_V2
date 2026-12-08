@@ -1,8 +1,10 @@
 import { api } from '../../api/client';
+import { newPasswordError, passwordMaximum } from '../../lib/registrationPolicy.mjs';
 
 export function passwordValidation(currentPassword: string, newPassword: string, confirmation: string): string {
-  if (!currentPassword || currentPassword.length > 1024) return 'Current password is required and must be at most 1024 characters';
-  if (newPassword.length < 8 || newPassword.length > 1024) return 'New password must be 8 to 1024 characters';
+  if (!currentPassword || [...currentPassword].length > passwordMaximum) return 'Current password is required and must be at most 1024 characters';
+  const passwordError = newPasswordError(newPassword);
+  if (passwordError) return passwordError;
   if (newPassword !== confirmation) return 'Passwords do not match';
   if (currentPassword === newPassword) return 'New password must differ from your current password';
   return '';

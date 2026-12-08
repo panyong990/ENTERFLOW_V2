@@ -8,6 +8,9 @@ RUN npm ci --omit=dev \
   && npm cache clean --force
 
 COPY backend/src ./backend/src
+COPY src/app/lib/registrationPolicy.mjs src/app/lib/emailSyntax.mjs ./src/app/lib/
+COPY shared/quotationValidity.mjs shared/quotationPricing.mjs \
+     shared/orderWorkflowStatus.mjs shared/productionDeadline.js ./shared/
 
 # Reports reuse the CEO dashboards' pure schedule, stock and timeliness models.
 COPY src/app/components/ownerProductionSchedule.mjs \
@@ -17,7 +20,7 @@ COPY src/app/components/ownerProductionSchedule.mjs \
 
 RUN groupadd --system --gid 10001 enterflow \
   && useradd --system --uid 10001 --gid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin enterflow \
-  && chown -R enterflow:enterflow /app
+  && chown enterflow:enterflow /app
 
 USER enterflow
 EXPOSE 3000

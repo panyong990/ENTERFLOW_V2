@@ -53,12 +53,12 @@ test('development Login renders real Client access without a Demo client shortcu
 
 const { validateClientRegistration, formatRegistrationAddress } = fixture.exports;
 const registration = {
-  companyName: 'Example Manufacturing', addressStreet: ' Unit 2, 12 Peñafrancia Street ',
-  addressBarangay: ' San Isidro ', addressCity: ' Quezon City ', addressProvince: ' Metro Manila ', addressZip: ' 0123 ',
+  companyName: 'Example Manufacturing', industry: 'Manufacturing', addressStreet: ' Unit 2, 12 Peñafrancia Street ',
+  addressBarangay: ' San Isidro ', addressCity: ' Quezon City ', addressProvince: ' Metro Manila ', addressZip: '0123',
   representativeFirstName: 'Anne-Marie', representativeMiddleName: 'O’Neil', representativeLastName: 'de la Cruz',
-  phone: '', username: 'alex.example',
+  phone: '09171234567', username: 'alex.example',
 };
-const validate = (fields = {}) => validateClientRegistration({ ...registration, ...fields }, 'alex@example.invalid', 'ValidPass123', 'ValidPass123');
+const validate = (fields = {}) => validateClientRegistration({ ...registration, ...fields }, 'alex@example.invalid', 'Valid-Canvas123', 'Valid-Canvas123');
 
 test('registration keeps name, email and password confirmation validation', () => {
   assert.deepEqual(validate(), {});

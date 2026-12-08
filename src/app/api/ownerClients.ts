@@ -1,6 +1,7 @@
 import { api, queryString } from "./client";
+import type { CompanyAddressProfile } from "../components/CompanyAddressFields";
 
-export interface ClientDirectoryProfile {
+export interface ClientDirectoryProfile extends CompanyAddressProfile {
   id: string;
   companyName: string;
   industry: string | null;

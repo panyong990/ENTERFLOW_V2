@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
+import { passwordValidation } from "./client/password";
 
 export function MandatoryPasswordChange({ onComplete, mandatory = true }: { onComplete: () => void; mandatory?: boolean }) {
   const [currentPassword, setCurrentPassword] = useState("");
@@ -15,20 +16,9 @@ export function MandatoryPasswordChange({ onComplete, mandatory = true }: { onCo
     event.preventDefault();
     if (lock.current) return;
 
-    if (!currentPassword || currentPassword.length > 1024) {
-      setError("Enter your current password.");
-      return;
-    }
-    if (newPassword.length < 8 || newPassword.length > 1024) {
-      setError("New password must contain 8 to 1024 characters.");
-      return;
-    }
-    if (newPassword !== confirmation) {
-      setError("The new passwords do not match.");
-      return;
-    }
-    if (currentPassword === newPassword) {
-      setError("Your new password must differ from your current password.");
+    const validation = passwordValidation(currentPassword, newPassword, confirmation);
+    if (validation) {
+      setError(validation);
       return;
     }
 
@@ -69,7 +59,7 @@ export function MandatoryPasswordChange({ onComplete, mandatory = true }: { onCo
           className="mb-4 w-full rounded-md border px-3 py-2" />
 
         <label className="mb-1 block text-sm font-medium">New password</label>
-        <input type="password" autoComplete="new-password" required minLength={8} value={newPassword}
+        <input type="password" autoComplete="new-password" required value={newPassword}
           onChange={event => setNewPassword(event.target.value)}
           className="mb-4 w-full rounded-md border px-3 py-2" />
 

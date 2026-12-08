@@ -1,5 +1,6 @@
 ﻿import { pool } from '../config/database.js';
 import { hashPassword, verifyPassword } from './password.service.js';
+import { newPasswordError, passwordMaximum } from '../../../src/app/lib/registrationPolicy.mjs';
 
 export function createPasswordChangeService({
   db,
@@ -24,10 +25,9 @@ export function createPasswordChangeService({
       !/^[1-9]\d{0,19}$/.test(userId) ||
       typeof currentPassword !== 'string' ||
       currentPassword.length < 1 ||
-      currentPassword.length > 1024 ||
-      typeof newPassword !== 'string' ||
-      newPassword.length < 8 ||
-      newPassword.length > 1024 ||
+      currentPassword.length > passwordMaximum * 2 ||
+      (currentPassword.length > passwordMaximum && [...currentPassword].length > passwordMaximum) ||
+      newPasswordError(newPassword) ||
       currentPassword === newPassword
     ) {
       return { success: false, code: 'INVALID_REQUEST' };

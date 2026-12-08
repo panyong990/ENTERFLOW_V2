@@ -1,4 +1,8 @@
+import { registrationEntryError, representativeNameErrors } from "../lib/registrationPolicy.mjs";
+import { validEmail } from "../lib/emailSyntax.mjs";
 import {api,accountFromRow,adminChanged,type DirectoryRow} from "../api/client";
+import { CompanyAddressFields, changedCompanyAddress, companyAddressDraft, validateCompanyAddressDraft, type CompanyAddress } from "./CompanyAddressFields";
+import { RepresentativeNameInput } from "./RepresentativeNameInput";
 import {useDirectory} from "./admin/useDirectory";
 import {AdminFeedback} from "./admin/AdminFeedback";
 import {AdminDialog} from "./admin/AdminDialog";
@@ -55,6 +59,7 @@ function ClientManagementPage({initialTab}:{initialTab:"directory"|"requests"}) 
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<ClientAccount | null>(null);
   const [editing, setEditing] = useState<ClientAccount | null>(null);
+  const [addressDraft, setAddressDraft] = useState<CompanyAddress | null>(null);
   const [resetting, setResetting] = useState<ClientAccount | null>(null);
   const [newPassword, setNewPassword] = useState("");
   const [saving, setSaving] = useState(false);
@@ -115,6 +120,7 @@ function ClientManagementPage({initialTab}:{initialTab:"directory"|"requests"}) 
     setFormError('');setBlocked(false);setFieldErrors({});
     setSelected(null);
     setEditing(client);
+    setAddressDraft(null);
     setDraft({
       name: client.name,
       contactPerson: client.contactPerson ?? "",
@@ -130,13 +136,15 @@ function ClientManagementPage({initialTab}:{initialTab:"directory"|"requests"}) 
     event.preventDefault();
     if (!editing||mutation.current||blocked) return;
     const name = draft.name.trim();
-    const email = draft.email.trim().toLocaleLowerCase();
+    const email = draft.email.trim().toLowerCase();
     const username = draft.username.trim();
-    if (!name || !email || !username || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    const emailChanged = !real || draft.email !== editing.email;
+    const usernameChanged = !real || draft.username !== editing.username;
+    if (!name || (emailChanged && !validEmail(email)) || (usernameChanged && !username)) {
       toast.error("Company name, valid email, and username are required.");
       return;
     }
-    const duplicate = accounts.find((account) => account.id !== editing.id && (
+    const duplicate = !real && accounts.find((account) => account.id !== editing.id && (
       account.email.toLocaleLowerCase() === email
       || account.username.toLocaleLowerCase() === username.toLocaleLowerCase()
     ));
@@ -144,15 +152,28 @@ function ClientManagementPage({initialTab}:{initialTab:"directory"|"requests"}) 
       toast.error("Another account already uses this email address or username.");
       return;
     }
+    const updatesNames = structuredEdit && representativeFields.some(([, field]) => draft[field] !== (editing[field] ?? ""));
+    if (updatesNames) {
+      const errors = representativeNameErrors(draft, editing);
+      if (Object.keys(errors).length) { setFieldErrors(errors); return; }
+    }
+    const addressComponents = real ? changedCompanyAddress(editing, addressDraft) : undefined;
+    if (addressComponents) {
+      const errors = validateCompanyAddressDraft(addressComponents);
+      if (Object.keys(errors).length) { setFieldErrors(errors); return; }
+    }
     mutation.current=true;setSaving(true);setFormError('');
     try {
       if(real){
-        const contact = structuredEdit ? {
-          representativeFirstName: draft.representativeFirstName.trim(),
-          representativeMiddleName: draft.representativeMiddleName.trim() || null,
-          representativeLastName: draft.representativeLastName.trim(),
+        const contact = updatesNames ? {
+          representativeFirstName: draft.representativeFirstName,
+          representativeMiddleName: draft.representativeMiddleName || null,
+          representativeLastName: draft.representativeLastName,
         } : { contactPerson: draft.contactPerson.trim() };
-        await api(`/api/admin/clients/${editing.id}`,{method:'PATCH',body:{companyName:name,...contact,email,username,phone:draft.phone.trim(),revision:editing.revision}});
+        const originalPhone = editing.phone === "—" ? "" : editing.phone;
+        const phone = draft.phone === originalPhone ? {} : { phone: draft.phone };
+        const identity = { ...(emailChanged ? { email } : {}), ...(usernameChanged ? { username } : {}) };
+        await api(`/api/admin/clients/${editing.id}`,{method:'PATCH',body:{companyName:name,...contact,...identity,...phone,revision:editing.revision,addressComponents}});
         setSelected(null);setEditing(null);adminChanged();toast.success('Client details updated.');return;
       }
       updateAccounts(accounts.map((account) => account.id === editing.id
@@ -165,6 +186,23 @@ function ClientManagementPage({initialTab}:{initialTab:"directory"|"requests"}) 
       const message=(cause as {errors?:Record<string,string>}).errors?Object.values((cause as {errors:Record<string,string>}).errors).join(" "):cause instanceof Error?cause.message:"Unable to save client details.";setFormError(message);setFieldErrors((cause as {errors?:Record<string,string>}).errors??{});toast.error(message);if(real && (cause as {status?: number}).status !== 400){setBlocked(true);remote.refresh();}
     } finally {mutation.current=false;setSaving(false);}
   };
+  function editRepresentativeName(field: (typeof representativeFields)[number][1], value: string) {
+    const entryError = registrationEntryError(field, value);
+    if (entryError) {
+      setFieldErrors(current => ({ ...current, [field]: entryError }));
+      return;
+    }
+    const revised = { ...draft, [field]: value };
+    setDraft(revised);
+    setFieldErrors(current => {
+      const errors = representativeNameErrors(revised, editing);
+      const next = { ...current };
+      for (const key of new Set([field, "representativeLastName"])) {
+        if (current[key]) next[key] = errors[key] ?? "";
+      }
+      return next;
+    });
+  }
   const toggleClient = async (client: ClientAccount) => {
     if(mutation.current)return;
     if(real&&!client.accountId){toast.error("This company has no portal account.");return;}
@@ -327,6 +365,7 @@ function ClientManagementPage({initialTab}:{initialTab:"directory"|"requests"}) 
           <p className="-mt-1 font-dm text-base font-medium leading-6 text-slate-700">{selected.name}</p>
           <dl className="mt-1 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
             {real && selected.companyAddress && <div><dt className="font-dm text-[11px] font-semibold uppercase tracking-wide text-slate-500">Company address</dt><dd className="mt-1 whitespace-pre-line font-dm text-sm text-slate-800">{selected.companyAddress}</dd></div>}
+            {selected.industry && <div><dt className="font-dm text-[11px] font-semibold uppercase tracking-wide text-slate-500">Industry</dt><dd className="mt-1 break-words font-dm text-sm text-slate-800">{selected.industry}</dd></div>}
             {real && representativeFields.map(([label, field]) => selected[field] && <div key={field}><dt className="font-dm text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</dt><dd className="mt-1 font-dm text-sm text-slate-800">{selected[field]}</dd></div>)}
             {[["Client ID", selected.id], ["Contact person", selected.contactPerson || "—"], ["Email address", selected.email], ["Username", selected.username], ["Contact number", selected.phone || "—"], ["Account status", real&&!selected.accountId?"No portal account":selected.active ? "Active" : "Deactivated"], ["Registration date", selected.joined]].map(([label, value]) => <div key={label}><dt className="font-dm text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</dt><dd className="mt-1 font-dm text-sm text-slate-800">{value}</dd></div>)}
           </dl>
@@ -348,8 +387,35 @@ function ClientManagementPage({initialTab}:{initialTab:"directory"|"requests"}) 
               ["Email address", "email"],
               ["Username", "username"],
               ["Contact number", "phone"],
-            ] as const).map(([label, field]) => <label key={field} className="font-dm text-xs font-semibold text-slate-600">{label}<input aria-invalid={Boolean(fieldErrors[field==='name'?'companyName':field])} aria-describedby={fieldErrors[field==='name'?'companyName':field]?`client-error-${field}`:undefined} type={field === "email" ? "email" : "text"} required={field !== "contactPerson" && field !== "phone" && field !== "representativeMiddleName"} maxLength={field.startsWith("representative") ? 160 : undefined} value={draft[field]} onChange={(event) => setDraft({ ...draft, [field]: event.target.value })} className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-normal text-slate-800 outline-none focus:border-red-300" />{fieldErrors[field==='name'?'companyName':field]&&<span id={`client-error-${field}`} className="mt-1 block text-red-700">{fieldErrors[field==='name'?'companyName':field]}</span>}</label>)}
+            ] as const).map(([label, field]) => {
+              const error = fieldErrors[field === "name" ? "companyName" : field];
+              const nameField = representativeFields.find(([, key]) => key === field)?.[1];
+              const props = {
+                value: draft[field],
+                required: field !== "contactPerson" && field !== "phone" && field !== "representativeMiddleName" &&
+                  !(real && (field === "email" || field === "username" || nameField)),
+                "aria-invalid": Boolean(error),
+                "aria-describedby": error ? `client-error-${field}` : undefined,
+                className: "mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-normal text-slate-800 outline-none focus:border-red-300",
+              };
+              return <label key={field} className="font-dm text-xs font-semibold text-slate-600">{label}
+                {nameField
+                  ? <RepresentativeNameInput {...props} onValueChange={value => editRepresentativeName(nameField, value)} />
+                  : <input {...props} type={field === "email" && !real ? "email" : "text"} inputMode={field === "email" ? "email" : undefined} onChange={event => {
+                    const value = event.currentTarget.value;
+                    if (!registrationEntryError(field === "name" ? "companyName" : field, value)) setDraft({ ...draft, [field]: value });
+                  }} />}
+                {error && <span id={`client-error-${field}`} className="mt-1 block text-red-700">{error}</span>}
+              </label>;
+            })}
           </div>
+          {real && <div className="mt-4"><CompanyAddressFields
+            profile={editing}
+            value={addressDraft ?? companyAddressDraft(editing)}
+            onChange={setAddressDraft}
+            errors={fieldErrors}
+            disabled={saving || blocked}
+          /></div>}
           {formError&&<div id="client-form-error" role="alert" className="mt-3 text-sm text-red-700">{formError}{blocked&&<button type="button" className="mt-2 block rounded border px-3 py-2" onClick={async()=>{try{beginEdit(accountFromRow(await api<DirectoryRow>(`/api/admin/clients/${editing.id}`),'client') as ClientAccount);}catch(cause){setFormError((cause as Error).message);}}}>Reload current client</button>}</div>}
           <p className="mt-4 font-dm text-xs text-slate-500">Commercial terms and transaction history are not editable here.</p>
           <div className="mt-4 flex justify-end gap-2 border-t border-slate-200 py-3"><button disabled={saving||blocked} type="submit" className="rounded-lg bg-red-700 px-4 py-2.5 font-dm text-sm font-bold text-white">{saving?"Saving...":"Save changes"}</button></div>

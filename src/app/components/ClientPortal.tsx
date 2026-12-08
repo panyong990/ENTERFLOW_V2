@@ -470,9 +470,6 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
           <p className="font-dm mt-0.5" style={{ fontSize: 13, color: "#64748B" }}>Inquiries, quotations, POs, and issued invoices · create a new inquiry or reorder a previous Job Order.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-        <button disabled={detailsPending} onClick={() => setShowTransactions(true)} className="font-dm flex items-center gap-2 px-4 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50" style={{ fontSize: 12, fontWeight: 700, color: "#1A2B4A" }}>
-          <ClipboardList size={14} /> View Transaction History
-        </button>
           <button
             onClick={() => setShowCreateOptions(true)}
             className="font-dm flex items-center gap-2 px-5 py-3 rounded-md text-white hover:opacity-90 shadow-sm"
@@ -481,6 +478,12 @@ function OrdersTab({ clientName, onSubmitted, onPayInvoice, targetInquiryId, onT
             <Plus size={16} strokeWidth={3} /> Create Order
           </button>
         </div>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <button disabled={detailsPending} onClick={() => setShowTransactions(true)} className="font-dm flex items-center gap-2 px-4 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50" style={{ fontSize: 12, fontWeight: 700, color: "#1A2B4A" }}>
+          <ClipboardList size={14} /> View Transaction History
+        </button>
       </div>
 
 

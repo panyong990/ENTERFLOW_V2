@@ -14,7 +14,7 @@ test('Q02 quotation presentation uses the provenance-aware Sales adapter and ret
   const hook = readFileSync(new URL('../useSalesOrders.ts', import.meta.url), 'utf8');
   const sections = readFileSync(new URL('./SalesDocumentSections.tsx', import.meta.url), 'utf8');
   assert.match(hook, /normalizeOperationalAvailability\(result\)/);
-  assert.match(source, /stockAvailabilityQuantityLabel\(assessment\)/);
+  assert.doesNotMatch(source, /stockAvailabilityQuantityLabel\(assessment\)/);
   assert.match(sections, /item.quantityStatus === "provisional_sample" \? "Raw material · Sample"/);
   assert.doesNotMatch(source, /assessment.availableQuantity \?\? 0/);
 });
@@ -64,13 +64,11 @@ test('Real quotation preparation exposes only mandatory 20% and 50% downpayment 
   assert.doesNotMatch(source, /\["0", "20", "50"\]/);
 });
 
-test('Real quotation preparation presents friendly specifications and distinct stock states', () => {
+test('Real quotation preparation retains specifications and costing without a duplicate stock panel', () => {
   assert.match(source, /<InquiryDetailsTab/);
   assert.match(specifications, /Product Specifications/);
-  assert.match(source, /Available/);
-  assert.match(source, /Insufficient stock/);
-  assert.match(source, /Unmapped requirements/);
-  assert.match(source, /no stock is reserved or deducted/);
+  assert.match(source, /<CostEstimationPanel/);
+  assert.doesNotMatch(source, /<SectionTitle\s+title="Stock availability"\s+detail="Read-only check"/);
   assert.doesNotMatch(source, /Object\.entries\(item\)/);
 });
 

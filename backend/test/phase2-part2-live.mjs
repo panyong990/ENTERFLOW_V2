@@ -476,8 +476,8 @@ try {
       createSession: sessions.createSession,
       dummyPasswordHash: hash
     });
-  const login = success(await auth.login(fixture + 'sales', password), 'Actual Argon2 login resolves Phase 2 employee role');
-  const loggedIn = await auth.login(fixture + 'sales', password);
+  const login = success(await auth.login(fixture + 'sales', password, 'staff'), 'Actual Argon2 login resolves Phase 2 employee role');
+  const loggedIn = await auth.login(fixture + 'sales', password, 'staff');
   assert(loggedIn.token);
   const session = await sessions.validateSession(loggedIn.token);
   assert.equal(String(session.userId), actors.sales.userId);
@@ -511,7 +511,8 @@ try {
     },
     body: JSON.stringify({
       identifier: fixture + 'sales',
-      password
+      password,
+      portal: 'staff'
     })
   });
   assert.equal(response.status, 200);

@@ -47,9 +47,9 @@ test('login sends the password unchanged and restores identity using the session
   const calls=[];
   mock(t,async(path,options)=>{calls.push({path,options});return Response.json({success:true,data:identity});});
   const c=client();
-  await c.api('/api/auth/login',{public:true,method:'POST',body:{identifier:'synthetic',password:' untouched '}});
+  await c.api('/api/auth/login',{public:true,method:'POST',body:{identifier:'synthetic',password:' untouched ',portal:'staff'}});
   assert.deepEqual(await c.api('/api/auth/me',{public:true}),identity);
-  assert.deepEqual(JSON.parse(calls[0].options.body),{identifier:'synthetic',password:' untouched '});
+  assert.deepEqual(JSON.parse(calls[0].options.body),{identifier:'synthetic',password:' untouched ',portal:'staff'});
   assert.ok(calls.every(call=>call.options.credentials==='same-origin'));
 });
 

@@ -40,6 +40,7 @@ async function json(context, method, route, body, status = 200) {
 
 async function login(page, account) {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Employee? Access staff sign in' }).click();
   await page.getByLabel('Email or username').fill(account.username ?? account.email);
   await page.locator('input[type="password"]').fill(account.password);
   await page.getByRole('button', { name: 'Sign In' }).click();

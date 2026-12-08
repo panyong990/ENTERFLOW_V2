@@ -21,7 +21,8 @@ const testUser = {
   displayName: 'Integration Test User'
 };
 
-const loginService = async (identifier, password) => {
+const loginService = async (identifier, password, portal) => {
+  assert.equal(portal, 'staff');
   if (identifier === 'database-failure') {
     throw new Error('Simulated database failure');
   }
@@ -112,7 +113,7 @@ function loginRequest(identifier, password) {
     headers: {
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify({ identifier, password })
+    body: JSON.stringify({ identifier, password, portal: 'staff' })
   });
 }
 
@@ -126,7 +127,7 @@ test('authentication endpoints work together over HTTP', async () => {
     },
     body: JSON.stringify({
       identifier: 'integrationuser',
-      password: 'correct-test-password'
+      password: 'correct-test-password', portal: 'staff'
     })
   });
 

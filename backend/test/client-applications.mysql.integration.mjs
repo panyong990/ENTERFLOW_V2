@@ -194,7 +194,7 @@ try {
   adminUser = await userFixture('admin');
   await withHttp(async request => {
     const response = await request('/api/auth/login', { method: 'POST', cookie: null,
-      body: JSON.stringify({ identifier: adminUser.email, password }) });
+      body: JSON.stringify({ identifier: adminUser.email, password, portal: 'staff' }) });
     const cookie = response.headers.get('set-cookie'); assert.match(cookie, /HttpOnly/i); assert.match(cookie, /SameSite=Lax/i);
     adminCookie = cookie.split(';')[0]; secrets.add(adminCookie.split('=')[1]);
     const body = await json(response, 200, { cookie: true }); assert.equal(body.data.roleCode, 'admin'); assert.equal(body.token, undefined);
@@ -240,7 +240,7 @@ try {
     // Explicit client login is separate from approval and is allowed to create a session.
     await withHttp(async request => {
       const beforeLogin = await counts();
-      const login = await request('/api/auth/login', { method: 'POST', cookie: null, body: JSON.stringify({ identifier: input.username, password }) });
+      const login = await request('/api/auth/login', { method: 'POST', cookie: null, body: JSON.stringify({ identifier: input.username, password, portal: 'client' }) });
       const cookie = login.headers.get('set-cookie').split(';')[0]; secrets.add(cookie.split('=')[1]);
       const body = await json(login, 200, { cookie: true }); assert.equal(body.data.roleCode, 'client'); assert.equal(body.token, undefined);
       assert.equal((await counts()).user_sessions, beforeLogin.user_sessions + 1);

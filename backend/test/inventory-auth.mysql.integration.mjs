@@ -337,7 +337,7 @@ export async function runActualHttpScenario(env = process.env) {
     assertHttpPhaseLive(httpCapability, fixtureContext.identity.runId);
     const login = await fetchWithTimeout(fetch, `${origin}/api/auth/login`, { method: 'POST', signal: requestController.signal, headers: {
       Origin: origin, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json'
-    }, body: JSON.stringify({ identifier: fixture.user.email, password: fixture.password }) }, 10000);
+    }, body: JSON.stringify({ identifier: fixture.user.email, password: fixture.password, portal: 'staff' }) }, 10000);
     if (login.status !== 200) throw new Error(`Login failed with status ${login.status}.`);
     const loginBody = await login.json();
     const cookie = assertLogin(loginBody, login.headers.getSetCookie(), fixture, journal.value.owned.user.id);

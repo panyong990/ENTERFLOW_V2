@@ -155,9 +155,9 @@ async function exerciseOnline010({ admin, runtime, attest, database, containerId
     const client = await page();
     const { username, app } = await register(client, 'initial');
     const operator = await page();
-    await api(operator, '/api/auth/login', { method: 'POST', body: { identifier: 'admin_' + runId, password } });
+    await api(operator, '/api/auth/login', { method: 'POST', body: { identifier: 'admin_' + runId, password, portal: 'staff' } });
     const approval = await api(operator, '/api/client-applications/' + app.id + '/approve', { method: 'POST', body: {} });
-    await api(client, '/api/auth/login', { method: 'POST', body: { identifier: username, password } });
+    await api(client, '/api/auth/login', { method: 'POST', body: { identifier: username, password, portal: 'client' } });
     const url = '/api/client/profile';
     assert.equal((await api(client, url)).addressLine1, app.address);
     const order = await seedAuthCrossModuleOrder(runtime, { runId, storageDir, username });

@@ -48,11 +48,11 @@ test('database-free unified Client registration to Sales quotation workflow', as
       ? 'b'.repeat(64)
       : 'c'.repeat(64);
 
-  const loginService = async (identifier, password) => {
+  const loginService = async (identifier, password, portal) => {
     for (const account of users.values()) {
       if ((account.displayName === 'Synthetic Admin' && identifier === 'browser_admin') ||
           (account.displayName === 'Synthetic Sales' && identifier === 'browser_sales')) {
-        if (account.password !== password) continue;
+        if (account.password !== password || portal !== 'staff') continue;
         const token = makeToken(account.roleCode);
         sessions.set(token, { userId: account.userId, sessionId: `session-${account.userId}`, active: 1,
           roleCode: account.roleCode, accountType: account.accountType, clientId: account.clientId, displayName: account.displayName });
@@ -61,7 +61,7 @@ test('database-free unified Client registration to Sales quotation workflow', as
     }
     for (const client of clients.values()) {
       if (identifier !== client.username && identifier !== client.email) continue;
-      if (client.password !== password) continue;
+      if (client.password !== password || portal !== 'client') continue;
       const token = 'c'.repeat(64);
       sessions.set(token, { userId: client.userId, sessionId: `session-${client.userId}`, active: 1,
         roleCode: 'client', accountType: 'client', clientId: client.clientId, displayName: client.companyName });
@@ -287,10 +287,10 @@ test('database-free unified Client registration to Sales quotation workflow', as
   assert.deepEqual(await registrationResponse.json(), { success: true, data: { status: 'pending' }, message: 'Application submitted for review.' });
   assert.equal(cookie(registrationResponse), null);
 
-  const pendingLogin = await request('/api/auth/login', { method: 'POST', body: { identifier: pendingRegistration.username, password: pendingRegistration.password } });
+  const pendingLogin = await request('/api/auth/login', { method: 'POST', body: { identifier: pendingRegistration.username, password: pendingRegistration.password, portal: 'client' } });
   assert.equal(pendingLogin.status, 401);
 
-  const adminLogin = await request('/api/auth/login', { method: 'POST', body: { identifier: 'browser_admin', password: 'AdminPassword123!' } });
+  const adminLogin = await request('/api/auth/login', { method: 'POST', body: { identifier: 'browser_admin', password: 'AdminPassword123!', portal: 'staff' } });
   assert.equal(adminLogin.status, 200);
   const adminCookie = cookie(adminLogin);
   assert.ok(adminCookie);
@@ -309,7 +309,7 @@ test('database-free unified Client registration to Sales quotation workflow', as
   const createdClient = [...clients.values()].find(client => client.username === 'workflow_client');
   assert.ok(createdClient);
 
-  const clientLogin = await request('/api/auth/login', { method: 'POST', body: { identifier: pendingRegistration.username, password: pendingRegistration.password } });
+  const clientLogin = await request('/api/auth/login', { method: 'POST', body: { identifier: pendingRegistration.username, password: pendingRegistration.password, portal: 'client' } });
   assert.equal(clientLogin.status, 200);
   const clientCookie = cookie(clientLogin);
   assert.ok(clientCookie);
@@ -327,7 +327,7 @@ test('database-free unified Client registration to Sales quotation workflow', as
   const inquiryBody = await inquiry.json();
   assert.equal(inquiryBody.data.reference, 'INQ-WORKFLOW-91');
 
-  const salesLogin = await request('/api/auth/login', { method: 'POST', body: { identifier: 'browser_sales', password: 'SalesPassword123!' } });
+  const salesLogin = await request('/api/auth/login', { method: 'POST', body: { identifier: 'browser_sales', password: 'SalesPassword123!', portal: 'staff' } });
   assert.equal(salesLogin.status, 200);
   const salesCookie = cookie(salesLogin);
   assert.ok(salesCookie);
@@ -357,7 +357,7 @@ test('database-free unified Client registration to Sales quotation workflow', as
   assert.deepEqual(Object.keys(quotationBody.data[0]).sort(), ['downpaymentAmount', 'downpaymentPercent', 'id', 'issuedOn', 'lines', 'paymentTermLabel', 'placeOfDelivery', 'reference', 'revisionNumber', 'sentAt', 'status', 'timeOfDelivery', 'totalAmount', 'validUntil'].sort());
   assert.doesNotMatch(JSON.stringify(quotationBody.data[0]), /rawMaterialCost|laborCost|markupPercent|quantityPerFilter|wastePercent/);
 
-  const secondClientLogin = await request('/api/auth/login', { method: 'POST', body: { identifier: 'approved_client', password: 'ClientPassword123!' } });
+  const secondClientLogin = await request('/api/auth/login', { method: 'POST', body: { identifier: 'approved_client', password: 'ClientPassword123!', portal: 'client' } });
   assert.equal(secondClientLogin.status, 200);
   const secondClientCookie = cookie(secondClientLogin);
   const deniedQuotation = await request('/api/client/orders/91/quotations', { cookie: secondClientCookie });
@@ -378,7 +378,7 @@ test('database-free unified Client registration to Sales quotation workflow', as
   });
   assert.equal(rejected.status, 200);
   assert.equal((await rejected.json()).data.status, 'rejected');
-  assert.equal((await request('/api/auth/login', { method: 'POST', body: { identifier: rejectedRegistration.username, password: rejectedRegistration.password } })).status, 401);
+  assert.equal((await request('/api/auth/login', { method: 'POST', body: { identifier: rejectedRegistration.username, password: rejectedRegistration.password, portal: 'client' } })).status, 401);
 
   const wrongRole = await request('/api/client-applications', { cookie: salesCookie });
   assert.equal(wrongRole.status, 403);

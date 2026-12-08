@@ -17,7 +17,8 @@ test('Vite proxy preserves login, restoration, logout, origin and failure contra
   app.use(express.json());
   app.use('/api/auth', createAuthRouter({
     appOrigin: origin, rateLimit: noLimit,
-    loginService: async (identifier, password) => {
+    loginService: async (identifier, password, portal) => {
+      assert.equal(portal, 'staff');
       if (identifier === 'failure') throw new Error('Synthetic backend exception');
       if (identifier !== 'synthetic' || password !== 'synthetic-only') return { success: false };
       session = true;
@@ -40,7 +41,7 @@ test('Vite proxy preserves login, restoration, logout, origin and failure contra
     method, headers: { Origin: requestOrigin, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {})
   });
-  const post = (identifier, password, extra = {}) => request('login', { method: 'POST', body: { identifier, password }, ...extra });
+  const post = (identifier, password, extra = {}) => request('login', { method: 'POST', body: { identifier, password, portal: 'staff' }, ...extra });
   assert.equal((await request('me')).status, 401);
   assert.equal((await post('synthetic', 'synthetic-only', { requestOrigin: 'http://attacker.invalid' })).status, 403);
   assert.equal((await post('synthetic', 'incorrect')).status, 401);

@@ -74,8 +74,8 @@ export async function runLiveAuth({runtime,verify,networkOwned,owned,containerId
       const res=await fetch(origin+path,{method,headers:{origin,...(body?{'content-type':'application/json'}:{}),...(cookie?{cookie}:{})},...(body?{body:JSON.stringify(body)}:{})});
       const data=await res.json();assert.ok((Array.isArray(status)?status:[status]).includes(res.status),`${method} ${path} returned ${res.status}`);return {data,cookie:res.headers.get('set-cookie')?.split(';')[0]};
     }
-    const login=async username=>request('/api/auth/login',{method:'POST',body:{identifier:username,password}});
-    const adm=(await login(`admin_${runId}`)).cookie;assert.ok(adm);pass('admin login');
+    const login=async (username,portal)=>request('/api/auth/login',{method:'POST',body:{identifier:username,password,portal}});
+    const adm=(await login(`admin_${runId}`, 'staff')).cookie;assert.ok(adm);pass('admin login');
     if (apiSuite) {
       try { return await apiSuite({request, login, adm, runtime, runId, password, pass, restartApi}); }
       catch (error) {
@@ -88,7 +88,7 @@ export async function runLiveAuth({runtime,verify,networkOwned,owned,containerId
     for(const f of [a,b,c]) await request('/api/auth/register',{method:'POST',body:f,status:201});
     const [apps]=await runtime.execute('SELECT CAST(application_id AS CHAR) id,company_address,representative_first_name,representative_middle_name,representative_last_name,application_status,username FROM client_applications WHERE username IN (?,?,?)',[a.username,b.username,c.username]);
     assert.equal(apps.length,3);for(const f of [a,b,c]){const row=apps.find(x=>x.username===f.username);assert.equal(row.company_address,f.companyAddress);assert.equal(row.representative_first_name,f.representativeFirstName);assert.equal(row.representative_last_name,f.representativeLastName);assert.equal(row.representative_middle_name,null);assert.equal(row.application_status,'pending');}pass('enhanced registration persisted');
-    await request('/api/auth/login',{method:'POST',body:{identifier:a.username,password},status:401});pass('pending login denied');
+    await request('/api/auth/login',{method:'POST',body:{identifier:a.username,password,portal:'client'},status:401});pass('pending login denied');
     const appId=f=>apps.find(x=>x.username===f.username).id;
     const reviewed=await request(`/api/client-applications/${appId(a)}`,{cookie:adm});assert.equal(reviewed.data.data.companyAddress,a.companyAddress);pass('admin review');
     const approved=await request(`/api/client-applications/${appId(a)}/approve`,{method:'POST',body:{},cookie:adm});
@@ -100,19 +100,19 @@ export async function runLiveAuth({runtime,verify,networkOwned,owned,containerId
     assert.equal(denied.application_status,'rejected');assert.equal(denied.clientId,null);assert.equal(denied.userId,null);assert.ok(denied.reviewed_by_user_id && denied.reviewed_at);
     const [audits]=await runtime.execute("SELECT action FROM audit_event WHERE subject_type='client_application' AND subject_id IN (?,?)",[appId(a),appId(c)]);
     assert.deepEqual(audits.map(x=>x.action).sort(),['client_application.approved','client_application.rejected']);pass('decision and audit read-back');
-    await request('/api/auth/login',{method:'POST',body:{identifier:c.username,password},status:401});pass('approval rejection and rejected login');
-    const client=(await login(a.username)).cookie;assert.ok(client);pass('approved client login');
+    await request('/api/auth/login',{method:'POST',body:{identifier:c.username,password,portal:'client'},status:401});pass('approval rejection and rejected login');
+    const client=(await login(a.username, 'client')).cookie;assert.ok(client);pass('approved client login');
     const clientId=approved.data.data.clientId;
     const directory=await request(`/api/admin/clients/${clientId}`,{cookie:adm});assert.equal(directory.data.data.companyName,a.companyName);assert.equal(directory.data.data.representativeFirstName,a.representativeFirstName);pass('client management');
     await runtime.execute("INSERT INTO inquiry(inquiry_no,client_id,contact_person,payment_terms,source,submitted_by_client_user_id,status) VALUES (?,?,?,'NET30','client',?,'submitted')",[`SYN-${runId}`,clientId,'Historical synthetic contact',approved.data.data.userId]);
     const [[inquiry]]=await runtime.execute('SELECT CAST(inquiry_id AS CHAR) id FROM inquiry WHERE inquiry_no=?',[`SYN-${runId}`]);
     await request('/api/client/profile',{method:'PATCH',cookie:client,body:{addressLine1:'Updated synthetic address',phone:'+639175551212'}});
-    const nextCookie=(await login(a.username)).cookie;const profile=await request('/api/client/profile',{cookie:nextCookie});assert.equal(profile.data.data.addressLine1,'Updated synthetic address');assert.equal(profile.data.data.phone,'+639175551212');
+    const nextCookie=(await login(a.username, 'client')).cookie;const profile=await request('/api/client/profile',{cookie:nextCookie});assert.equal(profile.data.data.addressLine1,'Updated synthetic address');assert.equal(profile.data.data.phone,'+639175551212');
     const [[stored]]=await runtime.execute('SELECT address_line1,phone FROM client WHERE client_id=?',[clientId]);assert.equal(stored.address_line1,'Updated synthetic address');assert.equal(stored.phone,'+639175551212');pass('profile persisted across sessions');
-    const sales=(await login(`sales_${runId}`)).cookie;assert.ok(sales);
+    const sales=(await login(`sales_${runId}`, 'staff')).cookie;assert.ok(sales);
     const salesClient=await request(`/api/sales/clients/${clientId}`,{cookie:sales});assert.equal(salesClient.data.data.addressLine1,'Updated synthetic address');pass('sales downstream profile read');
     const order=await request(`/api/client/orders/${inquiry.id}`,{cookie:nextCookie});assert.equal(order.data.data.contactPerson,'Historical synthetic contact');pass('historical inquiry contact retained');
-    const other=(await login(b.username)).cookie;assert.ok(other);
+    const other=(await login(b.username, 'client')).cookie;assert.ok(other);
     await request(`/api/client/orders/${inquiry.id}`,{cookie:other,status:[403,404]});
     const otherProfile=await request('/api/client/profile',{cookie:other});assert.equal(otherProfile.data.data.companyName,b.companyName);pass('two-client order isolation');
     const legacy=fixture('legacy');
@@ -120,7 +120,7 @@ export async function runLiveAuth({runtime,verify,networkOwned,owned,containerId
     const [[legacyRow]]=await runtime.execute('SELECT CAST(application_id AS CHAR) id FROM client_applications WHERE username=?',[legacy.username]);
     const legacyReview=await request(`/api/client-applications/${legacyRow.id}`,{cookie:adm});assert.equal(legacyReview.data.data.contactPerson,'Legacy Synthetic Contact');
     await request(`/api/client-applications/${legacyRow.id}/approve`,{method:'POST',body:{},cookie:adm});
-    const legacyCookie=(await login(legacy.username)).cookie;const legacyProfile=await request('/api/client/profile',{cookie:legacyCookie});assert.equal(legacyProfile.data.data.contactPerson,'Legacy Synthetic Contact');pass('legacy application approval and login');
+    const legacyCookie=(await login(legacy.username, 'client')).cookie;const legacyProfile=await request('/api/client/profile',{cookie:legacyCookie});assert.equal(legacyProfile.data.data.contactPerson,'Legacy Synthetic Contact');pass('legacy application approval and login');
     console.log('AUTH_REMAINING browser UI, broader department coverage, live migration lineage');
   } finally {
     if(vite) await vite.close();

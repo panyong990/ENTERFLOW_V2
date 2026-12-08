@@ -67,7 +67,8 @@ async function run() {
         },
         body: JSON.stringify({
           identifier,
-          password: suppliedPassword
+          password: suppliedPassword,
+          portal: 'staff'
         })
       });
     }

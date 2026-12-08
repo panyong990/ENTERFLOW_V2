@@ -57,9 +57,10 @@ test('creates controller only with valid dependencies', () => {
 
 test('logs in successfully and sets an HttpOnly session cookie', async () => {
   const controller = createAuthController({
-    login: async (identifier, password) => {
+    login: async (identifier, password, portal) => {
       assert.equal(identifier, 'test@example.invalid');
       assert.equal(password, 'correct-password');
+      assert.equal(portal, 'staff');
 
       return {
         success: true,
@@ -76,7 +77,7 @@ test('logs in successfully and sets an HttpOnly session cookie', async () => {
     {
       body: {
         identifier: 'test@example.invalid',
-        password: 'correct-password'
+        password: 'correct-password', portal: 'staff'
       }
     },
     response
@@ -107,7 +108,7 @@ test('does not set a cookie for invalid credentials', async () => {
   const response = createResponse();
 
   await controller.loginUser(
-    { body: { identifier: 'unknown', password: 'wrong' } },
+    { body: { identifier: 'unknown', password: 'wrong', portal: 'staff' } },
     response
   );
 
@@ -127,7 +128,7 @@ test('returns 503 when login service fails', async () => {
   const response = createResponse();
 
   await controller.loginUser(
-    { body: { identifier: 'testuser', password: 'password' } },
+    { body: { identifier: 'testuser', password: 'password', portal: 'staff' } },
     response
   );
 
@@ -270,4 +271,17 @@ test('returns the authenticated user without exposing session identifiers', () =
     accountType: 'employee',
     displayName: 'Test User'
   });
+});
+
+test('controller rejects missing or unsupported portals without invoking authentication or issuing cookies', async () => {
+  let calls = 0;
+  const controller = createAuthController({ login: async () => { calls++; return { success: true }; }, revokeSession: async () => true });
+  for (const portal of [undefined, null, '', 'employee', 'Client', 'STAFF', [], {}, 1]) {
+    const response = createResponse();
+    await controller.loginUser({ body: { identifier: 'testuser', password: 'password', portal } }, response);
+    assert.equal(response.statusCode, 401);
+    assert.deepEqual(response.body, { success: false, message: 'Invalid login credentials.' });
+    assert.deepEqual(response.cookies, []);
+  }
+  assert.equal(calls, 0);
 });

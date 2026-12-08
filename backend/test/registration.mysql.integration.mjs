@@ -526,12 +526,12 @@ try {
         { identifier: inactive.email, password: testPassword },
         { identifier: 'absent@example.invalid', password: testPassword }
       ]) {
-        const failed = await request(input, { path: '/login' });
+        const failed = await request({ ...input, portal: 'staff' }, { path: '/login' });
         assert.equal(failed.status, 401); assert.equal(failed.headers.get('set-cookie'), null);
         assert.deepEqual(await failed.json(), { success: false, message: 'Invalid login credentials.' });
       }
       for (const identifier of [employee.email, employee.username]) {
-        const loggedIn = await request({ identifier, password: testPassword }, { path: '/login' });
+        const loggedIn = await request({ identifier, password: testPassword, portal: 'staff' }, { path: '/login' });
         assert.equal(loggedIn.status, 200);
         const cookie = loggedIn.headers.get('set-cookie');
         assert.match(cookie, /HttpOnly/i); assert.match(cookie, /SameSite=Lax/i);
@@ -551,8 +551,8 @@ try {
       }
       assert.equal((await request({}, { path: '/logout' })).status, 200);
       // Five prior login attempts; five more are allowed, then the eleventh is denied.
-      for (let i = 0; i < 5; i++) assert.equal((await request({ identifier: employee.email, password: 'wrong' }, { path: '/login' })).status, 401);
-      const limited = await request({ identifier: employee.email, password: testPassword }, { path: '/login' });
+      for (let i = 0; i < 5; i++) assert.equal((await request({ identifier: employee.email, password: 'wrong', portal: 'staff' }, { path: '/login' })).status, 401);
+      const limited = await request({ identifier: employee.email, password: testPassword, portal: 'staff' }, { path: '/login' });
       assert.equal(limited.status, 429); assert.ok(Number(limited.headers.get('retry-after')) > 0);
     });
     assert.deepEqual(await counts(), { ...beforeCounts, client_applications: beforeCounts.client_applications + 5, user_sessions: beforeCounts.user_sessions + 2 });

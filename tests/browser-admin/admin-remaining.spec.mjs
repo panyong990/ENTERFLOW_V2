@@ -17,6 +17,7 @@ function adminFixture() {
 
 async function login(page) {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Employee? Access staff sign in' }).click();
   const account = adminFixture();
   await page.getByLabel('Email or username').fill(account.username);
   await page.locator('input[type="password"]').fill(account.password);

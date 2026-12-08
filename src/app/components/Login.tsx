@@ -449,7 +449,7 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
           setSuccessNotice("Application submitted successfully. Enter-Fil staff must approve it before portal login is available.");
           setError('');
         } else {
-          await api('/api/auth/login',{public:true,method:'POST',body:{identifier:email.trim(),password}});
+          await api('/api/auth/login',{public:true,method:'POST',body:{identifier:email.trim(),password,portal:page}});
           setPassword('');await onRealLogin?.();
         }
       } catch (cause) {
@@ -560,6 +560,7 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
   };
 
   const switchPage = (p: "staff" | "client") => {
+    if (busy || submitLocked.current) return;
     setPage(p); setEmail(""); setPassword(""); setConfirmPassword(""); setError(""); setFieldErrors({}); setSuccessNotice(""); setIsRegistering(false);
   };
 
@@ -576,7 +577,7 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
                 <div className="font-dm" style={{ fontSize: 11, color: "rgba(255,255,255,0.45)", letterSpacing: 0.6 }}>ERP System</div>
               </div>
             </div>
-            <div className="font-syne" style={{ fontSize: 22, fontWeight: 700, color: "white", lineHeight: 1.1 }}>Staff Login</div>
+            <div className="font-syne" style={{ fontSize: 22, fontWeight: 700, color: "white", lineHeight: 1.1 }}>Staff Sign In</div>
             <p className="font-dm mt-1" style={{ fontSize: 13, color: "rgba(255,255,255,0.55)" }}>Access your ERP workspace.</p>
           </div>
 
@@ -599,7 +600,7 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
               </div>
 
               {error && (
-                <div className="font-dm rounded-md px-3 py-2" style={{ fontSize: 12, color: "#991B1B", backgroundColor: "#FEF2F2", border: "1px solid #FECACA" }}>{error}</div>
+                <div role="alert" className="font-dm rounded-md px-3 py-2" style={{ fontSize: 12, color: "#991B1B", backgroundColor: "#FEF2F2", border: "1px solid #FECACA" }}>{error}</div>
               )}
 
               <button disabled={busy} aria-busy={busy} type="submit" className="flex items-center justify-center gap-2 py-3 rounded-md text-white font-dm hover:opacity-90 mt-1"
@@ -611,7 +612,7 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
             </form>
 
             <div className="mt-4 pt-4 border-t border-slate-200 text-center">
-              <button onClick={() => switchPage("client")} className="font-dm hover:underline" style={{ fontSize: 12, color: "#64748B" }}>
+              <button disabled={busy} onClick={() => switchPage("client")} className="font-dm hover:underline" style={{ fontSize: 12, color: "#64748B" }}>
                 Client? Access your portal <span style={{ color: "#C8102E", fontWeight: 600 }}>→</span>
               </button>
             </div>
@@ -633,8 +634,8 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
               <div className="font-dm" style={{ fontSize: 11, color: "#64748B", letterSpacing: 0.5 }}>Industrial Products · Client Portal</div>
             </div>
           </div>
-          <div className="font-syne" style={{ fontSize: 22, fontWeight: 700, color: "#0F172A", lineHeight: 1.1 }}>{isRegistering ? "Client Registration" : "Sign In"}</div>
-          <p className="font-dm mt-1" style={{ fontSize: 13, color: "#64748B" }}>{isRegistering ? "Submit your company details for account review." : "Access your ERP workspace or Client Portal."}</p>
+          <div className="font-syne" style={{ fontSize: 22, fontWeight: 700, color: "#0F172A", lineHeight: 1.1 }}>{isRegistering ? "Client Registration" : "Client Portal Sign In"}</div>
+          <p className="font-dm mt-1" style={{ fontSize: 13, color: "#64748B" }}>{isRegistering ? "Submit your company details for account review." : "Access your orders, quotations, and account."}</p>
         </div>
 
         <div className={isRegistering ? "px-4 py-5 sm:px-6 sm:py-6 lg:px-8" : "px-8 py-6"}>
@@ -784,14 +785,14 @@ export function Login({ onLogin, onRealLogin, sessionError }: Props) {
           </form>
 
             <div className="mt-4 text-center">
-              <button type="button" onClick={() => { setIsRegistering((value) => !value); setEmail(""); setPassword(""); setConfirmPassword(""); setRegistration(emptyRegistration); setError(""); setFieldErrors({}); setSuccessNotice(""); }}
+              <button disabled={busy} type="button" onClick={() => { if (busy || submitLocked.current) return; setIsRegistering((value) => !value); setEmail(""); setPassword(""); setConfirmPassword(""); setRegistration(emptyRegistration); setError(""); setFieldErrors({}); setSuccessNotice(""); }}
                 className="font-dm hover:underline" style={{ fontSize: 12, color: "#C8102E" }}>
                 {isRegistering ? "Already have an account? Sign in" : "New client? Apply for portal access"}
               </button>
             </div>
 
             <div className="mt-3 text-center">
-              <button type="button" onClick={() => switchPage("staff")} className="font-dm hover:underline" style={{ fontSize: 12, color: "#64748B" }}>
+              <button disabled={busy} type="button" onClick={() => switchPage("staff")} className="font-dm hover:underline" style={{ fontSize: 12, color: "#64748B" }}>
                 Employee? Access staff sign in
               </button>
             </div>

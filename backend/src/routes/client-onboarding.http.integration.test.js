@@ -332,8 +332,8 @@ function cookie(response) {
 test('Client registration, Admin decision, authentication, and Portal ownership work together over HTTP', async t => {
   const h = await harness(t);
   const register = input => h.request('/api/auth/register', { method: 'POST', body: input });
-  const login = (identifier, password) => h.request('/api/auth/login', {
-    method: 'POST', body: { identifier, password }
+  const login = (identifier, password, portal) => h.request('/api/auth/login', {
+    method: 'POST', body: { identifier, password, portal }
   });
 
   const invalid = await responseJson(await register({ ...APPLICANT, roleCode: 'admin' }), 400);
@@ -348,12 +348,12 @@ test('Client registration, Admin decision, authentication, and Portal ownership 
   assert.notEqual(h.db.state.applications[0].passwordHash, APPLICANT.password);
   assert.equal((await register(APPLICANT)).status, 409);
 
-  const pendingLogin = await login(APPLICANT.email, APPLICANT.password);
+  const pendingLogin = await login(APPLICANT.email, APPLICANT.password, 'client');
   assert.equal(pendingLogin.status, 401);
   assert.equal(pendingLogin.headers.get('set-cookie'), null);
   assert.equal(h.db.state.sessions.length, 0);
 
-  const adminLogin = await login(ADMIN.identifier, ADMIN.password);
+  const adminLogin = await login(ADMIN.identifier, ADMIN.password, 'staff');
   assert.equal(adminLogin.status, 200);
   const adminLoginBody = await adminLogin.json();
   assert.equal(adminLoginBody.success, true);
@@ -395,7 +395,7 @@ test('Client registration, Admin decision, authentication, and Portal ownership 
   assert.equal(h.db.state.clients.length, 1);
   assert.equal(h.db.state.users.filter(user => user.accountType === 'client').length, 1);
 
-  const clientLogin = await login(APPLICANT.email, APPLICANT.password);
+  const clientLogin = await login(APPLICANT.email, APPLICANT.password, 'client');
   assert.equal(clientLogin.status, 200);
   const clientLoginBody = await clientLogin.json();
   assert.equal(clientLoginBody.success, true);
@@ -430,7 +430,7 @@ test('Client registration, Admin decision, authentication, and Portal ownership 
   const secondApproval = await responseJson(await h.request(`/api/client-applications/${secondApplication.id}/approve`, {
     method: 'POST', body: {}, cookie: adminCookie
   }), 200);
-  const secondLogin = await login(second.email, second.password);
+  const secondLogin = await login(second.email, second.password, 'client');
   const secondCookie = cookie(secondLogin);
   const deniedOrder = await h.request('/api/client/orders/500', { cookie: secondCookie });
   assert.equal(deniedOrder.status, 404);
@@ -449,6 +449,6 @@ test('Client registration, Admin decision, authentication, and Portal ownership 
   assert.equal(reject.data.status, 'rejected');
   assert.equal(h.db.state.applications.find(row => row.id === rejectedApplication.id).rejectionReason, 'Synthetic review rejection.');
   assert.equal(h.db.state.audits.at(-1).action, 'client_application.rejected');
-  assert.equal((await login(rejected.email, rejected.password)).status, 401);
+  assert.equal((await login(rejected.email, rejected.password, 'client')).status, 401);
   assert.equal(h.db.state.users.some(user => user.email === rejected.email), false);
 });

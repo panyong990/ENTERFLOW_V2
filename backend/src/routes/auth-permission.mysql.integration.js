@@ -144,7 +144,8 @@ async function run() {
       },
       body: JSON.stringify({
         identifier: email,
-        password
+        password,
+        portal: 'staff'
       })
     });
 

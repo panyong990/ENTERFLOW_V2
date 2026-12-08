@@ -40,8 +40,9 @@ export function createAuthService({
   }
 
   const accountAttempts = new Map();
-  async function login(identifier, password) {
+  async function login(identifier, password, portal) {
     if (
+      (portal !== 'client' && portal !== 'staff') ||
       typeof identifier !== 'string' ||
       typeof password !== 'string' ||
       identifier.trim().length === 0 ||
@@ -123,7 +124,8 @@ export function createAuthService({
       password
     );
 
-    if (!passwordIsValid) {
+    const expectedAccountType = portal === 'client' ? 'client' : 'employee';
+    if (!passwordIsValid || account.accountType !== expectedAccountType) {
       return {
         success: false,
         message: INVALID_CREDENTIALS_MESSAGE

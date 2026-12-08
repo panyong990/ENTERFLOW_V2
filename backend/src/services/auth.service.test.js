@@ -18,7 +18,7 @@ const account = {
 
 test('username login preserves spelling and returns the stored username using bound OR lookup', async () => {
   const { service, calls } = createMockService({ rows: [{ ...account, username: 'MiXeD' }] });
-  const result = await service.login('  MiXeD  ', 'exact password');
+  const result = await service.login('  MiXeD  ', 'exact password', 'staff');
   assert.equal(result.success, true); assert.equal(result.data.username, 'MiXeD');
   assert.deepEqual(calls.queries[0].params, ['mixed', 'MiXeD']);
   assert.match(calls.queries[0].sql, /ua.email = \? OR ua.username = \?/);
@@ -28,13 +28,13 @@ test('username login preserves spelling and returns the stored username using bo
 
 test('email login remains available to employees with a NULL username', async () => {
   const { service } = createMockService({ rows: [{ ...account, username: null }] });
-  const result = await service.login(account.email, 'password');
+  const result = await service.login(account.email, 'password', 'staff');
   assert.equal(result.success, true); assert.equal(result.data.username, null);
 });
 
 test('ambiguous legacy email/username matches fail closed with the same generic error', async () => {
   const { service, calls } = createMockService({ rows: [account, { ...account, id: '124' }] });
-  assert.deepEqual(await service.login('member', 'password'), { success: false, message: 'Invalid login credentials.' });
+  assert.deepEqual(await service.login('member', 'password', 'staff'), { success: false, message: 'Invalid login credentials.' });
   assert.deepEqual(calls.passwordChecks, [{ hash: DUMMY_HASH, password: 'password' }]);
   assert.deepEqual(calls.sessions, []);
 });
@@ -42,7 +42,7 @@ test('ambiguous legacy email/username matches fail closed with the same generic 
 test('only the active status logs in, and unknown/inactive username errors remain generic', async () => {
   for (const rows of [[], ...['inactive', 'pending', 'disabled', 'ACTIVE', null].map(status => [{ ...account, username: 'member', status }])]) {
     const { service, calls } = createMockService({ rows });
-    assert.deepEqual(await service.login('member', 'password'), { success: false, message: 'Invalid login credentials.' });
+    assert.deepEqual(await service.login('member', 'password', 'staff'), { success: false, message: 'Invalid login credentials.' });
     assert.deepEqual(calls.sessions, []);
     assert.deepEqual(calls.passwordChecks, [{ hash: DUMMY_HASH, password: 'password' }]);
   }
@@ -51,7 +51,7 @@ test('only the active status logs in, and unknown/inactive username errors remai
 test('injection-shaped identifiers stay in parameters and never change login SQL', async () => {
   const { service, calls } = createMockService({ rows: [] });
   const identifier = "member' OR 1=1 --";
-  assert.equal((await service.login(identifier, 'password')).success, false);
+  assert.equal((await service.login(identifier, 'password', 'staff')).success, false);
   assert.deepEqual(calls.queries[0].params, [identifier.toLowerCase(), identifier]);
   assert.equal(calls.queries[0].sql.includes(identifier), false);
 });
@@ -94,9 +94,9 @@ function createMockService({
 
 test('failed attempts share a budget across aliases of the same account', async () => {
   const { service, calls } = createMockService({ passwordValid: false, maxAccountAttempts: 2 });
-  await service.login(account.email, 'wrong');
-  await service.login('DifferentCaseUsername', 'wrong');
-  assert.ok((await service.login('differentcaseusername', 'wrong')).retryAfter > 0);
+  await service.login(account.email, 'wrong', 'staff');
+  await service.login('DifferentCaseUsername', 'wrong', 'staff');
+  assert.ok((await service.login('differentcaseusername', 'wrong', 'staff')).retryAfter > 0);
   assert.equal(calls.passwordChecks.length, 2);
   assert.deepEqual(calls.sessions, []);
 });
@@ -106,7 +106,7 @@ test('logs in using an email address', async () => {
 
   const result = await service.login(
     'test@example.invalid',
-    'ValidPassword123!'
+    'ValidPassword123!', 'staff'
   );
 
   assert.equal(result.success, true);
@@ -129,7 +129,7 @@ test('normalizes email addresses before login', async () => {
 
   const result = await service.login(
     '  TEST@EXAMPLE.INVALID  ',
-    'ValidPassword123!'
+    'ValidPassword123!', 'staff'
   );
 
   assert.equal(result.success, true);
@@ -145,7 +145,7 @@ test('rejects an incorrect password', async () => {
 
   const result = await service.login(
     'test@example.invalid',
-    'WrongPassword'
+    'WrongPassword', 'staff'
   );
 
   assert.equal(result.success, false);
@@ -160,7 +160,7 @@ test('performs dummy password verification for nonexistent accounts', async () =
 
   const result = await service.login(
     'unknown@example.invalid',
-    'SomePassword123!'
+    'SomePassword123!', 'staff'
   );
 
   assert.equal(result.success, false);
@@ -177,7 +177,7 @@ test('performs dummy password verification for accounts not marked active', asyn
 
   const result = await service.login(
     'test@example.invalid',
-    'SomePassword123!'
+    'SomePassword123!', 'staff'
   );
 
   assert.equal(result.success, false);
@@ -198,7 +198,7 @@ test('rejects empty or invalid login inputs', async () => {
     ['x'.repeat(255), 'password'],
     ['test@example.invalid', 'x'.repeat(1025)]
   ]) {
-    const result = await service.login(identifier, password);
+    const result = await service.login(identifier, password, 'staff');
 
     assert.equal(result.success, false);
     assert.equal(result.message, 'Invalid login credentials.');
@@ -215,7 +215,7 @@ test('does not create a session when password verification fails', async () => {
 
   await service.login(
     'test@example.invalid',
-    'WrongPassword'
+    'WrongPassword', 'staff'
   );
 
   assert.equal(calls.sessions.length, 0);
@@ -234,7 +234,52 @@ test('propagates database errors instead of treating them as invalid credentials
   });
 
   await assert.rejects(
-    service.login('test@example.invalid', 'ValidPassword123!'),
+    service.login('test@example.invalid', 'ValidPassword123!', 'staff'),
     { message: 'Database connection failure' }
   );
+});
+
+for (const portal of ['client', 'staff']) {
+  test(`${portal} accepts only its authoritative account type after checking the password`, async () => {
+    for (const accountType of ['client', 'employee']) {
+      const { service, calls } = createMockService({ rows: [{ ...account, accountType }] });
+      const result = await service.login(account.email, 'password', portal);
+      const allowed = accountType === (portal === 'client' ? 'client' : 'employee');
+      assert.equal(result.success, allowed);
+      assert.deepEqual(calls.passwordChecks, [{ hash: account.passwordHash, password: 'password' }]);
+      assert.deepEqual(calls.sessions, allowed ? ['123'] : []);
+      if (!allowed) assert.equal(result.message, 'Invalid login credentials.');
+    }
+  });
+}
+
+test('all eight employee roles retain staff login with database identity', async () => {
+  for (const roleCode of ['admin', 'owner', 'operations', 'sales', 'accounting', 'production', 'warehouse', 'logistics']) {
+    const { service } = createMockService({ rows: [{ ...account, roleCode, mustChangePassword: 1 }] });
+    const result = await service.login('member', 'password', 'staff');
+    assert.equal(result.success, true);
+    assert.equal(result.data.roleCode, roleCode);
+    assert.equal(result.data.mustChangePassword, true);
+  }
+});
+
+test('missing and unsupported portals fail closed before lookup or session creation', async () => {
+  const { service, calls } = createMockService();
+  for (const portal of [undefined, null, '', 'employee', 'Client', 'STAFF', ' staff ', [], {}, 1]) {
+    assert.deepEqual(await service.login(account.email, 'password', portal), { success: false, message: 'Invalid login credentials.' });
+  }
+  assert.deepEqual(calls, { queries: [], passwordChecks: [], sessions: [] });
+});
+
+test('correct-password wrong-portal attempts retain the shared alias and portal failure budget', async () => {
+  for (const accountType of ['client', 'employee']) {
+    const { service, calls } = createMockService({ rows: [{ ...account, accountType }], maxAccountAttempts: 2 });
+    const right = accountType === 'client' ? 'client' : 'staff';
+    const wrong = right === 'client' ? 'staff' : 'client';
+    assert.equal((await service.login(account.email, 'password', wrong)).success, false);
+    assert.equal((await service.login('DifferentCaseUsername', 'password', wrong)).success, false);
+    assert.ok((await service.login('differentcaseusername', 'password', right)).retryAfter > 0);
+    assert.equal(calls.passwordChecks.length, 2);
+    assert.deepEqual(calls.sessions, []);
+  }
 });

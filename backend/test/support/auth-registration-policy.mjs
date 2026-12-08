@@ -35,7 +35,7 @@ export async function runRegistrationPolicy({ request, login, adm, runtime, runI
 
   const {data:approval} = await request(`/api/client-applications/${pending.id}/approve`,{ method:'POST', body:{}, cookie:adm });
   const clientId = approval.data.clientId;
-  const client = (await login(pending.username)).cookie;
+  const client = (await login(pending.username, 'client')).cookie;
   const [[approved]] = await runtime.execute('SELECT zip_code,industry,phone FROM client WHERE client_id=?',[clientId]);
   assert.deepEqual(approved,{ zip_code:'0123', industry:payload.industry, phone:pending.phone });
   const duplicate = await register({ ...payload, email:`duplicate-${runId}@registration-fixture.enterflow-qa.dev`, username:`duplicate_${runId}` }, 409);
@@ -61,10 +61,10 @@ export async function runRegistrationPolicy({ request, login, adm, runtime, runI
   assert.equal((await availability('email', emailAlias)).data.data.available, false);
   await restartApi();
   await register({ ...payload, companyName:'Synthetic cross-field check', username:`alias_${runId}`, email:emailAlias }, 409);
-  const staff = await login(emailAlias);
+  const staff = await login(emailAlias, 'staff');
   assert.ok(staff.cookie);
   await runtime.execute('UPDATE user_account SET username=NULL WHERE email=?', [`sales-${runId}@example.invalid`]);
-  assert.ok((await login(`sales-${runId}@example.invalid`)).cookie);
+  assert.ok((await login(`sales-${runId}@example.invalid`, 'staff')).cookie);
   pass('a legacy email-shaped alias blocks availability and submit, and an email-only staff account can sign in');
 
   const oldPassword = 'legacy8!';
@@ -77,15 +77,15 @@ export async function runRegistrationPolicy({ request, login, adm, runtime, runI
     { method:'POST', body:{}, cookie:adm });
   const [[legacyCompany]] = await runtime.execute('SELECT address_line1,province,industry FROM client WHERE client_id=?',[legacyApproval.clientId]);
   assert.deepEqual(legacyCompany, { address_line1:'Unstructured legacy address', province:null, industry:null });
-  const oldSession = await request('/api/auth/login',{ method:'POST', body:{ identifier:legacyEmail, password:oldPassword } });
-  assert.ok((await request('/api/auth/login',{ method:'POST', body:{ identifier:legacyUsername, password:oldPassword } })).cookie);
+  const oldSession = await request('/api/auth/login',{ method:'POST', body:{ identifier:legacyEmail, portal:'client', password:oldPassword } });
+  assert.ok((await request('/api/auth/login',{ method:'POST', body:{ identifier:legacyUsername, portal:'client', password:oldPassword } })).cookie);
   await request('/api/auth/change-password',{ method:'POST', cookie:oldSession.cookie, status:400, body:{ currentPassword:oldPassword, newPassword:'passwordpassword' } });
   const longPassword = '𠮷'.repeat(1023) + 'A';
   await request('/api/auth/change-password',{ method:'POST', cookie:oldSession.cookie, body:{ currentPassword:oldPassword, newPassword:longPassword } });
-  await request('/api/auth/login',{ method:'POST', status:401, body:{ identifier:legacyUsername, password:longPassword.slice(0,-1)+'B' } });
-  await request('/api/auth/login',{ method:'POST', body:{ identifier:legacyEmail, password:longPassword } });
+  await request('/api/auth/login',{ method:'POST', status:401, body:{ identifier:legacyUsername, portal:'client', password:longPassword.slice(0,-1)+'B' } });
+  await request('/api/auth/login',{ method:'POST', body:{ identifier:legacyEmail, portal:'client', password:longPassword } });
   await runtime.execute('UPDATE user_account SET username=NULL WHERE email=?', [legacyEmail]);
-  const emailOnly = await request('/api/auth/login',{ method:'POST', body:{ identifier:legacyEmail, password:longPassword } });
+  const emailOnly = await request('/api/auth/login',{ method:'POST', body:{ identifier:legacyEmail, portal:'client', password:longPassword } });
   assert.ok(emailOnly.cookie);
   const legacyPath = `/api/admin/clients/${legacyApproval.clientId}`;
   const { data: { data: legacyCurrent } } = await request(legacyPath, { cookie:adm });

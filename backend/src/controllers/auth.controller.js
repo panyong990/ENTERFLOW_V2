@@ -54,8 +54,14 @@ export function createAuthController({
 
   async function loginUser(request, response) {
     try {
-      const { identifier, password } = request.body ?? {};
-      const result = await loginService(identifier, password);
+      const { identifier, password, portal } = request.body ?? {};
+      if (portal !== 'client' && portal !== 'staff') {
+        return response.status(401).json({
+          success: false,
+          message: 'Invalid login credentials.'
+        });
+      }
+      const result = await loginService(identifier, password, portal);
 
       if (result.retryAfter) {
         response.set('Retry-After', String(result.retryAfter));

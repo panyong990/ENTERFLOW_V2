@@ -30,7 +30,8 @@ async function harness(t, overrides = {}) {
         : { success: false, code: 'VALIDATION_ERROR', errors: validation.errors };
     },
     registrationLimit: createRegistrationRateLimit({ now: () => time }),
-    loginService: async () => {
+    loginService: async (_identifier, _password, portal) => {
+      assert.equal(portal, 'client');
       calls.login++;
       active = true;
       return { success: true, token: TOKEN, data: { userId: '1' } };
@@ -194,12 +195,12 @@ test('login and registration budgets are independent; login, logout, and me stil
   for (let i = 0; i < 5; i++) await json(await h.request(), 201);
   await json(await h.request(), 429);
   for (let i = 0; i < 10; i++) {
-    const login = await h.request('/login');
+    const login = await h.request('/login', { body: JSON.stringify({ identifier: valid.username, password: valid.password, portal: 'client' }) });
     assert.equal(login.status, 200);
     assert.match(login.headers.get('set-cookie'), /enterflow_session=.*HttpOnly/);
     await login.json();
   }
-  const blockedLogin = await h.request('/login');
+  const blockedLogin = await h.request('/login', { body: JSON.stringify({ identifier: valid.username, password: valid.password, portal: 'client' }) });
   assert.equal(blockedLogin.status, 429);
   assert.equal(h.calls.login, 10);
   assert.equal(h.calls.register, 5);
